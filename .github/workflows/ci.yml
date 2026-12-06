@@ -33,7 +33,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U holding_smart -d holding_smart_test"
+          --health-cmd "pg_isready -U postgres -d holding_smart_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -43,6 +43,7 @@ jobs:
       MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:ci_migrator_password@localhost:5432/holding_smart_test
       POSTGRES_APP_PASSWORD: ci_app_password
       POSTGRES_MIGRATOR_PASSWORD: ci_migrator_password
+      HOLDING_RLS_SECRET: ci_test_only_hmac_secret_change_this_0123456789abcdef0123456789abcdef
       HOLDING_SMART_AUTH_REQUIRED: "true"
     steps:
       - uses: actions/checkout@v4
