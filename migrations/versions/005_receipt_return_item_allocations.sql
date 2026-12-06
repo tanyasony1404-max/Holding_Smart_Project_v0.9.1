@@ -68,7 +68,7 @@ DECLARE
     ordered_quantity BIGINT;
     unit_price BIGINT;
     already_received BIGINT;
-    expected_amount BIGINT;
+    expected_amount NUMERIC;
 BEGIN
     SELECT quantity_milli, unit_price_minor
     INTO ordered_quantity, unit_price
@@ -91,8 +91,7 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
 
-    expected_amount := ((NEW.quantity_milli::NUMERIC * unit_price) + 500) / 1000;
-    expected_amount := trunc(expected_amount);
+    expected_amount := trunc(((NEW.quantity_milli::NUMERIC * unit_price) + 500) / 1000);
     IF NEW.amount_minor <> expected_amount THEN
         RAISE EXCEPTION 'receipt item amount does not match quantity and unit price'
             USING ERRCODE = 'check_violation';
