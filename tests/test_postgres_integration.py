@@ -92,8 +92,9 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             forged_rows = db.execute("SELECT company_id FROM contracts").fetchall()
             assert forged_rows == []
 
-            with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                db.execute("SELECT secret FROM holding_private.rls_secrets")
+            with connect() as secret_db:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    secret_db.execute("SELECT secret FROM holding_private.rls_secrets")
 
             issued_at = str(int(time.time()))
             user_id = str(login.json()["user"]["id"])
