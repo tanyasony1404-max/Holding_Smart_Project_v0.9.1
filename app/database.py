@@ -129,7 +129,8 @@ def connect():
 def initialize() -> None:
     if is_postgres():
         from migrations.runner import upgrade_database
-        upgrade_database(database_url())
+        migration_url = os.getenv("MIGRATIONS_DATABASE_URL", "").strip() or database_url()
+        upgrade_database(migration_url)
         return
 
     with connect() as db:
