@@ -190,3 +190,86 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
             "finance@example.com",
             "executive@example.com",
         ]
+
+
+
+def test_rfq_award_and_closure_require_manager_role(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "co-rfq-secure"
+    manager_email = "rfq-manager@example.com"
+    specialist_email = "rfq-specialist@example.com"
+    manager_password = "Rfq-Manager-Strong-2026"
+    specialist_password = "Rfq-Specialist-Strong-2026"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            manager_email, "RFQ Manager", manager_password, company, "manager"
+        )
+        create_user_membership(
+            specialist_email, "RFQ Specialist", specialist_password, company, "specialist"
+        )
+        manager = login(client, manager_email, manager_password)
+        specialist = login(client, specialist_email, specialist_password)
+        manager_headers = {"Authorization": f"Bearer {manager}"}
+        specialist_headers = {"Authorization": f"Bearer {specialist}"}
+
+        supplier = client.post(
+            "/api/commercial/suppliers",
+            headers=manager_headers,
+            json={"company_id": company, "supplier_code": "SEC-SUP", "name": "Supplier"},
+        )
+        assert supplier.status_code == 201
+        rfq = client.post(
+            "/api/commercial/rfqs",
+            headers=manager_headers,
+            json={
+                "company_id": company, "rfq_number": "SEC-RFQ",
+                "title": "Secure award RFQ", "supplier_ids": [supplier.json()["id"]],
+            },
+        )
+        assert rfq.status_code == 201
+        quote = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
+            headers=manager_headers,
+            json={
+                "supplier_id": supplier.json()["id"], "amount_minor": 50000,
+                "currency": "IRR", "delivery_days": 4,
+            },
+        )
+        assert quote.status_code == 201
+
+        denied_award = client.post(
+            "/api/commercial/purchase-orders",
+            headers=specialist_headers,
+            json={
+                "company_id": company, "po_number": "SEC-PO-DENIED",
+                "quotation_id": quote.json()["id"],
+            },
+        )
+        assert denied_award.status_code == 403
+
+        awarded = client.post(
+            "/api/commercial/purchase-orders",
+            headers=manager_headers,
+            json={
+                "company_id": company, "po_number": "SEC-PO-001",
+                "quotation_id": quote.json()["id"],
+            },
+        )
+        assert awarded.status_code == 201
+
+        denied_close = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/close?company_id={company}",
+            headers=specialist_headers,
+        )
+        assert denied_close.status_code == 403
+
+        duplicate_award = client.post(
+            "/api/commercial/purchase-orders",
+            headers=manager_headers,
+            json={
+                "company_id": company, "po_number": "SEC-PO-002",
+                "quotation_id": quote.json()["id"],
+            },
+        )
+        assert duplicate_award.status_code == 409
