@@ -1,0 +1,40 @@
+from pathlib import Path
+
+from scripts.release_manifest import create_manifest, verify_manifest
+
+
+def test_manifest_create_and_verify_tracks_source_files(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "main.py").write_text("print('safe')\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("# Release\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("password=do-not-hash\n", encoding="utf-8")
+
+    manifest = create_manifest(tmp_path)
+    assert manifest.name == "MANIFEST.sha256"
+    count, errors = verify_manifest(tmp_path)
+    assert count == 2
+    assert errors == []
+    assert ".env" not in manifest.read_text(encoding="utf-8")
+
+
+def test_manifest_detects_tampering_and_unlisted_files(tmp_path):
+    source = tmp_path / "source.txt"
+    source.write_text("original\n", encoding="utf-8")
+    create_manifest(tmp_path)
+
+    source.write_text("altered\n", encoding="utf-8")
+    count, errors = verify_manifest(tmp_path)
+    assert count == 1
+    assert any("SHA-256 mismatch source.txt" in item for item in errors)
+
+    (tmp_path / "unlisted.txt").write_text("extra\n", encoding="utf-8")
+    _, errors = verify_manifest(tmp_path)
+    assert any("manifest missing file: unlisted.txt" in item for item in errors)
+
+
+def test_manifest_rejects_unsafe_paths(tmp_path):
+    manifest = tmp_path / "MANIFEST.sha256"
+    manifest.write_text("0" * 64 + "  ../outside.txt\n", encoding="utf-8")
+    count, errors = verify_manifest(tmp_path)
+    assert count == 0
+    assert any("unsafe path" in item for item in errors)
