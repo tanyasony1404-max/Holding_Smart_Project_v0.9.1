@@ -68,6 +68,24 @@ def initialize_commercial() -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(company_id, po_number)
         );
+        CREATE TABLE IF NOT EXISTS purchase_order_receipts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+            receipt_number TEXT NOT NULL,
+            amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+            notes TEXT NOT NULL DEFAULT '',
+            received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(order_id, receipt_number)
+        );
+        CREATE TABLE IF NOT EXISTS purchase_order_returns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            receipt_id INTEGER NOT NULL REFERENCES purchase_order_receipts(id),
+            return_number TEXT NOT NULL,
+            amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+            reason TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(receipt_id, return_number)
+        );
         """)
 
 
@@ -241,3 +259,135 @@ def issue_purchase_order(order_id: int, company_id: str):
             raise HTTPException(409, "فقط سفارش پیش‌نویس قابل صدور است")
         db.execute("UPDATE purchase_orders SET status='issued' WHERE id=?", (order_id,))
         return {"id": order_id, "status": "issued"}
+
+
+
+class PurchaseReceiptCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    receipt_number: str = Field(min_length=1, max_length=100)
+    amount_minor: int = Field(gt=0)
+    notes: str = Field(default="", max_length=4000)
+
+
+class PurchaseReturnCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    return_number: str = Field(min_length=1, max_length=100)
+    amount_minor: int = Field(gt=0)
+    reason: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/purchase-orders/{order_id}/receipts", status_code=201)
+def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate):
+    """Record partial/full receipt; cumulative receipts cannot exceed the PO value."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        order = db.execute(
+            "SELECT * FROM purchase_orders WHERE id=? AND company_id=?",
+            (order_id, payload.company_id),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, "سفارش خرید یافت نشد")
+        if order["status"] not in ("issued", "received"):
+            raise HTTPException(409, "فقط سفارش صادرشده قابل ثبت رسید است")
+        received = db.execute(
+            "SELECT COALESCE(SUM(amount_minor),0) AS total FROM purchase_order_receipts WHERE order_id=?",
+            (order_id,),
+        ).fetchone()["total"]
+        if received + payload.amount_minor > order["amount_minor"]:
+            raise HTTPException(409, "مبلغ رسید از مانده قابل دریافت سفارش بیشتر است")
+        try:
+            cur = db.execute(
+                """INSERT INTO purchase_order_receipts(order_id,receipt_number,amount_minor,notes)
+                   VALUES(?,?,?,?)""",
+                (order_id, payload.receipt_number, payload.amount_minor, payload.notes),
+            )
+        except Exception as exc:
+            _unique_error(exc, "شماره رسید برای این سفارش تکراری است")
+        total_received = received + payload.amount_minor
+        new_status = "received" if total_received == order["amount_minor"] else "issued"
+        db.execute("UPDATE purchase_orders SET status=? WHERE id=?", (new_status, order_id))
+        receipt = dict(db.execute(
+            "SELECT * FROM purchase_order_receipts WHERE id=?", (cur.lastrowid,)
+        ).fetchone())
+        return {
+            "receipt": receipt,
+            "received_amount_minor": total_received,
+            "remaining_amount_minor": order["amount_minor"] - total_received,
+            "order_status": new_status,
+        }
+
+
+@router.get("/purchase-orders/{order_id}/receipts")
+def list_purchase_receipts(order_id: int, company_id: str):
+    with connect() as db:
+        order = db.execute(
+            "SELECT id FROM purchase_orders WHERE id=? AND company_id=?",
+            (order_id, company_id),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, "سفارش خرید یافت نشد")
+        rows = db.execute(
+            """SELECT r.*,
+                      COALESCE((SELECT SUM(x.amount_minor) FROM purchase_order_returns x
+                                WHERE x.receipt_id=r.id),0) AS returned_amount_minor
+               FROM purchase_order_receipts r WHERE r.order_id=? ORDER BY r.id""",
+            (order_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@router.post("/purchase-orders/{order_id}/receipts/{receipt_id}/returns", status_code=201)
+def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseReturnCreate):
+    """Record a return against a specific receipt, never exceeding its unreturned value."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        receipt = db.execute(
+            """SELECT r.*,p.company_id,p.id AS purchase_order_id
+               FROM purchase_order_receipts r
+               JOIN purchase_orders p ON p.id=r.order_id
+               WHERE r.id=? AND r.order_id=? AND p.company_id=?""",
+            (receipt_id, order_id, payload.company_id),
+        ).fetchone()
+        if receipt is None:
+            raise HTTPException(404, "رسید متعلق به سفارش و شرکت موردنظر یافت نشد")
+        returned = db.execute(
+            "SELECT COALESCE(SUM(amount_minor),0) AS total FROM purchase_order_returns WHERE receipt_id=?",
+            (receipt_id,),
+        ).fetchone()["total"]
+        if returned + payload.amount_minor > receipt["amount_minor"]:
+            raise HTTPException(409, "مبلغ مرجوعی از مانده قابل مرجوعی این رسید بیشتر است")
+        try:
+            cur = db.execute(
+                """INSERT INTO purchase_order_returns(receipt_id,return_number,amount_minor,reason)
+                   VALUES(?,?,?,?)""",
+                (receipt_id, payload.return_number, payload.amount_minor, payload.reason),
+            )
+        except Exception as exc:
+            _unique_error(exc, "شماره مرجوعی برای این رسید تکراری است")
+        total_returned = returned + payload.amount_minor
+        return {
+            "return": dict(db.execute(
+                "SELECT * FROM purchase_order_returns WHERE id=?", (cur.lastrowid,)
+            ).fetchone()),
+            "returned_amount_minor": total_returned,
+            "remaining_returnable_minor": receipt["amount_minor"] - total_returned,
+        }
+
+
+@router.get("/purchase-orders/{order_id}/returns")
+def list_purchase_returns(order_id: int, company_id: str):
+    with connect() as db:
+        order = db.execute(
+            "SELECT id FROM purchase_orders WHERE id=? AND company_id=?",
+            (order_id, company_id),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, "سفارش خرید یافت نشد")
+        rows = db.execute(
+            """SELECT x.*,r.receipt_number
+               FROM purchase_order_returns x
+               JOIN purchase_order_receipts r ON r.id=x.receipt_id
+               WHERE r.order_id=? ORDER BY x.id""",
+            (order_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
