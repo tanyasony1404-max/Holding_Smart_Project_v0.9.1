@@ -65,7 +65,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         assert rfq.status_code == 201
 
         quotation = client.post(
-            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations",
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
             headers=headers,
             json={
                 "supplier_id": supplier_id,
@@ -200,39 +200,39 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
         assert versions.json()[0]["created_by"] == author_email
 
         assert client.post(
-            f"/api/contracts/{contract_id}/submit", headers=tokens["author"]
+            f"/api/contracts/{contract_id}/submit?company_id={company}", headers=tokens["author"]
         ).status_code == 200
 
         self_approval = client.post(
-            f"/api/contracts/{contract_id}/approvals",
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
             headers=tokens["author"],
             json={"stage": "legal", "approver_id": "forged", "decision": "approved"},
         )
         assert self_approval.status_code == 403
 
         legal = client.post(
-            f"/api/contracts/{contract_id}/approvals",
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
             headers=tokens["legal"],
             json={"stage": "legal", "approver_id": "forged", "decision": "approved"},
         )
         assert legal.status_code == 200
 
         same_user_finance = client.post(
-            f"/api/contracts/{contract_id}/approvals",
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
             headers=tokens["legal"],
             json={"stage": "finance", "approver_id": "forged", "decision": "approved"},
         )
         assert same_user_finance.status_code == 409
 
         finance = client.post(
-            f"/api/contracts/{contract_id}/approvals",
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
             headers=tokens["finance"],
             json={"stage": "finance", "approver_id": "forged", "decision": "approved"},
         )
         assert finance.status_code == 200
 
         executive = client.post(
-            f"/api/contracts/{contract_id}/approvals",
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
             headers=tokens["executive"],
             json={"stage": "executive", "approver_id": "forged", "decision": "approved"},
         )
