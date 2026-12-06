@@ -8,13 +8,18 @@ def test_manifest_create_and_verify_tracks_source_files(tmp_path):
     (tmp_path / "app" / "main.py").write_text("print('safe')\n", encoding="utf-8")
     (tmp_path / "README.md").write_text("# Release\n", encoding="utf-8")
     (tmp_path / ".env").write_text("password=do-not-hash\n", encoding="utf-8")
+    (tmp_path / ".env.production").write_text("secret=do-not-hash\n", encoding="utf-8")
+    (tmp_path / "service.key").write_text("private-key-material\n", encoding="utf-8")
 
     manifest = create_manifest(tmp_path)
     assert manifest.name == "MANIFEST.sha256"
     count, errors = verify_manifest(tmp_path)
     assert count == 2
     assert errors == []
-    assert ".env" not in manifest.read_text(encoding="utf-8")
+    manifest_text = manifest.read_text(encoding="utf-8")
+    assert ".env" not in manifest_text
+    assert ".env.production" not in manifest_text
+    assert "service.key" not in manifest_text
 
 
 def test_manifest_detects_tampering_and_unlisted_files(tmp_path):
