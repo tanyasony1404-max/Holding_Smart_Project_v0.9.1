@@ -1,20 +1,130 @@
-"""SQLite persistence for local development; replace with PostgreSQL before production."""
+"""SQLite development and PostgreSQL runtime database adapters."""
+from __future__ import annotations
+
 import os
 import sqlite3
 from pathlib import Path
+from typing import Any, Iterable
 
 DB_PATH = Path(os.getenv("HOLDING_SMART_DB", "holding_smart_dev.sqlite3"))
 
 
-def connect() -> sqlite3.Connection:
+def database_url() -> str:
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def is_postgres() -> bool:
+    url = database_url().lower()
+    return url.startswith("postgresql://") or url.startswith("postgres://")
+
+
+class PostgresCursor:
+    def __init__(self, connection: "PostgresConnection", cursor: Any):
+        self._connection = connection
+        self._cursor = cursor
+
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+    @property
+    def lastrowid(self) -> int | None:
+        row = self._connection._connection.execute(
+            "SELECT LASTVAL() AS lastrowid"
+        ).fetchone()
+        return int(row["lastrowid"]) if row else None
+
+
+class PostgresConnection:
+    """Small DB-API adapter preserving the SQL interface used by app services.
+
+    The application SQL uses qmark parameters and mapping-style rows. This
+    adapter translates qmarks for psycopg 3 and exposes identity values through
+    PostgreSQL LASTVAL(). Database schema changes are managed only by migrations.
+    """
+
+    def __init__(self, url: str):
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError(
+                "PostgreSQL support requires psycopg[binary]; install project dependencies."
+            ) from exc
+        self._psycopg = psycopg
+        self._connection = psycopg.connect(url, row_factory=dict_row)
+
+    @staticmethod
+    def _sql(statement: str) -> str:
+        # Application statements do not contain literal question marks.
+        return statement.replace("?", "%s")
+
+    def execute(self, statement: str, parameters: Iterable[Any] | None = None):
+        normalized = statement.strip().upper()
+        if normalized == "BEGIN IMMEDIATE":
+            # psycopg opens a transaction on the next statement. Row-level
+            # SELECT ... FOR UPDATE statements provide the required write lock.
+            return PostgresCursor(self, self._connection.execute("SELECT 1"))
+        try:
+            if parameters is None:
+                cursor = self._connection.execute(self._sql(statement))
+            else:
+                cursor = self._connection.execute(self._sql(statement), tuple(parameters))
+            return PostgresCursor(self, cursor)
+        except self._psycopg.errors.UniqueViolation as exc:
+            raise sqlite3.IntegrityError("UNIQUE constraint failed") from exc
+
+    def executemany(self, statement: str, parameters: Iterable[Iterable[Any]]):
+        try:
+            cursor = self._connection.cursor()
+            cursor.executemany(self._sql(statement), parameters)
+            return PostgresCursor(self, cursor)
+        except self._psycopg.errors.UniqueViolation as exc:
+            raise sqlite3.IntegrityError("UNIQUE constraint failed") from exc
+
+    def executescript(self, _script: str):
+        raise RuntimeError(
+            "Runtime schema creation is disabled for PostgreSQL; apply versioned migrations."
+        )
+
+    def __enter__(self) -> "PostgresConnection":
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> bool:
+        try:
+            if exc_type is None:
+                self._connection.commit()
+            else:
+                self._connection.rollback()
+        finally:
+            self._connection.close()
+        return False
+
+
+def connect():
+    if is_postgres():
+        return PostgresConnection(database_url())
+
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(DB_PATH, timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 30000")
     return connection
 
 
 def initialize() -> None:
+    if is_postgres():
+        from migrations.runner import upgrade_database
+        upgrade_database(database_url())
+        return
+
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS contracts (
