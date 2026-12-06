@@ -1,0 +1,251 @@
+"""Password-based login, revocable opaque sessions and company membership roles.
+
+Development keeps legacy API calls open unless auth is explicitly required.
+Set HOLDING_SMART_ENV=production to require bearer authentication for company
+operations. Never expose the development server to an untrusted network.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, EmailStr, Field
+
+from .database import connect
+
+router = APIRouter(prefix="/api/auth", tags=["authentication"])
+bearer_scheme = HTTPBearer(auto_error=False)
+PASSWORD_ITERATIONS = 310_000
+SESSION_TTL_SECONDS = 12 * 60 * 60
+ROLE_LEVEL = {
+    "user": 0,
+    "specialist": 1,
+    "manager": 2,
+    "senior_manager": 3,
+}
+
+
+def auth_required() -> bool:
+    environment = os.getenv("HOLDING_SMART_ENV", "development").lower()
+    explicitly_enabled = os.getenv("HOLDING_SMART_AUTH_REQUIRED", "false").lower() == "true"
+    return environment == "production" or explicitly_enabled
+
+
+def initialize_auth() -> None:
+    with connect() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS auth_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,
+            full_name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS company_memberships (
+            user_id INTEGER NOT NULL REFERENCES auth_users(id),
+            company_id TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('user','specialist','manager','senior_manager')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(user_id, company_id, role)
+        );
+        CREATE INDEX IF NOT EXISTS ix_company_memberships_company
+            ON company_memberships(company_id, user_id);
+        CREATE TABLE IF NOT EXISTS auth_sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES auth_users(id),
+            expires_at INTEGER NOT NULL,
+            revoked_at INTEGER,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS ix_auth_sessions_user
+            ON auth_sessions(user_id, expires_at);
+        """)
+
+
+def hash_password(password: str) -> str:
+    if len(password) < 12:
+        raise ValueError("Password must contain at least 12 characters.")
+    salt = secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    return "pbkdf2_sha256$\u007b\u007d$\u007b\u007d$\u007b\u007d".format(
+        PASSWORD_ITERATIONS,
+        base64.urlsafe_b64encode(salt).decode("ascii"),
+        base64.urlsafe_b64encode(derived).decode("ascii"),
+    )
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algorithm, iterations, salt_text, digest_text = stored.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        salt = base64.urlsafe_b64decode(salt_text.encode("ascii"))
+        expected = base64.urlsafe_b64decode(digest_text.encode("ascii"))
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, int(iterations))
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def create_user_membership(
+    email: str, full_name: str, password: str, company_id: str, role: str
+) -> int:
+    normalized_email = email.strip().lower()
+    if role not in ROLE_LEVEL:
+        raise ValueError("Unknown role.")
+    password_hash = hash_password(password)
+    with connect() as db:
+        existing = db.execute(
+            "SELECT id FROM auth_users WHERE email=?", (normalized_email,)
+        ).fetchone()
+        if existing:
+            user_id = existing["id"]
+        else:
+            cur = db.execute(
+                "INSERT INTO auth_users(email,full_name,password_hash) VALUES(?,?,?)",
+                (normalized_email, full_name.strip(), password_hash),
+            )
+            user_id = cur.lastrowid
+        db.execute(
+            """INSERT OR IGNORE INTO company_memberships(user_id,company_id,role)
+               VALUES(?,?,?)""",
+            (user_id, company_id.strip(), role),
+        )
+        return int(user_id)
+
+
+def _token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def authenticate_token(token: str) -> dict[str, Any] | None:
+    digest = _token_digest(token)
+    now = int(time.time())
+    with connect() as db:
+        row = db.execute(
+            """SELECT u.id AS user_id,u.email,u.full_name,s.token_hash
+               FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id
+               WHERE s.token_hash=? AND s.revoked_at IS NULL
+                 AND s.expires_at>? AND u.is_active=1""",
+            (digest, now),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+async def current_actor_optional(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> dict[str, Any] | None:
+    if credentials is None:
+        if auth_required():
+            raise HTTPException(
+                status_code=401,
+                detail="احراز هویت لازم است",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return None
+    actor = authenticate_token(credentials.credentials)
+    if actor is None:
+        raise HTTPException(
+            status_code=401,
+            detail="نشست نامعتبر یا منقضی است",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return actor
+
+
+async def require_actor(
+    actor: dict[str, Any] | None = Depends(current_actor_optional),
+) -> dict[str, Any]:
+    if actor is None:
+        raise HTTPException(401, "برای این عملیات ورود لازم است")
+    return actor
+
+
+def authorize_company(
+    db, actor: dict[str, Any] | None, company_id: str, minimum_role: str = "user"
+) -> None:
+    if actor is None:
+        return
+    if minimum_role not in ROLE_LEVEL:
+        raise ValueError("Unknown minimum role.")
+    rows = db.execute(
+        "SELECT role FROM company_memberships WHERE user_id=? AND company_id=?",
+        (actor["user_id"], company_id),
+    ).fetchall()
+    if not rows:
+        raise HTTPException(403, "کاربر به اطلاعات این شرکت دسترسی ندارد")
+    highest = max((ROLE_LEVEL[row["role"]] for row in rows), default=-1)
+    if highest < ROLE_LEVEL[minimum_role]:
+        raise HTTPException(403, "نقش کاربر برای انجام این عملیات کافی نیست")
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/login")
+def login(payload: LoginRequest):
+    email = str(payload.email).strip().lower()
+    with connect() as db:
+        user = db.execute(
+            "SELECT * FROM auth_users WHERE email=? AND is_active=1", (email,)
+        ).fetchone()
+        if user is None or not verify_password(payload.password, user["password_hash"]):
+            raise HTTPException(
+                401, "ایمیل یا گذرواژه نادرست است", headers={"WWW-Authenticate": "Bearer"}
+            )
+        token = secrets.token_urlsafe(48)
+        expiry = int(time.time()) + SESSION_TTL_SECONDS
+        db.execute(
+            "INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
+            (_token_digest(token), user["id"], expiry),
+        )
+        memberships = db.execute(
+            "SELECT company_id,role FROM company_memberships WHERE user_id=? ORDER BY company_id,role",
+            (user["id"],),
+        ).fetchall()
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "user": {
+                "id": user["id"],
+                "email": user["email"],
+                "full_name": user["full_name"],
+                "memberships": [dict(row) for row in memberships],
+            },
+        }
+
+
+@router.get("/me")
+def me(actor: dict[str, Any] = Depends(require_actor)):
+    with connect() as db:
+        memberships = db.execute(
+            "SELECT company_id,role FROM company_memberships WHERE user_id=? ORDER BY company_id,role",
+            (actor["user_id"],),
+        ).fetchall()
+    return {
+        "id": actor["user_id"],
+        "email": actor["email"],
+        "full_name": actor["full_name"],
+        "memberships": [dict(row) for row in memberships],
+    }
+
+
+@router.post("/logout")
+def logout(actor: dict[str, Any] = Depends(require_actor)):
+    with connect() as db:
+        db.execute(
+            "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",
+            (int(time.time()), actor["token_hash"]),
+        )
+    return {"status": "logged_out"}
