@@ -12,6 +12,8 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-workflow-form"' in page.text
         assert 'id="template-choice"' in page.text
         assert 'id="view-audit"' in page.text
+        assert 'id="purchase-order-item-form"' in page.text
+        assert 'id="order-items-table"' in page.text
         assert 'id="audit-table"' in page.text
         assert 'id="login-form"' in page.text
         assert 'id="logout-button"' in page.text
@@ -29,4 +31,6 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/templates/" in js.text
         assert "/api/contracts/" in js.text
         assert "/api/audit?company_id=" in js.text
+        assert "/items?company_id=" in js.text
+        assert "/items`,{method:"POST"" in js.text
         assert "Bearer "+'"+sessionToken' in js.text
