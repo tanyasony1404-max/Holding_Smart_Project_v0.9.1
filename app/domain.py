@@ -20,7 +20,7 @@ class Contract:
 def transition(contract: Contract, target: str) -> tuple[str, int | None]:
     allowed = {
         "draft": {"review"},
-        "review": {"draft", "approved"},
+        "review": {"draft"},
         "approved": {"archived"},
         "archived": set(),
     }
