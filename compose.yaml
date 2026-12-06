@@ -3,28 +3,42 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: holding_smart
-      POSTGRES_USER: holding_smart
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD in your local .env file}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set a unique POSTGRES_ADMIN_PASSWORD in your local .env file}
     volumes:
       - holding_smart_postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U holding_smart -d holding_smart"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d holding_smart"]
       interval: 5s
       timeout: 5s
       retries: 20
       start_period: 10s
     restart: unless-stopped
 
-  holding-smart:
+  db-bootstrap:
     build: .
     image: holding-smart:dev
     depends_on:
       postgres:
         condition: service_healthy
+    command: ["python", "-m", "migrations.bootstrap_roles"]
+    environment:
+      DATABASE_ADMIN_URL: postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}@postgres:5432/holding_smart
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set a unique POSTGRES_APP_PASSWORD in your local .env file}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?Set a unique POSTGRES_MIGRATOR_PASSWORD in your local .env file}
+    restart: "no"
+
+  holding-smart:
+    build: .
+    image: holding-smart:dev
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: postgresql://holding_smart:${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD in your local .env file}@postgres:5432/holding_smart
+      DATABASE_URL: postgresql://holding_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD}@postgres:5432/holding_smart
+      MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:${POSTGRES_MIGRATOR_PASSWORD:?Set POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/holding_smart
       HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
       HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-true}
     restart: unless-stopped
