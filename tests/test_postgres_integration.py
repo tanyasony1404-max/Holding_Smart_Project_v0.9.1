@@ -183,7 +183,9 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             own_memberships = db.execute(
                 "SELECT company_id FROM company_memberships ORDER BY company_id"
             ).fetchall()
-            assert {row["company_id"] for row in own_memberships} == {company}
+            assert {row["company_id"] for row in own_memberships} == {
+                company, other_company
+            }
 
             with connect() as secret_db:
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
