@@ -136,6 +136,14 @@ def test_partial_receipts_full_receipt_and_return_limits():
         assert returns.status_code == 200
         assert len(returns.json()) == 1
 
+        order_register = client.get(
+            "/api/commercial/purchase-orders?company_id=co-receipt"
+        )
+        assert order_register.status_code == 200
+        assert order_register.json()[0]["received_amount_minor"] == 1000
+        assert order_register.json()[0]["returned_amount_minor"] == 150
+        assert order_register.json()[0]["outstanding_amount_minor"] == 0
+
 
 def test_receipt_and_return_queries_enforce_company_scope():
     with TestClient(app) as client:
