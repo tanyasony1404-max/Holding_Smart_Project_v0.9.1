@@ -61,3 +61,85 @@ def test_non_invited_supplier_cannot_quote():
             "currency": "IRR", "delivery_days": 2
         })
         assert response.status_code == 403
+
+
+def test_partial_receipts_full_receipt_and_return_limits():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-receipt", "supplier_code": "SUP-R", "name": "تأمین‌کننده"
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-receipt", "rfq_number": "RFQ-R", "title": "تجهیزات",
+            "supplier_ids": [supplier["id"]]
+        }).json()
+        quotation = client.post(f"/api/commercial/rfqs/{rfq['id']}/quotations", json={
+            "supplier_id": supplier["id"], "amount_minor": 1000,
+            "currency": "IRR", "delivery_days": 4
+        }).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-receipt", "po_number": "PO-R",
+            "quotation_id": quotation["id"]
+        }).json()
+        order_id = order["id"]
+        assert client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
+            "company_id": "co-receipt", "receipt_number": "GRN-0",
+            "amount_minor": 100, "notes": "قبل از صدور"
+        }).status_code == 409
+
+        assert client.post(
+            f"/api/commercial/purchase-orders/{order_id}/issue?company_id=co-receipt"
+        ).status_code == 200
+
+        first = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
+            "company_id": "co-receipt", "receipt_number": "GRN-1", "amount_minor": 400
+        })
+        assert first.status_code == 201
+        assert first.json()["remaining_amount_minor"] == 600
+        assert first.json()["order_status"] == "issued"
+
+        too_much = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
+            "company_id": "co-receipt", "receipt_number": "GRN-OVER", "amount_minor": 601
+        })
+        assert too_much.status_code == 409
+
+        second = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
+            "company_id": "co-receipt", "receipt_number": "GRN-2", "amount_minor": 600
+        })
+        assert second.status_code == 201
+        assert second.json()["order_status"] == "received"
+        assert second.json()["remaining_amount_minor"] == 0
+
+        receipt_id = first.json()["receipt"]["id"]
+        returned = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns",
+            json={"company_id": "co-receipt", "return_number": "RET-1",
+                  "amount_minor": 150, "reason": "آسیب‌دیدگی بخشی از کالا"}
+        )
+        assert returned.status_code == 201
+        assert returned.json()["remaining_returnable_minor"] == 250
+
+        over_return = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns",
+            json={"company_id": "co-receipt", "return_number": "RET-OVER",
+                  "amount_minor": 251, "reason": "مرجوعی مازاد"}
+        )
+        assert over_return.status_code == 409
+
+        receipt_list = client.get(
+            f"/api/commercial/purchase-orders/{order_id}/receipts?company_id=co-receipt"
+        )
+        assert receipt_list.status_code == 200
+        assert len(receipt_list.json()) == 2
+        returns = client.get(
+            f"/api/commercial/purchase-orders/{order_id}/returns?company_id=co-receipt"
+        )
+        assert returns.status_code == 200
+        assert len(returns.json()) == 1
+
+
+def test_receipt_and_return_queries_enforce_company_scope():
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/commercial/purchase-orders/999/receipts?company_id=other-company"
+        )
+        assert response.status_code == 404
