@@ -9,7 +9,7 @@ from .database import connect, initialize
 from .domain import Contract, DomainError, transition
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
-from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company
+from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company, auth_required
 
 
 @asynccontextmanager
@@ -58,7 +58,7 @@ class ContractOut(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "holding-smart-api"}
+    return {"status": "ok", "service": "holding-smart-api", "auth_required": auth_required()}
 
 
 @app.post("/api/contracts", response_model=ContractOut, status_code=201)
