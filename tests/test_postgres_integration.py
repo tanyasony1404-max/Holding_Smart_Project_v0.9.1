@@ -154,6 +154,28 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         assert purchase_order.status_code == 201
         order_id = purchase_order.json()["id"]
 
+        item = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/items",
+            headers=headers,
+            json={
+                "company_id": company,
+                "item_number": "PG-ITEM-001",
+                "description": "Integration item",
+                "quantity_milli": 1000,
+                "unit": "each",
+                "unit_price_minor": 125000,
+            },
+        )
+        assert item.status_code == 201
+        assert item.json()["line_total_minor"] == 125000
+
+        items = client.get(
+            f"/api/commercial/purchase-orders/{order_id}/items?company_id={company}",
+            headers=headers,
+        )
+        assert items.status_code == 200
+        assert items.json()["items_total_minor"] == 125000
+
         issued = client.post(
             f"/api/commercial/purchase-orders/{order_id}/issue?company_id={company}",
             headers=headers,
