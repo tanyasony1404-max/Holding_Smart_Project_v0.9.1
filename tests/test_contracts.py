@@ -30,6 +30,12 @@ def test_archive_is_blocked_until_current_version_approved():
         # Approval cannot be bypassed through the generic transition endpoint.
         approved = client.post(f"/api/contracts/{item['id']}/transition?target=approved")
         assert approved.status_code == 409
+        # All configured approval stages must approve the current version first.
+        for stage in ("legal", "finance", "executive"):
+            decision = client.post(f"/api/contracts/{item['id']}/approvals", json={
+                "stage": stage, "approver_id": f"{stage}-tester", "decision": "approved"
+            })
+            assert decision.status_code == 200
         archived = client.post(f"/api/contracts/{item['id']}/transition?target=archived")
         assert archived.status_code == 200
         assert archived.json()["status"] == "archived"
