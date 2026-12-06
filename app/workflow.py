@@ -183,6 +183,12 @@ def submit_for_approval(contract_id: int):
             raise HTTPException(404, "قرارداد یافت نشد")
         if row["status"] != "draft":
             raise HTTPException(409, "فقط پیش‌نویس قابل ارسال برای تأیید است")
+        rejected = db.execute(
+            "SELECT 1 FROM contract_approvals WHERE contract_id=? AND version_number=? AND decision='rejected'",
+            (contract_id, row["current_version"]),
+        ).fetchone()
+        if rejected:
+            raise HTTPException(409, "پس از رد قرارداد، برای ارسال مجدد باید نسخه جدید ایجاد شود")
         db.execute("UPDATE contracts SET status='review' WHERE id=?", (contract_id,))
         return {"contract_id": contract_id, "version": row["current_version"],
                 "required_stages": list(APPROVAL_STAGES), "status": "review"}
