@@ -1,0 +1,20 @@
+services:
+  holding-smart:
+    build: .
+    image: holding-smart:dev
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      HOLDING_SMART_DB: /data/holding_smart_dev.sqlite3
+    volumes:
+      - holding_smart_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  holding_smart_data:
