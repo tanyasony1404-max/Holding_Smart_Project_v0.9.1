@@ -1,15 +1,32 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: holding_smart
+      POSTGRES_USER: holding_smart
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-holding_smart_dev_only}
+    volumes:
+      - holding_smart_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U holding_smart -d holding_smart"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
   holding-smart:
     build: .
     image: holding-smart:dev
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      HOLDING_SMART_DB: /data/holding_smart_dev.sqlite3
+      DATABASE_URL: postgresql://holding_smart:${POSTGRES_PASSWORD:-holding_smart_dev_only}@postgres:5432/holding_smart
       HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
-      HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-false}
-    volumes:
-      - holding_smart_data:/data
+      HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-true}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
@@ -19,4 +36,4 @@ services:
       start_period: 10s
 
 volumes:
-  holding_smart_data:
+  holding_smart_postgres:
