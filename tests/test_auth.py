@@ -23,18 +23,18 @@ def test_authentication_company_membership_and_role_enforcement(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     with TestClient(app) as client:
         create_user_membership(
-            "reader@example.test", "Reader", "Reader-Strong-Pass-2026",
+            "reader@example.com", "Reader", "Reader-Strong-Pass-2026",
             "company-a", "user"
         )
         create_user_membership(
-            "specialist@example.test", "Specialist", "Specialist-Strong-2026",
+            "specialist@example.com", "Specialist", "Specialist-Strong-2026",
             "company-a", "specialist"
         )
 
         assert client.get("/api/contracts?company_id=company-a").status_code == 401
 
         reader_token = login(
-            client, "reader@example.test", "Reader-Strong-Pass-2026"
+            client, "reader@example.com", "Reader-Strong-Pass-2026"
         )
         reader_headers = {"Authorization": f"Bearer {reader_token}"}
 
@@ -56,7 +56,7 @@ def test_authentication_company_membership_and_role_enforcement(monkeypatch):
         assert denied_write.status_code == 403
 
         specialist_token = login(
-            client, "specialist@example.test", "Specialist-Strong-2026"
+            client, "specialist@example.com", "Specialist-Strong-2026"
         )
         specialist_headers = {"Authorization": f"Bearer {specialist_token}"}
         created = client.post("/api/contracts", headers=specialist_headers, json={
@@ -84,11 +84,11 @@ def test_login_rejects_wrong_password_and_short_password(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     with TestClient(app) as client:
         create_user_membership(
-            "secure@example.test", "Secure User", "Correct-Password-2026",
+            "secure@example.com", "Secure User", "Correct-Password-2026",
             "company-secure", "user"
         )
         wrong = client.post("/api/auth/login", json={
-            "email": "secure@example.test", "password": "incorrect-password"
+            "email": "secure@example.com", "password": "incorrect-password"
         })
         assert wrong.status_code == 401
 
@@ -100,20 +100,20 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     with TestClient(app) as client:
         create_user_membership(
-            "author@example.test", "Contract Author", "Author-Strong-Password-2026",
+            "author@example.com", "Contract Author", "Author-Strong-Password-2026",
             "holding-x", "specialist"
         )
         create_user_membership(
-            "reviewer@example.test", "Department Manager", "Reviewer-Strong-Pass-26",
+            "reviewer@example.com", "Department Manager", "Reviewer-Strong-Pass-26",
             "holding-x", "manager"
         )
         create_user_membership(
-            "executive@example.test", "Executive Manager", "Executive-Strong-2026",
+            "executive@example.com", "Executive Manager", "Executive-Strong-2026",
             "holding-x", "senior_manager"
         )
-        author = login(client, "author@example.test", "Author-Strong-Password-2026")
-        reviewer = login(client, "reviewer@example.test", "Reviewer-Strong-Pass-26")
-        executive = login(client, "executive@example.test", "Executive-Strong-2026")
+        author = login(client, "author@example.com", "Author-Strong-Password-2026")
+        reviewer = login(client, "reviewer@example.com", "Reviewer-Strong-Pass-26")
+        executive = login(client, "executive@example.com", "Executive-Strong-2026")
         author_headers = {"Authorization": f"Bearer {author}"}
         reviewer_headers = {"Authorization": f"Bearer {reviewer}"}
         executive_headers = {"Authorization": f"Bearer {executive}"}
@@ -127,7 +127,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
 
         executive_too_early = client.post(
             f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
-                "stage": "legal", "approver_id": "forged@example.test",
+                "stage": "legal", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
         )
@@ -135,7 +135,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
 
         finance = client.post(
             f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
-                "stage": "finance", "approver_id": "another-forgery@example.test",
+                "stage": "finance", "approver_id": "another-forgery@example.com",
                 "decision": "approved"
             }
         )
@@ -143,7 +143,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
 
         denied_executive = client.post(
             f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
-                "stage": "executive", "approver_id": "forged@example.test",
+                "stage": "executive", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
         )
@@ -151,7 +151,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
 
         approved = client.post(
             f"/api/contracts/{cid}/approvals", headers=executive_headers, json={
-                "stage": "executive", "approver_id": "forged@example.test",
+                "stage": "executive", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
         )
@@ -164,7 +164,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         )
         assert audit.status_code == 200
         assert [row["approver_id"] for row in audit.json()] == [
-            "reviewer@example.test",
-            "reviewer@example.test",
-            "executive@example.test",
+            "reviewer@example.com",
+            "reviewer@example.com",
+            "executive@example.com",
         ]
