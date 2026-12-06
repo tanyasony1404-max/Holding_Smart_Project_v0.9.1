@@ -101,10 +101,14 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
     with TestClient(app) as client:
         create_user_membership(
             "author@example.com", "Contract Author", "Author-Strong-Password-2026",
-            "holding-x", "specialist"
+            "holding-x", "manager"
         )
         create_user_membership(
-            "reviewer@example.com", "Department Manager", "Reviewer-Strong-Pass-26",
+            "reviewer@example.com", "Legal Reviewer", "Reviewer-Strong-Pass-26",
+            "holding-x", "manager"
+        )
+        create_user_membership(
+            "finance@example.com", "Finance Reviewer", "Finance-Strong-Pass-2026",
             "holding-x", "manager"
         )
         create_user_membership(
@@ -113,36 +117,54 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         )
         author = login(client, "author@example.com", "Author-Strong-Password-2026")
         reviewer = login(client, "reviewer@example.com", "Reviewer-Strong-Pass-26")
+        finance = login(client, "finance@example.com", "Finance-Strong-Pass-2026")
         executive = login(client, "executive@example.com", "Executive-Strong-2026")
         author_headers = {"Authorization": f"Bearer {author}"}
         reviewer_headers = {"Authorization": f"Bearer {reviewer}"}
+        finance_headers = {"Authorization": f"Bearer {finance}"}
         executive_headers = {"Authorization": f"Bearer {executive}"}
 
         contract = client.post("/api/contracts", headers=author_headers, json={
             "company_id": "holding-x", "contract_number": "AUTH-APP-1",
-            "title": "قرارداد آزمون مجوزها"
+            "title": "قرارداد آزمون تفکیک وظایف"
         }).json()
         cid = contract["id"]
         assert client.post(f"/api/contracts/{cid}/submit", headers=author_headers).status_code == 200
 
-        executive_too_early = client.post(
+        self_approval = client.post(
+            f"/api/contracts/{cid}/approvals", headers=author_headers, json={
+                "stage": "legal", "approver_id": "forged@example.com",
+                "decision": "approved"
+            }
+        )
+        assert self_approval.status_code == 403
+
+        legal = client.post(
             f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
                 "stage": "legal", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
         )
-        assert executive_too_early.status_code == 200
+        assert legal.status_code == 200
 
-        finance = client.post(
+        same_person_finance = client.post(
             f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
-                "stage": "finance", "approver_id": "another-forgery@example.com",
+                "stage": "finance", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
         )
-        assert finance.status_code == 200
+        assert same_person_finance.status_code == 409
+
+        finance_result = client.post(
+            f"/api/contracts/{cid}/approvals", headers=finance_headers, json={
+                "stage": "finance", "approver_id": "forged@example.com",
+                "decision": "approved"
+            }
+        )
+        assert finance_result.status_code == 200
 
         denied_executive = client.post(
-            f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
+            f"/api/contracts/{cid}/approvals", headers=finance_headers, json={
                 "stage": "executive", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
@@ -165,6 +187,6 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         assert audit.status_code == 200
         assert [row["approver_id"] for row in audit.json()] == [
             "reviewer@example.com",
-            "reviewer@example.com",
+            "finance@example.com",
             "executive@example.com",
         ]
