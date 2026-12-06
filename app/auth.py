@@ -133,11 +133,19 @@ def create_user_membership(
         if existing:
             user_id = existing["id"]
         else:
-            cur = db.execute(
-                "INSERT INTO auth_users(email,full_name,password_hash) VALUES(?,?,?)",
-                (normalized_email, full_name.strip(), password_hash),
-            )
-            user_id = cur.lastrowid
+            if is_postgres():
+                inserted = db.execute(
+                    """INSERT INTO auth_users(email,full_name,password_hash)
+                       VALUES(?,?,?) RETURNING id""",
+                    (normalized_email, full_name.strip(), password_hash),
+                ).fetchone()
+                user_id = inserted["id"]
+            else:
+                cur = db.execute(
+                    "INSERT INTO auth_users(email,full_name,password_hash) VALUES(?,?,?)",
+                    (normalized_email, full_name.strip(), password_hash),
+                )
+                user_id = cur.lastrowid
         db.execute(
             """INSERT INTO company_memberships(user_id,company_id,role)
                VALUES(?,?,?) ON CONFLICT(user_id,company_id,role) DO NOTHING""",
