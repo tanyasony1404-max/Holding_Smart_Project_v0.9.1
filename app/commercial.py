@@ -153,6 +153,8 @@ def initialize_commercial() -> None:
                 REFERENCES purchase_order_items(order_id,id),
             UNIQUE(receipt_id,order_item_id)
         );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_receipt_item_order_id
+            ON purchase_order_receipt_items(order_id,id);
         CREATE INDEX IF NOT EXISTS ix_receipt_items_order_item
             ON purchase_order_receipt_items(order_item_id,receipt_id);
         CREATE TABLE IF NOT EXISTS purchase_order_return_items (
