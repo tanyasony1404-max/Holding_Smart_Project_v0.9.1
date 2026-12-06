@@ -1,0 +1,85 @@
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .database import connect, initialize
+from .domain import Contract, DomainError, transition
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    initialize()
+    yield
+
+
+app = FastAPI(
+    title="Holding Smart — Contracts & Commercial Affairs",
+    version="0.1.0",
+    description="نسخه آغازین API سامانه یکپارچه قراردادها و امور بازرگانی هلدینگ",
+    lifespan=lifespan,
+)
+
+
+class ContractCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+
+
+class ContractOut(BaseModel):
+    id: int
+    company_id: str
+    contract_number: str
+    title: str
+    status: str
+    current_version: int
+    approved_version: int | None
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "holding-smart-api"}
+
+
+@app.post("/api/contracts", response_model=ContractOut, status_code=201)
+def create_contract(payload: ContractCreate):
+    try:
+        with connect() as db:
+            cursor = db.execute(
+                "INSERT INTO contracts(company_id, contract_number, title) VALUES(?,?,?)",
+                (payload.company_id, payload.contract_number, payload.title),
+            )
+            row = db.execute("SELECT * FROM contracts WHERE id=?", (cursor.lastrowid,)).fetchone()
+            return dict(row)
+    except Exception as exc:
+        if "UNIQUE constraint failed" in str(exc):
+            raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
+        raise
+
+
+@app.get("/api/contracts", response_model=list[ContractOut])
+def list_contracts(company_id: str = Query(min_length=1, max_length=80)):
+    with connect() as db:
+        rows = db.execute(
+            "SELECT * FROM contracts WHERE company_id=? ORDER BY id DESC", (company_id,)
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@app.post("/api/contracts/{contract_id}/transition", response_model=ContractOut)
+def change_contract_status(contract_id: int, target: str = Query(pattern="^(draft|review|approved|archived)$")):
+    with connect() as db:
+        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "قرارداد یافت نشد")
+        contract = Contract(**dict(row))
+        try:
+            status, approved_version = transition(contract, target)
+        except DomainError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        db.execute(
+            "UPDATE contracts SET status=?, approved_version=? WHERE id=?",
+            (status, approved_version, contract_id),
+        )
+        updated = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        return dict(updated)
