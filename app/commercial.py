@@ -281,7 +281,9 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
 def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         order = db.execute(
-            "SELECT * FROM purchase_orders WHERE id=? AND company_id=?", (order_id,company_id)
+            "SELECT * FROM purchase_orders WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (order_id, company_id),
         ).fetchone()
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
