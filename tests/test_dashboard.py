@@ -21,6 +21,8 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="logout-button"' in page.text
         assert "سفارش، رسید و مرجوعی" in page.text
         assert 'id="view-orders"' in page.text
+        assert 'id="metric-rfqs"' in page.text
+        assert 'id="metric-orders"' in page.text
         assert 'id="rfqs-table"' in page.text
         assert 'id="refresh-rfqs"' in page.text
         assert 'id="rfq-comparison-panel"' in page.text
@@ -32,6 +34,9 @@ def test_dashboard_and_static_assets_are_served():
         assert js.status_code == 200
         assert "/api/commercial/suppliers" in js.text
         assert "/api/commercial/purchase-orders" in js.text
+        assert '"/api/commercial/purchase-orders?company_id="' in js.text
+        assert '"/api/commercial/rfqs?company_id="' in js.text
+        assert 'id="metric-orders"' not in js.text
         assert "/api/commercial/rfqs?company_id=" in js.text
         assert 'data-rfq-action="close"' in js.text
         assert "/comparison?company_id=" in js.text
