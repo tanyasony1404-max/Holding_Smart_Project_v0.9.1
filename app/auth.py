@@ -98,6 +98,26 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+def set_authenticated_user_context(db, user_id: int) -> None:
+    """Set a short-lived HMAC-signed user context for PostgreSQL identity RLS."""
+    if not is_postgres():
+        return
+    signing_secret = os.getenv("HOLDING_RLS_SECRET", "")
+    if len(signing_secret) < 64:
+        raise HTTPException(503, "کلید امضای هویت در تنظیمات سرویس موجود نیست")
+    issued_at = str(int(time.time()))
+    message = f"user:{user_id}:{issued_at}".encode("utf-8")
+    signature = hmac.new(
+        signing_secret.encode("utf-8"), message, hashlib.sha256
+    ).hexdigest()
+    for setting, value in (
+        ("holding.user_id", str(user_id)),
+        ("holding.user_issued_at", issued_at),
+        ("holding.user_signature", signature),
+    ):
+        db.execute("SELECT set_config(?, ?, true)", (setting, value))
+
+
 def create_user_membership(
     email: str, full_name: str, password: str, company_id: str, role: str
 ) -> int:
@@ -105,7 +125,8 @@ def create_user_membership(
     if role not in ROLE_LEVEL:
         raise ValueError("Unknown role.")
     password_hash = hash_password(password)
-    with connect() as db:
+    provisioner_url = os.getenv("DATABASE_PROVISIONER_URL", "").strip()
+    with connect(provisioner_url or None) as db:
         existing = db.execute(
             "SELECT id FROM auth_users WHERE email=?", (normalized_email,)
         ).fetchone()
@@ -133,13 +154,19 @@ def authenticate_token(token: str) -> dict[str, Any] | None:
     digest = _token_digest(token)
     now = int(time.time())
     with connect() as db:
-        row = db.execute(
-            """SELECT u.id AS user_id,u.email,u.full_name,s.token_hash
-               FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id
-               WHERE s.token_hash=? AND s.revoked_at IS NULL
-                 AND s.expires_at>? AND u.is_active=1""",
-            (digest, now),
-        ).fetchone()
+        if is_postgres():
+            row = db.execute(
+                "SELECT * FROM holding_private.resolve_active_session(?,?)",
+                (digest, now),
+            ).fetchone()
+        else:
+            row = db.execute(
+                """SELECT u.id AS user_id,u.email,u.full_name,s.token_hash
+                   FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id
+                   WHERE s.token_hash=? AND s.revoked_at IS NULL
+                     AND s.expires_at>? AND u.is_active=1""",
+                (digest, now),
+            ).fetchone()
         return dict(row) if row else None
 
 
@@ -181,6 +208,8 @@ def authorize_company(
         return
     if minimum_role not in ROLE_LEVEL:
         raise ValueError("Unknown minimum role.")
+    if is_postgres():
+        set_authenticated_user_context(db, int(actor["user_id"]))
     rows = db.execute(
         "SELECT role FROM company_memberships WHERE user_id=? AND company_id=?",
         (actor["user_id"], company_id),
@@ -191,23 +220,20 @@ def authorize_company(
     if highest < ROLE_LEVEL[minimum_role]:
         raise HTTPException(403, "نقش کاربر برای انجام این عملیات کافی نیست")
     if is_postgres():
-        # PostgreSQL verifies this HMAC in a SECURITY DEFINER function. The
-        # signing key is not stored in PostgreSQL or exposed to the app DB role.
+        # The user proof establishes identity-table visibility; the separate
+        # company proof binds business-table access to this user's membership.
         signing_secret = os.getenv("HOLDING_RLS_SECRET", "")
-        if len(signing_secret) < 64:
-            raise HTTPException(503, "کلید امضای زمینه شرکت در تنظیمات سرویس موجود نیست")
         issued_at = str(int(time.time()))
         message = f"{company_id}:{actor['user_id']}:{issued_at}".encode("utf-8")
         signature = hmac.new(
             signing_secret.encode("utf-8"), message, hashlib.sha256
         ).hexdigest()
-        context = (
+        for setting, value in (
             ("holding.company_id", company_id),
             ("holding.user_id", str(actor["user_id"])),
             ("holding.issued_at", issued_at),
             ("holding.signature", signature),
-        )
-        for setting, value in context:
+        ):
             db.execute("SELECT set_config(?, ?, true)", (setting, value))
 
 
@@ -220,13 +246,20 @@ class LoginRequest(BaseModel):
 def login(payload: LoginRequest):
     email = str(payload.email).strip().lower()
     with connect() as db:
-        user = db.execute(
-            "SELECT * FROM auth_users WHERE email=? AND is_active=1", (email,)
-        ).fetchone()
+        if is_postgres():
+            user = db.execute(
+                "SELECT * FROM holding_private.lookup_active_user_by_email(?)",
+                (email,),
+            ).fetchone()
+        else:
+            user = db.execute(
+                "SELECT * FROM auth_users WHERE email=? AND is_active=1", (email,)
+            ).fetchone()
         if user is None or not verify_password(payload.password, user["password_hash"]):
             raise HTTPException(
                 401, "ایمیل یا گذرواژه نادرست است", headers={"WWW-Authenticate": "Bearer"}
             )
+        set_authenticated_user_context(db, int(user["id"]))
         token = secrets.token_urlsafe(48)
         expiry = int(time.time()) + SESSION_TTL_SECONDS
         db.execute(
@@ -253,6 +286,7 @@ def login(payload: LoginRequest):
 @router.get("/me")
 def me(actor: dict[str, Any] = Depends(require_actor)):
     with connect() as db:
+        set_authenticated_user_context(db, int(actor["user_id"]))
         memberships = db.execute(
             "SELECT company_id,role FROM company_memberships WHERE user_id=? ORDER BY company_id,role",
             (actor["user_id"],),
@@ -268,8 +302,16 @@ def me(actor: dict[str, Any] = Depends(require_actor)):
 @router.post("/logout")
 def logout(actor: dict[str, Any] = Depends(require_actor)):
     with connect() as db:
-        db.execute(
-            "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",
-            (int(time.time()), actor["token_hash"]),
-        )
+        set_authenticated_user_context(db, int(actor["user_id"]))
+        revoked_at = int(time.time())
+        if is_postgres():
+            db.execute(
+                "SELECT holding_private.revoke_current_session(?,?)",
+                (actor["token_hash"], revoked_at),
+            )
+        else:
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",
+                (revoked_at, actor["token_hash"]),
+            )
     return {"status": "logged_out"}
