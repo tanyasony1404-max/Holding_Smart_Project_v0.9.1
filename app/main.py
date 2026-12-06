@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
@@ -9,6 +9,7 @@ from .database import connect, initialize
 from .domain import Contract, DomainError, transition
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
+from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company
 
 
 @asynccontextmanager
@@ -16,6 +17,7 @@ async def lifespan(_: FastAPI):
     initialize()
     initialize_workflow()
     initialize_commercial()
+    initialize_auth()
     yield
 
 
@@ -29,6 +31,7 @@ app = FastAPI(
 
 app.include_router(workflow_router)
 app.include_router(commercial_router)
+app.include_router(auth_router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 
@@ -59,9 +62,10 @@ def health():
 
 
 @app.post("/api/contracts", response_model=ContractOut, status_code=201)
-def create_contract(payload: ContractCreate):
+def create_contract(payload: ContractCreate, actor: dict | None = Depends(current_actor_optional)):
     try:
         with connect() as db:
+            authorize_company(db, actor, payload.company_id, "specialist")
             cursor = db.execute(
                 "INSERT INTO contracts(company_id, contract_number, title) VALUES(?,?,?)",
                 (payload.company_id, payload.contract_number, payload.title),
@@ -80,8 +84,9 @@ def create_contract(payload: ContractCreate):
 
 
 @app.get("/api/contracts", response_model=list[ContractOut])
-def list_contracts(company_id: str = Query(min_length=1, max_length=80)):
+def list_contracts(company_id: str = Query(min_length=1, max_length=80), actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         rows = db.execute(
             "SELECT * FROM contracts WHERE company_id=? ORDER BY id DESC", (company_id,)
         ).fetchall()
@@ -89,11 +94,13 @@ def list_contracts(company_id: str = Query(min_length=1, max_length=80)):
 
 
 @app.post("/api/contracts/{contract_id}/transition", response_model=ContractOut)
-def change_contract_status(contract_id: int, target: str = Query(pattern="^(draft|review|approved|archived)$")):
+def change_contract_status(contract_id: int, target: str = Query(pattern="^(draft|review|approved|archived)$"), actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+        required_role = "manager" if target in ("approved", "archived") else "specialist"
+        authorize_company(db, actor, row["company_id"], required_role)
         contract = Contract(**dict(row))
         try:
             status, approved_version = transition(contract, target)
