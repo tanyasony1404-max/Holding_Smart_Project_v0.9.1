@@ -61,6 +61,20 @@ jobs:
           git archive --format=zip --output=holding-smart-source.zip HEAD
           python -c "import zipfile; z=zipfile.ZipFile('holding-smart-source.zip','a',zipfile.ZIP_DEFLATED); z.write('MANIFEST.sha256'); z.close()"
           python -c "import zipfile; z=zipfile.ZipFile('holding-smart-source.zip'); assert 'MANIFEST.sha256' in z.namelist(); assert 'README.md' in z.namelist(); print('Source archive entries:', len(z.namelist()))"
+          python - <<'PY'
+          import tempfile
+          import zipfile
+          from pathlib import Path
+          from scripts.release_manifest import verify_manifest
+
+          with tempfile.TemporaryDirectory() as temp_dir:
+              with zipfile.ZipFile("holding-smart-source.zip") as archive:
+                  archive.extractall(temp_dir)
+              count, problems = verify_manifest(Path(temp_dir))
+              if problems:
+                  raise SystemExit("\\n".join(problems))
+              print(f"Extracted source archive manifest verified: {count} files")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: holding-smart-source-bundle
