@@ -91,9 +91,10 @@ def provision_roles() -> None:
             )
         )
         db.execute(
-            sql.SQL("GRANT USAGE ON SCHEMA public TO {}, {}").format(
+            sql.SQL("GRANT USAGE ON SCHEMA public TO {}, {}, {}").format(
                 sql.Identifier(APP_ROLE),
                 sql.Identifier(PROVISIONER_ROLE),
+                sql.Identifier(AUTH_LOOKUP_ROLE),
             )
         )
         db.execute(
