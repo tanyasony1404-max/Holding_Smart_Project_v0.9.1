@@ -40,6 +40,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 "003_signed_tenant_rls_context.sql",
                 "004_purchase_order_items.sql",
                 "005_receipt_return_item_allocations.sql",
+                "006_identity_and_session_rls.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -50,11 +51,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                      'suppliers','rfqs','rfq_invitations','quotations','purchase_orders',
                      'purchase_order_receipts','purchase_order_returns','audit_events',
                      'purchase_order_items','purchase_order_receipt_items',
-                     'purchase_order_return_items'
+                     'purchase_order_return_items','auth_users',
+                     'company_memberships','auth_sessions'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 15
+            assert len(protected_tables) == 18
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
 
 
@@ -98,6 +100,28 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             ).fetchone()
             assert owner["tableowner"] == "holding_migrator"
 
+            identity_privileges = db.execute(
+                """SELECT
+                     has_table_privilege('holding_app','auth_users','SELECT') AS can_read_users,
+                     has_table_privilege('holding_app','auth_users','INSERT') AS can_create_users,
+                     has_table_privilege('holding_app','company_memberships','SELECT') AS can_read_memberships,
+                     has_table_privilege('holding_app','company_memberships','INSERT') AS can_create_memberships,
+                     has_table_privilege('holding_app','auth_sessions','SELECT') AS can_read_sessions,
+                     has_table_privilege('holding_app','auth_sessions','INSERT') AS can_create_sessions,
+                     has_table_privilege('holding_app','auth_sessions','UPDATE') AS can_update_sessions"""
+            ).fetchone()
+            assert identity_privileges["can_read_users"] is False
+            assert identity_privileges["can_create_users"] is False
+            assert identity_privileges["can_read_memberships"] is True
+            assert identity_privileges["can_create_memberships"] is False
+            assert identity_privileges["can_read_sessions"] is False
+            assert identity_privileges["can_create_sessions"] is True
+            assert identity_privileges["can_update_sessions"] is False
+
+            with connect() as denied_db:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    denied_db.execute("SELECT password_hash FROM auth_users LIMIT 1")
+
             # Unscoped SQL and a forged unsigned GUC context must reveal no tenant rows.
             unscoped_rows = db.execute(
                 "SELECT company_id FROM contracts"
@@ -109,6 +133,24 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             db.execute("SELECT set_config('holding.signature', ?, true)", ("invalid-signature",))
             forged_rows = db.execute("SELECT company_id FROM contracts").fetchall()
             assert forged_rows == []
+            assert db.execute("SELECT user_id FROM company_memberships").fetchall() == []
+
+            user_issued_at = str(int(time.time()))
+            user_signature = hmac.new(
+                os.environ["HOLDING_RLS_SECRET"].encode("utf-8"),
+                f"user:{user_id}:{user_issued_at}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            for setting, value in (
+                ("holding.user_id", user_id),
+                ("holding.user_issued_at", user_issued_at),
+                ("holding.user_signature", user_signature),
+            ):
+                db.execute("SELECT set_config(?, ?, true)", (setting, value))
+            own_memberships = db.execute(
+                "SELECT company_id FROM company_memberships ORDER BY company_id"
+            ).fetchall()
+            assert {row["company_id"] for row in own_memberships} == {company}
 
             with connect() as secret_db:
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -122,9 +164,17 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 signed_message,
                 hashlib.sha256,
             ).hexdigest()
+            user_issued_at = str(int(time.time()))
+            user_signature = hmac.new(
+                os.environ["HOLDING_RLS_SECRET"].encode("utf-8"),
+                f"user:{user_id}:{user_issued_at}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
             for setting, value in (
-                ("holding.company_id", company),
                 ("holding.user_id", user_id),
+                ("holding.user_issued_at", user_issued_at),
+                ("holding.user_signature", user_signature),
+                ("holding.company_id", company),
                 ("holding.issued_at", issued_at),
                 ("holding.signature", signature),
             ):
