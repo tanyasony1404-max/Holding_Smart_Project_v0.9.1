@@ -43,7 +43,21 @@
       <section id="view-contracts" class="view hidden">
         <div class="page-heading"><div><p class="eyebrow">مدیریت اسناد</p><h1>قراردادها</h1><p class="muted">ثبت و مشاهده قراردادهای شرکت انتخاب‌شده</p></div></div>
         <form id="contract-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>شماره قرارداد<input name="contract_number" required></label><label class="wide">عنوان قرارداد<input name="title" required></label><button class="primary wide">ثبت قرارداد</button></form>
-        <div class="panel"><div class="panel-heading"><h2>فهرست قراردادها</h2><button id="refresh-contracts">بروزرسانی</button></div><div class="table-wrap"><table><thead><tr><th>شماره</th><th>عنوان</th><th>وضعیت</th><th>نسخه</th></tr></thead><tbody id="contracts-table"><tr><td colspan="4">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div></div>
+        <div class="panel"><div class="panel-heading"><h2>فهرست قراردادها</h2><button id="refresh-contracts" type="button">بروزرسانی</button></div><div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شماره</th><th>عنوان</th><th>وضعیت</th><th>نسخه جاری</th><th>اقدام</th></tr></thead><tbody id="contracts-table"><tr><td colspan="6">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div></div>
+        <form id="contract-version-form" class="panel form-grid">
+          <h2 class="wide">ایجاد نسخه جدید قرارداد</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label>
+          <label class="wide">عنوان نسخه جدید<input name="title" required maxlength="300"></label>
+          <label class="wide">متن کامل نسخه جدید<textarea name="body" rows="8" required></textarea></label>
+          <input type="hidden" name="created_by" value="local-operator">
+          <p class="muted wide">ایجاد نسخه جدید، تأییدهای نسخه قبلی را باطل و وضعیت قرارداد را به پیش‌نویس بازمی‌گرداند. پس از ثبت نسخه، آن را دوباره برای بررسی ارسال کنید.</p>
+          <button class="primary wide">ثبت نسخه جدید</button>
+        </form>
+        <div class="panel">
+          <div class="panel-heading"><h2>تاریخچه نسخه‌های قرارداد</h2><button id="refresh-contract-versions" type="button">بارگذاری نسخه‌ها</button></div>
+          <div class="table-wrap"><table><thead><tr><th>نسخه</th><th>عنوان</th><th>ایجادکننده</th><th>زمان ثبت</th></tr></thead><tbody id="contract-versions-table"><tr><td colspan="4">شناسه قرارداد را وارد و بارگذاری کنید.</td></tr></tbody></table></div>
+        </div>
         <form id="contract-workflow-form" class="panel form-grid"><h2 class="wide">گردش کار و تأیید قرارداد</h2><label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label><label>عملیات<select name="action"><option value="submit">ارسال برای بررسی</option><option value="approve">تأیید مرحله</option><option value="reject">رد و بازگشت به پیش‌نویس</option><option value="archive">بایگانی پس از تأیید کامل</option></select></label><label>مرحله تأیید<select name="stage"><option value="legal">حقوقی</option><option value="finance">مالی</option><option value="executive">مدیر ارشد</option></select></label><label>شناسه تأییدکننده (فقط حالت توسعه)<input name="approver_id" value="local-approver"></label><label class="wide">توضیحات / علت رد<input name="comment" maxlength="4000"></label><button class="primary wide">اجرای عملیات</button></form>
         <div id="contract-workflow-result" class="result" aria-live="polite"></div>
       </section>
