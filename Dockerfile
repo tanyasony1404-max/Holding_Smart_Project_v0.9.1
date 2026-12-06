@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /srv/holding-smart
 COPY pyproject.toml README.md ./
 COPY app ./app
+COPY scripts ./scripts
 RUN pip install --no-cache-dir .
 
 RUN useradd --create-home --uid 10001 appuser \
