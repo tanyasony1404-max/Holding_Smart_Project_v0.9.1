@@ -54,6 +54,11 @@ def create_contract(payload: ContractCreate):
                 "INSERT INTO contracts(company_id, contract_number, title) VALUES(?,?,?)",
                 (payload.company_id, payload.contract_number, payload.title),
             )
+            db.execute(
+                """INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by)
+                   VALUES(?,?,?,?,?)""",
+                (cursor.lastrowid, 1, payload.title, "", "system-bootstrap"),
+            )
             row = db.execute("SELECT * FROM contracts WHERE id=?", (cursor.lastrowid,)).fetchone()
             return dict(row)
     except Exception as exc:
