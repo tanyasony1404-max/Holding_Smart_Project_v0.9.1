@@ -32,5 +32,5 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/contracts/" in js.text
         assert "/api/audit?company_id=" in js.text
         assert "/items?company_id=" in js.text
-        assert "/items`,{method:"POST"" in js.text
+        assert '/items`,{method:"POST"' in js.text
         assert "Bearer "+'"+sessionToken' in js.text
