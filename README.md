@@ -43,11 +43,13 @@
 دو حالت پایگاه داده پشتیبانی می‌شود:
 
 - **اجرای مستقیم در Windows یا Python:** در نبود متغیر `DATABASE_URL`، برنامه از SQLite توسعه در فایل `holding_smart_dev.sqlite3` استفاده می‌کند.
-- **اجرای Docker Compose:** سرویس PostgreSQL 16 اجرا می‌شود و برنامه از طریق `DATABASE_URL` به آن متصل می‌شود. در شروع برنامه، مهاجرت‌های SQL نسخه‌بندی‌شده با قفل advisory و کنترل checksum اجرا می‌شوند.
+- **اجرای Docker Compose:** سرویس PostgreSQL 16 با سه نقش جدا اجرا می‌شود: مدیر پایگاه فقط برای bootstrap، نقش migrator برای DDL/migrations، و نقش app برای درخواست‌های API. سرویس bootstrap قبل از اجرای برنامه نقش‌ها را می‌سازد، migrationهای checksum-verified را اعمال و کلید HMAC مربوط به tenant RLS را در schema خصوصی ذخیره می‌کند. کانتینر API فقط اعتبارنامه app را دریافت می‌کند و مالک جدول‌ها یا مجوز DDL ندارد.
 
 فایل مهاجرت اولیه در `migrations/versions/001_initial_schema.sql` است. پس از اعمال یک مهاجرت، محتوای همان فایل نباید تغییر کند؛ تغییرهای بعدی باید در فایل مهاجرت جدید ثبت شوند. جدول `schema_migrations` نسخه و SHA-256 هر مهاجرت را نگهداری می‌کند.
 
-**محدودیت مهم:** PostgreSQL adapter و مهاجرت اولیه پیاده‌سازی و در CI با PostgreSQL 16 آزموده شده‌اند؛ اما Row-Level Security (RLS)، آزمون بازیابی تولید، failover، connection pooling عملیاتی، SSO/MFA و سخت‌سازی نهایی زیرساخت هنوز کامل نشده‌اند. تا تکمیل این موارد، استقرار عملیاتی یا ورود اطلاعات محرمانه مجاز نیست.
+PostgreSQL RLS برای جداول اصلی قرارداد، گردش تأیید، تأمین‌کننده، استعلام، پیشنهاد، سفارش، رسید، مرجوعی و ممیزی فعال است. نقش app نه superuser است و نه مالک جداول؛ سیاست‌های RLS به یک زمینه شرکت کوتاه‌عمر و HMAC امضاشده نیاز دارند. کلید امضا در schema خصوصی DB قرار دارد و از طریق نقش app قابل خواندن نیست. CI این رفتار را با PostgreSQL 16 و دو شرکت مستقل بررسی می‌کند.
+
+**محدودیت مهم:** این کنترل‌ها یک لایه جداسازی tenant در پایگاه داده فراهم می‌کنند، اما به‌تنهایی تأییدیه امنیتی یا آمادگی تولید نیستند. بازیابی PostgreSQL، failover، connection pooling عملیاتی، SSO/MFA، آزمون نفوذ و سخت‌سازی زیرساخت هنوز تکمیل و تأیید نشده‌اند.
 
 ## پیش‌نیازها
 
@@ -89,14 +91,20 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 Copy-Item .env.example .env
 ```
 
-در فایل `.env` مقدار `POSTGRES_PASSWORD` را با گذرواژه تصادفی مختص خود جایگزین کنید. سپس از پوشه ریشه پروژه اجرا کنید:
+در فایل `.env` چهار مقدار تصادفی و مستقل بسازید: `POSTGRES_ADMIN_PASSWORD`، `POSTGRES_APP_PASSWORD`، `POSTGRES_MIGRATOR_PASSWORD` و `HOLDING_RLS_SECRET`. سه گذرواژه پایگاه باید دست‌کم ۲۴ نویسه و کلید HMAC باید دست‌کم ۶۴ نویسه باشد. برای تولید مقدار تصادفی در PowerShell (هر فرمان را جداگانه برای مقدار مربوطه اجرا و در `.env` جایگزین کنید):
+
+```powershell
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+سپس از پوشه ریشه پروژه اجرا کنید:
 
 ```powershell
 docker compose up --build -d
 docker compose ps
 ```
 
-Compose ابتدا PostgreSQL 16 را health-check می‌کند، سپس برنامه را اجرا می‌کند. مهاجرت پایگاه داده در startup برنامه انجام می‌شود. داشبورد روی http://127.0.0.1:8000/ در دسترس است. پورت PostgreSQL به بیرون منتشر نشده و فقط در شبکه داخلی Compose قابل دسترسی است.
+Compose ابتدا PostgreSQL 16 را health-check می‌کند. سرویس `db-bootstrap` با حساب مدیر، نقش‌های `holding_migrator` و `holding_app` را با مجوزهای جدا ایجاد می‌کند؛ migrationها را با نقش migrator اعمال و کلید HMAC را در schema خصوصی seed می‌کند. سپس کانتینر API با نقش `holding_app` اجرا می‌شود. اعتبارنامه مدیر و migrator در کانتینر API قرار نمی‌گیرد و پورت PostgreSQL نیز به میزبان منتشر نشده است. داشبورد روی http://127.0.0.1:8000/ در دسترس است.
 
 ### ایجاد اولین حساب مدیر
 
@@ -148,7 +156,7 @@ python -m scripts.db_maintenance restore .\\backups\\holding_smart_YYYYMMDDTHHMM
 
 ```powershell
 New-Item -ItemType Directory -Force .\\backups
-docker compose exec -T postgres pg_dump -U holding_smart -d holding_smart -Fc > .\\backups\\holding_smart.dump
+docker compose exec -T postgres pg_dump -U postgres -d holding_smart -Fc > .\\backups\\holding_smart.dump
 ```
 
 این فرمان فقط backup می‌سازد. رویه بازیابی PostgreSQL، رمزنگاری/نگهداری خارج از سایت، retention policy و آزمون disaster recovery سازمانی هنوز باید تعریف و اعتبارسنجی شود؛ بازیابی را ابتدا روی یک پایگاه جداگانه تمرین کنید.
@@ -167,7 +175,7 @@ CI علاوه بر این مراحل، Docker image را می‌سازد و یک
 
 ## موارد باقی‌مانده پیش از پایلوت سازمانی
 
-- PostgreSQL RLS با context امن شرکت و آزمون عدم نشت tenant؛
+- آزمون امنیتی مستقل و بازبینی سیاست‌های RLS در برابر سناریوهای SQL injection و privilege escalation؛
 - SSO سازمانی، MFA، بازیابی حساب، محدودسازی نرخ ورود و مدیریت نشست توسط مدیر؛
 - تفکیک permission group حقوقی/مالی/مدیر ارشد طبق سیاست سازمان؛
 - آرشیو ممیزی مستقل WORM، زنجیره هش/امضای رویداد و retention policy؛
@@ -177,6 +185,6 @@ CI علاوه بر این مراحل، Docker image را می‌سازد و یک
 - سخت‌سازی TLS/reverse proxy، secret management، آزمون نفوذ و End-to-End مرورگر؛
 - نصب‌کننده/سرویس Windows و آزمون واقعی روی سیستم مقصد.
 
-PostgreSQL و CI یکپارچه در این نسخه پیاده‌سازی شده‌اند، اما **استقرار تولیدی، RLS و disaster recovery هنوز تأیید نشده‌اند**. SQLite توسعه و Compose محلی را برای اطلاعات محرمانه یا عملیات واقعی سازمان استفاده نکنید.
+PostgreSQL، نقش‌های جداگانه migrator/app، RLS مبتنی بر زمینه HMAC امضاشده و آزمون یکپارچه PostgreSQL 16 پیاده‌سازی شده‌اند؛ اما **استقرار تولیدی و disaster recovery هنوز تأیید نشده‌اند**. SQLite توسعه و Compose محلی را برای اطلاعات محرمانه یا عملیات واقعی سازمان استفاده نکنید.
 
 جزئیات موانع انتشار در `docs/SECURITY_AND_RELEASE_GATES.md` ثبت شده است.
