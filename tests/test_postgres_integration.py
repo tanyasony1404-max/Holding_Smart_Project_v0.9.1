@@ -85,6 +85,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             assert provisioner_privileges["delete_users"] is False
             assert provisioner_privileges["insert_memberships"] is True
             assert provisioner_privileges["read_sessions"] is False
+            sequence_access = provisioner_db.execute(
+                """SELECT has_sequence_privilege(
+                       current_user,'public.auth_users_id_seq','USAGE'
+                   ) AS can_insert_identity"""
+            ).fetchone()
+            assert sequence_access["can_insert_identity"] is True
 
         create_user_membership(email, "PostgreSQL CI Manager", password, company, "manager")
         login = client.post("/api/auth/login", json={"email": email, "password": password})
