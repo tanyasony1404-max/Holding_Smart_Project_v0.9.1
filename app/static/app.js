@@ -1,4 +1,43 @@
-const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const headers={"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){$$(".view").forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));$$(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders")loadOrders();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();try{const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));$("#contracts-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.status)}</td><td>${x.current_version}</td></tr>`).join(""):'<tr><td colspan="4">قراردادی ثبت نشده است.</td></tr>'}catch(e){toast(e.message)}}async function loadSuppliers(){const company=($("#supplier-form [name=company_id]")?.value||"company-demo").trim();try{const rows=await request("/api/commercial/suppliers?company_id="+encodeURIComponent(company));$("#suppliers-list").innerHTML=rows.length?rows.map(x=>`<div class="list-item"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.supplier_code)} · ${escapeHtml(x.status)}</span></div>`).join(""):"<p class='muted'>تأمین‌کننده‌ای ثبت نشده است.</p>"}catch(e){toast(e.message)}}async function loadMetrics(){
+const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const headers={"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){$$(".view").forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));$$(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders")loadOrders();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+  const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  try{
+    const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));
+    $("#contracts-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / نسخه جدید</button></td></tr>`).join(""):'<tr><td colspan="6">قراردادی ثبت نشده است.</td></tr>';
+  }catch(e){toast(e.message)}
+}
+async function loadContractVersions(){
+  const company=($("#contract-version-form [name=company_id]")?.value||"company-demo").trim();
+  const contractId=Number($("#contract-version-form [name=contract_id]")?.value||0);
+  if(!company||!contractId)return;
+  try{
+    const rows=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(company)}`);
+    $("#contract-versions-table").innerHTML=rows.length?rows.map(v=>`<tr><td>${v.version_number}</td><td>${escapeHtml(v.title_snapshot)}</td><td>${escapeHtml(v.created_by)}</td><td>${escapeHtml(v.created_at)}</td></tr>`).join(""):'<tr><td colspan="4">نسخه‌ای برای این قرارداد ثبت نشده است.</td></tr>';
+  }catch(e){$("#contract-versions-table").innerHTML=`<tr><td colspan="4">${escapeHtml(e.message)}</td></tr>`;toast(e.message)}
+}
+$("#refresh-contract-versions").addEventListener("click",loadContractVersions);
+$("#contracts-table").addEventListener("click",async e=>{
+  const button=e.target.closest("[data-contract-versions]");
+  if(!button)return;
+  $("#contract-version-form [name=company_id]").value=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  $("#contract-version-form [name=contract_id]").value=button.dataset.contractVersions;
+  await loadContractVersions();
+  $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
+});
+$("#contract-version-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const data=formData(e.currentTarget);
+  const contractId=Number(data.contract_id);
+  const payload={title:data.title,body:data.body,created_by:data.created_by||"dashboard"};
+  try{
+    const version=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(data.company_id)}`,{method:"POST",body:JSON.stringify(payload)});
+    $("#contract-workflow-form [name=contract_id]").value=String(contractId);
+    $("#contract-workflow-result").textContent=`نسخه ${version.version_number} ثبت شد؛ تأییدهای قبلی باطل شدند. اکنون نسخه جدید را برای بررسی ارسال کنید.`;
+    toast("نسخه جدید قرارداد ثبت شد.");
+    await loadContracts();
+    await loadContractVersions();
+  }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
+});
+async function loadSuppliers(){const company=($("#supplier-form [name=company_id]")?.value||"company-demo").trim();try{const rows=await request("/api/commercial/suppliers?company_id="+encodeURIComponent(company));$("#suppliers-list").innerHTML=rows.length?rows.map(x=>`<div class="list-item"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.supplier_code)} · ${escapeHtml(x.status)}</span></div>`).join(""):"<p class='muted'>تأمین‌کننده‌ای ثبت نشده است.</p>"}catch(e){toast(e.message)}}async function loadMetrics(){
   const company="company-demo";
   try{
     const [contracts,suppliers,rfqs,orders]=await Promise.all([
