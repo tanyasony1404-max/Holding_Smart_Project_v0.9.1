@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -66,7 +65,10 @@ def restore(source: Path, destination: Path) -> Path:
             safety_copy = destination.with_name(
                 f"{destination.name}.pre-restore-{timestamp}.bak"
             )
-            shutil.copy2(destination, safety_copy)
+            with sqlite3.connect(f"file:{destination}?mode=ro", uri=True) as current:
+                with sqlite3.connect(safety_copy) as snapshot:
+                    current.backup(snapshot)
+            integrity_check(safety_copy)
         os.replace(temp_path, destination)
         integrity_check(destination)
         return destination
