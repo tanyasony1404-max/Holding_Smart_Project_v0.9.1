@@ -56,6 +56,17 @@ jobs:
           path: MANIFEST.sha256
           if-no-files-found: error
           retention-days: 30
+      - name: Build source handover archive
+        run: |
+          git archive --format=zip --output=holding-smart-source.zip HEAD
+          python -c "import zipfile; z=zipfile.ZipFile('holding-smart-source.zip','a',zipfile.ZIP_DEFLATED); z.write('MANIFEST.sha256'); z.close()"
+          python -c "import zipfile; z=zipfile.ZipFile('holding-smart-source.zip'); assert 'MANIFEST.sha256' in z.namelist(); assert 'README.md' in z.namelist(); print('Source archive entries:', len(z.namelist()))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: holding-smart-source-bundle
+          path: holding-smart-source.zip
+          if-no-files-found: error
+          retention-days: 30
 
   postgres-integration:
     runs-on: ubuntu-latest
