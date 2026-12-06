@@ -22,6 +22,8 @@ class PostgresCursor:
     def __init__(self, connection: "PostgresConnection", cursor: Any):
         self._connection = connection
         self._cursor = cursor
+        self._lastrowid_loaded = False
+        self._lastrowid_value: int | None = None
 
     def fetchone(self):
         return self._cursor.fetchone()
@@ -35,10 +37,15 @@ class PostgresCursor:
 
     @property
     def lastrowid(self) -> int | None:
-        row = self._connection._connection.execute(
-            "SELECT LASTVAL() AS lastrowid"
-        ).fetchone()
-        return int(row["lastrowid"]) if row else None
+        # Capture LASTVAL only once. Subsequent inserts (for example audit
+        # records written after the business row) must not change this cursor's ID.
+        if not self._lastrowid_loaded:
+            row = self._connection._connection.execute(
+                "SELECT LASTVAL() AS lastrowid"
+            ).fetchone()
+            self._lastrowid_value = int(row["lastrowid"]) if row else None
+            self._lastrowid_loaded = True
+        return self._lastrowid_value
 
 
 class PostgresConnection:
