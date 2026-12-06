@@ -1,7 +1,10 @@
 """PostgreSQL-backed end-to-end smoke test (runs only in the PostgreSQL CI job)."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import time
 import uuid
 
 import pytest
@@ -91,10 +94,21 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 db.execute("SELECT secret FROM holding_private.rls_secrets")
 
-            db.execute(
-                "SELECT set_config('holding.company_id', ?, true)",
-                (company,),
-            )
+            issued_at = str(int(time.time()))
+            user_id = str(login.json()["user"]["id"])
+            signed_message = f"{company}:{user_id}:{issued_at}".encode("utf-8")
+            signature = hmac.new(
+                os.environ["HOLDING_RLS_SECRET"].encode("utf-8"),
+                signed_message,
+                hashlib.sha256,
+            ).hexdigest()
+            for setting, value in (
+                ("holding.company_id", company),
+                ("holding.user_id", user_id),
+                ("holding.issued_at", issued_at),
+                ("holding.signature", signature),
+            ):
+                db.execute("SELECT set_config(?, ?, true)", (setting, value))
             scoped_rows = db.execute(
                 "SELECT company_id FROM contracts ORDER BY company_id"
             ).fetchall()
