@@ -351,7 +351,8 @@ def submit_quotation(
     with connect() as db:
         authorize_company(db, actor, company_id, "specialist")
         rfq = db.execute(
-            "SELECT * FROM rfqs WHERE id=? AND company_id=?",
+            "SELECT * FROM rfqs WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
             (rfq_id, company_id),
         ).fetchone()
         if rfq is None:
