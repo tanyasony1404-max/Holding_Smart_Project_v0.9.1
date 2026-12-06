@@ -100,7 +100,8 @@ def test_partial_receipts_full_receipt_and_return_limits():
         assert item.status_code == 201
         assert client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
             "company_id": "co-receipt", "receipt_number": "GRN-0",
-            "amount_minor": 100, "notes": "قبل از صدور"
+            "amount_minor": 100, "notes": "قبل از صدور",
+            "items": [{"order_item_id": item.json()["id"], "quantity_milli": 100}]
         }).status_code == 409
 
         assert client.post(
@@ -108,29 +109,34 @@ def test_partial_receipts_full_receipt_and_return_limits():
         ).status_code == 200
 
         first = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
-            "company_id": "co-receipt", "receipt_number": "GRN-1", "amount_minor": 400
+            "company_id": "co-receipt", "receipt_number": "GRN-1", "amount_minor": 400,
+            "items": [{"order_item_id": item.json()["id"], "quantity_milli": 400}]
         })
         assert first.status_code == 201
         assert first.json()["remaining_amount_minor"] == 600
         assert first.json()["order_status"] == "issued"
 
         too_much = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
-            "company_id": "co-receipt", "receipt_number": "GRN-OVER", "amount_minor": 601
+            "company_id": "co-receipt", "receipt_number": "GRN-OVER", "amount_minor": 601,
+            "items": [{"order_item_id": item.json()["id"], "quantity_milli": 601}]
         })
         assert too_much.status_code == 409
 
         second = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
-            "company_id": "co-receipt", "receipt_number": "GRN-2", "amount_minor": 600
+            "company_id": "co-receipt", "receipt_number": "GRN-2", "amount_minor": 600,
+            "items": [{"order_item_id": item.json()["id"], "quantity_milli": 600}]
         })
         assert second.status_code == 201
         assert second.json()["order_status"] == "received"
         assert second.json()["remaining_amount_minor"] == 0
 
         receipt_id = first.json()["receipt"]["id"]
+        receipt_item_id = first.json()["items"][0]["id"]
         returned = client.post(
             f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns",
             json={"company_id": "co-receipt", "return_number": "RET-1",
-                  "amount_minor": 150, "reason": "آسیب‌دیدگی بخشی از کالا"}
+                  "amount_minor": 150, "reason": "آسیب‌دیدگی بخشی از کالا",
+                  "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 150}]}
         )
         assert returned.status_code == 201
         assert returned.json()["remaining_returnable_minor"] == 250
@@ -138,7 +144,8 @@ def test_partial_receipts_full_receipt_and_return_limits():
         over_return = client.post(
             f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns",
             json={"company_id": "co-receipt", "return_number": "RET-OVER",
-                  "amount_minor": 251, "reason": "مرجوعی مازاد"}
+                  "amount_minor": 251, "reason": "مرجوعی مازاد",
+                  "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 251}]}
         )
         assert over_return.status_code == 409
 
