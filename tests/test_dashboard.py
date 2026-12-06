@@ -10,6 +10,8 @@ def test_dashboard_and_static_assets_are_served():
         assert "قراردادها" in page.text
         assert 'id="template-contract-form"' in page.text
         assert 'id="contract-workflow-form"' in page.text
+        assert 'id="contract-version-form"' in page.text
+        assert 'id="contract-versions-table"' in page.text
         assert 'id="template-choice"' in page.text
         assert 'id="view-audit"' in page.text
         assert 'id="purchase-order-item-form"' in page.text
@@ -46,6 +48,9 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/auth/login" in js.text
         assert "/api/templates/" in js.text
         assert "/api/contracts/" in js.text
+        assert "/versions?company_id=" in js.text
+        assert "loadContractVersions" in js.text
+        assert 'data-contract-versions="' in js.text
         assert "/api/audit?company_id=" in js.text
         assert "/items?company_id=" in js.text
         assert '/items`,{method:"POST"' in js.text
