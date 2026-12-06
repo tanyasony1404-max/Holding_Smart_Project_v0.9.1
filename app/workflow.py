@@ -1,9 +1,9 @@
 """Contract templates, immutable version snapshots and staged approval workflow.
 
-This development slice deliberately does not claim authenticated identity. The
-approver_id field is temporary and must be replaced by server-verified identity
-and RBAC before any organizational deployment.
+When authentication is enabled, company membership and role checks are applied
+server-side and the approver identity is derived from the authenticated session.
 """
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -171,7 +171,7 @@ def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = D
         number = row["current_version"] + 1
         db.execute(
             "INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by) VALUES(?,?,?,?,?)",
-            (contract_id, number, payload.title, payload.body, payload.created_by),
+            (contract_id, number, payload.title, payload.body, actor["email"] if actor else payload.created_by),
         )
         db.execute(
             "UPDATE contracts SET title=?,current_version=?,approved_version=NULL,status='draft' WHERE id=?",
@@ -225,7 +225,7 @@ def record_approval(contract_id: int, payload: ApprovalDecision, actor: dict | N
         db.execute(
             """INSERT INTO contract_approvals(contract_id,version_number,stage,approver_id,decision,comment)
                VALUES(?,?,?,?,?,?)""",
-            (contract_id, version, payload.stage, payload.approver_id, payload.decision, payload.comment),
+            (contract_id, version, payload.stage, actor["email"] if actor else payload.approver_id, payload.decision, payload.comment),
         )
         if payload.decision == "rejected":
             db.execute("UPDATE contracts SET status='draft',approved_version=NULL WHERE id=?", (contract_id,))
