@@ -58,6 +58,18 @@
           <div class="panel-heading"><h2>تاریخچه نسخه‌های قرارداد</h2><button id="refresh-contract-versions" type="button">بارگذاری نسخه‌ها</button></div>
           <div class="table-wrap"><table><thead><tr><th>نسخه</th><th>عنوان</th><th>ایجادکننده</th><th>زمان ثبت</th></tr></thead><tbody id="contract-versions-table"><tr><td colspan="4">شناسه قرارداد را وارد و بارگذاری کنید.</td></tr></tbody></table></div>
         </div>
+        <form id="contract-document-form" class="panel form-grid">
+          <h2 class="wide">پیوست‌ها و اسناد قرارداد</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label>
+          <label class="wide">انتخاب فایل قرارداد<input name="file" type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" required></label>
+          <p class="muted wide">فرمت‌های مجاز PDF، Word، Excel، PNG و JPEG؛ حداکثر ۱۰ مگابایت. فایل در مخزن با AES-256-GCM رمزنگاری می‌شود و به نسخه جاری قرارداد متصل خواهد شد.</p>
+          <button class="primary wide">بارگذاری رمزنگاری‌شده</button>
+        </form>
+        <div class="panel">
+          <div class="panel-heading"><h2>فهرست پیوست‌های قرارداد</h2><button id="refresh-contract-documents" type="button">بارگذاری اسناد</button></div>
+          <div class="table-wrap"><table><thead><tr><th>نام فایل</th><th>نسخه</th><th>نوع</th><th>حجم</th><th>SHA-256</th><th>تاریخ</th><th>دریافت</th></tr></thead><tbody id="contract-documents-table"><tr><td colspan="7">شناسه قرارداد را وارد و بارگذاری کنید.</td></tr></tbody></table></div>
+        </div>
         <form id="contract-workflow-form" class="panel form-grid"><h2 class="wide">گردش کار و تأیید قرارداد</h2><label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label><label>عملیات<select name="action"><option value="submit">ارسال برای بررسی</option><option value="approve">تأیید مرحله</option><option value="reject">رد و بازگشت به پیش‌نویس</option><option value="archive">بایگانی پس از تأیید کامل</option></select></label><label>مرحله تأیید<select name="stage"><option value="legal">حقوقی</option><option value="finance">مالی</option><option value="executive">مدیر ارشد</option></select></label><label>شناسه تأییدکننده (فقط حالت توسعه)<input name="approver_id" value="local-approver"></label><label class="wide">توضیحات / علت رد<input name="comment" maxlength="4000"></label><button class="primary wide">اجرای عملیات</button></form>
         <div id="contract-workflow-result" class="result" aria-live="polite"></div>
       </section>
