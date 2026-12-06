@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from app.auth import create_user_membership
 from app.database import connect, is_postgres
 from app.main import app
-from migrations.runner import upgrade_database
 
 
 pytestmark = pytest.mark.skipif(
@@ -27,8 +26,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
     password = "Postgres-Integration-Password-2026"
 
     with TestClient(app) as client:
-        # Startup applies the initial schema migration. A second run must be a no-op.
-        assert upgrade_database(os.environ["MIGRATIONS_DATABASE_URL"]) == []
+        # Bootstrap applies the versioned schema before the runtime-only app starts.
         with connect() as db:
             versions = db.execute(
                 "SELECT version,checksum_sha256 FROM schema_migrations ORDER BY version"
