@@ -4,7 +4,7 @@ Authentication is required when HOLDING_SMART_ENV=production or
 HOLDING_SMART_AUTH_REQUIRED=true. Development mode remains intentionally open
 for local sample data only.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .database import connect, is_postgres
@@ -194,12 +194,20 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
 
 
 @router.post("/rfqs/{rfq_id}/quotations", status_code=201)
-def submit_quotation(rfq_id: int, payload: QuotationCreate, actor: dict | None = Depends(current_actor_optional)):
+def submit_quotation(
+    rfq_id: int,
+    payload: QuotationCreate,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
-        rfq = db.execute("SELECT * FROM rfqs WHERE id=?", (rfq_id,)).fetchone()
+        authorize_company(db, actor, company_id, "specialist")
+        rfq = db.execute(
+            "SELECT * FROM rfqs WHERE id=? AND company_id=?",
+            (rfq_id, company_id),
+        ).fetchone()
         if rfq is None:
             raise HTTPException(404, "استعلام یافت نشد")
-        authorize_company(db, actor, rfq["company_id"], "specialist")
         if rfq["status"] != "open":
             raise HTTPException(409, "ثبت پیشنهاد برای استعلام بسته مجاز نیست")
         invitation = db.execute(
@@ -280,6 +288,7 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
 @router.post("/purchase-orders/{order_id}/issue")
 def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "manager")
         order = db.execute(
             "SELECT * FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -287,7 +296,6 @@ def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = De
         ).fetchone()
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
-        authorize_company(db, actor, company_id, "manager")
         if order["status"] != "draft":
             raise HTTPException(409, "فقط سفارش پیش‌نویس قابل صدور است")
         db.execute("UPDATE purchase_orders SET status='issued' WHERE id=?", (order_id,))
@@ -318,6 +326,7 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor
     """Record partial/full receipt; cumulative receipts cannot exceed the PO value."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
         order = db.execute(
             "SELECT * FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -325,7 +334,6 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor
         ).fetchone()
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
-        authorize_company(db, actor, payload.company_id, "specialist")
         if order["status"] not in ("issued", "received"):
             raise HTTPException(409, "فقط سفارش صادرشده قابل ثبت رسید است")
         received = db.execute(
@@ -386,6 +394,7 @@ def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseRetu
     """Record a return against a specific receipt, never exceeding its unreturned value."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
         if is_postgres():
             locked_order = db.execute(
                 "SELECT id FROM purchase_orders WHERE id=? AND company_id=? FOR UPDATE",
@@ -402,7 +411,6 @@ def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseRetu
         ).fetchone()
         if receipt is None:
             raise HTTPException(404, "رسید متعلق به سفارش و شرکت موردنظر یافت نشد")
-        authorize_company(db, actor, payload.company_id, "specialist")
         returned = db.execute(
             "SELECT COALESCE(SUM(amount_minor),0) AS total FROM purchase_order_returns WHERE receipt_id=?",
             (receipt_id,),
