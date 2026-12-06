@@ -1,7 +1,6 @@
-"""Provision separate PostgreSQL migration-owner and application roles.
+"""Provision PostgreSQL bootstrap, migration, lookup and account-provisioning roles.
 
-This command must run with a bootstrap/admin connection during first deployment.
-The API process never receives the bootstrap administrator credentials.
+The API process never receives bootstrap, migration or account-provisioning credentials.
 """
 from __future__ import annotations
 
@@ -14,53 +13,70 @@ from psycopg import sql
 
 APP_ROLE = "holding_app"
 MIGRATOR_ROLE = "holding_migrator"
+AUTH_LOOKUP_ROLE = "holding_auth_lookup"
+PROVISIONER_ROLE = "holding_provisioner"
+
+
+def _ensure_role(db, role: str, password: str | None, *, login: bool, bypass_rls: bool) -> None:
+    exists = db.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (role,)).fetchone()
+    options = [
+        "LOGIN" if login else "NOLOGIN",
+        "NOSUPERUSER",
+        "NOCREATEDB",
+        "NOCREATEROLE",
+        "NOREPLICATION",
+        "BYPASSRLS" if bypass_rls else "NOBYPASSRLS",
+    ]
+    if password is not None:
+        options.append("PASSWORD " + sql.Literal(password).as_string(db))
+    statement = sql.SQL("{} ROLE {} WITH " + " ".join(options)).format(
+        sql.SQL("ALTER" if exists else "CREATE"),
+        sql.Identifier(role),
+    )
+    db.execute(statement)
 
 
 def provision_roles() -> None:
     admin_url = os.getenv("DATABASE_ADMIN_URL", "").strip()
     app_password = os.getenv("POSTGRES_APP_PASSWORD", "")
     migrator_password = os.getenv("POSTGRES_MIGRATOR_PASSWORD", "")
+    provisioner_password = os.getenv("POSTGRES_PROVISIONER_PASSWORD", "")
     migrations_url = os.getenv("MIGRATIONS_DATABASE_URL", "").strip()
+    provisioner_url = os.getenv("DATABASE_PROVISIONER_URL", "").strip()
     rls_secret = os.getenv("HOLDING_RLS_SECRET", "")
-    if not admin_url or len(app_password) < 24 or len(migrator_password) < 24:
 
+    if (
+        not admin_url
+        or len(app_password) < 24
+        or len(migrator_password) < 24
+        or len(provisioner_password) < 24
+    ):
         raise RuntimeError(
-            "DATABASE_ADMIN_URL, POSTGRES_APP_PASSWORD and POSTGRES_MIGRATOR_PASSWORD "
-            "must be configured; role passwords must be at least 24 characters."
+            "Database administrator URL and distinct app, migrator and provisioner "
+            "passwords of at least 24 characters are required."
         )
-    if not migrations_url or len(rls_secret) < 64:
+    if not migrations_url or not provisioner_url or len(rls_secret) < 64:
         raise RuntimeError(
-            "MIGRATIONS_DATABASE_URL and a HOLDING_RLS_SECRET of at least 64 characters are required."
+            "MIGRATIONS_DATABASE_URL, DATABASE_PROVISIONER_URL and an "
+            "HOLDING_RLS_SECRET of at least 64 characters are required."
         )
 
     with psycopg.connect(admin_url) as db:
         db.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
         database_name = db.execute("SELECT current_database()").fetchone()[0]
 
-        for role, password in (
-            (APP_ROLE, app_password),
-            (MIGRATOR_ROLE, migrator_password),
-        ):
-            exists = db.execute(
-                "SELECT 1 FROM pg_roles WHERE rolname=%s", (role,)
-            ).fetchone()
-            if exists:
-                statement = sql.SQL(
-                    "ALTER ROLE {} WITH LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB "
-                    "NOCREATEROLE NOREPLICATION NOBYPASSRLS"
-                ).format(sql.Identifier(role), sql.Literal(password))
-            else:
-                statement = sql.SQL(
-                    "CREATE ROLE {} WITH LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB "
-                    "NOCREATEROLE NOREPLICATION NOBYPASSRLS"
-                ).format(sql.Identifier(role), sql.Literal(password))
-            db.execute(statement)
+        _ensure_role(db, APP_ROLE, app_password, login=True, bypass_rls=False)
+        _ensure_role(db, MIGRATOR_ROLE, migrator_password, login=True, bypass_rls=False)
+        _ensure_role(db, PROVISIONER_ROLE, provisioner_password, login=True, bypass_rls=True)
+        _ensure_role(db, AUTH_LOOKUP_ROLE, None, login=False, bypass_rls=True)
 
         db.execute(
-            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}").format(
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}, {}, {}").format(
                 sql.Identifier(database_name),
                 sql.Identifier(APP_ROLE),
                 sql.Identifier(MIGRATOR_ROLE),
+                sql.Identifier(PROVISIONER_ROLE),
+                sql.Identifier(AUTH_LOOKUP_ROLE),
             )
         )
         db.execute(
@@ -75,12 +91,25 @@ def provision_roles() -> None:
             )
         )
         db.execute(
-            sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(
-                sql.Identifier(APP_ROLE)
+            sql.SQL("GRANT USAGE ON SCHEMA public TO {}, {}").format(
+                sql.Identifier(APP_ROLE),
+                sql.Identifier(PROVISIONER_ROLE),
+            )
+        )
+        db.execute(
+            sql.SQL("GRANT USAGE, CREATE ON SCHEMA holding_private TO {}").format(
+                sql.Identifier(AUTH_LOOKUP_ROLE)
+            )
+        )
+        db.execute(
+            sql.SQL("GRANT {} TO {}").format(
+                sql.Identifier(AUTH_LOOKUP_ROLE),
+                sql.Identifier(MIGRATOR_ROLE),
             )
         )
 
-        # Apply privileges to future objects owned by the migration role.
+        # Default privileges grant baseline business DML to the API role.
+        # Migration 006 narrows auth table grants after applying its policies.
         db.execute(
             sql.SQL(
                 "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public "
@@ -94,20 +123,15 @@ def provision_roles() -> None:
             ).format(sql.Identifier(MIGRATOR_ROLE), sql.Identifier(APP_ROLE))
         )
 
-        # Also grant on already-created objects when this command is rerun.
+        # The account-provisioning operator can create/read accounts and memberships,
+        # but cannot change/delete them or access application/business tables.
         db.execute(
-            sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {}").format(
-                sql.Identifier(APP_ROLE)
-            )
-        )
-        db.execute(
-            sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {}").format(
-                sql.Identifier(APP_ROLE)
-            )
+            sql.SQL(
+                "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public "
+                "GRANT SELECT, INSERT ON TABLES TO {}"
+            ).format(sql.Identifier(MIGRATOR_ROLE), sql.Identifier(PROVISIONER_ROLE))
         )
 
-    # Apply migrations as the non-superuser owner, then seed the private RLS key
-    # through the bootstrap connection. The app role cannot read this schema.
     from migrations.runner import upgrade_database
     upgrade_database(migrations_url)
 
@@ -118,16 +142,42 @@ def provision_roles() -> None:
                ON CONFLICT(id) DO UPDATE SET secret=EXCLUDED.secret""",
             (rls_secret.encode("utf-8"),),
         )
-        # Tighten identity and audit tables beyond the general business DML grant.
-        db.execute("REVOKE UPDATE, DELETE ON auth_users, company_memberships FROM holding_app")
-        db.execute("REVOKE UPDATE, DELETE ON auth_sessions FROM holding_app")
-        db.execute("GRANT UPDATE (revoked_at) ON auth_sessions TO holding_app")
-        db.execute("REVOKE UPDATE, DELETE ON audit_events FROM holding_app")
+
+        # SECURITY DEFINER lookup functions use this non-login BYPASSRLS owner.
+        db.execute(
+            sql.SQL("GRANT SELECT ON auth_users, company_memberships, auth_sessions TO {}").format(
+                sql.Identifier(AUTH_LOOKUP_ROLE)
+            )
+        )
+        db.execute(
+            sql.SQL("GRANT UPDATE (revoked_at) ON auth_sessions TO {}").format(
+                sql.Identifier(AUTH_LOOKUP_ROLE)
+            )
+        )
+        db.execute(
+            sql.SQL("GRANT SELECT ON holding_private.rls_secrets TO {}").format(
+                sql.Identifier(AUTH_LOOKUP_ROLE)
+            )
+        )
+
+        # Public API cannot enumerate users, administer memberships, or inspect sessions.
+        db.execute("REVOKE ALL ON auth_users FROM holding_app")
+        db.execute("REVOKE ALL ON company_memberships FROM holding_app")
+        db.execute("GRANT SELECT ON company_memberships TO holding_app")
+        db.execute("REVOKE ALL ON auth_sessions FROM holding_app")
+        db.execute("GRANT INSERT ON auth_sessions TO holding_app")
         db.execute("REVOKE ALL ON holding_private.rls_secrets FROM holding_app")
 
-    print("PostgreSQL application and migration roles are provisioned.")
-    print("Schema migrations are applied by the non-superuser migrator role.")
-    print("The runtime application role is not a superuser and does not own tables.")
+        # Local account administration runs through DATABASE_PROVISIONER_URL only.
+        db.execute("REVOKE ALL ON auth_users, company_memberships FROM holding_provisioner")
+        db.execute("GRANT SELECT, INSERT ON auth_users, company_memberships TO holding_provisioner")
+
+        # Preserve append-only audit rights for the runtime role.
+        db.execute("REVOKE UPDATE, DELETE ON audit_events FROM holding_app")
+
+    print("PostgreSQL bootstrap, migration, auth-lookup and account-provisioner roles are ready.")
+    print("The API role cannot read password hashes or sessions and cannot create accounts.")
+    print("Account provisioning uses the separate DATABASE_PROVISIONER_URL.")
 
 
 if __name__ == "__main__":
