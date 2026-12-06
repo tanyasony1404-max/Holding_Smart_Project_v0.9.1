@@ -145,3 +145,106 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         assert client.get(
             "/api/audit?company_id=unrelated-company", headers=headers
         ).status_code == 403
+
+
+def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-approval-" + uuid.uuid4().hex[:12]
+    suffix = uuid.uuid4().hex[:8]
+    accounts = {
+        "author": ("author-" + suffix + "@example.com", "Author-Password-Strong-2026", "manager"),
+        "legal": ("legal-" + suffix + "@example.com", "Legal-Password-Strong-2026", "manager"),
+        "finance": ("finance-" + suffix + "@example.com", "Finance-Password-Strong-2026", "manager"),
+        "executive": ("executive-" + suffix + "@example.com", "Executive-Password-Strong-2026", "senior_manager"),
+    }
+
+    with TestClient(app) as client:
+        tokens = {}
+        for role, (email, password, membership_role) in accounts.items():
+            create_user_membership(email, role.title(), password, company, membership_role)
+            response = client.post("/api/auth/login", json={
+                "email": email,
+                "password": password,
+            })
+            assert response.status_code == 200
+            tokens[role] = {"Authorization": "Bearer " + response.json()["access_token"]}
+
+        author_email = accounts["author"][0]
+        template = client.post("/api/templates", headers=tokens["author"], json={
+            "company_id": company,
+            "code": "PG-TEMPLATE-001",
+            "name": "الگوی آزمون PostgreSQL",
+            "body": "متن مبنای قرارداد آزمون",
+            "is_official": True,
+        })
+        assert template.status_code == 201
+
+        contract = client.post(
+            f"/api/templates/{template.json()['id']}/contracts",
+            headers=tokens["author"],
+            json={
+                "company_id": company,
+                "contract_number": "PG-FROM-TEMPLATE-001",
+                "title": "قرارداد ساخته‌شده از الگو",
+                "created_by": "forged-caller-value",
+            },
+        )
+        assert contract.status_code == 201
+        contract_id = contract.json()["id"]
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert versions.status_code == 200
+        assert versions.json()[0]["created_by"] == author_email
+
+        assert client.post(
+            f"/api/contracts/{contract_id}/submit", headers=tokens["author"]
+        ).status_code == 200
+
+        self_approval = client.post(
+            f"/api/contracts/{contract_id}/approvals",
+            headers=tokens["author"],
+            json={"stage": "legal", "approver_id": "forged", "decision": "approved"},
+        )
+        assert self_approval.status_code == 403
+
+        legal = client.post(
+            f"/api/contracts/{contract_id}/approvals",
+            headers=tokens["legal"],
+            json={"stage": "legal", "approver_id": "forged", "decision": "approved"},
+        )
+        assert legal.status_code == 200
+
+        same_user_finance = client.post(
+            f"/api/contracts/{contract_id}/approvals",
+            headers=tokens["legal"],
+            json={"stage": "finance", "approver_id": "forged", "decision": "approved"},
+        )
+        assert same_user_finance.status_code == 409
+
+        finance = client.post(
+            f"/api/contracts/{contract_id}/approvals",
+            headers=tokens["finance"],
+            json={"stage": "finance", "approver_id": "forged", "decision": "approved"},
+        )
+        assert finance.status_code == 200
+
+        executive = client.post(
+            f"/api/contracts/{contract_id}/approvals",
+            headers=tokens["executive"],
+            json={"stage": "executive", "approver_id": "forged", "decision": "approved"},
+        )
+        assert executive.status_code == 200
+        assert executive.json()["status"] == "approved"
+
+        approval_rows = client.get(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert [row["approver_id"] for row in approval_rows.json()] == [
+            accounts["legal"][0],
+            accounts["finance"][0],
+            accounts["executive"][0],
+        ]
