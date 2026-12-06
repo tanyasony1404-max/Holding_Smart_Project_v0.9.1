@@ -1,0 +1,241 @@
+"""Contract templates, immutable version snapshots and staged approval workflow.
+
+This development slice deliberately does not claim authenticated identity. The
+approver_id field is temporary and must be replaced by server-verified identity
+and RBAC before any organizational deployment.
+"""
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from .database import connect
+
+router = APIRouter(prefix="/api", tags=["templates-and-approvals"])
+APPROVAL_STAGES = ("legal", "finance", "executive")
+
+
+def initialize_workflow() -> None:
+    with connect() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS contract_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            code TEXT NOT NULL,
+            name TEXT NOT NULL,
+            body TEXT NOT NULL,
+            is_official INTEGER NOT NULL DEFAULT 0 CHECK(is_official IN (0,1)),
+            active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id, code)
+        );
+        CREATE TABLE IF NOT EXISTS contract_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contract_id INTEGER NOT NULL REFERENCES contracts(id),
+            version_number INTEGER NOT NULL CHECK(version_number > 0),
+            title_snapshot TEXT NOT NULL,
+            body_snapshot TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(contract_id, version_number)
+        );
+        CREATE TABLE IF NOT EXISTS contract_approvals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contract_id INTEGER NOT NULL REFERENCES contracts(id),
+            version_number INTEGER NOT NULL,
+            stage TEXT NOT NULL CHECK(stage IN ('legal','finance','executive')),
+            approver_id TEXT NOT NULL,
+            decision TEXT NOT NULL CHECK(decision IN ('approved','rejected')),
+            comment TEXT NOT NULL DEFAULT '',
+            decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(contract_id, version_number, stage)
+        );
+        CREATE TRIGGER IF NOT EXISTS prevent_version_after_archive
+        BEFORE INSERT ON contract_versions
+        WHEN (SELECT status FROM contracts WHERE id=NEW.contract_id) = 'archived'
+        BEGIN
+            SELECT RAISE(ABORT, 'archived contracts cannot receive new versions');
+        END;
+        """)
+
+
+class TemplateCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    code: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1)
+    is_official: bool = False
+
+
+class ContractFromTemplate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+    created_by: str = Field(min_length=1, max_length=120)
+
+
+class VersionCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1)
+    created_by: str = Field(min_length=1, max_length=120)
+
+
+class ApprovalDecision(BaseModel):
+    stage: str
+    approver_id: str = Field(min_length=1, max_length=120)
+    decision: str
+    comment: str = Field(default="", max_length=4000)
+
+
+@router.post("/templates", status_code=201)
+def create_template(payload: TemplateCreate):
+    try:
+        with connect() as db:
+            cur = db.execute(
+                """INSERT INTO contract_templates(company_id,code,name,body,is_official)
+                   VALUES(?,?,?,?,?)""",
+                (payload.company_id, payload.code, payload.name, payload.body, int(payload.is_official)),
+            )
+            row = db.execute("SELECT * FROM contract_templates WHERE id=?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+    except Exception as exc:
+        if "UNIQUE constraint failed" in str(exc):
+            raise HTTPException(409, "کد الگو در این شرکت تکراری است") from exc
+        raise
+
+
+@router.get("/templates")
+def list_templates(company_id: str):
+    with connect() as db:
+        rows = db.execute(
+            "SELECT * FROM contract_templates WHERE company_id=? AND active=1 ORDER BY name",
+            (company_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@router.post("/templates/{template_id}/contracts", status_code=201)
+def create_from_template(template_id: int, payload: ContractFromTemplate):
+    with connect() as db:
+        template = db.execute(
+            "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1",
+            (template_id, payload.company_id),
+        ).fetchone()
+        if template is None:
+            raise HTTPException(404, "الگوی فعال در شرکت موردنظر یافت نشد")
+        try:
+            cur = db.execute(
+                "INSERT INTO contracts(company_id,contract_number,title) VALUES(?,?,?)",
+                (payload.company_id, payload.contract_number, payload.title),
+            )
+            contract_id = cur.lastrowid
+            db.execute(
+                """INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by)
+                   VALUES(?,?,?,?,?)""",
+                (contract_id, 1, payload.title, template["body"], payload.created_by),
+            )
+        except Exception as exc:
+            if "UNIQUE constraint failed" in str(exc):
+                raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
+            raise
+        return dict(db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone())
+
+
+@router.get("/contracts/{contract_id}/versions")
+def list_versions(contract_id: int, company_id: str):
+    with connect() as db:
+        contract = db.execute(
+            "SELECT id FROM contracts WHERE id=? AND company_id=?", (contract_id, company_id)
+        ).fetchone()
+        if contract is None:
+            raise HTTPException(404, "قرارداد یافت نشد")
+        rows = db.execute(
+            "SELECT * FROM contract_versions WHERE contract_id=? ORDER BY version_number DESC",
+            (contract_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@router.post("/contracts/{contract_id}/versions", status_code=201)
+def add_version(contract_id: int, payload: VersionCreate):
+    with connect() as db:
+        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "قرارداد یافت نشد")
+        if row["status"] == "archived":
+            raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
+        number = row["current_version"] + 1
+        db.execute(
+            "INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by) VALUES(?,?,?,?,?)",
+            (contract_id, number, payload.title, payload.body, payload.created_by),
+        )
+        db.execute(
+            "UPDATE contracts SET title=?,current_version=?,approved_version=NULL,status='draft' WHERE id=?",
+            (payload.title, number, contract_id),
+        )
+        return dict(db.execute("SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
+                               (contract_id, number)).fetchone())
+
+
+@router.post("/contracts/{contract_id}/submit")
+def submit_for_approval(contract_id: int):
+    with connect() as db:
+        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "قرارداد یافت نشد")
+        if row["status"] != "draft":
+            raise HTTPException(409, "فقط پیش‌نویس قابل ارسال برای تأیید است")
+        db.execute("UPDATE contracts SET status='review' WHERE id=?", (contract_id,))
+        return {"contract_id": contract_id, "version": row["current_version"],
+                "required_stages": list(APPROVAL_STAGES), "status": "review"}
+
+
+@router.post("/contracts/{contract_id}/approvals")
+def record_approval(contract_id: int, payload: ApprovalDecision):
+    if payload.stage not in APPROVAL_STAGES or payload.decision not in ("approved", "rejected"):
+        raise HTTPException(422, "مرحله یا تصمیم تأیید نامعتبر است")
+    with connect() as db:
+        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "قرارداد یافت نشد")
+        if row["status"] != "review":
+            raise HTTPException(409, "قرارداد در وضعیت بررسی نیست")
+        version = row["current_version"]
+        prior = db.execute(
+            "SELECT stage,decision FROM contract_approvals WHERE contract_id=? AND version_number=?",
+            (contract_id, version),
+        ).fetchall()
+        decisions = {item["stage"]: item["decision"] for item in prior}
+        expected = next((stage for stage in APPROVAL_STAGES if stage not in decisions), None)
+        if payload.stage != expected:
+            raise HTTPException(409, f"مرحله بعدی مورد انتظار: {expected}")
+        db.execute(
+            """INSERT INTO contract_approvals(contract_id,version_number,stage,approver_id,decision,comment)
+               VALUES(?,?,?,?,?,?)""",
+            (contract_id, version, payload.stage, payload.approver_id, payload.decision, payload.comment),
+        )
+        if payload.decision == "rejected":
+            db.execute("UPDATE contracts SET status='draft',approved_version=NULL WHERE id=?", (contract_id,))
+            return {"status": "draft", "decision": "rejected", "stage": payload.stage}
+        decisions[payload.stage] = "approved"
+        if all(decisions.get(stage) == "approved" for stage in APPROVAL_STAGES):
+            db.execute(
+                "UPDATE contracts SET status='approved',approved_version=? WHERE id=?",
+                (version, contract_id),
+            )
+            return {"status": "approved", "approved_version": version}
+        return {"status": "review", "approved_stage": payload.stage,
+                "next_stage": APPROVAL_STAGES[len(decisions)]}
+
+
+@router.get("/contracts/{contract_id}/approvals")
+def list_approvals(contract_id: int, company_id: str):
+    with connect() as db:
+        contract = db.execute(
+            "SELECT id FROM contracts WHERE id=? AND company_id=?", (contract_id, company_id)
+        ).fetchone()
+        if contract is None:
+            raise HTTPException(404, "قرارداد یافت نشد")
+        rows = db.execute(
+            "SELECT * FROM contract_approvals WHERE contract_id=? ORDER BY version_number, id",
+            (contract_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
