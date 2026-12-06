@@ -1,92 +1,106 @@
 # Project checkpoint — 2026-12-06
 
-## Source of truth
+## Source of truth and verified baseline
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
-- Branch: main
-- Checkpoint source commit: 39990b74ce394994a9822d02e8a12901164338cb
-- CI run: #79 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47692710440
-- CI result: success
-- Verified Python tests: 18 passed, 1 dependency deprecation warning
-- Latest source/docs commit on main at checkpoint edit time: audit and security documentation follow-up runs #80/#81.
-- Additional CI gates: compileall, node --check app/static/app.js, and docker build --tag holding-smart:ci . all passed.
+- Branch: `main`
+- Verified source commit: `19f51886f67220625a69717acd33b2e9198ead55`
+- CI run #161: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47697152653
+- Overall CI conclusion: **success**
+- Main test job: **22 passed, 2 skipped, 1 dependency deprecation warning**
+- Separate PostgreSQL 16 integration job: **success**
+- Compose runtime smoke: **success**; API connected as `holding_app`
+- SHA-256 manifest: **47 files verified** and uploaded as CI artifact `holding-smart-source-manifest` (30-day artifact retention).
 
-This checkpoint describes the code at the source commit above. The checkpoint document itself is a new commit and will be validated by the subsequent CI run.
+The main job ran Python compilation, JavaScript syntax validation, Docker image build, all SQLite/development tests, complete Docker Compose startup, runtime-role verification, manifest generation and strict manifest verification. The PostgreSQL job ran migrations and the contract/commercial integration tests with a non-superuser runtime role.
 
-## Implemented and CI-validated
+## Implemented capabilities
 
 ### Contracts
-- Company-scoped contract registration and listing.
-- Official/personal contract templates and contract creation from a selected template.
-- Version snapshots and version listing.
-- Ordered legal → finance → executive review.
-- Rejected version must be revised before resubmission.
-- Only the current approved version can be archived; archived contracts cannot receive new versions.
-- In authenticated mode, authenticated user identity is used for creator and approver attribution.
-- Authenticated contract creator cannot approve the same version.
-- A different authenticated account is required for each approval stage of the same version.
+- Company-scoped contract register and unique contract number.
+- Official/personal templates and contract creation from template.
+- Version snapshots and history.
+- Ordered legal → finance → executive approvals.
+- Rejection requires a new version before resubmission.
+- A new version invalidates the previous approval.
+- Archive requires approval of the current version; archived contracts cannot receive new versions.
+- Authenticated creator cannot approve their own version.
+- Distinct authenticated accounts are required for each stage of the same version.
 
 ### Commercial affairs
-- Supplier registration/listing.
-- RFQ creation with invited suppliers.
-- Quotation submission only by invited suppliers.
-- Quotation comparison.
-- Purchase order creation from quotation and issue.
-- Partial/full receipt with aggregate receipt amount capped at order amount.
-- Return per receipt with amount capped at remaining returnable amount.
-- Purchase order register includes amount, received balance, returns and outstanding receipt amount.
+- Suppliers and supplier invitations.
+- RFQs, invited-supplier quotations and quotation comparison.
+- Purchase order creation from a quotation and controlled issue.
+- Partial/full receipt; cumulative receipt value cannot exceed PO value.
+- Return per receipt; cumulative return value cannot exceed the value of that receipt.
+- Purchase register with received, returned and outstanding amounts.
 
-### Application and operations
-- Persian RTL responsive dashboard with contract, template, supplier, RFQ, purchase-order, receipt and return workspaces.
-- Login/logout UI for protected mode.
-- Password hashing, opaque bearer sessions, 12-hour expiry and session revocation.
-- Company membership and role checks for business endpoints.
-- Append-only SQLite audit events for contract, template, supplier, RFQ, quotation, order, receipt and return mutations; manager-only company audit endpoint.
-- Initial user provisioning helper with interactive password entry.
-- Windows local launch helper.
-- Dockerfile using a non-root runtime user and local Compose configuration.
-- SQLite development backup, restore and integrity check scripts.
-- .gitignore, .env.example, install instructions and security/release gates.
+### Identity, authorization and audit
+- PBKDF2-HMAC-SHA256 password hashes and random salts.
+- Opaque bearer sessions, 12-hour expiry and revocable logout.
+- Company memberships and the `user`, `specialist`, `manager`, `senior_manager` role ladder.
+- Authenticated actor attribution for approvals and business mutations.
+- Append-only business audit records and manager-only audit viewer/API.
+- The application role cannot UPDATE/DELETE audit records.
 
-## Current local launch
+### PostgreSQL and deployment
+- SQLite fallback for direct Python/Windows development.
+- PostgreSQL 16 Compose deployment with three separated roles: bootstrap administrator, migrator and runtime app.
+- Ordered, immutable SQL migrations with checksum verification and advisory locking.
+- HMAC-signed, short-lived, transaction-local tenant context.
+- Forced PostgreSQL RLS on the main contract and commercial tables, including child/receipt/return/audit records.
+- Runtime app is non-superuser, has no BYPASSRLS, does not own application tables and cannot create schema objects.
+- Full Compose bootstrap/startup smoke tested in CI.
+- Windows launcher, Dockerfile, Compose, interactive user provisioning, SQLite maintenance tools and SHA-256 manifest generator.
 
-Windows PowerShell from repository root:
+## Install/run pointers
 
-    Set-ExecutionPolicy -Scope Process Bypass
-    .\scripts\run_windows.ps1
+Windows direct-run (SQLite development):
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\\scripts\\run_windows.ps1
+```
+
+Docker Compose (PostgreSQL 16): copy `.env.example` to `.env`, replace all four credential/key placeholders with independent random secrets, then run:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+```
+
+Provision the first manager only after bootstrap and app startup:
+
+```powershell
+docker compose exec holding-smart python -m scripts.manage_users --email admin@example.com --full-name "Holding Admin" --company-id holding --role senior_manager
+```
 
 Dashboard: http://127.0.0.1:8000/
 
-Docker local development:
+Full setup and environment details are in `README.md`.
 
-    Copy-Item .env.example .env
-    docker compose up --build -d
+## Release integrity
 
-For protected local mode, set HOLDING_SMART_AUTH_REQUIRED=true in the local .env before starting the container, then provision a user with:
+Generate and verify a local source manifest:
 
-    docker compose exec holding-smart python -m scripts.manage_users --email admin@example.com --full-name "Holding Admin" --company-id holding --role senior_manager
+```powershell
+python -m scripts.release_manifest create
+python -m scripts.release_manifest verify
+```
 
-See README.md for full instructions.
+The CI workflow creates and verifies `MANIFEST.sha256`, then uploads it as an artifact named `holding-smart-source-manifest`. The current verified run contains 47 checksummed files. The manifest excludes local secrets, private key material, databases, caches and virtual environments; `.env.example` is included.
 
-## Not yet production-ready
+## Remaining production gates
 
-- SQLite remains the active database; PostgreSQL, reviewed migrations and RLS are not implemented.
-- SSO/MFA, account recovery, login rate limiting/lockout and administrative session management remain.
-- The current role ladder permits manager-level users to fill legal or finance approval stage; distinct user accounts are enforced, but separate permission groups for those stages are not.
-- Audit events are guarded against ordinary UPDATE/DELETE by SQLite triggers; external/WORM retention and cryptographic tamper evidence are not implemented.
-- Secure attachment/document storage, malware scanning, encryption/key lifecycle and signed downloads remain.
-- Purchase order line items, quantities, warehouse/inventory controls and detailed inspection/delivery state remain.
-- Production TLS/reverse proxy, secrets, monitoring, penetration testing, end-to-end browser coverage and Windows service installer remain.
-- Backup/restore helpers cover SQLite development only, not production disaster recovery.
-- Docker image build is validated; Docker Compose runtime smoke test, Windows native execution and production deployment have not been performed here.
+- Dedicated per-user RLS/least-privilege procedures for `auth_users`, `company_memberships` and `auth_sessions`; move account provisioning away from the public application role.
+- Organization SSO, MFA, recovery, login rate limiting and administrator session revocation.
+- Separate permission groups for legal, finance and executive approval according to organizational policy.
+- Independent WORM audit storage, cryptographic hash-chain/signature and tested retention.
+- Secure document/attachment storage, malware scanning, encryption and key lifecycle.
+- Purchase order line items, quantities/units, warehouse receipt, inspection and quantity-based returns.
+- Production PostgreSQL backup/restore drills, encrypted off-site retention, failover and connection pooling.
+- Production TLS/reverse-proxy, secrets manager, monitoring, dependency scanning and penetration test.
+- Browser E2E suite, Windows native installation/service test and load testing for the expected 500+ users.
+- Independent threat modelling and security review of RLS, HMAC context, role grants and tenant-boundary operations.
 
-Do not use the current SQLite/development setup for confidential or live organizational data. Passing CI is not security certification or production sign-off.
-
-## Immediate next engineering queue
-
-1. Implement PostgreSQL with versioned Alembic migrations and tenant-safe RLS policies.
-2. Add durable append-only audit events across all business mutations.
-3. Add SSO/MFA integration seam and login throttling/session administration.
-4. Complete order line items, quantities, goods inspection and warehouse receipt/return.
-5. Implement secure document attachments and archive package integrity checks.
-6. Add browser E2E, PostgreSQL integration, migration and security tests; validate Windows installer and recovery drills.
+**Release decision:** the repository is runnable and CI-validated in the tested CI environment; the product is **not yet approved for production or confidential live data**. CI success is not a security certification. Windows host installation and production recovery have not been independently tested.
