@@ -33,9 +33,10 @@ ROLE_LEVEL = {
 
 
 def auth_required() -> bool:
+    # PostgreSQL always requires authenticated, tenant-scoped requests.
     environment = os.getenv("HOLDING_SMART_ENV", "development").lower()
     explicitly_enabled = os.getenv("HOLDING_SMART_AUTH_REQUIRED", "false").lower() == "true"
-    return environment == "production" or explicitly_enabled
+    return is_postgres() or environment == "production" or explicitly_enabled
 
 
 def initialize_auth() -> None:
@@ -176,8 +177,7 @@ def authorize_company(
 ) -> None:
     if actor is None:
         if is_postgres():
-            # Explicitly permit unscoped access only in unauthenticated development mode.
-            db.execute("SELECT set_config('holding.allow_unscoped', 'true', true)")
+            raise HTTPException(401, "احراز هویت برای دسترسی PostgreSQL الزامی است")
         return
     if minimum_role not in ROLE_LEVEL:
         raise ValueError("Unknown minimum role.")
@@ -191,11 +191,24 @@ def authorize_company(
     if highest < ROLE_LEVEL[minimum_role]:
         raise HTTPException(403, "نقش کاربر برای انجام این عملیات کافی نیست")
     if is_postgres():
-        # Transaction-local tenant context is consumed by PostgreSQL RLS policies.
-        db.execute(
-            "SELECT set_config('holding.company_id', ?, true)",
-            (company_id,),
+        # PostgreSQL verifies this HMAC in a SECURITY DEFINER function. The
+        # signing key is not stored in PostgreSQL or exposed to the app DB role.
+        signing_secret = os.getenv("HOLDING_RLS_SECRET", "")
+        if len(signing_secret) < 64:
+            raise HTTPException(503, "کلید امضای زمینه شرکت در تنظیمات سرویس موجود نیست")
+        issued_at = str(int(time.time()))
+        message = f"{company_id}:{actor['user_id']}:{issued_at}".encode("utf-8")
+        signature = hmac.new(
+            signing_secret.encode("utf-8"), message, hashlib.sha256
+        ).hexdigest()
+        context = (
+            ("holding.company_id", company_id),
+            ("holding.user_id", str(actor["user_id"])),
+            ("holding.issued_at", issued_at),
+            ("holding.signature", signature),
         )
+        for setting, value in context:
+            db.execute("SELECT set_config(?, ?, true)", (setting, value))
 
 
 class LoginRequest(BaseModel):
