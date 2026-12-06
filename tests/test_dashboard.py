@@ -37,5 +37,6 @@ def test_dashboard_and_static_assets_are_served():
         assert '/items`,{method:"POST"' in js.text
         assert "/purchase-orders/" in js.text
         assert "refresh-receipts" in js.text
-        assert "receipt_item_id" in js.text
+        assert "items_json" in js.text
+        assert "loadReceipts" in js.text
         assert "Bearer "+'"+sessionToken' in js.text
