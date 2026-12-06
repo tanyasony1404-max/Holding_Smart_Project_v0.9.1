@@ -20,9 +20,11 @@ The PostgreSQL 16 CI pipeline now validates database bootstrap, migration checks
 - Main contract and commercial mutations write audit events. SQLite and PostgreSQL block ordinary audit event UPDATE/DELETE with database triggers and the app role lacks UPDATE/DELETE rights on audit events.
 - PostgreSQL SQL migrations are ordered, protected with an advisory lock, and checksum-verified; an already-applied migration cannot silently change.
 - PostgreSQL Compose uses distinct database administrator, migration-owner and application roles. The runtime app role is a non-superuser, has no BYPASSRLS, does not own application tables and has no schema CREATE privilege.
-- PostgreSQL RLS is enabled and forced on the main business tables: contracts, templates, contract versions/approvals, suppliers, RFQs/invitations/quotations, purchase orders, purchase-order items, receipts/returns and audit events.
+- PostgreSQL RLS is enabled and forced on the main business tables: contracts, templates, contract versions/approvals, suppliers, RFQs/invitations/quotations, purchase orders, purchase-order items, receipt headers and item allocations, return headers and item allocations, and audit events.
 - RLS policies require an HMAC-signed, transaction-local context containing company ID, authenticated user ID and a short-lived issue time. The key is stored in a private database schema inaccessible to the runtime app role.
-- PostgreSQL row locks serialize contract version/approval, purchase-order issue, item registration and receipt/return state changes.
+- PostgreSQL row locks serialize contract version/approval, purchase-order issue, item registration, delivery allocation and return allocation.
+- Receipt allocations are bound to an order item and a receipt; total received quantity cannot exceed the ordered quantity. Return allocations are bound to an item on the same receipt; total returned quantity cannot exceed the received quantity for that receipt line.
+- API validation and PostgreSQL triggers verify line amounts against ordered unit prices and fixed-point quantities.
 - Purchase-order line items store fixed-point quantities (milli-units), unit, unit price and rounded line amount. A purchase order cannot be issued unless it has at least one item and item totals exactly match the source quotation amount.
 
 ## Database verification performed
@@ -55,7 +57,7 @@ See the exact run: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0
 3. Extend the current self-approval/distinct-approver controls with policy-specific legal/finance/executive permission groups and delegation rules.
 4. Extend audit coverage to every sensitive mutation and add independently retained WORM/tamper-evident storage, signed hash-chain verification and retention jobs.
 5. Add secure document/attachment storage, malware scanning, encryption at rest, key management/rotation and controlled downloads.
-6. Complete item-quantity allocation on each goods receipt and return, unit conversion, warehouse/inventory records, delivery inspection and stock movement controls.
+6. Complete warehouse/inventory records, unit conversion rules, serial/batch traceability, goods inspection and stock movement controls.
 7. Implement encrypted PostgreSQL backup/restore, off-site retention, recovery drills and monitoring.
 8. Complete TLS/reverse-proxy hardening, secrets management, connection pooling, dependency scanning, penetration testing, browser end-to-end testing and Windows service installation.
 
