@@ -41,7 +41,10 @@ jobs:
           docker compose exec -T holding-smart python -c "from app.database import connect; d=connect(); r=d.execute('SELECT current_user').fetchone(); assert r['current_user']=='holding_app', r; print('Runtime database role:', r['current_user'])"
       - name: Clean up Docker Compose smoke test
         if: always()
-        run: docker compose down --volumes --remove-orphans || true
+        run: |
+          if [ ! -f .env ]; then cp .env.example .env; fi
+          docker compose down --volumes --remove-orphans || true
+          rm -f .env
       - name: Generate and verify source SHA-256 manifest
         run: |
           python -m scripts.release_manifest create
