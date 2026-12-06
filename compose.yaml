@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: holding_smart
       POSTGRES_USER: holding_smart
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-holding_smart_dev_only}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD in your local .env file}
     volumes:
       - holding_smart_postgres:/var/lib/postgresql/data
     healthcheck:
@@ -24,7 +24,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: postgresql://holding_smart:${POSTGRES_PASSWORD:-holding_smart_dev_only}@postgres:5432/holding_smart
+      DATABASE_URL: postgresql://holding_smart:${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD in your local .env file}@postgres:5432/holding_smart
       HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
       HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-true}
     restart: unless-stopped
