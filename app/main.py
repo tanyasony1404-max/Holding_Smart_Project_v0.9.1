@@ -11,6 +11,7 @@ from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
 from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company, auth_required
 from .audit import router as audit_router, initialize_audit
+from .documents import router as documents_router, initialize_documents
 
 
 @asynccontextmanager
@@ -20,6 +21,7 @@ async def lifespan(_: FastAPI):
     initialize_commercial()
     initialize_auth()
     initialize_audit()
+    initialize_documents()
     yield
 
 
@@ -35,6 +37,7 @@ app.include_router(workflow_router)
 app.include_router(commercial_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
+app.include_router(documents_router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 
