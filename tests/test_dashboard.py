@@ -1,0 +1,16 @@
+from fastapi.testclient import TestClient
+from app.main import app
+
+
+def test_dashboard_and_static_assets_are_served():
+    with TestClient(app) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert 'lang="fa" dir="rtl"' in page.text
+        assert "قراردادها" in page.text
+        css = client.get("/static/styles.css")
+        js = client.get("/static/app.js")
+        assert css.status_code == 200
+        assert "grid-template-columns" in css.text
+        assert js.status_code == 200
+        assert "/api/commercial/suppliers" in js.text
