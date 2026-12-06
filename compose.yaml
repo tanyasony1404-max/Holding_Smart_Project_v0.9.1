@@ -26,6 +26,8 @@ services:
       DATABASE_ADMIN_URL: postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}@postgres:5432/holding_smart
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set a unique POSTGRES_APP_PASSWORD in your local .env file}
       POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?Set a unique POSTGRES_MIGRATOR_PASSWORD in your local .env file}
+      MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:${POSTGRES_MIGRATOR_PASSWORD:?Set POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/holding_smart
+      HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET in your local .env file}
     restart: "no"
 
   holding-smart:
@@ -41,6 +43,7 @@ services:
       MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:${POSTGRES_MIGRATOR_PASSWORD:?Set POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/holding_smart
       HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
       HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-true}
+      HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET in your local .env file}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
