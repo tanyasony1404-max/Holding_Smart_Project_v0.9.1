@@ -41,6 +41,22 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 "004_purchase_order_items.sql",
                 "005_receipt_return_item_allocations.sql",
             ]
+            protected_tables = db.execute(
+                """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
+                   FROM pg_class c
+                   JOIN pg_namespace n ON n.oid=c.relnamespace
+                   WHERE n.nspname='public' AND c.relname IN (
+                     'contracts','contract_templates','contract_versions','contract_approvals',
+                     'suppliers','rfqs','rfq_invitations','quotations','purchase_orders',
+                     'purchase_order_receipts','purchase_order_returns','audit_events',
+                     'purchase_order_items','purchase_order_receipt_items',
+                     'purchase_order_return_items'
+                   )
+                   ORDER BY c.relname"""
+            ).fetchall()
+            assert len(protected_tables) == 15
+            assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
+
 
         create_user_membership(email, "PostgreSQL CI Manager", password, company, "manager")
         login = client.post("/api/auth/login", json={"email": email, "password": password})
@@ -214,6 +230,18 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         )
         assert returned.status_code == 201
         assert returned.json()["remaining_returnable_minor"] == 120000
+        assert returned.json()["items"][0]["quantity_milli"] == 40
+
+        # No signed tenant context means child allocation tables reveal no records.
+        with connect() as db:
+            assert db.execute(
+                "SELECT id FROM purchase_order_receipt_items WHERE order_id=?",
+                (order_id,),
+            ).fetchall() == []
+            assert db.execute(
+                "SELECT id FROM purchase_order_return_items WHERE order_id=?",
+                (order_id,),
+            ).fetchall() == []
 
         audit = client.get("/api/audit?company_id=" + company, headers=headers)
         assert audit.status_code == 200
