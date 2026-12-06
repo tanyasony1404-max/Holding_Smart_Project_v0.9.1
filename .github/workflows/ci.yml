@@ -42,6 +42,16 @@ jobs:
       - name: Clean up Docker Compose smoke test
         if: always()
         run: docker compose down --volumes --remove-orphans || true
+      - name: Generate and verify source SHA-256 manifest
+        run: |
+          python -m scripts.release_manifest create
+          python -m scripts.release_manifest verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: holding-smart-source-manifest
+          path: MANIFEST.sha256
+          if-no-files-found: error
+          retention-days: 30
 
   postgres-integration:
     runs-on: ubuntu-latest
