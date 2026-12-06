@@ -20,6 +20,28 @@ jobs:
       - run: node --check app/static/app.js
       - run: docker build --tag holding-smart:ci .
       - run: pytest
+      - name: Docker Compose PostgreSQL runtime smoke test
+        run: |
+          cat > .env <<'ENV'
+          POSTGRES_ADMIN_PASSWORD=ci_compose_admin_password_2026
+          POSTGRES_APP_PASSWORD=ci_compose_app_password_2026
+          POSTGRES_MIGRATOR_PASSWORD=ci_compose_migrator_password_2026
+          HOLDING_RLS_SECRET=ci_compose_rls_hmac_secret_0123456789abcdef0123456789abcdef0123456789abcdef
+          HOLDING_SMART_ENV=development
+          HOLDING_SMART_AUTH_REQUIRED=true
+          ENV
+          docker compose up --build -d
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:8000/health > /tmp/holding-health.json; then
+              break
+            fi
+            sleep 2
+          done
+          python -c "import json; d=json.load(open('/tmp/holding-health.json')); assert d['status']=='ok' and d['auth_required'] is True, d"
+          docker compose exec -T holding-smart python -c "from app.database import connect; d=connect(); r=d.execute('SELECT current_user').fetchone(); assert r['current_user']=='holding_app', r; print('Runtime database role:', r['current_user'])"
+      - name: Clean up Docker Compose smoke test
+        if: always()
+        run: docker compose down --volumes --remove-orphans || true
 
   postgres-integration:
     runs-on: ubuntu-latest
