@@ -48,3 +48,23 @@ def test_approval_order_is_enforced():
             "stage": "finance", "approver_id": "f1", "decision": "approved"
         })
         assert response.status_code == 409
+
+
+def test_rejection_requires_new_version_before_resubmission():
+    with TestClient(app) as client:
+        item = client.post("/api/contracts", json={
+            "company_id": "co-3", "contract_number": "C-REJ", "title": "قرارداد قابل اصلاح"
+        }).json()
+        cid = item["id"]
+        assert client.post(f"/api/contracts/{cid}/submit").status_code == 200
+        rejected = client.post(f"/api/contracts/{cid}/approvals", json={
+            "stage": "legal", "approver_id": "legal-reviewer", "decision": "rejected",
+            "comment": "نیازمند اصلاح"
+        })
+        assert rejected.status_code == 200
+        assert client.post(f"/api/contracts/{cid}/submit").status_code == 409
+        version = client.post(f"/api/contracts/{cid}/versions", json={
+            "title": "نسخه اصلاح‌شده", "body": "متن اصلاح‌شده", "created_by": "author"
+        })
+        assert version.status_code == 201
+        assert client.post(f"/api/contracts/{cid}/submit").status_code == 200
