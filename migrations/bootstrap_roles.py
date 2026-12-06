@@ -64,6 +64,12 @@ def provision_roles() -> None:
             )
         )
         db.execute(
+            sql.SQL("GRANT CREATE ON DATABASE {} TO {}").format(
+                sql.Identifier(database_name),
+                sql.Identifier(MIGRATOR_ROLE),
+            )
+        )
+        db.execute(
             sql.SQL("GRANT USAGE, CREATE ON SCHEMA public TO {}").format(
                 sql.Identifier(MIGRATOR_ROLE)
             )
