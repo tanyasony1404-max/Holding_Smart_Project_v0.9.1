@@ -51,20 +51,36 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     const statusLabels={open:"باز",closed:"بسته",awarded:"برنده تعیین شد",cancelled:"لغو شد"};
     $("#rfqs-table").innerHTML=rows.length?rows.map(r=>{
       let actions="";
+      if(r.quotation_count>0){
+        actions+=`<button type="button" data-rfq-action="compare" data-rfq-id="${r.id}" data-rfq-number="${escapeHtml(r.rfq_number)}" data-rfq-status="${r.status}">مقایسه پیشنهادها</button>`;
+      }
       if(r.status==="open"){
-        actions=`<button type="button" data-rfq-action="quote" data-rfq-id="${r.id}">ثبت پیشنهاد</button>
+        actions+=`<button type="button" data-rfq-action="quote" data-rfq-id="${r.id}">ثبت پیشنهاد</button>
           <button type="button" data-rfq-action="close" data-rfq-id="${r.id}">بستن</button>
           <button type="button" data-rfq-action="cancel" data-rfq-id="${r.id}">لغو</button>`;
       }else if(r.status==="closed"){
-        actions=`<button type="button" data-rfq-action="cancel" data-rfq-id="${r.id}">لغو</button>`;
+        actions+=`<button type="button" data-rfq-action="cancel" data-rfq-id="${r.id}">لغو</button>`;
       }else if(r.status==="awarded"){
-        actions='<span class="muted">سفارش برنده ایجاد شده</span>';
-      }else{
+        actions+='<span class="muted">سفارش برنده ایجاد شده</span>';
+      }else if(!actions){
         actions='<span class="muted">عملیات پایان یافته</span>';
       }
       return `<tr><td>${escapeHtml(r.rfq_number)}</td><td>${escapeHtml(r.title)}</td><td>${escapeHtml(statusLabels[r.status]||r.status)}</td><td>${Number(r.invited_supplier_count).toLocaleString("fa-IR")}</td><td>${Number(r.quotation_count).toLocaleString("fa-IR")}</td><td>${actions}</td></tr>`;
     }).join(""):'<tr><td colspan="6">استعلامی برای این شرکت ثبت نشده است.</td></tr>';
   }catch(err){$("#rfqs-table").innerHTML=`<tr><td colspan="6">${escapeHtml(err.message)}</td></tr>`;toast(err.message)}
+}
+async function loadRfqComparison(rfqId,rfqNumber,status){
+  const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
+  const result=await request(`/api/commercial/rfqs/${rfqId}/comparison?company_id=${encodeURIComponent(company)}`);
+  $("#rfq-comparison-title").textContent=`استعلام ${rfqNumber} — ${result.quotations.length} پیشنهاد`;
+  const rows=result.quotations||[];
+  $("#rfq-comparison-table").innerHTML=rows.length?rows.map(q=>{
+    const action=status==="open"
+      ?`<button type="button" class="primary" data-quotation-award="${q.id}" data-rfq-id="${rfqId}" data-rfq-number="${escapeHtml(rfqNumber)}">انتخاب و ایجاد سفارش</button>`
+      :'<span class="muted">انتخاب برنده در این وضعیت غیرفعال است</span>';
+    return `<tr><td>${escapeHtml(q.supplier_name)}</td><td>${Number(q.amount_minor).toLocaleString("fa-IR")}</td><td>${escapeHtml(q.currency)}</td><td>${Number(q.delivery_days).toLocaleString("fa-IR")} روز</td><td>${escapeHtml(q.notes||"—")}</td><td>${action}</td></tr>`;
+  }).join(""):'<tr><td colspan="6">پیشنهادی برای این استعلام ثبت نشده است.</td></tr>';
+  $("#rfq-comparison-panel").classList.remove("hidden");
 }
 $("#refresh-rfqs").addEventListener("click",loadRfqs);
 $("#rfqs-table").addEventListener("click",async e=>{
@@ -73,6 +89,11 @@ $("#rfqs-table").addEventListener("click",async e=>{
   const action=button.dataset.rfqAction;
   const rfqId=Number(button.dataset.rfqId);
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
+  if(action==="compare"){
+    try{await loadRfqComparison(rfqId,button.dataset.rfqNumber,button.dataset.rfqStatus)}
+    catch(err){toast(err.message)}
+    return;
+  }
   if(action==="quote"){
     $("#quotation-form [name=company_id]").value=company;
     $("#quotation-form [name=rfq_id]").value=rfqId;
@@ -81,11 +102,23 @@ $("#rfqs-table").addEventListener("click",async e=>{
     return;
   }
   try{
-    const result=await request(`/api/commercial/rfqs/${rfqId}/${action}?company_id=${encodeURIComponent(company)}`,{method:"POST"});
+    await request(`/api/commercial/rfqs/${rfqId}/${action}?company_id=${encodeURIComponent(company)}`,{method:"POST"});
     $("#rfq-result").textContent=action==="close"?"استعلام بسته شد.":"استعلام لغو شد.";
     toast("وضعیت استعلام ثبت شد.");
     await loadRfqs();
   }catch(err){$("#rfq-result").textContent=err.message;toast(err.message)}
+});
+$("#rfq-comparison-table").addEventListener("click",e=>{
+  const button=e.target.closest("[data-quotation-award]");
+  if(!button)return;
+  const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
+  const quotationId=Number(button.dataset.quotationAward);
+  const rfqId=Number(button.dataset.rfqId);
+  $("#purchase-order-form [name=company_id]").value=company;
+  $("#purchase-order-form [name=quotation_id]").value=quotationId;
+  $("#purchase-order-form [name=po_number]").value="PO-"+rfqId;
+  navigate("orders");
+  toast("پیشنهاد انتخاب شد؛ شماره سفارش را بررسی و ایجاد سفارش را اجرا کنید. تعیین برنده با تأیید مدیر انجام می‌شود.");
 });
 $("#rfq-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);data.supplier_ids=data.supplier_ids.split(",").map(x=>Number(x.trim())).filter(Number.isInteger);try{const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});$("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";toast("استعلام ایجاد شد");await loadRfqs()}catch(err){toast(err.message)}});request("/health").then(info=>{authRequired=Boolean(info.auth_required);$("#connection").textContent="اتصال برقرار";if(authRequired){$("#login-panel").classList.remove("hidden")}else{loadMetrics()}}).catch(()=>{$("#connection").textContent="عدم اتصال به سرور";toast("ارتباط با سرویس برقرار نشد")});
 $("#login-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);try{const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify(data)});sessionToken=result.access_token;$("#login-panel").classList.add("hidden");$("#logout-button").classList.remove("hidden");$("#connection").textContent="ورود: "+result.user.full_name;toast("ورود با موفقیت انجام شد");loadMetrics()}catch(err){toast(err.message)}});
