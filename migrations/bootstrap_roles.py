@@ -112,6 +112,12 @@ def provision_roles() -> None:
                ON CONFLICT(id) DO UPDATE SET secret=EXCLUDED.secret""",
             (rls_secret.encode("utf-8"),),
         )
+        # Tighten identity and audit tables beyond the general business DML grant.
+        db.execute("REVOKE UPDATE, DELETE ON auth_users, company_memberships FROM holding_app")
+        db.execute("REVOKE UPDATE, DELETE ON auth_sessions FROM holding_app")
+        db.execute("GRANT UPDATE (revoked_at) ON auth_sessions TO holding_app")
+        db.execute("REVOKE UPDATE, DELETE ON audit_events FROM holding_app")
+        db.execute("REVOKE ALL ON holding_private.rls_secrets FROM holding_app")
 
     print("PostgreSQL application and migration roles are provisioned.")
     print("Schema migrations are applied by the non-superuser migrator role.")
