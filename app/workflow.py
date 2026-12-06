@@ -4,7 +4,7 @@ When authentication is enabled, company membership and role checks are applied
 server-side and the approver identity is derived from the authenticated session.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .database import connect, is_postgres
@@ -171,16 +171,22 @@ def list_versions(contract_id: int, company_id: str, actor: dict | None = Depend
 
 
 @router.post("/contracts/{contract_id}/versions", status_code=201)
-def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = Depends(current_actor_optional)):
+def add_version(
+    contract_id: int,
+    payload: VersionCreate,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
         row = db.execute(
-            "SELECT * FROM contracts WHERE id=?" + (" FOR UPDATE" if is_postgres() else ""),
-            (contract_id,),
+            "SELECT * FROM contracts WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (contract_id, company_id),
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
-        authorize_company(db, actor, row["company_id"], "specialist")
         if row["status"] == "archived":
             raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
         number = row["current_version"] + 1
@@ -201,16 +207,21 @@ def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = D
 
 
 @router.post("/contracts/{contract_id}/submit")
-def submit_for_approval(contract_id: int, actor: dict | None = Depends(current_actor_optional)):
+def submit_for_approval(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
         row = db.execute(
-            "SELECT * FROM contracts WHERE id=?" + (" FOR UPDATE" if is_postgres() else ""),
-            (contract_id,),
+            "SELECT * FROM contracts WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (contract_id, company_id),
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
-        authorize_company(db, actor, row["company_id"], "specialist")
         if row["status"] != "draft":
             raise HTTPException(409, "فقط پیش‌نویس قابل ارسال برای تأیید است")
         rejected = db.execute(
@@ -229,19 +240,25 @@ def submit_for_approval(contract_id: int, actor: dict | None = Depends(current_a
 
 
 @router.post("/contracts/{contract_id}/approvals")
-def record_approval(contract_id: int, payload: ApprovalDecision, actor: dict | None = Depends(current_actor_optional)):
+def record_approval(
+    contract_id: int,
+    payload: ApprovalDecision,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
     if payload.stage not in APPROVAL_STAGES or payload.decision not in ("approved", "rejected"):
         raise HTTPException(422, "مرحله یا تصمیم تأیید نامعتبر است")
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        required_role = "senior_manager" if payload.stage == "executive" else "manager"
+        authorize_company(db, actor, company_id, required_role)
         row = db.execute(
-            "SELECT * FROM contracts WHERE id=?" + (" FOR UPDATE" if is_postgres() else ""),
-            (contract_id,),
+            "SELECT * FROM contracts WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (contract_id, company_id),
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
-        required_role = "senior_manager" if payload.stage == "executive" else "manager"
-        authorize_company(db, actor, row["company_id"], required_role)
         if row["status"] != "review":
             raise HTTPException(409, "قرارداد در وضعیت بررسی نیست")
         version = row["current_version"]
