@@ -32,8 +32,10 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             versions = db.execute(
                 "SELECT version,checksum_sha256 FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 1
-            assert versions[0]["version"] == "001_initial_schema.sql"
+            assert [row["version"] for row in versions] == [
+                "001_initial_schema.sql",
+                "002_tenant_row_level_security.sql",
+            ]
 
         create_user_membership(email, "PostgreSQL CI Manager", password, company, "manager")
         login = client.post("/api/auth/login", json={"email": email, "password": password})
