@@ -4,10 +4,11 @@ This development slice deliberately does not claim authenticated identity. The
 approver_id field is temporary and must be replaced by server-verified identity
 and RBAC before any organizational deployment.
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .database import connect
+from .auth import authorize_company, current_actor_optional
 
 router = APIRouter(prefix="/api", tags=["templates-and-approvals"])
 APPROVAL_STAGES = ("legal", "finance", "executive")
@@ -86,9 +87,10 @@ class ApprovalDecision(BaseModel):
 
 
 @router.post("/templates", status_code=201)
-def create_template(payload: TemplateCreate):
+def create_template(payload: TemplateCreate, actor: dict | None = Depends(current_actor_optional)):
     try:
         with connect() as db:
+            authorize_company(db, actor, payload.company_id, "specialist")
             cur = db.execute(
                 """INSERT INTO contract_templates(company_id,code,name,body,is_official)
                    VALUES(?,?,?,?,?)""",
@@ -103,8 +105,9 @@ def create_template(payload: TemplateCreate):
 
 
 @router.get("/templates")
-def list_templates(company_id: str):
+def list_templates(company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         rows = db.execute(
             "SELECT * FROM contract_templates WHERE company_id=? AND active=1 ORDER BY name",
             (company_id,),
@@ -113,8 +116,9 @@ def list_templates(company_id: str):
 
 
 @router.post("/templates/{template_id}/contracts", status_code=201)
-def create_from_template(template_id: int, payload: ContractFromTemplate):
+def create_from_template(template_id: int, payload: ContractFromTemplate, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, payload.company_id, "specialist")
         template = db.execute(
             "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1",
             (template_id, payload.company_id),
@@ -140,8 +144,9 @@ def create_from_template(template_id: int, payload: ContractFromTemplate):
 
 
 @router.get("/contracts/{contract_id}/versions")
-def list_versions(contract_id: int, company_id: str):
+def list_versions(contract_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         contract = db.execute(
             "SELECT id FROM contracts WHERE id=? AND company_id=?", (contract_id, company_id)
         ).fetchone()
@@ -155,11 +160,12 @@ def list_versions(contract_id: int, company_id: str):
 
 
 @router.post("/contracts/{contract_id}/versions", status_code=201)
-def add_version(contract_id: int, payload: VersionCreate):
+def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+        authorize_company(db, actor, row["company_id"], "specialist")
         if row["status"] == "archived":
             raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
         number = row["current_version"] + 1
@@ -176,11 +182,12 @@ def add_version(contract_id: int, payload: VersionCreate):
 
 
 @router.post("/contracts/{contract_id}/submit")
-def submit_for_approval(contract_id: int):
+def submit_for_approval(contract_id: int, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+        authorize_company(db, actor, row["company_id"], "specialist")
         if row["status"] != "draft":
             raise HTTPException(409, "فقط پیش‌نویس قابل ارسال برای تأیید است")
         rejected = db.execute(
@@ -195,13 +202,15 @@ def submit_for_approval(contract_id: int):
 
 
 @router.post("/contracts/{contract_id}/approvals")
-def record_approval(contract_id: int, payload: ApprovalDecision):
+def record_approval(contract_id: int, payload: ApprovalDecision, actor: dict | None = Depends(current_actor_optional)):
     if payload.stage not in APPROVAL_STAGES or payload.decision not in ("approved", "rejected"):
         raise HTTPException(422, "مرحله یا تصمیم تأیید نامعتبر است")
     with connect() as db:
         row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+        required_role = "senior_manager" if payload.stage == "executive" else "manager"
+        authorize_company(db, actor, row["company_id"], required_role)
         if row["status"] != "review":
             raise HTTPException(409, "قرارداد در وضعیت بررسی نیست")
         version = row["current_version"]
@@ -233,8 +242,9 @@ def record_approval(contract_id: int, payload: ApprovalDecision):
 
 
 @router.get("/contracts/{contract_id}/approvals")
-def list_approvals(contract_id: int, company_id: str):
+def list_approvals(contract_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         contract = db.execute(
             "SELECT id FROM contracts WHERE id=? AND company_id=?", (contract_id, company_id)
         ).fetchone()
