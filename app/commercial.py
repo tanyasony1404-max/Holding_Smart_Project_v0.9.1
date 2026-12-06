@@ -498,12 +498,33 @@ def list_purchase_order_items(
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
         rows = db.execute(
-            "SELECT * FROM purchase_order_items WHERE order_id=? ORDER BY id",
+            """SELECT i.*,
+                      COALESCE((SELECT SUM(ri.quantity_milli)
+                                FROM purchase_order_receipt_items ri
+                                WHERE ri.order_item_id=i.id),0) AS received_quantity_milli,
+                      COALESCE((SELECT SUM(rti.quantity_milli)
+                                FROM purchase_order_return_items rti
+                                JOIN purchase_order_receipt_items ri
+                                  ON ri.id=rti.receipt_item_id AND ri.order_id=rti.order_id
+                                WHERE ri.order_item_id=i.id),0) AS returned_quantity_milli
+               FROM purchase_order_items i
+               WHERE i.order_id=?
+               ORDER BY i.id""",
             (order_id,),
         ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["remaining_to_receive_quantity_milli"] = max(
+                0, item["quantity_milli"] - item["received_quantity_milli"]
+            )
+            item["net_received_quantity_milli"] = max(
+                0, item["received_quantity_milli"] - item["returned_quantity_milli"]
+            )
+            items.append(item)
         return {
             "order": dict(order),
-            "items": [dict(row) for row in rows],
+            "items": items,
             "items_total_minor": sum(row["line_total_minor"] for row in rows),
             "remaining_to_allocate_minor": order["amount_minor"] - sum(
                 row["line_total_minor"] for row in rows
