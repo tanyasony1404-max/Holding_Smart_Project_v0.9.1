@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#182b3a">
+  <title>سامانه قراردادها و امور بازرگانی هلدینگ</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">ه</span><div><strong>سامانه هوشمند هلدینگ</strong><small>قراردادها و امور بازرگانی</small></div></div>
+    <div class="top-meta"><span class="status-dot"></span><span id="connection">در حال اتصال</span></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <p class="nav-caption">فضای کاری</p>
+      <button class="nav-item active" data-view="overview">نمای کلی</button>
+      <button class="nav-item" data-view="contracts">قراردادها</button>
+      <button class="nav-item" data-view="templates">الگوهای قرارداد</button>
+      <button class="nav-item" data-view="suppliers">تأمین‌کنندگان</button>
+      <button class="nav-item" data-view="rfqs">استعلام و پیشنهادها</button>
+      <p class="sidebar-note">نسخه توسعه‌ای — پیش از استفاده عملیاتی، احراز هویت و مجوزها باید تکمیل شوند.</p>
+    </aside>
+    <main class="content">
+      <section class="notice"><strong>محیط توسعه</strong><span>اطلاعات واردشده آزمایشی است. این نسخه هنوز برای داده‌های محرمانه یا استفاده سازمانی آماده نیست.</span></section>
+      <section id="view-overview" class="view">
+        <div class="page-heading"><div><p class="eyebrow">داشبورد</p><h1>نمای کلی عملیات</h1><p class="muted">وضعیت اولیه سامانه قراردادها و بازرگانی</p></div></div>
+        <div class="metrics"><article><span>قراردادهای ثبت‌شده</span><strong id="metric-contracts">—</strong></article><article><span>تأمین‌کنندگان</span><strong id="metric-suppliers">—</strong></article><article><span>استعلام‌های باز</span><strong id="metric-rfqs">—</strong></article></div>
+        <div class="panel"><div class="panel-heading"><h2>دسترسی سریع</h2></div><div class="quick-actions"><button class="primary" data-go="contracts">ثبت قرارداد</button><button data-go="suppliers">ثبت تأمین‌کننده</button><button data-go="rfqs">ایجاد استعلام</button></div></div>
+      </section>
+      <section id="view-contracts" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">مدیریت اسناد</p><h1>قراردادها</h1><p class="muted">ثبت و مشاهده قراردادهای شرکت انتخاب‌شده</p></div></div>
+        <form id="contract-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>شماره قرارداد<input name="contract_number" required></label><label class="wide">عنوان قرارداد<input name="title" required></label><button class="primary wide">ثبت قرارداد</button></form>
+        <div class="panel"><div class="panel-heading"><h2>فهرست قراردادها</h2><button id="refresh-contracts">بروزرسانی</button></div><div class="table-wrap"><table><thead><tr><th>شماره</th><th>عنوان</th><th>وضعیت</th><th>نسخه</th></tr></thead><tbody id="contracts-table"><tr><td colspan="4">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div></div>
+      </section>
+      <section id="view-templates" class="view hidden"><div class="page-heading"><div><p class="eyebrow">مدیریت الگو</p><h1>الگوهای قرارداد</h1></div></div><form id="template-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد الگو<input name="code" required></label><label>نام الگو<input name="name" required></label><label class="wide">متن پایه قرارداد<textarea name="body" rows="6" required></textarea></label><label class="check"><input type="checkbox" name="is_official"> الگوی رسمی</label><button class="primary wide">ثبت الگو</button></form><div id="template-result" class="result"></div></section>
+      <section id="view-suppliers" class="view hidden"><div class="page-heading"><div><p class="eyebrow">تدارکات</p><h1>تأمین‌کنندگان</h1></div></div><form id="supplier-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد تأمین‌کننده<input name="supplier_code" required></label><label class="wide">نام تأمین‌کننده<input name="name" required></label><label>نام رابط<input name="contact_name"></label><label>تلفن<input name="phone"></label><label class="wide">ایمیل<input name="email" type="email"></label><button class="primary wide">ثبت تأمین‌کننده</button></form><div class="panel"><div class="panel-heading"><h2>فهرست تأمین‌کنندگان</h2><button id="refresh-suppliers">بروزرسانی</button></div><div id="suppliers-list" class="list"></div></div></section>
+      <section id="view-rfqs" class="view hidden"><div class="page-heading"><div><p class="eyebrow">فرایند خرید</p><h1>استعلام و پیشنهادها</h1><p class="muted">برای ایجاد استعلام، شناسه تأمین‌کنندگان فعال را با کاما جدا کنید.</p></div></div><form id="rfq-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>شماره استعلام<input name="rfq_number" required></label><label class="wide">عنوان استعلام<input name="title" required></label><label class="wide">شرح<textarea name="description" rows="3"></textarea></label><label class="wide">شناسه تأمین‌کنندگان دعوت‌شده<input name="supplier_ids" placeholder="1, 2" required></label><button class="primary wide">ایجاد استعلام</button></form><div id="rfq-result" class="result"></div></section>
+    </main>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
