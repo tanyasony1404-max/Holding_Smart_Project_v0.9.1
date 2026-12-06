@@ -39,7 +39,19 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
             "company_id": "co-a", "po_number": "PO-1", "quotation_id": q2.json()["id"]
         })
         assert order.status_code == 201
-        issued = client.post(f"/api/commercial/purchase-orders/{order.json()['id']}/issue?company_id=co-a")
+        order_id = order.json()["id"]
+        item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
+            "company_id": "co-a", "item_number": "1", "description": "تجهیز اصلی",
+            "quantity_milli": 1000, "unit": "عدد", "unit_price_minor": 100000
+        })
+        assert item.status_code == 201
+        assert item.json()["line_total_minor"] == 100000
+        items = client.get(
+            f"/api/commercial/purchase-orders/{order_id}/items?company_id=co-a"
+        )
+        assert items.status_code == 200
+        assert items.json()["items_total_minor"] == 100000
+        issued = client.post(f"/api/commercial/purchase-orders/{order_id}/issue?company_id=co-a")
         assert issued.status_code == 200
         assert issued.json()["status"] == "issued"
 
@@ -81,6 +93,11 @@ def test_partial_receipts_full_receipt_and_return_limits():
             "quotation_id": quotation["id"]
         }).json()
         order_id = order["id"]
+        item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
+            "company_id": "co-receipt", "item_number": "1", "description": "کالای قابل تحویل",
+            "quantity_milli": 1000, "unit": "عدد", "unit_price_minor": 1000
+        })
+        assert item.status_code == 201
         assert client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
             "company_id": "co-receipt", "receipt_number": "GRN-0",
             "amount_minor": 100, "notes": "قبل از صدور"
@@ -151,3 +168,83 @@ def test_receipt_and_return_queries_enforce_company_scope():
             "/api/commercial/purchase-orders/999/receipts?company_id=other-company"
         )
         assert response.status_code == 404
+
+
+
+def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-items", "supplier_code": "ITEM-SUP", "name": "تأمین‌کننده اقلام"
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-items", "rfq_number": "ITEM-RFQ", "title": "اقلام سفارش",
+            "supplier_ids": [supplier["id"]]
+        }).json()
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-items",
+            json={"supplier_id": supplier["id"], "amount_minor": 2500,
+                  "currency": "IRR", "delivery_days": 2}
+        ).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-items", "po_number": "ITEM-PO",
+            "quotation_id": quotation["id"]
+        }).json()
+        order_id = order["id"]
+
+        assert client.post(
+            f"/api/commercial/purchase-orders/{order_id}/issue?company_id=co-items"
+        ).status_code == 409
+
+        wrong_company = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/items",
+            json={"company_id": "another-company", "item_number": "1",
+                  "description": "نباید درج شود", "quantity_milli": 1000,
+                  "unit": "عدد", "unit_price_minor": 2500}
+        )
+        assert wrong_company.status_code == 404
+
+        over_limit = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/items",
+            json={"company_id": "co-items", "item_number": "1",
+                  "description": "قلم بیش از سقف", "quantity_milli": 1000,
+                  "unit": "عدد", "unit_price_minor": 2501}
+        )
+        assert over_limit.status_code == 409
+
+        first = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/items",
+            json={"company_id": "co-items", "item_number": "1",
+                  "description": "قلم اول", "quantity_milli": 1000,
+                  "unit": "عدد", "unit_price_minor": 1500}
+        )
+        assert first.status_code == 201
+        assert first.json()["line_total_minor"] == 1500
+
+        second = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/items",
+            json={"company_id": "co-items", "item_number": "2",
+                  "description": "قلم دوم", "quantity_milli": 2000,
+                  "unit": "کیلوگرم", "unit_price_minor": 500}
+        )
+        assert second.status_code == 201
+        assert second.json()["line_total_minor"] == 1000
+
+        items = client.get(
+            f"/api/commercial/purchase-orders/{order_id}/items?company_id=co-items"
+        )
+        assert items.status_code == 200
+        assert items.json()["items_total_minor"] == 2500
+        assert len(items.json()["items"]) == 2
+
+        issued = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/issue?company_id=co-items"
+        )
+        assert issued.status_code == 200
+
+        blocked = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/items",
+            json={"company_id": "co-items", "item_number": "3",
+                  "description": "قلم پس از صدور", "quantity_milli": 1000,
+                  "unit": "عدد", "unit_price_minor": 1}
+        )
+        assert blocked.status_code == 409
