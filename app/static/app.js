@@ -28,15 +28,17 @@ $("#template-contract-form").addEventListener("submit",async e=>{
 });
 $("#contract-workflow-form").addEventListener("submit",async e=>{
   e.preventDefault();const data=formData(e.currentTarget);const id=Number(data.contract_id);let result;
+  const companyId=$("#contract-form [name=company_id]")?.value||"company-demo";
+  const companyQuery="?company_id="+encodeURIComponent(companyId);
   try{
     if(data.action==="submit"){
-      result=await request(`/api/contracts/${id}/submit`,{method:"POST"});
+      result=await request(`/api/contracts/${id}/submit${companyQuery}`,{method:"POST"});
       $("#contract-workflow-result").textContent="قرارداد برای بررسی ارسال شد.";
     }else if(data.action==="archive"){
-      result=await request(`/api/contracts/${id}/transition?target=archived`,{method:"POST"});
+      result=await request(`/api/contracts/${id}/transition?target=archived&company_id=${encodeURIComponent(companyId)}`,{method:"POST"});
       $("#contract-workflow-result").textContent="قرارداد بایگانی شد.";
     }else{
-      result=await request(`/api/contracts/${id}/approvals`,{method:"POST",body:JSON.stringify({stage:data.stage,approver_id:data.approver_id||"local-approver",decision:data.action==="reject"?"rejected":"approved",comment:data.comment||""})});
+      result=await request(`/api/contracts/${id}/approvals${companyQuery}`,{method:"POST",body:JSON.stringify({stage:data.stage,approver_id:data.approver_id||"local-approver",decision:data.action==="reject"?"rejected":"approved",comment:data.comment||""})});
       $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();
@@ -57,7 +59,7 @@ async function loadOrders(){
 $("#quotation-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);const rfqId=Number(d.rfq_id);
   const payload={supplier_id:Number(d.supplier_id),amount_minor:Number(d.amount_minor),currency:d.currency.toUpperCase(),delivery_days:Number(d.delivery_days),notes:d.notes||""};
-  try{const r=await request(`/api/commercial/rfqs/${rfqId}/quotations`,{method:"POST",body:JSON.stringify(payload)});showOrderResult("پیشنهاد ثبت شد؛ شناسه پیشنهاد: "+r.id)}catch(err){toast(err.message)}
+  try{const r=await request(`/api/commercial/rfqs/${rfqId}/quotations?company_id=${encodeURIComponent(d.company_id)}`,{method:"POST",body:JSON.stringify(payload)});showOrderResult("پیشنهاد ثبت شد؛ شناسه پیشنهاد: "+r.id)}catch(err){toast(err.message)}
 });
 $("#purchase-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id)};
