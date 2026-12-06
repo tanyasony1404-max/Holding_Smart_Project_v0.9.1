@@ -285,3 +285,16 @@ APIهای مرتبط:
 - `POST /api/commercial/rfqs/{rfq_id}/close?company_id=...`
 - `POST /api/commercial/rfqs/{rfq_id}/cancel?company_id=...`
 - `POST /api/commercial/purchase-orders` (تعیین برنده و ساخت سفارش در یک تراکنش)
+
+
+## دریافت بسته قابل تحویل از GitHub
+
+پس از موفقیت کامل CI روی شاخه `main`، در صفحه همان اجرای Actions به بخش **Artifacts** بروید و artifact با نام `holding-smart-source-bundle` را دریافت کنید. فایل ZIP شامل سورس commit همان اجرا، README، migrationها، تست‌ها و فایل `MANIFEST.sha256` است. artifact با retention سی‌روزه نگهداری می‌شود؛ برای آرشیو دائمی، ZIP را در مخزن اسناد سازمانی خود نگهداری کنید.
+
+پس از استخراج ZIP، در پوشه ریشه پروژه بررسی یکپارچگی را اجرا کنید:
+
+```powershell
+python -m scripts.release_manifest verify
+```
+
+این artifact بسته سورس و راه‌اندازی است، نه backup پایگاه داده یا installer امضاشده Windows. برای اجرای PostgreSQL، مقادیر مستقل و امن فایل `.env` باید در محیط مقصد ساخته شوند. هیچ secret واقعی در ZIP یا Git قرار داده نمی‌شود.
