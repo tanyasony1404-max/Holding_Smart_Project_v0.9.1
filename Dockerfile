@@ -8,6 +8,7 @@ WORKDIR /srv/holding-smart
 COPY pyproject.toml README.md ./
 COPY app ./app
 COPY scripts ./scripts
+COPY migrations ./migrations
 RUN pip install --no-cache-dir .
 
 RUN useradd --create-home --uid 10001 appuser \
