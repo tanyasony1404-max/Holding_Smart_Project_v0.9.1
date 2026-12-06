@@ -33,6 +33,7 @@ services:
     restart: "no"
 
   account-provisioner:
+    profiles: ["management"]
     build: .
     image: holding-smart:dev
     depends_on:
