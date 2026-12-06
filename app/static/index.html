@@ -10,7 +10,7 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark">ه</span><div><strong>سامانه هوشمند هلدینگ</strong><small>قراردادها و امور بازرگانی</small></div></div>
-    <div class="top-meta"><span class="status-dot"></span><span id="connection">در حال اتصال</span></div>
+    <div class="top-meta"><span class="status-dot"></span><span id="connection">در حال اتصال</span><button id="logout-button" class="hidden" type="button">خروج</button></div>
   </header>
   <div class="layout">
     <aside class="sidebar">
@@ -24,7 +24,16 @@
       <p class="sidebar-note">نسخه توسعه‌ای — پیش از استفاده عملیاتی، احراز هویت و مجوزها باید تکمیل شوند.</p>
     </aside>
     <main class="content">
-      <section class="notice"><strong>محیط توسعه</strong><span>اطلاعات واردشده آزمایشی است. این نسخه هنوز برای داده‌های محرمانه یا استفاده سازمانی آماده نیست.</span></section>
+      <section class="notice"><strong>محیط توسعه/آزمایش</strong><span>برای داده‌های محرمانه یا بهره‌برداری واقعی، فقط پس از استقرار کامل کنترل‌های امنیتی استفاده شود.</span></section>
+      <section id="login-panel" class="panel form-grid hidden">
+        <h2 class="wide">ورود امن به سامانه</h2>
+        <p class="muted wide">ورود با حساب ایجادشده توسط مدیر سامانه انجام می‌شود.</p>
+        <form id="login-form" class="form-grid wide">
+          <label>ایمیل سازمانی<input name="email" type="email" autocomplete="username" required></label>
+          <label>گذرواژه<input name="password" type="password" autocomplete="current-password" required></label>
+          <button class="primary wide">ورود</button>
+        </form>
+      </section>
       <section id="view-overview" class="view">
         <div class="page-heading"><div><p class="eyebrow">داشبورد</p><h1>نمای کلی عملیات</h1><p class="muted">وضعیت اولیه سامانه قراردادها و بازرگانی</p></div></div>
         <div class="metrics"><article><span>قراردادهای ثبت‌شده</span><strong id="metric-contracts">—</strong></article><article><span>تأمین‌کنندگان</span><strong id="metric-suppliers">—</strong></article><article><span>استعلام‌های باز</span><strong id="metric-rfqs">—</strong></article></div>
