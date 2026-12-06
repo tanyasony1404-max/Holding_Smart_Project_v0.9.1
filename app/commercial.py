@@ -391,3 +391,31 @@ def list_purchase_returns(order_id: int, company_id: str):
             (order_id,),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+@router.get("/purchase-orders")
+def list_purchase_orders(company_id: str):
+    with connect() as db:
+        rows = db.execute(
+            """SELECT p.*,
+                      COALESCE((SELECT SUM(r.amount_minor) FROM purchase_order_receipts r
+                                WHERE r.order_id=p.id),0) AS received_amount_minor,
+                      COALESCE((SELECT SUM(x.amount_minor)
+                                FROM purchase_order_returns x
+                                JOIN purchase_order_receipts r ON r.id=x.receipt_id
+                                WHERE r.order_id=p.id),0) AS returned_amount_minor,
+                      s.name AS supplier_name
+               FROM purchase_orders p
+               JOIN suppliers s ON s.id=p.supplier_id
+               WHERE p.company_id=?
+               ORDER BY p.id DESC""",
+            (company_id,),
+        ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["outstanding_amount_minor"] = max(
+                0, item["amount_minor"] - item["received_amount_minor"]
+            )
+            result.append(item)
+        return result
