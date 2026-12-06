@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from .database import connect
 from .auth import authorize_company, current_actor_optional
+from .audit import write_audit
 
 router = APIRouter(prefix="/api/commercial", tags=["commercial-affairs"])
 
@@ -139,6 +140,10 @@ def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(curren
                 (payload.company_id,payload.supplier_code,payload.name,payload.national_id,
                  payload.contact_name,payload.email,payload.phone),
             )
+            write_audit(db, company_id=payload.company_id, actor=actor,
+                        entity_type="supplier", entity_id=cur.lastrowid,
+                        action="supplier.created",
+                        details={"supplier_code": payload.supplier_code, "name": payload.name})
             return dict(db.execute("SELECT * FROM suppliers WHERE id=?", (cur.lastrowid,)).fetchone())
     except Exception as exc:
         _unique_error(exc, "کد تأمین‌کننده در این شرکت تکراری است")
@@ -179,6 +184,10 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
             "INSERT INTO rfq_invitations(rfq_id,supplier_id) VALUES(?,?)",
             [(rfq_id, supplier_id) for supplier_id in payload.supplier_ids],
         )
+        write_audit(db, company_id=payload.company_id, actor=actor,
+                    entity_type="rfq", entity_id=rfq_id, action="rfq.created",
+                    details={"rfq_number": payload.rfq_number,
+                             "invited_supplier_count": len(payload.supplier_ids)})
         return dict(db.execute("SELECT * FROM rfqs WHERE id=?", (rfq_id,)).fetchone())
 
 
@@ -206,6 +215,11 @@ def submit_quotation(rfq_id: int, payload: QuotationCreate, actor: dict | None =
             )
         except Exception as exc:
             _unique_error(exc, "این تأمین‌کننده قبلاً برای استعلام پیشنهاد ثبت کرده است")
+        write_audit(db, company_id=rfq["company_id"], actor=actor,
+                    entity_type="quotation", entity_id=cur.lastrowid,
+                    action="quotation.submitted",
+                    details={"rfq_id": rfq_id, "supplier_id": payload.supplier_id,
+                             "currency": payload.currency})
         return dict(db.execute("SELECT * FROM quotations WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
@@ -251,6 +265,13 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
             )
         except Exception as exc:
             _unique_error(exc, "شماره سفارش خرید در این شرکت تکراری است")
+        write_audit(db, company_id=payload.company_id, actor=actor,
+                    entity_type="purchase_order", entity_id=cur.lastrowid,
+                    action="purchase_order.created",
+                    details={"po_number": payload.po_number,
+                             "quotation_id": payload.quotation_id,
+                             "amount_minor": quotation["amount_minor"],
+                             "currency": quotation["currency"]})
         return dict(db.execute("SELECT * FROM purchase_orders WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
@@ -266,6 +287,10 @@ def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = De
         if order["status"] != "draft":
             raise HTTPException(409, "فقط سفارش پیش‌نویس قابل صدور است")
         db.execute("UPDATE purchase_orders SET status='issued' WHERE id=?", (order_id,))
+        write_audit(db, company_id=company_id, actor=actor,
+                    entity_type="purchase_order", entity_id=order_id,
+                    action="purchase_order.issued",
+                    details={"from": "draft", "to": "issued"})
         return {"id": order_id, "status": "issued"}
 
 
@@ -318,6 +343,11 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor
         receipt = dict(db.execute(
             "SELECT * FROM purchase_order_receipts WHERE id=?", (cur.lastrowid,)
         ).fetchone())
+        write_audit(db, company_id=payload.company_id, actor=actor,
+                    entity_type="purchase_order_receipt", entity_id=cur.lastrowid,
+                    action="purchase_order.receipt_recorded",
+                    details={"order_id": order_id, "receipt_number": payload.receipt_number,
+                             "amount_minor": payload.amount_minor, "order_status": new_status})
         return {
             "receipt": receipt,
             "received_amount_minor": total_received,
@@ -376,6 +406,12 @@ def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseRetu
         except Exception as exc:
             _unique_error(exc, "شماره مرجوعی برای این رسید تکراری است")
         total_returned = returned + payload.amount_minor
+        write_audit(db, company_id=payload.company_id, actor=actor,
+                    entity_type="purchase_order_return", entity_id=cur.lastrowid,
+                    action="purchase_order.return_recorded",
+                    details={"order_id": order_id, "receipt_id": receipt_id,
+                             "return_number": payload.return_number,
+                             "amount_minor": payload.amount_minor})
         return {
             "return": dict(db.execute(
                 "SELECT * FROM purchase_order_returns WHERE id=?", (cur.lastrowid,)
