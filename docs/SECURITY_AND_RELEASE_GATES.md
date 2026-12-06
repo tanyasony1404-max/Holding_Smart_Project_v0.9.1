@@ -14,13 +14,15 @@ The current CI validates Python compilation, dashboard JavaScript syntax and the
 - Company memberships and role thresholds are checked server-side for the contract, template, supplier, RFQ, quotation, purchase order, receipt and return endpoints.
 - Roles currently available: `user`, `specialist`, `manager`, `senior_manager`.
 - Authenticated creator and approver attribution is derived from the server-validated session, rather than trusting the caller-supplied actor label.
+- An authenticated version creator cannot approve that same version.
+- An authenticated user cannot approve more than one stage of the same contract version; subsequent stages require distinct accounts.
 - Approval stage order and version binding remain enforced; archive requires approval of the current version.
 
 ## Mandatory before organizational pilot
 
 1. Replace SQLite with PostgreSQL and implement reviewed, versioned migrations, tenant-safe constraints and row-level security (RLS); do not treat `company_id` filtering in this development database as an operational tenant boundary.
 2. Integrate the organization's identity provider/SSO and MFA; implement password lifecycle, account recovery, rate limiting, brute-force protections and administrative session revocation.
-3. Enforce separation of duties with distinct legal, finance and executive permissions, prevent self-approval where required, and test delegation/substitution policies.
+3. Extend the currently implemented self-approval and distinct-approver controls with policy-specific legal/finance/executive role permissions, then test delegation/substitution policies.
 4. Add a general append-only audit trail with actor, tenant, entity, version, action, timestamp, correlation ID and tamper-evidence.
 5. Add secure document/attachment storage, malware scanning, encryption at rest, key management/rotation and controlled downloads.
 6. Complete order line items, quantities, inventory/warehouse receipts, partial deliveries, inspection and return workflows.
