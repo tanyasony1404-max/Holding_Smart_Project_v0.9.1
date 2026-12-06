@@ -23,11 +23,11 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         })
         assert rfq.status_code == 201
         rid = rfq.json()["id"]
-        q1 = client.post(f"/api/commercial/rfqs/{rid}/quotations", json={
+        q1 = client.post(f"/api/commercial/rfqs/{rid}/quotations?company_id=co-a", json={
             "supplier_id": s1.json()["id"], "amount_minor": 120000,
             "currency": "IRR", "delivery_days": 8
         })
-        q2 = client.post(f"/api/commercial/rfqs/{rid}/quotations", json={
+        q2 = client.post(f"/api/commercial/rfqs/{rid}/quotations?company_id=co-a", json={
             "supplier_id": s2.json()["id"], "amount_minor": 100000,
             "currency": "IRR", "delivery_days": 12
         })
@@ -56,7 +56,7 @@ def test_non_invited_supplier_cannot_quote():
             "company_id": "co-b", "rfq_number": "RFQ-2", "title": "استعلام",
             "supplier_ids": [invited["id"]]
         }).json()
-        response = client.post(f"/api/commercial/rfqs/{rfq['id']}/quotations", json={
+        response = client.post(f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-b", json={
             "supplier_id": supplier["id"], "amount_minor": 500,
             "currency": "IRR", "delivery_days": 2
         })
@@ -72,7 +72,7 @@ def test_partial_receipts_full_receipt_and_return_limits():
             "company_id": "co-receipt", "rfq_number": "RFQ-R", "title": "تجهیزات",
             "supplier_ids": [supplier["id"]]
         }).json()
-        quotation = client.post(f"/api/commercial/rfqs/{rfq['id']}/quotations", json={
+        quotation = client.post(f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-receipt", json={
             "supplier_id": supplier["id"], "amount_minor": 1000,
             "currency": "IRR", "delivery_days": 4
         }).json()
