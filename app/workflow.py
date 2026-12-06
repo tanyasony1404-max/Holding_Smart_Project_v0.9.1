@@ -134,7 +134,7 @@ def create_from_template(template_id: int, payload: ContractFromTemplate, actor:
             db.execute(
                 """INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by)
                    VALUES(?,?,?,?,?)""",
-                (contract_id, 1, payload.title, template["body"], payload.created_by),
+                (contract_id, 1, payload.title, template["body"], actor["email"] if actor else payload.created_by),
             )
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc):
