@@ -8,9 +8,13 @@ def test_dashboard_and_static_assets_are_served():
         assert page.status_code == 200
         assert 'lang="fa" dir="rtl"' in page.text
         assert "قراردادها" in page.text
+        assert "سفارش، رسید و مرجوعی" in page.text
+        assert 'id="view-orders"' in page.text
         css = client.get("/static/styles.css")
         js = client.get("/static/app.js")
         assert css.status_code == 200
         assert "grid-template-columns" in css.text
         assert js.status_code == 200
         assert "/api/commercial/suppliers" in js.text
+        assert "/api/commercial/purchase-orders" in js.text
+        assert "#receipt-form" in js.text
