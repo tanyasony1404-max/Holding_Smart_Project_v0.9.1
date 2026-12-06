@@ -19,7 +19,10 @@ ALLOWED_ENV_EXAMPLES = {".env.example"}
 
 def _eligible(path: Path, root: Path) -> bool:
     relative = path.relative_to(root)
-    if any(part in EXCLUDED_DIRS for part in relative.parts[:-1]):
+    if any(
+        part in EXCLUDED_DIRS or part.endswith((".egg-info", ".dist-info"))
+        for part in relative.parts[:-1]
+    ):
         return False
     if path.name in EXCLUDED_FILES or path.is_symlink() or not path.is_file():
         return False
