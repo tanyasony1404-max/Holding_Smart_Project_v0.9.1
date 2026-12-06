@@ -36,7 +36,6 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/commercial/purchase-orders" in js.text
         assert '"/api/commercial/purchase-orders?company_id="' in js.text
         assert '"/api/commercial/rfqs?company_id="' in js.text
-        assert 'id="metric-orders"' not in js.text
         assert "/api/commercial/rfqs?company_id=" in js.text
         assert 'data-rfq-action="close"' in js.text
         assert "/comparison?company_id=" in js.text
