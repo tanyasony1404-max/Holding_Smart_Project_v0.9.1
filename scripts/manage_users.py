@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 
 from app.auth import ROLE_LEVEL, create_user_membership, initialize_auth
@@ -27,8 +28,11 @@ def main() -> int:
         print("ERROR: Passwords do not match.", file=sys.stderr)
         return 1
     try:
-        initialize()
-        initialize_auth()
+        # PostgreSQL account creation uses a separate, short-lived provisioner
+        # service. The runtime app container never receives that connection URL.
+        if not os.getenv("DATABASE_PROVISIONER_URL"):
+            initialize()
+            initialize_auth()
         user_id = create_user_membership(
             email=args.email,
             full_name=args.full_name,
