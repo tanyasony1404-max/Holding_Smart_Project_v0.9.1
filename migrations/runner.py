@@ -11,8 +11,11 @@ MIGRATIONS_DIR = Path(__file__).parent / "versions"
 MIGRATION_LOCK_ID = 81372491026
 
 
-def upgrade_database(url: str) -> list[str]:
+def upgrade_database(url: str | None = None) -> list[str]:
     """Apply ordered SQL migrations once, failing if an applied file changes."""
+    url = url or __import__("os").getenv("MIGRATIONS_DATABASE_URL") or __import__("os").getenv("DATABASE_URL")
+    if not url:
+        raise RuntimeError("MIGRATIONS_DATABASE_URL or DATABASE_URL must be configured.")
     applied_now: list[str] = []
     with psycopg.connect(url, row_factory=dict_row) as db:
         db.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK_ID,))
