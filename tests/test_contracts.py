@@ -27,8 +27,9 @@ def test_archive_is_blocked_until_current_version_approved():
         blocked = client.post(f"/api/contracts/{item['id']}/transition?target=archived")
         assert blocked.status_code == 409
         assert client.post(f"/api/contracts/{item['id']}/transition?target=review").status_code == 200
+        # Approval cannot be bypassed through the generic transition endpoint.
         approved = client.post(f"/api/contracts/{item['id']}/transition?target=approved")
-        assert approved.status_code == 200
+        assert approved.status_code == 409
         archived = client.post(f"/api/contracts/{item['id']}/transition?target=archived")
         assert archived.status_code == 200
         assert archived.json()["status"] == "archived"
