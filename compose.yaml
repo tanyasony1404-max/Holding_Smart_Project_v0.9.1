@@ -40,7 +40,6 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: postgresql://holding_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD}@postgres:5432/holding_smart
-      MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:${POSTGRES_MIGRATOR_PASSWORD:?Set POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/holding_smart
       HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
       HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-true}
       HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET in your local .env file}
