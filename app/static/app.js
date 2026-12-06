@@ -61,9 +61,37 @@ $("#quotation-form").addEventListener("submit",async e=>{
   const payload={supplier_id:Number(d.supplier_id),amount_minor:Number(d.amount_minor),currency:d.currency.toUpperCase(),delivery_days:Number(d.delivery_days),notes:d.notes||""};
   try{const r=await request(`/api/commercial/rfqs/${rfqId}/quotations?company_id=${encodeURIComponent(d.company_id)}`,{method:"POST",body:JSON.stringify(payload)});showOrderResult("پیشنهاد ثبت شد؛ شناسه پیشنهاد: "+r.id)}catch(err){toast(err.message)}
 });
+async function loadOrderItems(){
+  const company=($("#purchase-order-item-form [name=company_id]")?.value||"").trim();
+  const orderId=Number($("#purchase-order-item-form [name=order_id]")?.value||0);
+  if(!company||!orderId)return;
+  try{
+    const result=await request(`/api/commercial/purchase-orders/${orderId}/items?company_id=${encodeURIComponent(company)}`);
+    const rows=result.items||[];
+    $("#order-items-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.item_number)}</td><td>${escapeHtml(x.description)}</td><td>${(Number(x.quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})}</td><td>${escapeHtml(x.unit)}</td><td>${Number(x.unit_price_minor).toLocaleString("fa-IR")}</td><td>${Number(x.line_total_minor).toLocaleString("fa-IR")}</td></tr>`).join(""):'<tr><td colspan="6">قلمی برای این سفارش ثبت نشده است.</td></tr>';
+    $("#items-summary").textContent="جمع اقلام: "+Number(result.items_total_minor).toLocaleString("fa-IR")+" ریال — مانده تخصیص: "+Number(result.remaining_to_allocate_minor).toLocaleString("fa-IR")+" ریال";
+  }catch(err){$("#items-summary").textContent=err.message;toast(err.message)}
+}
+$("#refresh-order-items").addEventListener("click",loadOrderItems);
+$("#purchase-order-item-form").addEventListener("submit",async e=>{
+  e.preventDefault();const d=formData(e.currentTarget);
+  const payload={
+    company_id:d.company_id,item_number:d.item_number,description:d.description,
+    quantity_milli:Math.round(Number(d.quantity)*1000),unit:d.unit,
+    unit_price_minor:Number(d.unit_price_minor)
+  };
+  try{
+    const id=Number(d.order_id);
+    const item=await request(`/api/commercial/purchase-orders/${id}/items`,{method:"POST",body:JSON.stringify(payload)});
+    showOrderResult("قلم سفارش ثبت شد؛ مبلغ قلم: "+Number(item.line_total_minor).toLocaleString("fa-IR")+" ریال");
+    $("#issue-order-form [name=company_id]").value=d.company_id;
+    $("#issue-order-form [name=order_id]").value=d.order_id;
+    await loadOrderItems();loadOrders();
+  }catch(err){toast(err.message)}
+});
 $("#purchase-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id)};
-  try{const r=await request("/api/commercial/purchase-orders",{method:"POST",body:JSON.stringify(payload)});showOrderResult("سفارش خرید ایجاد شد؛ شناسه سفارش: "+r.id);$("#order-company").value=d.company_id;loadOrders()}catch(err){toast(err.message)}
+  try{const r=await request("/api/commercial/purchase-orders",{method:"POST",body:JSON.stringify(payload)});showOrderResult("سفارش خرید ایجاد شد؛ شناسه سفارش: "+r.id);$("#order-company").value=d.company_id;$("#purchase-order-item-form [name=company_id]").value=d.company_id;$("#purchase-order-item-form [name=order_id]").value=r.id;$("#issue-order-form [name=company_id]").value=d.company_id;$("#issue-order-form [name=order_id]").value=r.id;loadOrders();loadOrderItems()}catch(err){toast(err.message)}
 });
 $("#issue-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);
