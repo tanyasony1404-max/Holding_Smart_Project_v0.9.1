@@ -1,8 +1,8 @@
-"""Commercial affairs vertical slice: suppliers, RFQs, quotations and purchase orders.
+"""Commercial affairs services with company membership and role enforcement.
 
-Development-only: company_id and actor identifiers are not yet authenticated.
-Do not use with sensitive or production data until RBAC and tenant enforcement
-are implemented server-side.
+Authentication is required when HOLDING_SMART_ENV=production or
+HOLDING_SMART_AUTH_REQUIRED=true. Development mode remains intentionally open
+for local sample data only.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
