@@ -97,11 +97,6 @@ def provision_roles() -> None:
             )
         )
         db.execute(
-            sql.SQL("GRANT USAGE, CREATE ON SCHEMA holding_private TO {}").format(
-                sql.Identifier(AUTH_LOOKUP_ROLE)
-            )
-        )
-        db.execute(
             sql.SQL("GRANT {} TO {}").format(
                 sql.Identifier(AUTH_LOOKUP_ROLE),
                 sql.Identifier(MIGRATOR_ROLE),
@@ -123,15 +118,6 @@ def provision_roles() -> None:
             ).format(sql.Identifier(MIGRATOR_ROLE), sql.Identifier(APP_ROLE))
         )
 
-        # The account-provisioning operator can create/read accounts and memberships,
-        # but cannot change/delete them or access application/business tables.
-        db.execute(
-            sql.SQL(
-                "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public "
-                "GRANT SELECT, INSERT ON TABLES TO {}"
-            ).format(sql.Identifier(MIGRATOR_ROLE), sql.Identifier(PROVISIONER_ROLE))
-        )
-
     from migrations.runner import upgrade_database
     upgrade_database(migrations_url)
 
@@ -141,6 +127,13 @@ def provision_roles() -> None:
                VALUES(1, %s)
                ON CONFLICT(id) DO UPDATE SET secret=EXCLUDED.secret""",
             (rls_secret.encode("utf-8"),),
+        )
+
+        # The private schema is created by migration 003; grant its rights after migrations.
+        db.execute(
+            sql.SQL("GRANT USAGE, CREATE ON SCHEMA holding_private TO {}").format(
+                sql.Identifier(AUTH_LOOKUP_ROLE)
+            )
         )
 
         # SECURITY DEFINER lookup functions use this non-login BYPASSRLS owner.
