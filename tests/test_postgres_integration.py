@@ -6,6 +6,7 @@ import hmac
 import os
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 import psycopg
@@ -107,6 +108,44 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         })
         assert contract.status_code == 201
         contract_id = contract.json()["id"]
+
+        document_bytes = b"%PDF-1.7\\nPostgreSQL CI attachment\\n"
+        document_upload = client.post(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=headers,
+            files={"file": ("agreement.pdf", document_bytes, "application/pdf")},
+        )
+        assert document_upload.status_code == 201
+        document = document_upload.json()
+        assert document["sha256"] == hashlib.sha256(document_bytes).hexdigest()
+        assert document["version_number"] == 1
+
+        document_list = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=headers,
+        )
+        assert document_list.status_code == 200
+        assert [row["id"] for row in document_list.json()] == [document["id"]]
+
+        encrypted_path = Path(os.environ["HOLDING_SMART_DOCUMENT_ROOT"]) / (
+            document["id"][:2] + "/" + document["id"] + ".enc"
+        )
+        encrypted_bytes = encrypted_path.read_bytes()
+        assert encrypted_bytes.startswith(b"HSDOC1")
+        assert document_bytes not in encrypted_bytes
+
+        document_download = client.get(
+            f"/api/contracts/{contract_id}/documents/{document['id']}/download?company_id={company}",
+            headers=headers,
+        )
+        assert document_download.status_code == 200
+        assert document_download.content == document_bytes
+
+        cross_tenant_document = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={other_company}",
+            headers=headers,
+        )
+        assert cross_tenant_document.status_code == 404
 
         # Create a second tenant, then query the base table directly.
         other_company = company + "-other"
