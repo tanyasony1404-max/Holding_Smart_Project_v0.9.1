@@ -5,9 +5,10 @@
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: main
 - Checkpoint source commit: 39990b74ce394994a9822d02e8a12901164338cb
-- CI run: #72 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47692441339
+- CI run: #79 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47692710440
 - CI result: success
-- Verified Python tests: 17 passed, 1 dependency deprecation warning
+- Verified Python tests: 18 passed, 1 dependency deprecation warning
+- Latest source/docs commit on main at checkpoint edit time: audit and security documentation follow-up runs #80/#81.
 - Additional CI gates: compileall, node --check app/static/app.js, and docker build --tag holding-smart:ci . all passed.
 
 This checkpoint describes the code at the source commit above. The checkpoint document itself is a new commit and will be validated by the subsequent CI run.
@@ -40,6 +41,7 @@ This checkpoint describes the code at the source commit above. The checkpoint do
 - Login/logout UI for protected mode.
 - Password hashing, opaque bearer sessions, 12-hour expiry and session revocation.
 - Company membership and role checks for business endpoints.
+- Append-only SQLite audit events for contract, template, supplier, RFQ, quotation, order, receipt and return mutations; manager-only company audit endpoint.
 - Initial user provisioning helper with interactive password entry.
 - Windows local launch helper.
 - Dockerfile using a non-root runtime user and local Compose configuration.
@@ -71,7 +73,7 @@ See README.md for full instructions.
 - SQLite remains the active database; PostgreSQL, reviewed migrations and RLS are not implemented.
 - SSO/MFA, account recovery, login rate limiting/lockout and administrative session management remain.
 - The current role ladder permits manager-level users to fill legal or finance approval stage; distinct user accounts are enforced, but separate permission groups for those stages are not.
-- Append-only general audit/event trail is not implemented.
+- Audit events are guarded against ordinary UPDATE/DELETE by SQLite triggers; external/WORM retention and cryptographic tamper evidence are not implemented.
 - Secure attachment/document storage, malware scanning, encryption/key lifecycle and signed downloads remain.
 - Purchase order line items, quantities, warehouse/inventory controls and detailed inspection/delivery state remain.
 - Production TLS/reverse proxy, secrets, monitoring, penetration testing, end-to-end browser coverage and Windows service installer remain.
