@@ -20,10 +20,17 @@ def provision_roles() -> None:
     admin_url = os.getenv("DATABASE_ADMIN_URL", "").strip()
     app_password = os.getenv("POSTGRES_APP_PASSWORD", "")
     migrator_password = os.getenv("POSTGRES_MIGRATOR_PASSWORD", "")
+    migrations_url = os.getenv("MIGRATIONS_DATABASE_URL", "").strip()
+    rls_secret = os.getenv("HOLDING_RLS_SECRET", "")
     if not admin_url or len(app_password) < 24 or len(migrator_password) < 24:
+
         raise RuntimeError(
             "DATABASE_ADMIN_URL, POSTGRES_APP_PASSWORD and POSTGRES_MIGRATOR_PASSWORD "
             "must be configured; role passwords must be at least 24 characters."
+        )
+    if not migrations_url or len(rls_secret) < 64:
+        raise RuntimeError(
+            "MIGRATIONS_DATABASE_URL and a HOLDING_RLS_SECRET of at least 64 characters are required."
         )
 
     with psycopg.connect(admin_url) as db:
@@ -93,8 +100,22 @@ def provision_roles() -> None:
             )
         )
 
+    # Apply migrations as the non-superuser owner, then seed the private RLS key
+    # through the bootstrap connection. The app role cannot read this schema.
+    from migrations.runner import upgrade_database
+    upgrade_database(migrations_url)
+
+    with psycopg.connect(admin_url) as db:
+        db.execute(
+            """INSERT INTO holding_private.rls_secrets(id, secret)
+               VALUES(1, %s)
+               ON CONFLICT(id) DO UPDATE SET secret=EXCLUDED.secret""",
+            (rls_secret.encode("utf-8"),),
+        )
+
     print("PostgreSQL application and migration roles are provisioned.")
-    print("The application role is not a superuser, does not own tables, and has no DDL grant.")
+    print("Schema migrations are applied by the non-superuser migrator role.")
+    print("The runtime application role is not a superuser and does not own tables.")
 
 
 if __name__ == "__main__":
