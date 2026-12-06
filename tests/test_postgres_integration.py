@@ -27,7 +27,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
 
     with TestClient(app) as client:
         # Startup applies the initial schema migration. A second run must be a no-op.
-        assert upgrade_database(os.environ["DATABASE_URL"]) == []
+        assert upgrade_database(os.environ["MIGRATIONS_DATABASE_URL"]) == []
         with connect() as db:
             versions = db.execute(
                 "SELECT version,checksum_sha256 FROM schema_migrations ORDER BY version"
