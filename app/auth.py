@@ -175,6 +175,9 @@ def authorize_company(
     db, actor: dict[str, Any] | None, company_id: str, minimum_role: str = "user"
 ) -> None:
     if actor is None:
+        if is_postgres():
+            # Explicitly permit unscoped access only in unauthenticated development mode.
+            db.execute("SELECT set_config('holding.allow_unscoped', 'true', true)")
         return
     if minimum_role not in ROLE_LEVEL:
         raise ValueError("Unknown minimum role.")
@@ -187,6 +190,12 @@ def authorize_company(
     highest = max((ROLE_LEVEL[row["role"]] for row in rows), default=-1)
     if highest < ROLE_LEVEL[minimum_role]:
         raise HTTPException(403, "نقش کاربر برای انجام این عملیات کافی نیست")
+    if is_postgres():
+        # Transaction-local tenant context is consumed by PostgreSQL RLS policies.
+        db.execute(
+            "SELECT set_config('holding.company_id', ?, true)",
+            (company_id,),
+        )
 
 
 class LoginRequest(BaseModel):
