@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from .database import connect
 from .auth import authorize_company, current_actor_optional
+from .audit import write_audit
 
 router = APIRouter(prefix="/api", tags=["templates-and-approvals"])
 APPROVAL_STAGES = ("legal", "finance", "executive")
@@ -97,6 +98,10 @@ def create_template(payload: TemplateCreate, actor: dict | None = Depends(curren
                 (payload.company_id, payload.code, payload.name, payload.body, int(payload.is_official)),
             )
             row = db.execute("SELECT * FROM contract_templates WHERE id=?", (cur.lastrowid,)).fetchone()
+            write_audit(db, company_id=payload.company_id, actor=actor,
+                        entity_type="contract_template", entity_id=cur.lastrowid,
+                        action="template.created",
+                        details={"code": payload.code, "is_official": payload.is_official})
             return dict(row)
     except Exception as exc:
         if "UNIQUE constraint failed" in str(exc):
@@ -140,6 +145,10 @@ def create_from_template(template_id: int, payload: ContractFromTemplate, actor:
             if "UNIQUE constraint failed" in str(exc):
                 raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
             raise
+        write_audit(db, company_id=payload.company_id, actor=actor,
+                    entity_type="contract", entity_id=contract_id,
+                    action="contract.created_from_template", version_number=1,
+                    details={"contract_number": payload.contract_number, "template_id": template_id})
         return dict(db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone())
 
 
@@ -178,6 +187,10 @@ def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = D
             "UPDATE contracts SET title=?,current_version=?,approved_version=NULL,status='draft' WHERE id=?",
             (payload.title, number, contract_id),
         )
+        write_audit(db, company_id=row["company_id"], actor=actor,
+                    entity_type="contract", entity_id=contract_id,
+                    action="contract.version_created", version_number=number,
+                    details={"title": payload.title})
         return dict(db.execute("SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
                                (contract_id, number)).fetchone())
 
@@ -199,6 +212,10 @@ def submit_for_approval(contract_id: int, actor: dict | None = Depends(current_a
         if rejected:
             raise HTTPException(409, "پس از رد قرارداد، برای ارسال مجدد باید نسخه جدید ایجاد شود")
         db.execute("UPDATE contracts SET status='review' WHERE id=?", (contract_id,))
+        write_audit(db, company_id=row["company_id"], actor=actor,
+                    entity_type="contract", entity_id=contract_id,
+                    action="contract.submitted", version_number=row["current_version"],
+                    details={"status": "review"})
         return {"contract_id": contract_id, "version": row["current_version"],
                 "required_stages": list(APPROVAL_STAGES), "status": "review"}
 
@@ -239,6 +256,10 @@ def record_approval(contract_id: int, payload: ApprovalDecision, actor: dict | N
                VALUES(?,?,?,?,?,?)""",
             (contract_id, version, payload.stage, actor["email"] if actor else payload.approver_id, payload.decision, payload.comment),
         )
+        write_audit(db, company_id=row["company_id"], actor=actor,
+                    entity_type="contract", entity_id=contract_id,
+                    action="contract.approval_recorded", version_number=version,
+                    details={"stage": payload.stage, "decision": payload.decision})
         if payload.decision == "rejected":
             db.execute("UPDATE contracts SET status='draft',approved_version=NULL WHERE id=?", (contract_id,))
             return {"status": "draft", "decision": "rejected", "stage": payload.stage}
