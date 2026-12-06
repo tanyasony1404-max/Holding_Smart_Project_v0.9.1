@@ -10,6 +10,9 @@ def test_manifest_create_and_verify_tracks_source_files(tmp_path):
     (tmp_path / ".env").write_text("password=do-not-hash\n", encoding="utf-8")
     (tmp_path / ".env.production").write_text("secret=do-not-hash\n", encoding="utf-8")
     (tmp_path / "service.key").write_text("private-key-material\n", encoding="utf-8")
+    package_metadata = tmp_path / "holding_smart_project.egg-info"
+    package_metadata.mkdir()
+    (package_metadata / "PKG-INFO").write_text("generated build metadata\n", encoding="utf-8")
 
     manifest = create_manifest(tmp_path)
     assert manifest.name == "MANIFEST.sha256"
@@ -20,6 +23,7 @@ def test_manifest_create_and_verify_tracks_source_files(tmp_path):
     assert ".env" not in manifest_text
     assert ".env.production" not in manifest_text
     assert "service.key" not in manifest_text
+    assert "holding_smart_project.egg-info" not in manifest_text
 
 
 def test_manifest_detects_tampering_and_unlisted_files(tmp_path):
