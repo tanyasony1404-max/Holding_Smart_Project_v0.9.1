@@ -114,7 +114,10 @@ class PostgresConnection:
         return False
 
 
-def connect():
+def connect(url: str | None = None):
+    # Explicit URLs are reserved for isolated management/provisioning commands.
+    if url:
+        return PostgresConnection(url)
     if is_postgres():
         return PostgresConnection(database_url())
 
