@@ -4,11 +4,13 @@ from pydantic import BaseModel, Field
 
 from .database import connect, initialize
 from .domain import Contract, DomainError, transition
+from .workflow import router as workflow_router, initialize_workflow
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
+    initialize_workflow()
     yield
 
 
@@ -18,6 +20,9 @@ app = FastAPI(
     description="نسخه آغازین API سامانه یکپارچه قراردادها و امور بازرگانی هلدینگ",
     lifespan=lifespan,
 )
+
+
+app.include_router(workflow_router)
 
 
 class ContractCreate(BaseModel):
