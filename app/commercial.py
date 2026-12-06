@@ -82,7 +82,8 @@ def initialize_commercial() -> None:
             unit_price_minor INTEGER NOT NULL CHECK(unit_price_minor >= 0),
             line_total_minor INTEGER NOT NULL CHECK(line_total_minor >= 0),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(order_id, item_number)
+            UNIQUE(order_id, item_number),
+            UNIQUE(order_id, id)
         );
         CREATE INDEX IF NOT EXISTS ix_purchase_order_items_order
             ON purchase_order_items(order_id, id);
@@ -99,17 +100,126 @@ def initialize_commercial() -> None:
             amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
             notes TEXT NOT NULL DEFAULT '',
             received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(order_id, receipt_number)
+            UNIQUE(order_id, receipt_number),
+            UNIQUE(order_id, id)
         );
         CREATE TABLE IF NOT EXISTS purchase_order_returns (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER REFERENCES purchase_orders(id),
             receipt_id INTEGER NOT NULL REFERENCES purchase_order_receipts(id),
             return_number TEXT NOT NULL,
             amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
             reason TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(receipt_id, return_number)
+            UNIQUE(receipt_id, return_number),
+            UNIQUE(order_id, id)
         );
+        """)
+        # Forward-compatible SQLite schema adjustments for existing local databases.
+        return_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(purchase_order_returns)")
+        }
+        if "order_id" not in return_columns:
+            db.execute("ALTER TABLE purchase_order_returns ADD COLUMN order_id INTEGER")
+        db.execute(
+            """UPDATE purchase_order_returns
+               SET order_id = (
+                   SELECT order_id FROM purchase_order_receipts
+                   WHERE purchase_order_receipts.id = purchase_order_returns.receipt_id
+               )
+               WHERE order_id IS NULL"""
+        )
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_receipt_order_id ON purchase_order_receipts(order_id,id)"
+        )
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_item_order_id ON purchase_order_items(order_id,id)"
+        )
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_return_order_id ON purchase_order_returns(order_id,id)"
+        )
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS purchase_order_receipt_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL,
+            receipt_id INTEGER NOT NULL,
+            order_item_id INTEGER NOT NULL,
+            quantity_milli INTEGER NOT NULL CHECK(quantity_milli > 0),
+            amount_minor INTEGER NOT NULL CHECK(amount_minor >= 0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(order_id,receipt_id)
+                REFERENCES purchase_order_receipts(order_id,id),
+            FOREIGN KEY(order_id,order_item_id)
+                REFERENCES purchase_order_items(order_id,id),
+            UNIQUE(receipt_id,order_item_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_receipt_items_order_item
+            ON purchase_order_receipt_items(order_item_id,receipt_id);
+        CREATE TABLE IF NOT EXISTS purchase_order_return_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL,
+            return_id INTEGER NOT NULL,
+            receipt_item_id INTEGER NOT NULL,
+            quantity_milli INTEGER NOT NULL CHECK(quantity_milli > 0),
+            amount_minor INTEGER NOT NULL CHECK(amount_minor >= 0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(order_id,return_id)
+                REFERENCES purchase_order_returns(order_id,id),
+            FOREIGN KEY(order_id,receipt_item_id)
+                REFERENCES purchase_order_receipt_items(order_id,id),
+            UNIQUE(return_id,receipt_item_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_return_items_receipt_item
+            ON purchase_order_return_items(receipt_item_id,return_id);
+
+        CREATE TRIGGER IF NOT EXISTS validate_receipt_item_allocation
+        BEFORE INSERT ON purchase_order_receipt_items
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1 FROM purchase_order_receipts r
+                JOIN purchase_order_items i
+                  ON i.order_id=r.order_id AND i.id=NEW.order_item_id
+                WHERE r.id=NEW.receipt_id AND r.order_id=NEW.order_id
+            ) THEN RAISE(ABORT, 'receipt item/order mismatch') END;
+            SELECT CASE WHEN
+                COALESCE((SELECT SUM(quantity_milli) FROM purchase_order_receipt_items
+                          WHERE order_item_id=NEW.order_item_id),0) + NEW.quantity_milli >
+                (SELECT quantity_milli FROM purchase_order_items
+                 WHERE id=NEW.order_item_id AND order_id=NEW.order_id)
+            THEN RAISE(ABORT, 'received quantity exceeds ordered quantity') END;
+            SELECT CASE WHEN NEW.amount_minor != (
+                (NEW.quantity_milli * (SELECT unit_price_minor FROM purchase_order_items
+                 WHERE id=NEW.order_item_id AND order_id=NEW.order_id) + 500) / 1000
+            ) THEN RAISE(ABORT, 'receipt item amount mismatch') END;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS validate_return_item_allocation
+        BEFORE INSERT ON purchase_order_return_items
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1
+                FROM purchase_order_returns r
+                JOIN purchase_order_receipt_items ri
+                  ON ri.id=NEW.receipt_item_id AND ri.order_id=NEW.order_id
+                WHERE r.id=NEW.return_id AND r.order_id=NEW.order_id
+                  AND r.receipt_id=ri.receipt_id
+            ) THEN RAISE(ABORT, 'return item/receipt mismatch') END;
+            SELECT CASE WHEN
+                COALESCE((SELECT SUM(quantity_milli) FROM purchase_order_return_items
+                          WHERE receipt_item_id=NEW.receipt_item_id),0) + NEW.quantity_milli >
+                (SELECT quantity_milli FROM purchase_order_receipt_items
+                 WHERE id=NEW.receipt_item_id AND order_id=NEW.order_id)
+            THEN RAISE(ABORT, 'returned quantity exceeds received quantity') END;
+            SELECT CASE WHEN NEW.amount_minor != (
+                (NEW.quantity_milli * (
+                    SELECT oi.unit_price_minor
+                    FROM purchase_order_receipt_items ri
+                    JOIN purchase_order_items oi
+                      ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+                    WHERE ri.id=NEW.receipt_item_id AND ri.order_id=NEW.order_id
+                ) + 500) / 1000
+            ) THEN RAISE(ABORT, 'return item amount mismatch') END;
+        END;
         """)
 
 
