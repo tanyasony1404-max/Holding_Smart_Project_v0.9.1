@@ -7,7 +7,7 @@ for local sample data only.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .database import connect
+from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 
@@ -15,6 +15,8 @@ router = APIRouter(prefix="/api/commercial", tags=["commercial-affairs"])
 
 
 def initialize_commercial() -> None:
+    if is_postgres():
+        return
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS suppliers (
@@ -315,7 +317,8 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         order = db.execute(
-            "SELECT * FROM purchase_orders WHERE id=? AND company_id=?",
+            "SELECT * FROM purchase_orders WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
             (order_id, payload.company_id),
         ).fetchone()
         if order is None:
@@ -381,6 +384,13 @@ def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseRetu
     """Record a return against a specific receipt, never exceeding its unreturned value."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        if is_postgres():
+            locked_order = db.execute(
+                "SELECT id FROM purchase_orders WHERE id=? AND company_id=? FOR UPDATE",
+                (order_id, payload.company_id),
+            ).fetchone()
+            if locked_order is None:
+                raise HTTPException(404, "سفارش خرید یافت نشد")
         receipt = db.execute(
             """SELECT r.*,p.company_id,p.id AS purchase_order_id
                FROM purchase_order_receipts r
