@@ -6,6 +6,8 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       HOLDING_SMART_DB: /data/holding_smart_dev.sqlite3
+      HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
+      HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-false}
     volumes:
       - holding_smart_data:/data
     restart: unless-stopped
