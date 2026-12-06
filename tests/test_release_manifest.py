@@ -43,3 +43,13 @@ def test_manifest_rejects_unsafe_paths(tmp_path):
     count, errors = verify_manifest(tmp_path)
     assert count == 0
     assert any("unsafe path" in item for item in errors)
+
+
+def test_manifest_output_path_cannot_escape_release_root(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError, match="inside the release root"):
+        create_manifest(tmp_path, "../MANIFEST.sha256")
+
+    with pytest.raises(ValueError, match="inside the release root"):
+        verify_manifest(tmp_path, "../MANIFEST.sha256")
