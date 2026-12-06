@@ -40,6 +40,16 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         })
         assert order.status_code == 201
         order_id = order.json()["id"]
+        rfq_register = client.get("/api/commercial/rfqs?company_id=co-a")
+        assert rfq_register.status_code == 200
+        assert rfq_register.json()[0]["status"] == "awarded"
+        assert rfq_register.json()[0]["quotation_count"] == 2
+
+        duplicate_award = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-a", "po_number": "PO-DUPLICATE",
+            "quotation_id": q1.json()["id"]
+        })
+        assert duplicate_award.status_code == 409
         item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
             "company_id": "co-a", "item_number": "1", "description": "تجهیز اصلی",
             "quantity_milli": 1000, "unit": "عدد", "unit_price_minor": 100000
@@ -255,3 +265,50 @@ def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
                   "unit": "عدد", "unit_price_minor": 1}
         )
         assert blocked.status_code == 409
+
+
+
+def test_rfq_close_cancel_and_closed_rfq_rejects_new_quotations():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-rfq-state", "supplier_code": "STATE-SUP",
+            "name": "تأمین‌کننده گردش وضعیت"
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-rfq-state", "rfq_number": "STATE-RFQ",
+            "title": "استعلام دارای وضعیت", "supplier_ids": [supplier["id"]]
+        }).json()
+
+        listed = client.get("/api/commercial/rfqs?company_id=co-rfq-state")
+        assert listed.status_code == 200
+        assert listed.json()[0]["status"] == "open"
+        assert listed.json()[0]["invited_supplier_count"] == 1
+
+        closed = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/close?company_id=co-rfq-state"
+        )
+        assert closed.status_code == 200
+        assert closed.json()["status"] == "closed"
+
+        blocked_quote = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-rfq-state",
+            json={
+                "supplier_id": supplier["id"], "amount_minor": 5000,
+                "currency": "IRR", "delivery_days": 3
+            }
+        )
+        assert blocked_quote.status_code == 409
+
+        cancelled = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/cancel?company_id=co-rfq-state"
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancelled"
+
+        repeated_cancel = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/cancel?company_id=co-rfq-state"
+        )
+        assert repeated_cancel.status_code == 409
+
+        final_list = client.get("/api/commercial/rfqs?company_id=co-rfq-state")
+        assert final_list.json()[0]["status"] == "cancelled"
