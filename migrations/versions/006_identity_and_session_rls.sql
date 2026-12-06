@@ -114,6 +114,10 @@ BEGIN
 END;
 $$;
 
+-- The lookup owner must be able to own and execute definer functions in the private schema.
+GRANT USAGE, CREATE ON SCHEMA holding_private TO holding_auth_lookup;
+GRANT USAGE ON SCHEMA public TO holding_auth_lookup;
+
 -- The no-login lookup role is the only owner of the definer functions.
 ALTER FUNCTION holding_private.current_company_id() OWNER TO holding_auth_lookup;
 ALTER FUNCTION holding_private.current_authenticated_user_id() OWNER TO holding_auth_lookup;
