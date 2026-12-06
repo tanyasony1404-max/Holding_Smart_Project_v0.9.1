@@ -39,6 +39,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 "002_tenant_row_level_security.sql",
                 "003_signed_tenant_rls_context.sql",
                 "004_purchase_order_items.sql",
+                "005_receipt_return_item_allocations.sql",
             ]
 
         create_user_membership(email, "PostgreSQL CI Manager", password, company, "manager")
@@ -191,6 +192,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 "receipt_number": "PG-GRN-001",
                 "amount_minor": 125000,
                 "notes": "Full delivery",
+                "items": [{"order_item_id": item.json()["id"], "quantity_milli": 1000}],
             },
         )
         assert receipt.status_code == 201
@@ -204,6 +206,10 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 "return_number": "PG-RET-001",
                 "amount_minor": 5000,
                 "reason": "Damaged item",
+                "items": [{
+                    "receipt_item_id": receipt.json()["items"][0]["id"],
+                    "quantity_milli": 40,
+                }],
             },
         )
         assert returned.status_code == 201
