@@ -250,6 +250,14 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         )
         assert quotation.status_code == 201
 
+        comparison = client.get(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/comparison?company_id={company}",
+            headers=headers,
+        )
+        assert comparison.status_code == 200
+        assert comparison.json()["quotations"][0]["supplier_name"] == "PostgreSQL Integration Supplier"
+        assert comparison.json()["quotations"][0]["amount_minor"] == 125000
+
         purchase_order = client.post("/api/commercial/purchase-orders", headers=headers, json={
             "company_id": company,
             "po_number": "PG-PO-001",
