@@ -26,8 +26,21 @@ services:
       DATABASE_ADMIN_URL: postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}@postgres:5432/holding_smart
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set a unique POSTGRES_APP_PASSWORD in your local .env file}
       POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?Set a unique POSTGRES_MIGRATOR_PASSWORD in your local .env file}
+      POSTGRES_PROVISIONER_PASSWORD: ${POSTGRES_PROVISIONER_PASSWORD:?Set a unique POSTGRES_PROVISIONER_PASSWORD in your local .env file}
+      DATABASE_PROVISIONER_URL: postgresql://holding_provisioner:${POSTGRES_PROVISIONER_PASSWORD:?Set POSTGRES_PROVISIONER_PASSWORD}@postgres:5432/holding_smart
       MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:${POSTGRES_MIGRATOR_PASSWORD:?Set POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/holding_smart
       HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET in your local .env file}
+    restart: "no"
+
+  account-provisioner:
+    build: .
+    image: holding-smart:dev
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
+    command: ["python", "-m", "scripts.manage_users"]
+    environment:
+      DATABASE_PROVISIONER_URL: postgresql://holding_provisioner:${POSTGRES_PROVISIONER_PASSWORD:?Set POSTGRES_PROVISIONER_PASSWORD}@postgres:5432/holding_smart
     restart: "no"
 
   holding-smart:
