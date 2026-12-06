@@ -15,6 +15,7 @@ class Contract:
     status: str
     current_version: int
     approved_version: int | None
+    created_at: str | None = None
 
 
 def transition(contract: Contract, target: str) -> tuple[str, int | None]:
