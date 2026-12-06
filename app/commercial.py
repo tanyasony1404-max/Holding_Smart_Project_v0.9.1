@@ -72,6 +72,26 @@ def initialize_commercial() -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(company_id, po_number)
         );
+        CREATE TABLE IF NOT EXISTS purchase_order_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+            item_number TEXT NOT NULL,
+            description TEXT NOT NULL,
+            quantity_milli INTEGER NOT NULL CHECK(quantity_milli > 0),
+            unit TEXT NOT NULL,
+            unit_price_minor INTEGER NOT NULL CHECK(unit_price_minor >= 0),
+            line_total_minor INTEGER NOT NULL CHECK(line_total_minor >= 0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(order_id, item_number)
+        );
+        CREATE INDEX IF NOT EXISTS ix_purchase_order_items_order
+            ON purchase_order_items(order_id, id);
+        CREATE TRIGGER IF NOT EXISTS prevent_purchase_order_item_after_issue
+        BEFORE INSERT ON purchase_order_items
+        WHEN (SELECT status FROM purchase_orders WHERE id=NEW.order_id) != 'draft'
+        BEGIN
+            SELECT RAISE(ABORT, 'purchase order items can only be added while order is draft');
+        END;
         CREATE TABLE IF NOT EXISTS purchase_order_receipts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
