@@ -12,8 +12,9 @@ EXCLUDED_DIRS = {
     ".mypy_cache", ".ruff_cache", "build", "dist", "htmlcov",
 }
 EXCLUDED_FILES = {
-    ".env", ".env.local", DEFAULT_MANIFEST,
+    ".env", DEFAULT_MANIFEST,
 }
+ALLOWED_ENV_EXAMPLES = {".env.example"}
 
 
 def _eligible(path: Path, root: Path) -> bool:
@@ -22,7 +23,9 @@ def _eligible(path: Path, root: Path) -> bool:
         return False
     if path.name in EXCLUDED_FILES or path.is_symlink() or not path.is_file():
         return False
-    if path.suffix in {".pyc", ".pyo"} or path.name.endswith(".sqlite3") or path.name.endswith(".db"):
+    if path.name.startswith(".env.") and path.name not in ALLOWED_ENV_EXAMPLES:
+        return False
+    if path.suffix.lower() in {".pyc", ".pyo", ".pem", ".key", ".p12", ".pfx", ".sqlite", ".sqlite3", ".db"}:
         return False
     return True
 
@@ -72,13 +75,17 @@ def verify_manifest(root: Path, manifest_name: str = DEFAULT_MANIFEST, strict: b
             problems.append(f"line {line_no}: duplicate path {normalized}")
             continue
         expected_paths.add(normalized)
-        path = (root / Path(*relative.parts)).resolve()
+        candidate = root / Path(*relative.parts)
+        if candidate.is_symlink():
+            problems.append(f"line {line_no}: symlink is not allowed: {normalized}")
+            continue
+        path = candidate.resolve()
         try:
             path.relative_to(root)
         except ValueError:
             problems.append(f"line {line_no}: path escapes the checkout")
             continue
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file():
             problems.append(f"line {line_no}: missing or unsafe file {normalized}")
             continue
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
