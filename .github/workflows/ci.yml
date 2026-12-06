@@ -26,6 +26,7 @@ jobs:
           POSTGRES_ADMIN_PASSWORD=ci_compose_admin_password_2026
           POSTGRES_APP_PASSWORD=ci_compose_app_password_2026
           POSTGRES_MIGRATOR_PASSWORD=ci_compose_migrator_password_2026
+          POSTGRES_PROVISIONER_PASSWORD=ci_compose_provisioner_password_2026
           HOLDING_RLS_SECRET=ci_compose_rls_hmac_secret_0123456789abcdef0123456789abcdef0123456789abcdef
           HOLDING_SMART_ENV=development
           HOLDING_SMART_AUTH_REQUIRED=true
@@ -78,6 +79,8 @@ jobs:
       MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:ci_migrator_password_for_integration_2026@localhost:5432/holding_smart_test
       POSTGRES_APP_PASSWORD: ci_app_password_for_integration_2026
       POSTGRES_MIGRATOR_PASSWORD: ci_migrator_password_for_integration_2026
+      POSTGRES_PROVISIONER_PASSWORD: ci_provisioner_password_for_integration_2026
+      DATABASE_PROVISIONER_URL: postgresql://holding_provisioner:ci_provisioner_password_for_integration_2026@localhost:5432/holding_smart_test
       HOLDING_RLS_SECRET: ci_test_only_hmac_secret_change_this_0123456789abcdef0123456789abcdef
       HOLDING_SMART_AUTH_REQUIRED: "true"
     steps:
