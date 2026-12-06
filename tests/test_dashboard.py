@@ -8,6 +8,9 @@ def test_dashboard_and_static_assets_are_served():
         assert page.status_code == 200
         assert 'lang="fa" dir="rtl"' in page.text
         assert "قراردادها" in page.text
+        assert 'id="template-contract-form"' in page.text
+        assert 'id="contract-workflow-form"' in page.text
+        assert 'id="template-choice"' in page.text
         assert 'id="login-form"' in page.text
         assert 'id="logout-button"' in page.text
         assert "سفارش، رسید و مرجوعی" in page.text
@@ -21,4 +24,6 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/commercial/purchase-orders" in js.text
         assert "#receipt-form" in js.text
         assert "/api/auth/login" in js.text
+        assert "/api/templates/" in js.text
+        assert "/api/contracts/" in js.text
         assert "Bearer "+'"+sessionToken' in js.text
