@@ -7,7 +7,7 @@ server-side and the approver identity is derived from the authenticated session.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .database import connect
+from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 
@@ -16,6 +16,8 @@ APPROVAL_STAGES = ("legal", "finance", "executive")
 
 
 def initialize_workflow() -> None:
+    if is_postgres():
+        return
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS contract_templates (
@@ -172,7 +174,10 @@ def list_versions(contract_id: int, company_id: str, actor: dict | None = Depend
 def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        row = db.execute(
+            "SELECT * FROM contracts WHERE id=?" + (" FOR UPDATE" if is_postgres() else ""),
+            (contract_id,),
+        ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
         authorize_company(db, actor, row["company_id"], "specialist")
