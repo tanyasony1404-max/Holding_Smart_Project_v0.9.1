@@ -54,4 +54,4 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: python -m migrations.bootstrap_roles
       - run: python -m compileall -q app migrations tests
-      - run: pytest -q tests/test_postgres_integration.py
+      - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py
