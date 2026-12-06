@@ -73,7 +73,7 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
             db.execute(
                 """INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by)
                    VALUES(?,?,?,?,?)""",
-                (cursor.lastrowid, 1, payload.title, "", "system-bootstrap"),
+                (cursor.lastrowid, 1, payload.title, "", actor["email"] if actor else "system-bootstrap"),
             )
             row = db.execute("SELECT * FROM contracts WHERE id=?", (cursor.lastrowid,)).fetchone()
             return dict(row)
