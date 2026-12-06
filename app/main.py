@@ -104,13 +104,21 @@ def list_contracts(company_id: str = Query(min_length=1, max_length=80), actor: 
 
 
 @app.post("/api/contracts/{contract_id}/transition", response_model=ContractOut)
-def change_contract_status(contract_id: int, target: str = Query(pattern="^(draft|review|approved|archived)$"), actor: dict | None = Depends(current_actor_optional)):
+def change_contract_status(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    target: str = Query(pattern="^(draft|review|approved|archived)$"),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
-        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        required_role = "manager" if target in ("approved", "archived") else "specialist"
+        authorize_company(db, actor, company_id, required_role)
+        row = db.execute(
+            "SELECT * FROM contracts WHERE id=? AND company_id=?",
+            (contract_id, company_id),
+        ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
-        required_role = "manager" if target in ("approved", "archived") else "specialist"
-        authorize_company(db, actor, row["company_id"], required_role)
         contract = Contract(**dict(row))
         try:
             status, approved_version = transition(contract, target)
