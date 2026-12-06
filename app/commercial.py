@@ -4,10 +4,11 @@ Development-only: company_id and actor identifiers are not yet authenticated.
 Do not use with sensitive or production data until RBAC and tenant enforcement
 are implemented server-side.
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .database import connect
+from .auth import authorize_company, current_actor_optional
 
 router = APIRouter(prefix="/api/commercial", tags=["commercial-affairs"])
 
@@ -128,9 +129,10 @@ def _unique_error(exc: Exception, message: str):
 
 
 @router.post("/suppliers", status_code=201)
-def create_supplier(payload: SupplierCreate):
+def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(current_actor_optional)):
     try:
         with connect() as db:
+            authorize_company(db, actor, payload.company_id, "specialist")
             cur = db.execute(
                 """INSERT INTO suppliers(company_id,supplier_code,name,national_id,contact_name,email,phone)
                    VALUES(?,?,?,?,?,?,?)""",
@@ -143,8 +145,9 @@ def create_supplier(payload: SupplierCreate):
 
 
 @router.get("/suppliers")
-def list_suppliers(company_id: str):
+def list_suppliers(company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         rows = db.execute(
             "SELECT * FROM suppliers WHERE company_id=? ORDER BY name", (company_id,)
         ).fetchall()
@@ -152,10 +155,11 @@ def list_suppliers(company_id: str):
 
 
 @router.post("/rfqs", status_code=201)
-def create_rfq(payload: RfqCreate):
+def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_optional)):
     if len(set(payload.supplier_ids)) != len(payload.supplier_ids):
         raise HTTPException(422, "تأمین‌کننده تکراری در فهرست دعوت وجود دارد")
     with connect() as db:
+        authorize_company(db, actor, payload.company_id, "specialist")
         placeholders = ",".join("?" for _ in payload.supplier_ids)
         suppliers = db.execute(
             f"SELECT id FROM suppliers WHERE company_id=? AND status='active' AND id IN ({placeholders})",
@@ -179,11 +183,12 @@ def create_rfq(payload: RfqCreate):
 
 
 @router.post("/rfqs/{rfq_id}/quotations", status_code=201)
-def submit_quotation(rfq_id: int, payload: QuotationCreate):
+def submit_quotation(rfq_id: int, payload: QuotationCreate, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         rfq = db.execute("SELECT * FROM rfqs WHERE id=?", (rfq_id,)).fetchone()
         if rfq is None:
             raise HTTPException(404, "استعلام یافت نشد")
+        authorize_company(db, actor, rfq["company_id"], "specialist")
         if rfq["status"] != "open":
             raise HTTPException(409, "ثبت پیشنهاد برای استعلام بسته مجاز نیست")
         invitation = db.execute(
@@ -205,8 +210,9 @@ def submit_quotation(rfq_id: int, payload: QuotationCreate):
 
 
 @router.get("/rfqs/{rfq_id}/comparison")
-def compare_quotations(rfq_id: int, company_id: str):
+def compare_quotations(rfq_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         rfq = db.execute(
             "SELECT id FROM rfqs WHERE id=? AND company_id=?", (rfq_id,company_id)
         ).fetchone()
@@ -224,8 +230,9 @@ def compare_quotations(rfq_id: int, company_id: str):
 
 
 @router.post("/purchase-orders", status_code=201)
-def create_purchase_order(payload: PurchaseOrderCreate):
+def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, payload.company_id, "specialist")
         quotation = db.execute(
             """SELECT q.*,r.company_id,r.status AS rfq_status
                FROM quotations q JOIN rfqs r ON r.id=q.rfq_id WHERE q.id=?""",
@@ -248,13 +255,14 @@ def create_purchase_order(payload: PurchaseOrderCreate):
 
 
 @router.post("/purchase-orders/{order_id}/issue")
-def issue_purchase_order(order_id: int, company_id: str):
+def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         order = db.execute(
             "SELECT * FROM purchase_orders WHERE id=? AND company_id=?", (order_id,company_id)
         ).fetchone()
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
+        authorize_company(db, actor, company_id, "manager")
         if order["status"] != "draft":
             raise HTTPException(409, "فقط سفارش پیش‌نویس قابل صدور است")
         db.execute("UPDATE purchase_orders SET status='issued' WHERE id=?", (order_id,))
@@ -277,7 +285,7 @@ class PurchaseReturnCreate(BaseModel):
 
 
 @router.post("/purchase-orders/{order_id}/receipts", status_code=201)
-def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate):
+def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor: dict | None = Depends(current_actor_optional)):
     """Record partial/full receipt; cumulative receipts cannot exceed the PO value."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -287,6 +295,7 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate):
         ).fetchone()
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
+        authorize_company(db, actor, payload.company_id, "specialist")
         if order["status"] not in ("issued", "received"):
             raise HTTPException(409, "فقط سفارش صادرشده قابل ثبت رسید است")
         received = db.execute(
@@ -318,8 +327,9 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate):
 
 
 @router.get("/purchase-orders/{order_id}/receipts")
-def list_purchase_receipts(order_id: int, company_id: str):
+def list_purchase_receipts(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         order = db.execute(
             "SELECT id FROM purchase_orders WHERE id=? AND company_id=?",
             (order_id, company_id),
@@ -337,7 +347,7 @@ def list_purchase_receipts(order_id: int, company_id: str):
 
 
 @router.post("/purchase-orders/{order_id}/receipts/{receipt_id}/returns", status_code=201)
-def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseReturnCreate):
+def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseReturnCreate, actor: dict | None = Depends(current_actor_optional)):
     """Record a return against a specific receipt, never exceeding its unreturned value."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -350,6 +360,7 @@ def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseRetu
         ).fetchone()
         if receipt is None:
             raise HTTPException(404, "رسید متعلق به سفارش و شرکت موردنظر یافت نشد")
+        authorize_company(db, actor, payload.company_id, "specialist")
         returned = db.execute(
             "SELECT COALESCE(SUM(amount_minor),0) AS total FROM purchase_order_returns WHERE receipt_id=?",
             (receipt_id,),
@@ -375,8 +386,9 @@ def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseRetu
 
 
 @router.get("/purchase-orders/{order_id}/returns")
-def list_purchase_returns(order_id: int, company_id: str):
+def list_purchase_returns(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         order = db.execute(
             "SELECT id FROM purchase_orders WHERE id=? AND company_id=?",
             (order_id, company_id),
@@ -394,8 +406,9 @@ def list_purchase_returns(order_id: int, company_id: str):
 
 
 @router.get("/purchase-orders")
-def list_purchase_orders(company_id: str):
+def list_purchase_orders(company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        authorize_company(db, actor, company_id, "user")
         rows = db.execute(
             """SELECT p.*,
                       COALESCE((SELECT SUM(r.amount_minor) FROM purchase_order_receipts r
