@@ -41,6 +41,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 "004_purchase_order_items.sql",
                 "005_receipt_return_item_allocations.sql",
                 "006_identity_and_session_rls.sql",
+                "007_single_award_per_quotation.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -256,6 +257,24 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         })
         assert purchase_order.status_code == 201
         order_id = purchase_order.json()["id"]
+
+        rfq_register = client.get(
+            "/api/commercial/rfqs?company_id=" + company,
+            headers=headers,
+        )
+        assert rfq_register.status_code == 200
+        assert next(row for row in rfq_register.json() if row["id"] == rfq.json()["id"])["status"] == "awarded"
+
+        duplicate_award = client.post(
+            "/api/commercial/purchase-orders",
+            headers=headers,
+            json={
+                "company_id": company,
+                "po_number": "PG-PO-DUPLICATE",
+                "quotation_id": quotation.json()["id"],
+            },
+        )
+        assert duplicate_award.status_code == 409
 
         item = client.post(
             f"/api/commercial/purchase-orders/{order_id}/items",
