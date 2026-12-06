@@ -162,6 +162,7 @@ def list_versions(contract_id: int, company_id: str, actor: dict | None = Depend
 @router.post("/contracts/{contract_id}/versions", status_code=201)
 def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
@@ -184,6 +185,7 @@ def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = D
 @router.post("/contracts/{contract_id}/submit")
 def submit_for_approval(contract_id: int, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
@@ -206,6 +208,7 @@ def record_approval(contract_id: int, payload: ApprovalDecision, actor: dict | N
     if payload.stage not in APPROVAL_STAGES or payload.decision not in ("approved", "rejected"):
         raise HTTPException(422, "مرحله یا تصمیم تأیید نامعتبر است")
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
@@ -214,11 +217,20 @@ def record_approval(contract_id: int, payload: ApprovalDecision, actor: dict | N
         if row["status"] != "review":
             raise HTTPException(409, "قرارداد در وضعیت بررسی نیست")
         version = row["current_version"]
+        version_row = db.execute(
+            "SELECT created_by FROM contract_versions WHERE contract_id=? AND version_number=?",
+            (contract_id, version),
+        ).fetchone()
         prior = db.execute(
-            "SELECT stage,decision FROM contract_approvals WHERE contract_id=? AND version_number=?",
+            "SELECT stage,decision,approver_id FROM contract_approvals WHERE contract_id=? AND version_number=?",
             (contract_id, version),
         ).fetchall()
         decisions = {item["stage"]: item["decision"] for item in prior}
+        if actor is not None:
+            if version_row and version_row["created_by"].strip().lower() == actor["email"].strip().lower():
+                raise HTTPException(403, "ایجادکننده نسخه مجاز به تأیید همان نسخه نیست")
+            if any(item["approver_id"].strip().lower() == actor["email"].strip().lower() for item in prior):
+                raise HTTPException(409, "هر مرحله تأیید باید توسط کاربر مجزایی انجام شود")
         expected = next((stage for stage in APPROVAL_STAGES if stage not in decisions), None)
         if payload.stage != expected:
             raise HTTPException(409, f"مرحله بعدی مورد انتظار: {expected}")
