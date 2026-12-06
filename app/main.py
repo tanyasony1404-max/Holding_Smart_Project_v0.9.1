@@ -10,6 +10,7 @@ from .domain import Contract, DomainError, transition
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
 from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company, auth_required
+from .audit import router as audit_router, initialize_audit
 
 
 @asynccontextmanager
@@ -18,6 +19,7 @@ async def lifespan(_: FastAPI):
     initialize_workflow()
     initialize_commercial()
     initialize_auth()
+    initialize_audit()
     yield
 
 
@@ -32,6 +34,7 @@ app = FastAPI(
 app.include_router(workflow_router)
 app.include_router(commercial_router)
 app.include_router(auth_router)
+app.include_router(audit_router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 
@@ -76,6 +79,13 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
                 (cursor.lastrowid, 1, payload.title, "", actor["email"] if actor else "system-bootstrap"),
             )
             row = db.execute("SELECT * FROM contracts WHERE id=?", (cursor.lastrowid,)).fetchone()
+            from .audit import write_audit
+            write_audit(
+                db, company_id=payload.company_id, actor=actor,
+                entity_type="contract", entity_id=cursor.lastrowid,
+                action="contract.created", version_number=1,
+                details={"contract_number": payload.contract_number, "status": row["status"]},
+            )
             return dict(row)
     except Exception as exc:
         if "UNIQUE constraint failed" in str(exc):
@@ -111,4 +121,11 @@ def change_contract_status(contract_id: int, target: str = Query(pattern="^(draf
             (status, approved_version, contract_id),
         )
         updated = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        from .audit import write_audit
+        write_audit(
+            db, company_id=row["company_id"], actor=actor,
+            entity_type="contract", entity_id=contract_id,
+            action="contract.status_changed", version_number=updated["current_version"],
+            details={"from": row["status"], "to": status},
+        )
         return dict(updated)
