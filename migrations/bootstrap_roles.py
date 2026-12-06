@@ -35,7 +35,7 @@ def provision_roles() -> None:
 
     with psycopg.connect(admin_url) as db:
         db.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
-        database_name = db.execute("SELECT current_database() AS name").fetchone()["name"]
+        database_name = db.execute("SELECT current_database()").fetchone()[0]
 
         for role, password in (
             (APP_ROLE, app_password),
