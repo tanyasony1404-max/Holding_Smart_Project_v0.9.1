@@ -542,11 +542,22 @@ def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = De
 
 
 
+class PurchaseReceiptItemCreate(BaseModel):
+    order_item_id: int = Field(gt=0)
+    quantity_milli: int = Field(gt=0)
+
+
 class PurchaseReceiptCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
     receipt_number: str = Field(min_length=1, max_length=100)
     amount_minor: int = Field(gt=0)
     notes: str = Field(default="", max_length=4000)
+    items: list[PurchaseReceiptItemCreate] = Field(min_length=1)
+
+
+class PurchaseReturnItemCreate(BaseModel):
+    receipt_item_id: int = Field(gt=0)
+    quantity_milli: int = Field(gt=0)
 
 
 class PurchaseReturnCreate(BaseModel):
@@ -554,11 +565,24 @@ class PurchaseReturnCreate(BaseModel):
     return_number: str = Field(min_length=1, max_length=100)
     amount_minor: int = Field(gt=0)
     reason: str = Field(min_length=1, max_length=4000)
+    items: list[PurchaseReturnItemCreate] = Field(min_length=1)
+
+
+def _unique_ints(values: list[int]) -> bool:
+    return len(set(values)) == len(values)
 
 
 @router.post("/purchase-orders/{order_id}/receipts", status_code=201)
-def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor: dict | None = Depends(current_actor_optional)):
-    """Record partial/full receipt; cumulative receipts cannot exceed the PO value."""
+def record_purchase_receipt(
+    order_id: int,
+    payload: PurchaseReceiptCreate,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Record a receipt allocated to order items; both value and quantity limits apply."""
+    item_ids = [item.order_item_id for item in payload.items]
+    if not _unique_ints(item_ids):
+        raise HTTPException(422, "قلم سفارش در یک رسید نباید تکرار شود")
+
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
@@ -571,33 +595,104 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor
             raise HTTPException(404, "سفارش خرید یافت نشد")
         if order["status"] not in ("issued", "received"):
             raise HTTPException(409, "فقط سفارش صادرشده قابل ثبت رسید است")
+
+        placeholders = ",".join("?" for _ in item_ids)
+        order_items = db.execute(
+            f"""SELECT id,item_number,description,quantity_milli,unit,unit_price_minor
+                FROM purchase_order_items
+                WHERE order_id=? AND id IN ({placeholders})""",
+            [order_id, *item_ids],
+        ).fetchall()
+        by_id = {row["id"]: row for row in order_items}
+        if len(by_id) != len(item_ids):
+            raise HTTPException(404, "یک یا چند قلم متعلق به این سفارش نیست")
+
+        allocated: list[dict] = []
+        calculated_amount = 0
+        for request_item in payload.items:
+            order_item = by_id[request_item.order_item_id]
+            already_received = db.execute(
+                """SELECT COALESCE(SUM(quantity_milli),0) AS total
+                   FROM purchase_order_receipt_items WHERE order_item_id=?""",
+                (request_item.order_item_id,),
+            ).fetchone()["total"]
+            if already_received + request_item.quantity_milli > order_item["quantity_milli"]:
+                raise HTTPException(
+                    409,
+                    f"مقدار تحویل قلم {order_item['item_number']} از مقدار سفارش بیشتر است",
+                )
+            line_amount = _line_total_minor(
+                request_item.quantity_milli, order_item["unit_price_minor"]
+            )
+            calculated_amount += line_amount
+            allocated.append({
+                "order_item_id": request_item.order_item_id,
+                "quantity_milli": request_item.quantity_milli,
+                "amount_minor": line_amount,
+            })
+
+        if calculated_amount <= 0:
+            raise HTTPException(422, "مبلغ رسید باید بزرگ‌تر از صفر باشد")
+        if calculated_amount != payload.amount_minor:
+            raise HTTPException(
+                422,
+                "مبلغ رسید باید با جمع مبلغ اقلام تحویلی برابر باشد",
+            )
+
         received = db.execute(
             "SELECT COALESCE(SUM(amount_minor),0) AS total FROM purchase_order_receipts WHERE order_id=?",
             (order_id,),
         ).fetchone()["total"]
-        if received + payload.amount_minor > order["amount_minor"]:
+        if received + calculated_amount > order["amount_minor"]:
             raise HTTPException(409, "مبلغ رسید از مانده قابل دریافت سفارش بیشتر است")
+
         try:
             cur = db.execute(
                 """INSERT INTO purchase_order_receipts(order_id,receipt_number,amount_minor,notes)
                    VALUES(?,?,?,?)""",
-                (order_id, payload.receipt_number, payload.amount_minor, payload.notes),
+                (order_id, payload.receipt_number, calculated_amount, payload.notes),
             )
         except Exception as exc:
             _unique_error(exc, "شماره رسید برای این سفارش تکراری است")
-        total_received = received + payload.amount_minor
+
+        receipt_id = cur.lastrowid
+        for item in allocated:
+            db.execute(
+                """INSERT INTO purchase_order_receipt_items(
+                       order_id,receipt_id,order_item_id,quantity_milli,amount_minor
+                   ) VALUES(?,?,?,?,?)""",
+                (
+                    order_id, receipt_id, item["order_item_id"],
+                    item["quantity_milli"], item["amount_minor"],
+                ),
+            )
+
+        total_received = received + calculated_amount
         new_status = "received" if total_received == order["amount_minor"] else "issued"
         db.execute("UPDATE purchase_orders SET status=? WHERE id=?", (new_status, order_id))
         receipt = dict(db.execute(
-            "SELECT * FROM purchase_order_receipts WHERE id=?", (cur.lastrowid,)
+            "SELECT * FROM purchase_order_receipts WHERE id=?", (receipt_id,)
         ).fetchone())
-        write_audit(db, company_id=payload.company_id, actor=actor,
-                    entity_type="purchase_order_receipt", entity_id=cur.lastrowid,
-                    action="purchase_order.receipt_recorded",
-                    details={"order_id": order_id, "receipt_number": payload.receipt_number,
-                             "amount_minor": payload.amount_minor, "order_status": new_status})
+        receipt_items = db.execute(
+            """SELECT ri.*,oi.item_number,oi.description,oi.unit
+               FROM purchase_order_receipt_items ri
+               JOIN purchase_order_items oi ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+               WHERE ri.receipt_id=? ORDER BY ri.id""",
+            (receipt_id,),
+        ).fetchall()
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="purchase_order_receipt", entity_id=receipt_id,
+            action="purchase_order.receipt_recorded",
+            details={
+                "order_id": order_id, "receipt_number": payload.receipt_number,
+                "amount_minor": calculated_amount, "order_status": new_status,
+                "items": allocated,
+            },
+        )
         return {
             "receipt": receipt,
+            "items": [dict(row) for row in receipt_items],
             "received_amount_minor": total_received,
             "remaining_amount_minor": order["amount_minor"] - total_received,
             "order_status": new_status,
@@ -605,7 +700,11 @@ def record_purchase_receipt(order_id: int, payload: PurchaseReceiptCreate, actor
 
 
 @router.get("/purchase-orders/{order_id}/receipts")
-def list_purchase_receipts(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def list_purchase_receipts(
+    order_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         order = db.execute(
@@ -621,63 +720,167 @@ def list_purchase_receipts(order_id: int, company_id: str, actor: dict | None = 
                FROM purchase_order_receipts r WHERE r.order_id=? ORDER BY r.id""",
             (order_id,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        result = []
+        for row in rows:
+            receipt = dict(row)
+            receipt["items"] = [
+                dict(item) for item in db.execute(
+                    """SELECT ri.*,oi.item_number,oi.description,oi.unit
+                       FROM purchase_order_receipt_items ri
+                       JOIN purchase_order_items oi
+                         ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+                       WHERE ri.receipt_id=? ORDER BY ri.id""",
+                    (row["id"],),
+                ).fetchall()
+            ]
+            result.append(receipt)
+        return result
 
 
 @router.post("/purchase-orders/{order_id}/receipts/{receipt_id}/returns", status_code=201)
-def record_purchase_return(order_id: int, receipt_id: int, payload: PurchaseReturnCreate, actor: dict | None = Depends(current_actor_optional)):
-    """Record a return against a specific receipt, never exceeding its unreturned value."""
+def record_purchase_return(
+    order_id: int,
+    receipt_id: int,
+    payload: PurchaseReturnCreate,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Record returns against delivered order items with per-receipt quantity limits."""
+    receipt_item_ids = [item.receipt_item_id for item in payload.items]
+    if not _unique_ints(receipt_item_ids):
+        raise HTTPException(422, "قلم تحویل‌شده در یک مرجوعی نباید تکرار شود")
+
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
-        if is_postgres():
-            locked_order = db.execute(
-                "SELECT id FROM purchase_orders WHERE id=? AND company_id=? FOR UPDATE",
-                (order_id, payload.company_id),
-            ).fetchone()
-            if locked_order is None:
-                raise HTTPException(404, "سفارش خرید یافت نشد")
+        order = db.execute(
+            "SELECT id FROM purchase_orders WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (order_id, payload.company_id),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, "سفارش خرید یافت نشد")
+
         receipt = db.execute(
-            """SELECT r.*,p.company_id,p.id AS purchase_order_id
+            """SELECT r.*
                FROM purchase_order_receipts r
-               JOIN purchase_orders p ON p.id=r.order_id
-               WHERE r.id=? AND r.order_id=? AND p.company_id=?""",
-            (receipt_id, order_id, payload.company_id),
+               WHERE r.id=? AND r.order_id=?""",
+            (receipt_id, order_id),
         ).fetchone()
         if receipt is None:
-            raise HTTPException(404, "رسید متعلق به سفارش و شرکت موردنظر یافت نشد")
+            raise HTTPException(404, "رسید متعلق به سفارش موردنظر یافت نشد")
+
+        placeholders = ",".join("?" for _ in receipt_item_ids)
+        receipt_items = db.execute(
+            f"""SELECT ri.*,oi.item_number,oi.description,oi.unit,oi.unit_price_minor
+                FROM purchase_order_receipt_items ri
+                JOIN purchase_order_items oi
+                  ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+                WHERE ri.order_id=? AND ri.receipt_id=? AND ri.id IN ({placeholders})""",
+            [order_id, receipt_id, *receipt_item_ids],
+        ).fetchall()
+        by_id = {row["id"]: row for row in receipt_items}
+        if len(by_id) != len(receipt_item_ids):
+            raise HTTPException(404, "یک یا چند قلم به این رسید تعلق ندارد")
+
+        allocated: list[dict] = []
+        calculated_amount = 0
+        for request_item in payload.items:
+            receipt_item = by_id[request_item.receipt_item_id]
+            already_returned = db.execute(
+                """SELECT COALESCE(SUM(quantity_milli),0) AS total
+                   FROM purchase_order_return_items WHERE receipt_item_id=?""",
+                (request_item.receipt_item_id,),
+            ).fetchone()["total"]
+            if already_returned + request_item.quantity_milli > receipt_item["quantity_milli"]:
+                raise HTTPException(
+                    409,
+                    f"مقدار مرجوعی قلم {receipt_item['item_number']} از مقدار تحویل‌شده بیشتر است",
+                )
+            line_amount = _line_total_minor(
+                request_item.quantity_milli, receipt_item["unit_price_minor"]
+            )
+            calculated_amount += line_amount
+            allocated.append({
+                "receipt_item_id": request_item.receipt_item_id,
+                "quantity_milli": request_item.quantity_milli,
+                "amount_minor": line_amount,
+            })
+
+        if calculated_amount <= 0:
+            raise HTTPException(422, "مبلغ مرجوعی باید بزرگ‌تر از صفر باشد")
+        if calculated_amount != payload.amount_minor:
+            raise HTTPException(
+                422,
+                "مبلغ مرجوعی باید با جمع مبلغ اقلام مرجوعی برابر باشد",
+            )
+
         returned = db.execute(
             "SELECT COALESCE(SUM(amount_minor),0) AS total FROM purchase_order_returns WHERE receipt_id=?",
             (receipt_id,),
         ).fetchone()["total"]
-        if returned + payload.amount_minor > receipt["amount_minor"]:
+        if returned + calculated_amount > receipt["amount_minor"]:
             raise HTTPException(409, "مبلغ مرجوعی از مانده قابل مرجوعی این رسید بیشتر است")
+
         try:
             cur = db.execute(
-                """INSERT INTO purchase_order_returns(receipt_id,return_number,amount_minor,reason)
-                   VALUES(?,?,?,?)""",
-                (receipt_id, payload.return_number, payload.amount_minor, payload.reason),
+                """INSERT INTO purchase_order_returns(
+                       order_id,receipt_id,return_number,amount_minor,reason
+                   ) VALUES(?,?,?,?,?)""",
+                (order_id, receipt_id, payload.return_number, calculated_amount, payload.reason),
             )
         except Exception as exc:
             _unique_error(exc, "شماره مرجوعی برای این رسید تکراری است")
-        total_returned = returned + payload.amount_minor
-        write_audit(db, company_id=payload.company_id, actor=actor,
-                    entity_type="purchase_order_return", entity_id=cur.lastrowid,
-                    action="purchase_order.return_recorded",
-                    details={"order_id": order_id, "receipt_id": receipt_id,
-                             "return_number": payload.return_number,
-                             "amount_minor": payload.amount_minor})
+
+        return_id = cur.lastrowid
+        for item in allocated:
+            db.execute(
+                """INSERT INTO purchase_order_return_items(
+                       order_id,return_id,receipt_item_id,quantity_milli,amount_minor
+                   ) VALUES(?,?,?,?,?)""",
+                (
+                    order_id, return_id, item["receipt_item_id"],
+                    item["quantity_milli"], item["amount_minor"],
+                ),
+            )
+
+        total_returned = returned + calculated_amount
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="purchase_order_return", entity_id=return_id,
+            action="purchase_order.return_recorded",
+            details={
+                "order_id": order_id, "receipt_id": receipt_id,
+                "return_number": payload.return_number,
+                "amount_minor": calculated_amount, "items": allocated,
+            },
+        )
         return {
             "return": dict(db.execute(
-                "SELECT * FROM purchase_order_returns WHERE id=?", (cur.lastrowid,)
+                "SELECT * FROM purchase_order_returns WHERE id=?", (return_id,)
             ).fetchone()),
+            "items": [
+                dict(row) for row in db.execute(
+                    """SELECT rti.*,oi.item_number,oi.description,oi.unit
+                       FROM purchase_order_return_items rti
+                       JOIN purchase_order_receipt_items ri
+                         ON ri.id=rti.receipt_item_id AND ri.order_id=rti.order_id
+                       JOIN purchase_order_items oi
+                         ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+                       WHERE rti.return_id=? ORDER BY rti.id""",
+                    (return_id,),
+                ).fetchall()
+            ],
             "returned_amount_minor": total_returned,
             "remaining_returnable_minor": receipt["amount_minor"] - total_returned,
         }
 
 
 @router.get("/purchase-orders/{order_id}/returns")
-def list_purchase_returns(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def list_purchase_returns(
+    order_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         order = db.execute(
@@ -690,10 +893,26 @@ def list_purchase_returns(order_id: int, company_id: str, actor: dict | None = D
             """SELECT x.*,r.receipt_number
                FROM purchase_order_returns x
                JOIN purchase_order_receipts r ON r.id=x.receipt_id
-               WHERE r.order_id=? ORDER BY x.id""",
+               WHERE x.order_id=? ORDER BY x.id""",
             (order_id,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        result = []
+        for row in rows:
+            returned = dict(row)
+            returned["items"] = [
+                dict(item) for item in db.execute(
+                    """SELECT rti.*,oi.item_number,oi.description,oi.unit
+                       FROM purchase_order_return_items rti
+                       JOIN purchase_order_receipt_items ri
+                         ON ri.id=rti.receipt_item_id AND ri.order_id=rti.order_id
+                       JOIN purchase_order_items oi
+                         ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+                       WHERE rti.return_id=? ORDER BY rti.id""",
+                    (row["id"],),
+                ).fetchall()
+            ]
+            result.append(returned)
+        return result
 
 
 @router.get("/purchase-orders")
