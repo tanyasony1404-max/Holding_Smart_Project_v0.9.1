@@ -190,6 +190,7 @@ def provision_roles() -> None:
 
         # Preserve append-only audit rights for the runtime role.
         db.execute("REVOKE UPDATE, DELETE ON audit_events FROM holding_app")
+        db.execute("REVOKE UPDATE, DELETE ON contract_documents FROM holding_app")
 
     print("PostgreSQL bootstrap, migration, auth-lookup and account-provisioner roles are ready.")
     print("The API role cannot read password hashes or sessions and cannot create accounts.")
