@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership
-from app.database import DB_PATH
+from app.database import DB_PATH, connect
 from app.main import app
 
 
@@ -62,6 +62,14 @@ def test_company_audit_is_visible_to_managers_only(monkeypatch):
         assert "contract.created" in actions
         assert "supplier.created" in actions
         assert all(item["actor_id"] == "audit-manager@example.com" for item in audit.json())
+        with connect() as db:
+            trigger_names = {
+                row["name"] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger'"
+                ).fetchall()
+            }
+        assert "prevent_audit_event_update" in trigger_names
+        assert "prevent_audit_event_delete" in trigger_names
 
         denied = client.get(
             "/api/audit?company_id=company-audit",
