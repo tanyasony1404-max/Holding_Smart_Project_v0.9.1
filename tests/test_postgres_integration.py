@@ -5,6 +5,7 @@ import os
 import uuid
 
 import pytest
+import psycopg
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership
@@ -62,12 +63,35 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         })
         assert other_contract.status_code == 201
 
-        # No tenant context must reveal no rows, even to the table owner (FORCE RLS).
+        # The runtime connection is neither superuser nor table owner and has no DDL rights.
         with connect() as db:
+            role = db.execute(
+                """SELECT r.rolsuper,r.rolbypassrls,
+                          has_schema_privilege(current_user,'public','CREATE') AS can_create
+                   FROM pg_roles r WHERE r.rolname=current_user"""
+            ).fetchone()
+            assert role["rolsuper"] is False
+            assert role["rolbypassrls"] is False
+            assert role["can_create"] is False
+            owner = db.execute(
+                "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='contracts'"
+            ).fetchone()
+            assert owner["tableowner"] == "holding_migrator"
+
+            # Unscoped SQL and a forged unsigned GUC context must reveal no tenant rows.
             unscoped_rows = db.execute(
                 "SELECT company_id FROM contracts"
             ).fetchall()
             assert unscoped_rows == []
+            db.execute("SELECT set_config('holding.company_id', ?, true)", (company,))
+            db.execute("SELECT set_config('holding.user_id', ?, true)", (str(login.json()['user']['id']),))
+            db.execute("SELECT set_config('holding.issued_at', ?, true)", ("2000000000",))
+            db.execute("SELECT set_config('holding.signature', ?, true)", ("invalid-signature",))
+            forged_rows = db.execute("SELECT company_id FROM contracts").fetchall()
+            assert forged_rows == []
+
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                db.execute("SELECT secret FROM holding_private.rls_secrets")
 
             db.execute(
                 "SELECT set_config('holding.company_id', ?, true)",
@@ -165,7 +189,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
 
         # Database trigger must reject UPDATE even when a caller bypasses the API.
         event_id = audit.json()[0]["id"]
-        with pytest.raises(Exception, match="audit events are append-only"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with connect() as db:
                 db.execute(
                     "UPDATE audit_events SET action=? WHERE id=?",
