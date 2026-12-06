@@ -32,6 +32,7 @@ jobs:
           HOLDING_SMART_ENV=development
           HOLDING_SMART_AUTH_REQUIRED=true
           ENV
+          python -c "import base64,secrets; open('.env','a').write('HOLDING_SMART_DOCUMENT_KEY='+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()+'\\n')"
           docker compose up --build -d
           for attempt in $(seq 1 40); do
             if curl --fail --silent http://127.0.0.1:8000/health > /tmp/holding-health.json; then
@@ -119,5 +120,6 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
       - run: python -m migrations.bootstrap_roles
+      - run: python -c "import base64,secrets,os; open(os.environ['GITHUB_ENV'],'a').write('HOLDING_SMART_DOCUMENT_KEY='+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()+'\\nHOLDING_SMART_DOCUMENT_ROOT=/tmp/holding-smart-ci-documents\\n')"
       - run: python -m compileall -q app migrations tests
       - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py
