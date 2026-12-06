@@ -60,6 +60,32 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
 
 
+        # The isolated provisioner can only read/create account rows; it cannot change/delete them.
+        with connect(os.environ["DATABASE_PROVISIONER_URL"]) as provisioner_db:
+            provisioner_role = provisioner_db.execute(
+                """SELECT r.rolsuper,r.rolbypassrls,
+                          has_schema_privilege(current_user,'public','CREATE') AS can_create
+                   FROM pg_roles r WHERE r.rolname=current_user"""
+            ).fetchone()
+            assert provisioner_role["rolsuper"] is False
+            assert provisioner_role["rolbypassrls"] is True
+            assert provisioner_role["can_create"] is False
+            provisioner_privileges = provisioner_db.execute(
+                """SELECT
+                     has_table_privilege(current_user,'auth_users','SELECT') AS read_users,
+                     has_table_privilege(current_user,'auth_users','INSERT') AS insert_users,
+                     has_table_privilege(current_user,'auth_users','UPDATE') AS update_users,
+                     has_table_privilege(current_user,'auth_users','DELETE') AS delete_users,
+                     has_table_privilege(current_user,'company_memberships','INSERT') AS insert_memberships,
+                     has_table_privilege(current_user,'auth_sessions','SELECT') AS read_sessions"""
+            ).fetchone()
+            assert provisioner_privileges["read_users"] is True
+            assert provisioner_privileges["insert_users"] is True
+            assert provisioner_privileges["update_users"] is False
+            assert provisioner_privileges["delete_users"] is False
+            assert provisioner_privileges["insert_memberships"] is True
+            assert provisioner_privileges["read_sessions"] is False
+
         create_user_membership(email, "PostgreSQL CI Manager", password, company, "manager")
         login = client.post("/api/auth/login", json={"email": email, "password": password})
         assert login.status_code == 200
@@ -135,6 +161,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             assert forged_rows == []
             assert db.execute("SELECT user_id FROM company_memberships").fetchall() == []
 
+            user_id = str(login.json()["user"]["id"])
             user_issued_at = str(int(time.time()))
             user_signature = hmac.new(
                 os.environ["HOLDING_RLS_SECRET"].encode("utf-8"),
