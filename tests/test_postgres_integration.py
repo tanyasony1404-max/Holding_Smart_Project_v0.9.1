@@ -37,6 +37,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
             assert [row["version"] for row in versions] == [
                 "001_initial_schema.sql",
                 "002_tenant_row_level_security.sql",
+                "003_signed_tenant_rls_context.sql",
             ]
 
         create_user_membership(email, "PostgreSQL CI Manager", password, company, "manager")
