@@ -204,7 +204,10 @@ def add_version(contract_id: int, payload: VersionCreate, actor: dict | None = D
 def submit_for_approval(contract_id: int, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        row = db.execute(
+            "SELECT * FROM contracts WHERE id=?" + (" FOR UPDATE" if is_postgres() else ""),
+            (contract_id,),
+        ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
         authorize_company(db, actor, row["company_id"], "specialist")
@@ -231,7 +234,10 @@ def record_approval(contract_id: int, payload: ApprovalDecision, actor: dict | N
         raise HTTPException(422, "مرحله یا تصمیم تأیید نامعتبر است")
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        row = db.execute(
+            "SELECT * FROM contracts WHERE id=?" + (" FOR UPDATE" if is_postgres() else ""),
+            (contract_id,),
+        ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
         required_role = "senior_manager" if payload.stage == "executive" else "manager"
