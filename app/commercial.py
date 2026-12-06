@@ -72,6 +72,8 @@ def initialize_commercial() -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(company_id, po_number)
         );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_purchase_order_quotation
+            ON purchase_orders(quotation_id) WHERE quotation_id IS NOT NULL;
         CREATE TABLE IF NOT EXISTS purchase_order_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
@@ -399,28 +401,118 @@ def compare_quotations(rfq_id: int, company_id: str, actor: dict | None = Depend
         return {"rfq_id": rfq_id, "quotations": [dict(row) for row in rows]}
 
 
+@router.get("/rfqs")
+def list_rfqs(company_id: str, actor: dict | None = Depends(current_actor_optional)):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        rows = db.execute(
+            """SELECT r.*,
+                      (SELECT COUNT(*) FROM rfq_invitations i WHERE i.rfq_id=r.id)
+                          AS invited_supplier_count,
+                      (SELECT COUNT(*) FROM quotations q WHERE q.rfq_id=r.id
+                       AND q.status='submitted') AS quotation_count
+               FROM rfqs r
+               WHERE r.company_id=?
+               ORDER BY r.created_at DESC,r.id DESC""",
+            (company_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@router.post("/rfqs/{rfq_id}/close")
+def close_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "manager")
+        rfq = db.execute(
+            "SELECT * FROM rfqs WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (rfq_id, company_id),
+        ).fetchone()
+        if rfq is None:
+            raise HTTPException(404, "استعلام یافت نشد")
+        if rfq["status"] != "open":
+            raise HTTPException(409, "فقط استعلام باز قابل بستن است")
+        db.execute("UPDATE rfqs SET status='closed' WHERE id=?", (rfq_id,))
+        write_audit(
+            db, company_id=company_id, actor=actor, entity_type="rfq",
+            entity_id=rfq_id, action="rfq.closed",
+            details={"from": "open", "to": "closed"},
+        )
+        return {"id": rfq_id, "status": "closed"}
+
+
+@router.post("/rfqs/{rfq_id}/cancel")
+def cancel_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "manager")
+        rfq = db.execute(
+            "SELECT * FROM rfqs WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (rfq_id, company_id),
+        ).fetchone()
+        if rfq is None:
+            raise HTTPException(404, "استعلام یافت نشد")
+        if rfq["status"] not in ("open", "closed"):
+            raise HTTPException(409, "استعلام برنده‌شده یا لغوشده قابل لغو نیست")
+        previous = rfq["status"]
+        db.execute("UPDATE rfqs SET status='cancelled' WHERE id=?", (rfq_id,))
+        write_audit(
+            db, company_id=company_id, actor=actor, entity_type="rfq",
+            entity_id=rfq_id, action="rfq.cancelled",
+            details={"from": previous, "to": "cancelled"},
+        )
+        return {"id": rfq_id, "status": "cancelled"}
+
+
 @router.post("/purchase-orders", status_code=201)
 def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Depends(current_actor_optional)):
+    """Award one RFQ quotation and create its draft purchase order atomically."""
     with connect() as db:
-        authorize_company(db, actor, payload.company_id, "specialist")
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "manager")
         quotation = db.execute(
             """SELECT q.*,r.company_id,r.status AS rfq_status
-               FROM quotations q JOIN rfqs r ON r.id=q.rfq_id WHERE q.id=?""",
+               FROM quotations q JOIN rfqs r ON r.id=q.rfq_id
+               WHERE q.id=? AND r.company_id=?""" +
+               (" FOR UPDATE OF r" if is_postgres() else ""),
+            (payload.quotation_id, payload.company_id),
+        ).fetchone()
+        if quotation is None:
+            raise HTTPException(404, "پیشنهاد معتبر در شرکت موردنظر یافت نشد")
+        if quotation["status"] != "submitted":
+            raise HTTPException(409, "فقط پیشنهاد ثبت‌شده قابل انتخاب است")
+        if quotation["rfq_status"] != "open":
+            raise HTTPException(409, "این استعلام باز نیست یا قبلاً تعیین برنده شده است")
+        existing = db.execute(
+            "SELECT id FROM purchase_orders WHERE quotation_id=?",
             (payload.quotation_id,),
         ).fetchone()
-        if quotation is None or quotation["company_id"] != payload.company_id:
-            raise HTTPException(404, "پیشنهاد معتبر در شرکت موردنظر یافت نشد")
-        if quotation["rfq_status"] != "open":
-            raise HTTPException(409, "استعلام باز نیست و سفارش از آن قابل ایجاد نیست")
+        if existing:
+            raise HTTPException(409, "برای این پیشنهاد قبلاً سفارش خرید ایجاد شده است")
         try:
             cur = db.execute(
-                """INSERT INTO purchase_orders(company_id,po_number,rfq_id,supplier_id,quotation_id,amount_minor,currency)
+                """INSERT INTO purchase_orders(company_id,po_number,rfq_id,supplier_id,
+                                                quotation_id,amount_minor,currency)
                    VALUES(?,?,?,?,?,?,?)""",
                 (payload.company_id,payload.po_number,quotation["rfq_id"],quotation["supplier_id"],
                  quotation["id"],quotation["amount_minor"],quotation["currency"]),
             )
         except Exception as exc:
-            _unique_error(exc, "شماره سفارش خرید در این شرکت تکراری است")
+            _unique_error(exc, "شماره سفارش خرید یا پیشنهاد برنده قبلاً استفاده شده است")
+
+        db.execute("UPDATE rfqs SET status='awarded' WHERE id=?", (quotation["rfq_id"],))
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="rfq", entity_id=quotation["rfq_id"],
+            action="rfq.awarded",
+            details={
+                "quotation_id": payload.quotation_id,
+                "supplier_id": quotation["supplier_id"],
+                "purchase_order_id": cur.lastrowid,
+            },
+        )
         write_audit(db, company_id=payload.company_id, actor=actor,
                     entity_type="purchase_order", entity_id=cur.lastrowid,
                     action="purchase_order.created",
