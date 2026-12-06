@@ -128,9 +128,22 @@ def connect():
 
 def initialize() -> None:
     if is_postgres():
-        from migrations.runner import upgrade_database
-        migration_url = os.getenv("MIGRATIONS_DATABASE_URL", "").strip() or database_url()
-        upgrade_database(migration_url)
+        migration_url = os.getenv("MIGRATIONS_DATABASE_URL", "").strip()
+        if migration_url:
+            from migrations.runner import upgrade_database
+            upgrade_database(migration_url)
+        else:
+            # Runtime app credentials are intentionally not schema owners.
+            # Deployment/bootstrap applies migrations before the API starts.
+            with connect() as db:
+                row = db.execute(
+                    "SELECT to_regclass('public.schema_migrations') AS migration_table"
+                ).fetchone()
+                if not row or not row["migration_table"]:
+                    raise RuntimeError(
+                        "PostgreSQL schema is not initialized. Run the migration bootstrap "
+                        "with MIGRATIONS_DATABASE_URL before starting the API."
+                    )
         return
 
     with connect() as db:
