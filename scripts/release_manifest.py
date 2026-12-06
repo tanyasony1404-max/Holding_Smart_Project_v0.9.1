@@ -30,9 +30,21 @@ def _eligible(path: Path, root: Path) -> bool:
     return True
 
 
+def _manifest_target(root: Path, manifest_name: str) -> Path:
+    relative = Path(manifest_name)
+    if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+        raise ValueError("Manifest path must stay inside the release root.")
+    target = (root / relative).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Manifest path must stay inside the release root.") from exc
+    return target
+
+
 def create_manifest(root: Path, manifest_name: str = DEFAULT_MANIFEST) -> Path:
     root = root.resolve()
-    target = (root / manifest_name).resolve()
+    target = _manifest_target(root, manifest_name)
     target.parent.mkdir(parents=True, exist_ok=True)
     records: list[str] = []
     for path in sorted(root.rglob("*")):
@@ -47,7 +59,7 @@ def create_manifest(root: Path, manifest_name: str = DEFAULT_MANIFEST) -> Path:
 
 def verify_manifest(root: Path, manifest_name: str = DEFAULT_MANIFEST, strict: bool = True) -> tuple[int, list[str]]:
     root = root.resolve()
-    manifest = (root / manifest_name).resolve()
+    manifest = _manifest_target(root, manifest_name)
     if not manifest.is_file():
         raise FileNotFoundError(f"Manifest does not exist: {manifest_name}")
 
