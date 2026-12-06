@@ -91,7 +91,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 Copy-Item .env.example .env
 ```
 
-در فایل `.env` چهار مقدار تصادفی و مستقل بسازید: `POSTGRES_ADMIN_PASSWORD`، `POSTGRES_APP_PASSWORD`، `POSTGRES_MIGRATOR_PASSWORD` و `HOLDING_RLS_SECRET`. سه گذرواژه پایگاه باید دست‌کم ۲۴ نویسه و کلید HMAC باید دست‌کم ۶۴ نویسه باشد. برای تولید مقدار تصادفی در PowerShell (هر فرمان را جداگانه برای مقدار مربوطه اجرا و در `.env` جایگزین کنید):
+در فایل `.env` پنج مقدار تصادفی و مستقل بسازید: `POSTGRES_ADMIN_PASSWORD`، `POSTGRES_APP_PASSWORD`، `POSTGRES_MIGRATOR_PASSWORD`، `POSTGRES_PROVISIONER_PASSWORD` و `HOLDING_RLS_SECRET`. چهار گذرواژه باید دست‌کم ۲۴ نویسه و کلید HMAC باید دست‌کم ۶۴ نویسه باشد. برای تولید مقدار تصادفی در PowerShell (هر فرمان را جداگانه برای مقدار مربوطه اجرا و در `.env` جایگزین کنید):
 
 ```powershell
 python -c "import secrets; print(secrets.token_hex(32))"
@@ -108,13 +108,13 @@ Compose ابتدا PostgreSQL 16 را health-check می‌کند. سرویس `db
 
 ### ایجاد اولین حساب مدیر
 
-پس از بالا آمدن سرویس‌ها، در PowerShell اجرا کنید:
+پس از بالا آمدن PostgreSQL و سرویس API، ایجاد اولین مدیر را از سرویس موقت و جداگانه حساب‌ها اجرا کنید:
 
 ```powershell
-docker compose exec holding-smart python -m scripts.manage_users --email admin@example.com --full-name "Holding Admin" --company-id holding --role senior_manager
+docker compose run --rm account-provisioner --email admin@example.com --full-name "Holding Admin" --company-id holding --role senior_manager
 ```
 
-گذرواژه دو بار به‌صورت تعاملی دریافت می‌شود و در history فرمان قرار نمی‌گیرد. سپس با همان ایمیل و گذرواژه وارد داشبورد شوید. در Compose مقدار `HOLDING_SMART_AUTH_REQUIRED` به‌صورت پیش‌فرض فعال است.
+گذرواژه دو بار به‌صورت تعاملی دریافت می‌شود و در history فرمان قرار نمی‌گیرد. این سرویس فقط اعتبارنامه `holding_provisioner` را می‌گیرد؛ برنامه API به این URL دسترسی ندارد و مجوز ساخت/تغییر حساب ندارد. پس از ساخت مدیر، با همان ایمیل و گذرواژه وارد داشبورد شوید. در Compose مقدار `HOLDING_SMART_AUTH_REQUIRED` به‌صورت پیش‌فرض فعال است.
 
 برای بررسی وضعیت سرویس‌ها:
 
@@ -242,3 +242,16 @@ python -m scripts.release_manifest verify
 مبالغ ردیف‌ها از مقدار، قیمت واحد و قواعد گردکردن محاسبه می‌شوند؛ مبلغ ارسالی باید با جمع ردیف‌ها برابر باشد. API و triggerهای پایگاه داده سقف مقدار تحویل هر قلم و سقف مقدار مرجوعی هر ردیف تحویل را کنترل می‌کنند. گزارش اقلام سفارش، مقدار دریافت‌شده، مرجوع‌شده و مانده دریافت را نیز نمایش می‌دهد.
 
 **محدودیت مرحله‌ای باقی‌مانده:** موجودی انبار، سریال/بچ، انتقال بین انبارها، بازرسی کیفی و اسناد ورود/خروج انبار هنوز تکمیل نشده‌اند.
+
+
+## جداسازی هویت و مدیریت حساب
+
+در PostgreSQL، جدول‌های `auth_users`، `company_memberships` و `auth_sessions` نیز RLS اجباری دارند. هر درخواست پس از اعتبارسنجی bearer token، زمینه کاربرِ کوتاه‌عمر و HMAC امضاشده را در همان تراکنش تنظیم می‌کند. API فقط عضویت‌های خود کاربر را می‌خواند؛ دسترسی مستقیم به hash گذرواژه و فهرست نشست‌ها ندارد. lookup ورود، اعتبارسنجی نشست و خروج از طریق توابع محدود `SECURITY DEFINER` انجام می‌شود.
+
+نقش‌ها در PostgreSQL جدا هستند:
+- `holding_app`: فقط عملیات API و خواندن عضویت‌های متعلق به کاربر احرازشده؛ بدون دسترسی مستقیم به کاربران/نشست‌ها و بدون ساخت حساب.
+- `holding_migrator`: اجرای migrationهای نسخه‌بندی‌شده.
+- `holding_auth_lookup`: نقش بدون ورود برای مالکیت توابع محدود احراز هویت.
+- `holding_provisioner`: ایجاد حساب و عضویت از طریق سرویس موقت `account-provisioner`؛ این اعتبارنامه به کانتینر API داده نمی‌شود.
+
+برای نصب موجود، فرمان bootstrap نقش‌ها باید پس از تهیه مقدار جدید `POSTGRES_PROVISIONER_PASSWORD` دوباره اجرا شود تا مجوزهای نقش provisioner ایجاد شوند. روی دیتابیس زنده، فایل migration اعمال‌شده را تغییر ندهید؛ migration شماره 006 با checksum ثبت می‌شود.
