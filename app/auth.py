@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
-from .database import connect
+from .database import connect, is_postgres
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -39,6 +39,8 @@ def auth_required() -> bool:
 
 
 def initialize_auth() -> None:
+    if is_postgres():
+        return
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS auth_users (
@@ -115,8 +117,8 @@ def create_user_membership(
             )
             user_id = cur.lastrowid
         db.execute(
-            """INSERT OR IGNORE INTO company_memberships(user_id,company_id,role)
-               VALUES(?,?,?)""",
+            """INSERT INTO company_memberships(user_id,company_id,role)
+               VALUES(?,?,?) ON CONFLICT(user_id,company_id,role) DO NOTHING""",
             (user_id, company_id.strip(), role),
         )
         return int(user_id)
