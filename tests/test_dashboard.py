@@ -23,6 +23,8 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="view-orders"' in page.text
         assert 'id="rfqs-table"' in page.text
         assert 'id="refresh-rfqs"' in page.text
+        assert 'id="rfq-comparison-panel"' in page.text
+        assert 'id="rfq-comparison-table"' in page.text
         css = client.get("/static/styles.css")
         js = client.get("/static/app.js")
         assert css.status_code == 200
@@ -32,6 +34,9 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/commercial/purchase-orders" in js.text
         assert "/api/commercial/rfqs?company_id=" in js.text
         assert 'data-rfq-action="close"' in js.text
+        assert "/comparison?company_id=" in js.text
+        assert "loadRfqComparison" in js.text
+        assert "data-quotation-award" in js.text
         assert "rfq.awarded" not in js.text
         assert "#receipt-form" in js.text
         assert "/api/auth/login" in js.text
