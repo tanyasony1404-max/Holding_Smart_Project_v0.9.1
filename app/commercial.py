@@ -145,6 +145,20 @@ class PurchaseOrderCreate(BaseModel):
     quotation_id: int
 
 
+class PurchaseOrderItemCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    item_number: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=500)
+    quantity_milli: int = Field(gt=0)
+    unit: str = Field(min_length=1, max_length=40)
+    unit_price_minor: int = Field(ge=0)
+
+
+def _line_total_minor(quantity_milli: int, unit_price_minor: int) -> int:
+    # Quantity is stored as thousandths; round minor currency units half-up.
+    return (quantity_milli * unit_price_minor + 500) // 1000
+
+
 def _unique_error(exc: Exception, message: str):
     if "UNIQUE constraint failed" in str(exc):
         raise HTTPException(409, message) from exc
@@ -305,6 +319,88 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
         return dict(db.execute("SELECT * FROM purchase_orders WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
+@router.post("/purchase-orders/{order_id}/items", status_code=201)
+def add_purchase_order_item(
+    order_id: int,
+    payload: PurchaseOrderItemCreate,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        order = db.execute(
+            "SELECT * FROM purchase_orders WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (order_id, payload.company_id),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, "سفارش خرید یافت نشد")
+        if order["status"] != "draft":
+            raise HTTPException(409, "اقلام فقط پیش از صدور سفارش قابل افزودن هستند")
+        line_total = _line_total_minor(payload.quantity_milli, payload.unit_price_minor)
+        current_total = db.execute(
+            "SELECT COALESCE(SUM(line_total_minor),0) AS total FROM purchase_order_items WHERE order_id=?",
+            (order_id,),
+        ).fetchone()["total"]
+        if current_total + line_total > order["amount_minor"]:
+            raise HTTPException(409, "جمع اقلام از مبلغ پیشنهاد مبنای سفارش بیشتر می‌شود")
+        try:
+            cur = db.execute(
+                """INSERT INTO purchase_order_items(
+                       order_id,item_number,description,quantity_milli,unit,
+                       unit_price_minor,line_total_minor
+                   ) VALUES(?,?,?,?,?,?,?)""",
+                (
+                    order_id, payload.item_number, payload.description,
+                    payload.quantity_milli, payload.unit,
+                    payload.unit_price_minor, line_total,
+                ),
+            )
+        except Exception as exc:
+            _unique_error(exc, "شماره قلم در این سفارش تکراری است")
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="purchase_order_item", entity_id=cur.lastrowid,
+            action="purchase_order.item_added",
+            details={
+                "order_id": order_id, "item_number": payload.item_number,
+                "quantity_milli": payload.quantity_milli,
+                "unit": payload.unit, "line_total_minor": line_total,
+            },
+        )
+        return dict(
+            db.execute("SELECT * FROM purchase_order_items WHERE id=?", (cur.lastrowid,)).fetchone()
+        )
+
+
+@router.get("/purchase-orders/{order_id}/items")
+def list_purchase_order_items(
+    order_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        order = db.execute(
+            "SELECT id,amount_minor,currency,status FROM purchase_orders WHERE id=? AND company_id=?",
+            (order_id, company_id),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, "سفارش خرید یافت نشد")
+        rows = db.execute(
+            "SELECT * FROM purchase_order_items WHERE order_id=? ORDER BY id",
+            (order_id,),
+        ).fetchall()
+        return {
+            "order": dict(order),
+            "items": [dict(row) for row in rows],
+            "items_total_minor": sum(row["line_total_minor"] for row in rows),
+            "remaining_to_allocate_minor": order["amount_minor"] - sum(
+                row["line_total_minor"] for row in rows
+            ),
+        }
+
+
 @router.post("/purchase-orders/{order_id}/issue")
 def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
@@ -318,6 +414,15 @@ def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = De
             raise HTTPException(404, "سفارش خرید یافت نشد")
         if order["status"] != "draft":
             raise HTTPException(409, "فقط سفارش پیش‌نویس قابل صدور است")
+        item_totals = db.execute(
+            """SELECT COUNT(*) AS item_count,COALESCE(SUM(line_total_minor),0) AS total
+               FROM purchase_order_items WHERE order_id=?""",
+            (order_id,),
+        ).fetchone()
+        if item_totals["item_count"] == 0:
+            raise HTTPException(409, "پیش از صدور سفارش، حداقل یک قلم ثبت کنید")
+        if item_totals["total"] != order["amount_minor"]:
+            raise HTTPException(409, "جمع مبلغ اقلام باید دقیقاً با مبلغ سفارش برابر باشد")
         db.execute("UPDATE purchase_orders SET status='issued' WHERE id=?", (order_id,))
         write_audit(db, company_id=company_id, actor=actor,
                     entity_type="purchase_order", entity_id=order_id,
