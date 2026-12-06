@@ -129,10 +129,10 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
             "title": "قرارداد آزمون تفکیک وظایف"
         }).json()
         cid = contract["id"]
-        assert client.post(f"/api/contracts/{cid}/submit", headers=author_headers).status_code == 200
+        assert client.post(f"/api/contracts/{cid}/submit?company_id=holding-x", headers=author_headers).status_code == 200
 
         self_approval = client.post(
-            f"/api/contracts/{cid}/approvals", headers=author_headers, json={
+            f"/api/contracts/{cid}/approvals?company_id=holding-x", headers=author_headers, json={
                 "stage": "legal", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
@@ -140,7 +140,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         assert self_approval.status_code == 403
 
         legal = client.post(
-            f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
+            f"/api/contracts/{cid}/approvals?company_id=holding-x", headers=reviewer_headers, json={
                 "stage": "legal", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
@@ -148,7 +148,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         assert legal.status_code == 200
 
         same_person_finance = client.post(
-            f"/api/contracts/{cid}/approvals", headers=reviewer_headers, json={
+            f"/api/contracts/{cid}/approvals?company_id=holding-x", headers=reviewer_headers, json={
                 "stage": "finance", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
@@ -156,7 +156,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         assert same_person_finance.status_code == 409
 
         finance_result = client.post(
-            f"/api/contracts/{cid}/approvals", headers=finance_headers, json={
+            f"/api/contracts/{cid}/approvals?company_id=holding-x", headers=finance_headers, json={
                 "stage": "finance", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
@@ -164,7 +164,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         assert finance_result.status_code == 200
 
         denied_executive = client.post(
-            f"/api/contracts/{cid}/approvals", headers=finance_headers, json={
+            f"/api/contracts/{cid}/approvals?company_id=holding-x", headers=finance_headers, json={
                 "stage": "executive", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
@@ -172,7 +172,7 @@ def test_approval_stage_roles_and_authenticated_approver_attribution(monkeypatch
         assert denied_executive.status_code == 403
 
         approved = client.post(
-            f"/api/contracts/{cid}/approvals", headers=executive_headers, json={
+            f"/api/contracts/{cid}/approvals?company_id=holding-x", headers=executive_headers, json={
                 "stage": "executive", "approver_id": "forged@example.com",
                 "decision": "approved"
             }
