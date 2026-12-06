@@ -50,6 +50,35 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
         assert contract.status_code == 201
         contract_id = contract.json()["id"]
 
+        # Create a second tenant, then query the base table directly.
+        other_company = company + "-other"
+        create_user_membership(
+            email, "PostgreSQL CI Manager", password, other_company, "manager"
+        )
+        other_contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": other_company,
+            "contract_number": "PG-CONTRACT-OTHER",
+            "title": "Other tenant contract",
+        })
+        assert other_contract.status_code == 201
+
+        # No tenant context must reveal no rows, even to the table owner (FORCE RLS).
+        with connect() as db:
+            unscoped_rows = db.execute(
+                "SELECT company_id FROM contracts"
+            ).fetchall()
+            assert unscoped_rows == []
+
+            db.execute(
+                "SELECT set_config('holding.company_id', ?, true)",
+                (company,),
+            )
+            scoped_rows = db.execute(
+                "SELECT company_id FROM contracts ORDER BY company_id"
+            ).fetchall()
+            assert scoped_rows
+            assert {row["company_id"] for row in scoped_rows} == {company}
+
         supplier = client.post("/api/commercial/suppliers", headers=headers, json={
             "company_id": company,
             "supplier_code": "PG-SUP-001",
