@@ -22,8 +22,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
+def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path))
     company = "pg-ci-" + uuid.uuid4().hex[:12]
     email = "manager-" + uuid.uuid4().hex[:10] + "@example.com"
     password = "Postgres-Integration-Password-2026"
@@ -42,6 +43,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                 "005_receipt_return_item_allocations.sql",
                 "006_identity_and_session_rls.sql",
                 "007_single_award_per_quotation.sql",
+                "008_encrypted_contract_documents.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -53,11 +55,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch):
                      'purchase_order_receipts','purchase_order_returns','audit_events',
                      'purchase_order_items','purchase_order_receipt_items',
                      'purchase_order_return_items','auth_users',
-                     'company_memberships','auth_sessions'
+                     'company_memberships','auth_sessions','contract_documents'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 18
+            assert len(protected_tables) == 19
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
 
 
