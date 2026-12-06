@@ -8,12 +8,14 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .auth import authorize_company, current_actor_optional
-from .database import connect
+from .database import connect, is_postgres
 
 router = APIRouter(prefix="/api/audit", tags=["audit-trail"])
 
 
 def initialize_audit() -> None:
+    if is_postgres():
+        return
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS audit_events (
