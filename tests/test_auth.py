@@ -458,6 +458,6 @@ def test_windows_portable_first_manager_provisioning(monkeypatch, tmp_path, caps
         assert verify_password(password, user["password_hash"])
 
     output = capsys.readouterr()
-    assert "provisioning completed" in output.out.lower()
+    assert "is ready with role 'senior_manager'" in output.out.lower()
     assert password not in output.out
     assert password not in output.err
