@@ -190,3 +190,27 @@ This section supersedes the older baseline summary above where commit and CI num
 - Integrity verification supports an externally retained checkpoint pair `(chain_head_event_id, chain_head)`. The API exposes a candidate checkpoint and accepts the pair as query parameters to validate it. Strict `valid=true` requires a matching external checkpoint and fully chained history.
 - Regression tests added for event ID rewriting, deletion of the anchored tail event, and a 260-event history crossing the 256-row page boundary.
 - This API is a verification surface, not an external retention system. Scheduled export to independently controlled WORM/off-site storage and recovery/replay of checkpoints remain release gates.
+
+
+## Final continuation checkpoint — 2026-12-07 20:06 UTC
+
+This section supersedes earlier PR #11 and CI-pending statements in the historical continuation notes above.
+
+- Current `main` HEAD: `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2` (merge commit for PR #11).
+- PR #11 is merged and closed: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/11.
+- Merge commit adds `012_audit_hash_chain.sql`, the per-company SHA-256 audit chain, UTC timestamp and immutable row-ID coverage, unchained-event rejection, bounded 256-row keyset verification, external checkpoint validation and regression coverage. All five PR review threads were resolved before merge.
+- CI run #47907034133 on the exact merge commit completed successfully across all three jobs: Linux/SQLite/Docker, PostgreSQL 16 integration and Windows smoke/portable packaging. Run: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47907034133.
+- Linux suite: 52 passed, 5 skipped, 1 warning. Windows suite: 52 passed, 5 skipped, 1 warning. Docker Compose runtime smoke confirmed the API connects using the restricted `holding_app` database role. PostgreSQL 16 integration and encrypted backup/restore job passed.
+- Windows portable application launched on the Windows runner and passed authenticated health, dashboard HTML, required API routes and isolated SQLite database checks. The final package contains 974 ZIP entries; all 969 internal SHA-256 entries verify.
+- Source archive manifest: 66 files verified with zero missing files and zero hash mismatches. Windows portable manifest: 969 files verified with zero missing files and zero hash mismatches.
+- Final Windows portable inner ZIP SHA-256: `9be9396a4e2d4c289743d081481a0c7114bd2ae209642974398f8d0e65584759`. Final source inner ZIP SHA-256: `59efd35a25d8b2e304a0398d998be6287cc06d0c9ed5a980c6d932a55d7be6e8`.
+- GitHub Actions artifacts from run #47907034133: Windows portable artifact ID `16099510994`, source bundle ID `16098844833`, source manifest ID `16099580987`; expiry 2027-01-06.
+
+## Remaining production gates — do not mark as complete
+
+- The Windows portable package is a single-machine SQLite demo/development build bound to loopback. It is not a multi-user PostgreSQL deployment, Windows service installer, code-signed release or approved processor of confidential live data.
+- The repository `main` branch is still unprotected: required status checks are disabled. The GitHub API integration used in this run exposes read-only branch-protection inspection, not branch-protection mutation. Browser-based GitHub access must be connected before enabling rules that require PR review and the Linux, PostgreSQL and Windows checks.
+- External WORM/off-site audit retention and a scheduled process to export, retain and replay independent chain-head checkpoints are not yet provisioned. The database-only chain cannot prove that its final event was not deleted or that a privileged administrator did not rewrite the entire database and recompute hashes.
+- A production PostgreSQL environment has not been deployed into the user's infrastructure. CI validates PostgreSQL 16 and Compose, not the user's production host/network/secrets.
+- Remaining operational release gates include TLS/reverse proxy and secrets management, SSO/MFA and account recovery, independent security review and penetration testing, scheduled encrypted off-site backup plus recovery drills, browser E2E, Windows service/MSI/code signing, and realistic load testing for the expected 500+ users.
+- The current basic warehouse view is not a complete inventory-management system; SKU normalization, unit conversion, serial/batch traceability, inspection, stock issue/transfer/adjustment, stocktaking and valuation remain incomplete.

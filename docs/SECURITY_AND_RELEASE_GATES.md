@@ -61,7 +61,7 @@ https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/4
 1. Complete independent review and negative testing of per-user RLS, SECURITY DEFINER search paths, HMAC context rotation and account-provisioning grants.
 2. Integrate organization SSO/MFA, account recovery and administrative session revocation. Independently validate the configured lockout thresholds and operational recovery process.
 3. Define separate legal/finance/executive permission groups and delegation rules to match organizational policy. The current role ladder is a baseline, not a final segregation-of-duties matrix.
-4. Extend audit coverage to every sensitive mutation and deploy independently retained WORM/off-site immutable logs plus a scheduled external checkpoint-retention job. PR #11 adds a per-company SHA-256 event chain covering the immutable row ID and UTC-normalized timestamp, bounded keyset-paginated verification, and a manager-authorized integrity endpoint. The endpoint returns the current `chain_head_event_id` + `chain_head` and accepts the same pair as `anchor_event_id` + `anchor_hash` when supplied from an independent external store; strict `valid=true` requires that trusted anchor. Historical pre-chain rows remain partial, and later unchained rows fail verification. PR #11 is not yet approved for release.
+4. Extend audit coverage to every sensitive mutation and deploy independently retained WORM/off-site immutable logs plus a scheduled external checkpoint-retention job. PR #11 adds a per-company SHA-256 event chain covering the immutable row ID and UTC-normalized timestamp, bounded keyset-paginated verification, and a manager-authorized integrity endpoint. The endpoint returns the current `chain_head_event_id` + `chain_head` and accepts the same pair as `anchor_event_id` + `anchor_hash` when supplied from an independent external store; strict `valid=true` requires that trusted anchor. Historical pre-chain rows remain partial, and later unchained rows fail verification. PR #11 was merged on 2026-12-07; merge commit `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2` passed CI run `47907034133`. External WORM/off-site retention and scheduled external checkpoint export/replay remain unimplemented and mandatory before production.
 5. Complete secure attachment operations, malware scanning, encryption at rest, key management/rotation and controlled downloads. Existing encrypted contract document storage is not an independent security review.
 6. Complete standardized product/SKU records, unit conversion, serial/batch traceability, goods inspection, stock issue/transfer/adjustment, stocktaking and inventory valuation controls.
 7. Implement scheduled encrypted off-site PostgreSQL backup retention, recurring recovery drills, failover and monitoring. Manual encrypted backup/restore is implemented and CI-tested, but production scheduling, off-site policy and DR exercises remain required.
@@ -103,3 +103,15 @@ https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/4
 - Receipt line quantity cannot exceed its associated order-item quantity.
 - Return line quantity cannot exceed the quantity on its associated receipt line.
 - Database triggers enforce these receipt/return quantity and monetary invariants even when the public API is bypassed.
+
+
+## Latest merged audit-chain verification — 2026-12-07
+
+PR #11 was merged on 2026-12-07 at `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2`. CI run #47907034133 on that exact merge commit passed Linux/SQLite/Docker, PostgreSQL 16 integration and Windows smoke/portable packaging: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47907034133.
+
+The Windows portable app started on the Windows CI runner and passed authenticated health, dashboard HTML, required API routes and isolated SQLite checks. The portable manifest verified 969/969 files. The source manifest verified 66/66 files. Passing CI validates the tested code paths; it is not an independent security certification or approval for production data.
+
+## Repository governance blocker
+
+The `main` branch currently has no branch-protection rules and required status checks are disabled. Before further production changes are merged, connect an authenticated GitHub browser session and enable protection requiring pull requests and successful Linux, PostgreSQL and Windows checks. The connected GitHub API integration in this session can inspect branch protection but does not expose a mutation operation for it.
+
