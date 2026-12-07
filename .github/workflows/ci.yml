@@ -84,6 +84,80 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  windows-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Compile application
+        run: python -m compileall -q app tests
+      - name: Validate dashboard JavaScript
+        run: node --check app/static/app.js
+      - name: Run SQLite application tests on Windows
+        run: pytest
+      - name: Run Windows launcher and verify local API
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $database = Join-Path $env:RUNNER_TEMP "holding-smart-windows-ci.sqlite3"
+          $stdout = Join-Path $env:RUNNER_TEMP "holding-smart-windows.stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "holding-smart-windows.stderr.log"
+          Remove-Item $database,$stdout,$stderr -Force -ErrorAction SilentlyContinue
+          $env:HOLDING_SMART_DB = $database
+          $env:HOLDING_SMART_AUTH_REQUIRED = "true"
+          $launcher = Join-Path $PWD "scripts/run_windows.ps1"
+          $server = Start-Process -FilePath "powershell.exe" -ArgumentList @(
+            "-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$launcher
+          ) -WorkingDirectory $PWD -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $healthy = $false
+            for ($attempt = 0; $attempt -lt 75; $attempt++) {
+              if ($server.HasExited) {
+                throw "Windows launcher exited before the health endpoint became available."
+              }
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -TimeoutSec 3
+                if ($health.status -eq "ok" -and $health.auth_required -eq $true) {
+                  $healthy = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Seconds 2
+                continue
+              }
+              Start-Sleep -Seconds 2
+            }
+            if (-not $healthy) {
+              throw "Windows application did not become healthy within 150 seconds."
+            }
+            $dashboard = Invoke-WebRequest -Uri "http://127.0.0.1:8000/" -TimeoutSec 10
+            if ($dashboard.StatusCode -ne 200 -or $dashboard.Content -notmatch "<html") {
+              throw "Windows dashboard did not return a valid HTML page."
+            }
+            $openapi = Invoke-RestMethod -Uri "http://127.0.0.1:8000/openapi.json" -TimeoutSec 10
+            $apiPaths = $openapi.paths.PSObject.Properties.Name
+            if ($apiPaths -notcontains "/api/auth/login" -or
+                $apiPaths -notcontains "/api/contracts") {
+              throw "Windows API specification is missing required authentication or contract routes."
+            }
+            Write-Host "Windows launcher, SQLite initialization, authenticated health endpoint, dashboard and API routes verified."
+          } catch {
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            throw
+          } finally {
+            if ($server -and -not $server.HasExited) {
+              & taskkill.exe /PID $server.Id /T /F | Out-Null
+            }
+          }
+
   postgres-integration:
     runs-on: ubuntu-latest
     services:

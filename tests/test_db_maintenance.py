@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -6,14 +7,15 @@ from scripts.db_maintenance import backup, integrity_check, restore
 
 
 def make_database(path, value):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS sample(value TEXT NOT NULL)")
         db.execute("DELETE FROM sample")
         db.execute("INSERT INTO sample(value) VALUES(?)", (value,))
+        db.commit()
 
 
 def read_value(path):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         return db.execute("SELECT value FROM sample").fetchone()[0]
 
 
