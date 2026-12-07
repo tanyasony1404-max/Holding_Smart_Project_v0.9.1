@@ -61,6 +61,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "006_identity_and_session_rls.sql",
                 "007_single_award_per_quotation.sql",
                 "008_encrypted_contract_documents.sql",
+                "009_warehouse_receiving_inventory.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -72,11 +73,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_receipts','purchase_order_returns','audit_events',
                      'purchase_order_items','purchase_order_receipt_items',
                      'purchase_order_return_items','auth_users',
-                     'company_memberships','auth_sessions','contract_documents'
+                     'company_memberships','auth_sessions','contract_documents','warehouses'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 19
+            assert len(protected_tables) == 20
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
 
 
