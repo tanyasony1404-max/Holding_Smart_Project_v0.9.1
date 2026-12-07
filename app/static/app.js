@@ -227,6 +227,108 @@ $("#issue-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);
   try{const r=await request(`/api/commercial/purchase-orders/${Number(d.order_id)}/issue?company_id=${encodeURIComponent(d.company_id)}`,{method:"POST"});showOrderResult("سفارش صادر شد: "+r.id);$("#order-company").value=d.company_id;loadOrders()}catch(err){toast(err.message)}
 });
+function allocationAmountMilli(quantityMilli, unitPriceMinor){
+  return Math.floor((quantityMilli * unitPriceMinor + 500) / 1000);
+}
+function allocationQuantityMilli(value){
+  const quantity=Number(value);
+  if(!Number.isFinite(quantity)||quantity<=0)return 0;
+  return Math.round(quantity*1000);
+}
+function updateAllocationTotal(containerId){
+  const container=$("#"+containerId);
+  let total=0;
+  for(const input of container.querySelectorAll(".allocation-qty")){
+    const quantity=allocationQuantityMilli(input.value);
+    const maximum=Number(input.dataset.maxMilli||0);
+    const exceeds=quantity>maximum;
+    input.setCustomValidity(exceeds?"مقدار واردشده از مانده قابل تخصیص بیشتر است.":"");
+    const lineAmount=exceeds?0:allocationAmountMilli(quantity,Number(input.dataset.unitPrice||0));
+    total+=lineAmount;
+    const output=input.closest(".allocation-row")?.querySelector(".allocation-line-total");
+    if(output)output.textContent=lineAmount.toLocaleString("fa-IR")+" ریال";
+  }
+  const form=container.closest("form");
+  const amount=form?.querySelector('[name="amount_minor"]');
+  if(amount)amount.value=String(total);
+  const summary=container.querySelector(".allocation-empty");
+  if(summary&&container.querySelectorAll(".allocation-qty").length===0)return;
+}
+function selectedAllocations(containerId,idField){
+  const container=$("#"+containerId);
+  const items=[];
+  for(const input of container.querySelectorAll(".allocation-qty")){
+    const quantity=allocationQuantityMilli(input.value);
+    if(quantity<=0)continue;
+    const maximum=Number(input.dataset.maxMilli||0);
+    if(quantity>maximum)throw new Error("مقدار واردشده بیشتر از مانده قابل تخصیص است");
+    const id=Number(input.dataset.allocationId||0);
+    if(!id)throw new Error("شناسه قلم انتخاب‌شده معتبر نیست");
+    items.push({[idField]:id,quantity_milli:quantity});
+  }
+  return items;
+}
+function renderAllocationRows(containerId,items,idField,maxField,emptyMessage){
+  const container=$("#"+containerId);
+  const rows=(items||[]).filter(item=>Number(item[maxField]||0)>0);
+  if(!rows.length){
+    container.innerHTML=`<p class="muted allocation-empty">${escapeHtml(emptyMessage)}</p>`;
+    updateAllocationTotal(containerId);
+    return;
+  }
+  container.innerHTML=rows.map(item=>{
+    const maximum=Number(item[maxField]);
+    const unitPrice=Number(item.unit_price_minor||0);
+    return `<div class="allocation-row">
+      <div class="allocation-item-meta">
+        <strong>${escapeHtml(item.item_number||"قلم")} — ${escapeHtml(item.description||"")}</strong>
+        <small>شناسه ردیف: ${Number(item.id)} · حداکثر قابل تخصیص: ${(maximum/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})} ${escapeHtml(item.unit||"")}</small>
+      </div>
+      <label class="allocation-quantity-label">مقدار
+        <input class="allocation-qty" type="number" min="0" max="${maximum/1000}" step="0.001" value="0"
+          data-allocation-id="${Number(item.id)}" data-max-milli="${maximum}" data-unit-price="${unitPrice}">
+      </label>
+      <span class="allocation-line-total">۰ ریال</span>
+    </div>`;
+  }).join("");
+  container.querySelectorAll(".allocation-qty").forEach(input=>{
+    input.addEventListener("input",()=>updateAllocationTotal(containerId));
+  });
+  updateAllocationTotal(containerId);
+}
+async function loadReceiptAllocations(){
+  const company=($("#receipt-form [name=company_id]")?.value||"").trim();
+  const orderId=Number($("#receipt-form [name=order_id]")?.value||0);
+  if(!company||!orderId){toast("شناسه شرکت و سفارش را وارد کنید");return}
+  try{
+    const result=await request(`/api/commercial/purchase-orders/${orderId}/items?company_id=${encodeURIComponent(company)}`);
+    renderAllocationRows(
+      "receipt-allocation-list",
+      result.items||[],
+      "order_item_id",
+      "remaining_to_receive_quantity_milli",
+      "همه اقلام سفارش به‌طور کامل تحویل شده‌اند یا قلمی برای این سفارش ثبت نشده است."
+    );
+  }catch(err){$("#receipt-allocation-list").innerHTML=`<p class="muted">${escapeHtml(err.message)}</p>`;toast(err.message)}
+}
+async function loadReturnAllocations(){
+  const company=($("#return-form [name=company_id]")?.value||"").trim();
+  const orderId=Number($("#return-form [name=order_id]")?.value||0);
+  const receiptId=Number($("#return-form [name=receipt_id]")?.value||0);
+  if(!company||!orderId||!receiptId){toast("شناسه شرکت، سفارش و رسید را وارد کنید");return}
+  try{
+    const receipts=await request(`/api/commercial/purchase-orders/${orderId}/receipts?company_id=${encodeURIComponent(company)}`);
+    const receipt=(receipts||[]).find(row=>Number(row.id)===receiptId);
+    if(!receipt)throw new Error("رسید متعلق به سفارش و شرکت انتخاب‌شده یافت نشد");
+    renderAllocationRows(
+      "return-allocation-list",
+      receipt.items||[],
+      "receipt_item_id",
+      "remaining_returnable_quantity_milli",
+      "برای اقلام این رسید مقدار قابل مرجوعی باقی نمانده است."
+    );
+  }catch(err){$("#return-allocation-list").innerHTML=`<p class="muted">${escapeHtml(err.message)}</p>`;toast(err.message)}
+}
 async function loadReceipts(){
   const company=($("#receipt-form [name=company_id]")?.value||"").trim();
   const orderId=Number($("#receipt-form [name=order_id]")?.value||0);
@@ -234,37 +336,50 @@ async function loadReceipts(){
   try{
     const rows=await request(`/api/commercial/purchase-orders/${orderId}/receipts?company_id=${encodeURIComponent(company)}`);
     $("#receipts-table").innerHTML=rows.length?rows.map(r=>{
-      const items=(r.items||[]).map(x=>`<div><b>#${x.id}</b> ${escapeHtml(x.item_number)} · ${(Number(x.quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})} ${escapeHtml(x.unit)}</div>`).join("");
+      const items=(r.items||[]).map(x=>`<div><b>#${x.id}</b> ${escapeHtml(x.item_number)} · تحویل ${(Number(x.quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})} ${escapeHtml(x.unit)} · مرجوع ${(Number(x.returned_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})} · مانده مرجوعی ${(Number(x.remaining_returnable_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})}</div>`).join("");
       return `<tr><td>${r.id}</td><td>${escapeHtml(r.receipt_number)}</td><td>${Number(r.amount_minor).toLocaleString("fa-IR")}</td><td>${items}</td><td>${Number(r.returned_amount_minor).toLocaleString("fa-IR")}</td></tr>`;
     }).join(""):'<tr><td colspan="5">برای این سفارش رسیدی ثبت نشده است.</td></tr>';
   }catch(err){$("#receipts-table").innerHTML=`<tr><td colspan="5">${escapeHtml(err.message)}</td></tr>`;toast(err.message)}
 }
+$("#load-receipt-items").addEventListener("click",loadReceiptAllocations);
+$("#load-return-items").addEventListener("click",loadReturnAllocations);
 $("#refresh-receipts").addEventListener("click",loadReceipts);
 $("#receipt-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);let items;
-  try{items=JSON.parse(d.items_json)}catch(_){toast("ساختار JSON اقلام رسید معتبر نیست");return}
-  if(!Array.isArray(items)||items.length===0){toast("حداقل یک قلم تحویلی انتخاب کنید");return}
-  const payload={company_id:d.company_id,receipt_number:d.receipt_number,amount_minor:Number(d.amount_minor),notes:d.notes||"",items};
+  try{items=selectedAllocations("receipt-allocation-list","order_item_id")}catch(err){toast(err.message);return}
+  if(!items.length){toast("حداقل یک قلم و مقدار تحویل ثبت کنید");return}
+  const amount=Number(d.amount_minor||0);
+  if(amount<=0){toast("جمع مبلغ رسید باید بزرگ‌تر از صفر باشد");return}
+  const payload={company_id:d.company_id,receipt_number:d.receipt_number,amount_minor:amount,notes:d.notes||"",items};
   try{
     const orderId=Number(d.order_id);
     const r=await request(`/api/commercial/purchase-orders/${orderId}/receipts`,{method:"POST",body:JSON.stringify(payload)});
-    const refs=(r.items||[]).map(x=>`شناسه ردیف رسید ${x.id} برای قلم ${x.item_number}`).join("؛ ");
+    const refs=(r.items||[]).map(x=>`ردیف رسید ${x.id} برای قلم ${x.item_number}`).join("؛ ");
     showOrderResult("رسید ثبت شد؛ شناسه رسید: "+r.receipt.id+"؛ "+refs+"؛ مانده مبلغ سفارش: "+Number(r.remaining_amount_minor).toLocaleString("fa-IR")+" ریال");
     $("#return-form [name=company_id]").value=d.company_id;$("#return-form [name=order_id]").value=d.order_id;$("#return-form [name=receipt_id]").value=r.receipt.id;
-    $("#order-company").value=d.company_id;await loadReceipts();await loadOrderItems();loadOrders();
+    $("#order-company").value=d.company_id;
+    await loadReceipts();await loadReturnAllocations();await loadOrderItems();loadOrders();
+    $("#receipt-form [name=receipt_number]").value="";
+    $("#receipt-allocation-list").innerHTML='<p class="muted">برای رسید بعدی دوباره اقلام قابل تحویل را بارگذاری کنید.</p>';
+    $("#receipt-form [name=amount_minor]").value="";
   }catch(err){toast(err.message)}
 });
 $("#return-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);let items;
-  try{items=JSON.parse(d.items_json)}catch(_){toast("ساختار JSON اقلام مرجوعی معتبر نیست");return}
-  if(!Array.isArray(items)||items.length===0){toast("حداقل یک قلم مرجوعی انتخاب کنید");return}
-  const payload={company_id:d.company_id,return_number:d.return_number,amount_minor:Number(d.amount_minor),reason:d.reason,items};
+  try{items=selectedAllocations("return-allocation-list","receipt_item_id")}catch(err){toast(err.message);return}
+  if(!items.length){toast("حداقل یک قلم و مقدار مرجوعی ثبت کنید");return}
+  const amount=Number(d.amount_minor||0);
+  if(amount<=0){toast("جمع مبلغ مرجوعی باید بزرگ‌تر از صفر باشد");return}
+  const payload={company_id:d.company_id,return_number:d.return_number,amount_minor:amount,reason:d.reason,items};
   try{
     const orderId=Number(d.order_id),receiptId=Number(d.receipt_id);
     const r=await request(`/api/commercial/purchase-orders/${orderId}/receipts/${receiptId}/returns`,{method:"POST",body:JSON.stringify(payload)});
     const refs=(r.items||[]).map(x=>`${x.item_number}: ${(Number(x.quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})} ${escapeHtml(x.unit)}`).join("؛ ");
     showOrderResult("مرجوعی ثبت شد؛ "+refs+"؛ مانده قابل مرجوعی: "+Number(r.remaining_returnable_minor).toLocaleString("fa-IR")+" ریال");
-    await loadReceipts();await loadOrderItems();loadOrders();
+    await loadReceipts();await loadReturnAllocations();await loadOrderItems();loadOrders();
+    $("#return-form [name=return_number]").value="";
+    $("#return-allocation-list").innerHTML='<p class="muted">برای مرجوعی بعدی دوباره اقلام رسید را بارگذاری کنید.</p>';
+    $("#return-form [name=amount_minor]").value="";
   }catch(err){toast(err.message)}
 });
 $("#refresh-orders").addEventListener("click",loadOrders);
