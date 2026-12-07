@@ -141,7 +141,32 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         assert integrity.json()["coverage"] == "partial"
         assert integrity.json()["verified_events"] == 3
         assert integrity.json()["legacy_events"] == 1
+        assert integrity.json()["unverified_events"] == 0
         assert integrity.json()["integrity_errors"] == 0
+
+        # An unchained row appended after the hash chain starts is not
+        # classified as legacy data; it must make verification fail.
+        with connect() as db:
+            inserted = db.execute(
+                """INSERT INTO audit_events(
+                       company_id,actor_id,entity_type,entity_id,action,
+                       correlation_id,details_json
+                   ) VALUES(?,?,?,?,?,?,?)""",
+                (
+                    company, "out-of-band-actor", "contract", "injected-1",
+                    "audit.injected", "injected-correlation", "{}",
+                ),
+            ).lastrowid
+
+        injected = client.get(
+            f"/api/audit/integrity?company_id={company}", headers=headers
+        )
+        assert injected.status_code == 200
+        assert injected.json()["valid"] is False
+        assert injected.json()["chain_valid"] is False
+        assert injected.json()["coverage"] == "invalid"
+        assert injected.json()["unverified_events"] == 1
+        assert injected.json()["first_invalid_event_id"] == inserted
 
         # A privileged out-of-band edit is detected by the manager verifier.
         target = chained[1]
@@ -163,7 +188,8 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         assert tampered.json()["valid"] is False
         assert tampered.json()["chain_valid"] is False
         assert tampered.json()["first_invalid_event_id"] == target["id"]
-        assert tampered.json()["integrity_errors"] >= 1
+        assert tampered.json()["unverified_events"] == 1
+        assert tampered.json()["integrity_errors"] >= 2
 
         # Restore the original bytes, then simulate removal of a middle event.
         # The next surviving event must fail its predecessor-link check.
@@ -182,4 +208,5 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         assert deleted.json()["valid"] is False
         assert deleted.json()["chain_valid"] is False
         assert deleted.json()["first_invalid_event_id"] == chained[2]["id"]
-        assert deleted.json()["integrity_errors"] >= 1
+        assert deleted.json()["unverified_events"] == 1
+        assert deleted.json()["integrity_errors"] >= 2
