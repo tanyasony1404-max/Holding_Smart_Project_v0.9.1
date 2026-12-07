@@ -1,4 +1,4 @@
-const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const headers={"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){$(".view").forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));$(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const multipart=typeof FormData!=="undefined"&&options.body instanceof FormData;const headers=multipart?{}:{"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));
@@ -18,9 +18,13 @@ $("#refresh-contract-versions").addEventListener("click",loadContractVersions);
 $("#contracts-table").addEventListener("click",async e=>{
   const button=e.target.closest("[data-contract-versions]");
   if(!button)return;
-  $("#contract-version-form [name=company_id]").value=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  const companyId=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  $("#contract-version-form [name=company_id]").value=companyId;
   $("#contract-version-form [name=contract_id]").value=button.dataset.contractVersions;
+  $("#contract-document-form [name=company_id]").value=companyId;
+  $("#contract-document-form [name=contract_id]").value=button.dataset.contractVersions;
   await loadContractVersions();
+  await loadContractDocuments();
   $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
 });
 $("#contract-version-form").addEventListener("submit",async e=>{
@@ -503,3 +507,85 @@ async function loadAudit(){
   }catch(err){$("#audit-result").textContent=err.message;toast(err.message)}
 }
 $("#refresh-audit").addEventListener("click",loadAudit);
+
+
+async function loadContractDocuments(){
+  const form=$("#contract-document-form");
+  if(!form)return;
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  const table=$("#contract-documents-table");
+  if(!company||!contractId){
+    table.innerHTML='<tr><td colspan="7">ابتدا شناسه شرکت و قرارداد را وارد کنید.</td></tr>';
+    return;
+  }
+  try{
+    const rows=await request(`/api/contracts/${contractId}/documents?company_id=${encodeURIComponent(company)}`);
+    table.innerHTML=rows.length?rows.map(row=>`<tr>
+      <td>${escapeHtml(row.original_filename)}</td>
+      <td>${Number(row.version_number)}</td>
+      <td>${escapeHtml(row.media_type)}</td>
+      <td>${Number(row.size_bytes).toLocaleString("fa-IR")}</td>
+      <td><span title="${escapeHtml(row.sha256)}">${escapeHtml(row.sha256.slice(0,16))}…</span></td>
+      <td>${escapeHtml(row.created_at)}</td>
+      <td><button type="button" data-document-download="${escapeHtml(row.id)}" data-document-filename="${escapeHtml(row.original_filename)}">دریافت</button></td>
+    </tr>`).join(""):'<tr><td colspan="7">برای این قرارداد پیوستی ثبت نشده است.</td></tr>';
+  }catch(err){
+    table.innerHTML=`<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;
+    toast(err.message);
+  }
+}
+async function downloadContractDocument(documentId,filename){
+  const form=$("#contract-document-form");
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  const headers=sessionToken?{Authorization:"Bearer "+sessionToken}:{};
+  const url=`/api/contracts/${contractId}/documents/${encodeURIComponent(documentId)}/download?company_id=${encodeURIComponent(company)}`;
+  const response=await fetch(url,{headers,cache:"no-store"});
+  if(!response.ok){
+    const body=await response.json().catch(()=>({detail:"دریافت سند ناموفق بود"}));
+    throw new Error(body.detail||"دریافت سند ناموفق بود");
+  }
+  const objectUrl=URL.createObjectURL(await response.blob());
+  const anchor=document.createElement("a");
+  anchor.href=objectUrl;
+  anchor.download=filename||"contract-document";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+}
+$("#contract-document-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  const file=form.elements.file.files?.[0];
+  const result=$("#contract-document-result");
+  if(!company||!contractId||!file){
+    result.textContent="شرکت، شناسه قرارداد و فایل را انتخاب کنید.";
+    return;
+  }
+  const payload=new FormData();
+  payload.append("file",file,file.name);
+  try{
+    const row=await request(`/api/contracts/${contractId}/documents?company_id=${encodeURIComponent(company)}`,{method:"POST",body:payload});
+    result.textContent=`پیوست «${row.original_filename}» با موفقیت رمزنگاری و به نسخه ${row.version_number} متصل شد.`;
+    await loadContractDocuments();
+    form.elements.file.value="";
+    toast("پیوست قرارداد با موفقیت ذخیره شد.");
+  }catch(err){
+    result.textContent=err.message;
+    toast(err.message);
+  }
+});
+$("#refresh-contract-documents").addEventListener("click",loadContractDocuments);
+$("#contract-document-form [name=company_id]").addEventListener("change",loadContractDocuments);
+$("#contract-document-form [name=contract_id]").addEventListener("change",loadContractDocuments);
+$("#contract-documents-table").addEventListener("click",async e=>{
+  const button=e.target.closest("[data-document-download]");
+  if(!button)return;
+  try{
+    await downloadContractDocument(button.dataset.documentDownload,button.dataset.documentFilename);
+  }catch(err){toast(err.message)}
+});
