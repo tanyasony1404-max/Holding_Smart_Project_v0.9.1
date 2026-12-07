@@ -109,12 +109,13 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
             "title": "قرارداد زنجیره ممیزی",
         })
         assert created.status_code == 201
-        supplier = client.post("/api/commercial/suppliers", headers=headers, json={
-            "company_id": company,
-            "supplier_code": "CHAIN-SUP-1",
-            "name": "تأمین‌کننده آزمون زنجیره",
-        })
-        assert supplier.status_code == 201
+        for suffix in ("1", "2"):
+            supplier = client.post("/api/commercial/suppliers", headers=headers, json={
+                "company_id": company,
+                "supplier_code": f"CHAIN-SUP-{suffix}",
+                "name": f"تأمین‌کننده آزمون زنجیره {suffix}",
+            })
+            assert supplier.status_code == 201
 
         events = client.get(
             f"/api/audit?company_id={company}&limit=20", headers=headers
@@ -124,28 +125,35 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
             [event for event in events.json() if event["event_hash"]],
             key=lambda event: event["id"],
         )
-        assert len(chained) == 2
+        assert len(chained) == 3
         assert chained[0]["previous_hash"] == "0" * 64
         assert chained[1]["previous_hash"] == chained[0]["event_hash"]
+        assert chained[2]["previous_hash"] == chained[1]["event_hash"]
         assert all(len(event["event_hash"]) == 64 for event in chained)
 
         integrity = client.get(
             f"/api/audit/integrity?company_id={company}", headers=headers
         )
         assert integrity.status_code == 200
-        assert integrity.json()["valid"] is True
-        assert integrity.json()["verified_events"] == 2
+        # Legacy events are not silently reported as fully covered.
+        assert integrity.json()["valid"] is False
+        assert integrity.json()["chain_valid"] is True
+        assert integrity.json()["coverage"] == "partial"
+        assert integrity.json()["verified_events"] == 3
         assert integrity.json()["legacy_events"] == 1
         assert integrity.json()["integrity_errors"] == 0
 
-        # Simulate a privileged out-of-band change: ordinary application writes
-        # remain blocked by the append-only trigger, but verification detects
-        # modified historical event content when an administrator bypasses it.
+        # A privileged out-of-band edit is detected by the manager verifier.
+        target = chained[1]
         with connect() as db:
+            original_details = db.execute(
+                "SELECT details_json FROM audit_events WHERE id=?",
+                (target["id"],),
+            ).fetchone()["details_json"]
             db.execute("DROP TRIGGER prevent_audit_event_update")
             db.execute(
                 "UPDATE audit_events SET details_json=? WHERE id=?",
-                ('{"tampered":true}', chained[0]["id"]),
+                ('{"tampered":true}', target["id"]),
             )
 
         tampered = client.get(
@@ -153,5 +161,25 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         )
         assert tampered.status_code == 200
         assert tampered.json()["valid"] is False
-        assert tampered.json()["first_invalid_event_id"] == chained[0]["id"]
+        assert tampered.json()["chain_valid"] is False
+        assert tampered.json()["first_invalid_event_id"] == target["id"]
         assert tampered.json()["integrity_errors"] >= 1
+
+        # Restore the original bytes, then simulate removal of a middle event.
+        # The next surviving event must fail its predecessor-link check.
+        with connect() as db:
+            db.execute(
+                "UPDATE audit_events SET details_json=? WHERE id=?",
+                (original_details, target["id"]),
+            )
+            db.execute("DROP TRIGGER prevent_audit_event_delete")
+            db.execute("DELETE FROM audit_events WHERE id=?", (target["id"],))
+
+        deleted = client.get(
+            f"/api/audit/integrity?company_id={company}", headers=headers
+        )
+        assert deleted.status_code == 200
+        assert deleted.json()["valid"] is False
+        assert deleted.json()["chain_valid"] is False
+        assert deleted.json()["first_invalid_event_id"] == chained[2]["id"]
+        assert deleted.json()["integrity_errors"] >= 1
