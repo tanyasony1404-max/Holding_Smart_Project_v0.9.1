@@ -17,7 +17,11 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="purchase-order-item-form"' in page.text
         assert 'id="order-items-table"' in page.text
         assert 'id="receipts-table"' in page.text
-        assert 'name="items_json"' in page.text
+        assert 'id="receipt-allocation-list"' in page.text
+        assert 'id="return-allocation-list"' in page.text
+        assert 'id="load-receipt-items"' in page.text
+        assert 'id="load-return-items"' in page.text
+        assert 'readonly required' in page.text
         assert 'id="audit-table"' in page.text
         assert 'id="login-form"' in page.text
         assert 'id="logout-button"' in page.text
@@ -56,6 +60,9 @@ def test_dashboard_and_static_assets_are_served():
         assert '/items`,{method:"POST"' in js.text
         assert "/purchase-orders/" in js.text
         assert "refresh-receipts" in js.text
-        assert "items_json" in js.text
+        assert "loadReceiptAllocations" in js.text
+        assert "loadReturnAllocations" in js.text
+        assert "selectedAllocations" in js.text
+        assert "allocationAmountMilli" in js.text
         assert "loadReceipts" in js.text
         assert "Bearer "+'"+sessionToken' in js.text
