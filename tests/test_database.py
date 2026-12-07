@@ -31,11 +31,12 @@ def test_sqlite_context_manager_rolls_back_and_closes_on_error(monkeypatch, tmp_
     monkeypatch.delenv("DATABASE_URL", raising=False)
     path = tmp_path / "rollback.sqlite3"
     monkeypatch.setattr(database, "DB_PATH", path)
-    connection = database.connect()
+    with database.connect() as setup:
+        setup.execute("CREATE TABLE sample(value TEXT NOT NULL)")
 
+    connection = database.connect()
     with pytest.raises(RuntimeError, match="rollback-test"):
         with connection as db:
-            db.execute("CREATE TABLE sample(value TEXT NOT NULL)")
             db.execute("INSERT INTO sample(value) VALUES(?)", ("not-committed",))
             raise RuntimeError("rollback-test")
 
@@ -43,7 +44,5 @@ def test_sqlite_context_manager_rolls_back_and_closes_on_error(monkeypatch, tmp_
         connection.execute("SELECT 1")
 
     with database.connect() as db:
-        table = db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='sample'"
-        ).fetchone()
-        assert table is None
+        row = db.execute("SELECT value FROM sample").fetchone()
+        assert row is None
