@@ -30,7 +30,62 @@ app = FastAPI(
     version="0.1.0",
     description="نسخه آغازین API سامانه یکپارچه قراردادها و امور بازرگانی هلدینگ",
     lifespan=lifespan,
+    # Interactive API consoles are development aids, not production endpoints.
+    docs_url=None if auth_required() else "/docs",
+    redoc_url=None if auth_required() else "/redoc",
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+
+    # Keep the application dashboard self-hosted: scripts may only execute
+    # from this origin. Development-only FastAPI docs need their CDN bootstrap.
+    is_development_docs = (
+        not auth_required() and request.url.path in {"/docs", "/redoc"}
+    )
+    if is_development_docs:
+        policy = (
+            "default-src 'self'; base-uri 'self'; object-src 'none'; "
+            "frame-ancestors 'none'; form-action 'self'; "
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "img-src 'self' data: https://fastapi.tiangolo.com; "
+            "connect-src 'self'"
+        )
+    else:
+        policy = (
+            "default-src 'self'; base-uri 'self'; object-src 'none'; "
+            "frame-ancestors 'none'; form-action 'self'; "
+            "script-src 'self'; script-src-attr 'none'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; "
+            "connect-src 'self'; frame-src 'none'"
+        )
+
+    response.headers["Content-Security-Policy"] = policy
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    )
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+
+    # HSTS is sent only when the ASGI request is already HTTPS. A reverse proxy
+    # must be configured to trust only its known proxy hops for this to apply.
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+
+    # Business and identity APIs return tenant-specific or confidential data.
+    if request.url.path == "/api" or request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+
+    return response
 
 
 app.include_router(workflow_router)
