@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
 import secrets
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -205,9 +205,19 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
         expected_previous = stored_hash
         chain_head = stored_hash
 
+    chain_valid = not errors
+    coverage = (
+        "partial" if legacy_events
+        else "complete" if verified_events
+        else "empty"
+    )
     return {
         "company_id": company_id,
-        "valid": not errors,
+        # valid is strict: every visible audit record must be hash-covered
+        # and the entire chained portion must pass verification.
+        "valid": chain_valid and legacy_events == 0,
+        "chain_valid": chain_valid,
+        "coverage": coverage,
         "verified_events": verified_events,
         "legacy_events": legacy_events,
         "integrity_errors": len(errors),
