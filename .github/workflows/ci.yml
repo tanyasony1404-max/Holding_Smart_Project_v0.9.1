@@ -19,6 +19,7 @@ jobs:
       - run: python -m compileall -q app tests
       - run: node --check app/static/app.js
       - run: docker build --tag holding-smart:ci .
+      - run: docker build --file Dockerfile.pg-maintenance --tag holding-smart-db-maintenance:ci .
       - run: pytest
       - name: Docker Compose PostgreSQL runtime smoke test
         run: |
@@ -29,11 +30,14 @@ jobs:
           POSTGRES_PROVISIONER_PASSWORD=ci_compose_provisioner_password_2026
           HOLDING_RLS_SECRET=ci_compose_rls_hmac_secret_0123456789abcdef0123456789abcdef0123456789abcdef
           HOLDING_SMART_DOCUMENT_KEY=Y2lfY29tcG9zZV9kb2N1bWVudF9rZXlfMzJfYnl0ZXM=
+          HOLDING_BACKUP_ENCRYPTION_KEY=Y2lfY29tcG9zZV9iYWNrdXBfZW5jcnlwdGlvbl9rZXlfMzJfYnl0ZXM=
           HOLDING_SMART_ENV=development
           HOLDING_SMART_AUTH_REQUIRED=true
           ENV
           python -c "import base64,secrets; open('.env','a').write('HOLDING_SMART_DOCUMENT_KEY='+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()+'\\n')"
+          docker compose --profile management config -q
           docker compose up --build -d
+          docker compose --profile management run --rm database-maintenance --help
           for attempt in $(seq 1 40); do
             if curl --fail --silent http://127.0.0.1:8000/health > /tmp/holding-health.json; then
               break
@@ -113,6 +117,11 @@ jobs:
       HOLDING_SMART_DOCUMENT_ROOT: /tmp/holding-smart-ci-documents
       HOLDING_SMART_AUTH_REQUIRED: "true"
     steps:
+      - name: Install PostgreSQL client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          pg_dump --version
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
