@@ -1,12 +1,14 @@
 """PostgreSQL-backed end-to-end smoke test (runs only in the PostgreSQL CI job)."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 import psycopg
@@ -15,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.auth import create_user_membership, set_authenticated_user_context
 from app.database import connect, is_postgres
 from app.main import app
+from scripts.pg_maintenance import create_encrypted_backup, restore_encrypted_backup
 
 
 pytestmark = pytest.mark.skipif(
@@ -701,6 +704,95 @@ def test_postgres_login_throttle_persists_only_hmac_identifiers(monkeypatch):
     assert all(email not in row["key_hash"] for row in records)
 
 
+
+
+def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch, tmp_path):
+    admin_url = os.environ["DATABASE_ADMIN_URL"]
+    target_database = "holding_restore_" + uuid.uuid4().hex[:12]
+    parsed = urlsplit(admin_url)
+    target_url = urlunsplit((
+        parsed.scheme,
+        parsed.netloc,
+        "/" + target_database,
+        parsed.query,
+        parsed.fragment,
+    ))
+    monkeypatch.setenv(
+        "HOLDING_BACKUP_ENCRYPTION_KEY",
+        base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"),
+    )
+    source_backup = tmp_path / "source-database.pgdump.enc"
+    safety_backup = tmp_path / "target-before-restore.pgdump.enc"
+
+    with psycopg.connect(admin_url, autocommit=True) as db:
+        db.execute(
+            psycopg.sql.SQL("CREATE DATABASE {}").format(
+                psycopg.sql.Identifier(target_database)
+            )
+        )
+
+    try:
+        create_encrypted_backup(admin_url, source_backup)
+        assert source_backup.is_file()
+        assert source_backup.stat().st_mode & 0o777 == 0o600
+        assert source_backup.read_bytes()[:5] != b"PGDMP"
+
+        with pytest.raises(ValueError, match="confirm-overwrite"):
+            restore_encrypted_backup(
+                source_backup,
+                target_url,
+                safety_backup,
+                confirm_overwrite=False,
+            )
+
+        _, created_safety_backup = restore_encrypted_backup(
+            source_backup,
+            target_url,
+            safety_backup,
+            confirm_overwrite=True,
+        )
+        assert created_safety_backup == safety_backup
+        assert safety_backup.is_file()
+
+        with psycopg.connect(target_url, row_factory=psycopg.rows.dict_row) as restored:
+            versions = restored.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            ).fetchall()
+            assert len(versions) == 11
+            assert versions[-1]["version"] == "011_revoke_own_sessions.sql"
+
+            function_owner = restored.execute(
+                """SELECT pg_get_userbyid(p.proowner) AS owner
+                   FROM pg_proc p
+                   JOIN pg_namespace n ON n.oid=p.pronamespace
+                   WHERE n.nspname='holding_private'
+                     AND p.proname='revoke_user_sessions'"""
+            ).fetchone()
+            assert function_owner["owner"] == "holding_auth_lookup"
+
+            session_rls = restored.execute(
+                """SELECT relrowsecurity,relforcerowsecurity
+                   FROM pg_class WHERE oid='public.auth_sessions'::regclass"""
+            ).fetchone()
+            assert session_rls["relrowsecurity"] is True
+            assert session_rls["relforcerowsecurity"] is True
+
+            can_revoke = restored.execute(
+                """SELECT has_function_privilege(
+                       'holding_app',
+                       'holding_private.revoke_user_sessions(bigint,bigint)',
+                       'EXECUTE'
+                   ) AS allowed"""
+            ).fetchone()
+            assert can_revoke["allowed"] is True
+    finally:
+        with psycopg.connect(admin_url, autocommit=True) as db:
+            db.execute(
+                psycopg.sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                    psycopg.sql.Identifier(target_database)
+                )
+            )
+
 def test_postgres_account_can_revoke_own_sessions_only(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     # Keep this integration scenario isolated from the earlier IP-lockout test.
@@ -753,3 +845,91 @@ def test_postgres_account_can_revoke_own_sessions_only(monkeypatch):
         assert client.get("/api/auth/me", headers=owner_headers).status_code == 401
         assert client.get("/api/auth/me", headers=owner_second_headers).status_code == 401
         assert client.get("/api/auth/me", headers=other_headers).status_code == 200
+
+
+def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch, tmp_path):
+    admin_url = os.environ["DATABASE_ADMIN_URL"]
+    target_database = "holding_restore_" + uuid.uuid4().hex[:12]
+    parsed = urlsplit(admin_url)
+    target_url = urlunsplit((
+        parsed.scheme,
+        parsed.netloc,
+        "/" + target_database,
+        parsed.query,
+        parsed.fragment,
+    ))
+    monkeypatch.setenv(
+        "HOLDING_BACKUP_ENCRYPTION_KEY",
+        base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"),
+    )
+    source_backup = tmp_path / "source-database.pgdump.enc"
+    safety_backup = tmp_path / "target-before-restore.pgdump.enc"
+
+    with psycopg.connect(admin_url, autocommit=True) as db:
+        db.execute(
+            psycopg.sql.SQL("CREATE DATABASE {}").format(
+                psycopg.sql.Identifier(target_database)
+            )
+        )
+
+    try:
+        create_encrypted_backup(admin_url, source_backup)
+        assert source_backup.is_file()
+        assert source_backup.stat().st_mode & 0o777 == 0o600
+        assert source_backup.read_bytes()[:5] != b"PGDMP"
+
+        with pytest.raises(ValueError, match="confirm-overwrite"):
+            restore_encrypted_backup(
+                source_backup,
+                target_url,
+                safety_backup,
+                confirm_overwrite=False,
+            )
+
+        _, created_safety_backup = restore_encrypted_backup(
+            source_backup,
+            target_url,
+            safety_backup,
+            confirm_overwrite=True,
+        )
+        assert created_safety_backup == safety_backup
+        assert safety_backup.is_file()
+
+        with psycopg.connect(target_url, row_factory=psycopg.rows.dict_row) as restored:
+            versions = restored.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            ).fetchall()
+            assert len(versions) == 11
+            assert versions[-1]["version"] == "011_revoke_own_sessions.sql"
+
+            function_owner = restored.execute(
+                """SELECT pg_get_userbyid(p.proowner) AS owner
+                   FROM pg_proc p
+                   JOIN pg_namespace n ON n.oid=p.pronamespace
+                   WHERE n.nspname='holding_private'
+                     AND p.proname='revoke_user_sessions'"""
+            ).fetchone()
+            assert function_owner["owner"] == "holding_auth_lookup"
+
+            session_rls = restored.execute(
+                """SELECT relrowsecurity,relforcerowsecurity
+                   FROM pg_class WHERE oid='public.auth_sessions'::regclass"""
+            ).fetchone()
+            assert session_rls["relrowsecurity"] is True
+            assert session_rls["relforcerowsecurity"] is True
+
+            can_revoke = restored.execute(
+                """SELECT has_function_privilege(
+                       'holding_app',
+                       'holding_private.revoke_user_sessions(bigint,bigint)',
+                       'EXECUTE'
+                   ) AS allowed"""
+            ).fetchone()
+            assert can_revoke["allowed"] is True
+    finally:
+        with psycopg.connect(admin_url, autocommit=True) as db:
+            db.execute(
+                psycopg.sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                    psycopg.sql.Identifier(target_database)
+                )
+            )
