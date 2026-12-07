@@ -1,4 +1,9 @@
 from fastapi.testclient import TestClient
+from pathlib import Path
+import shutil
+import subprocess
+import pytest
+
 from app.main import app
 
 
@@ -12,6 +17,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-workflow-form"' in page.text
         assert 'id="contract-version-form"' in page.text
         assert 'id="contract-versions-table"' in page.text
+        assert 'id="contract-document-form"' in page.text
+        assert 'id="contract-document-result"' in page.text
+        assert 'id="refresh-contract-documents"' in page.text
+        assert 'id="contract-documents-table"' in page.text
         assert 'id="template-choice"' in page.text
         assert 'id="view-inventory"' in page.text
         assert 'data-view="inventory"' in page.text
@@ -61,6 +70,14 @@ def test_dashboard_and_static_assets_are_served():
         assert 'const company=(activeCompanyId||' in js.text
         assert 'syncCompanyFields(activeCompanyId)' in js.text
         assert "function clearAuthenticatedWorkspace()" in js.text
+        assert 'function navigate(view){Array.from(document.querySelectorAll(".view"))' in js.text
+        assert 'Array.from(document.querySelectorAll(".nav-item"))' in js.text
+        assert "$Array" not in js.text
+        assert 'options.body instanceof FormData' in js.text
+        assert 'async function loadContractDocuments()' in js.text
+        assert 'async function downloadContractDocument' in js.text
+        assert '$("#contract-document-form").addEventListener("submit"' in js.text
+        assert '/documents?company_id=' in js.text
         assert 'Array.from(document.querySelectorAll(\'input[name="company_id"],#order-company,#audit-company\'))' in js.text
         assert 'Array.from(document.querySelectorAll(".nav-item"))' in js.text
         assert 'Array.from(document.querySelectorAll(".view"))' in js.text
@@ -81,3 +98,73 @@ def test_dashboard_and_static_assets_are_served():
         assert "allocationAmountMilli" in js.text
         assert "loadReceipts" in js.text
         assert "Bearer "+'"+sessionToken' in js.text
+
+
+def test_dashboard_navigation_runs_against_multiple_view_elements():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the dashboard navigation behavior test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const match = source.match(/function navigate\(view\)\{([\s\S]*?)\}\$\$\("\.nav-item"\)\.forEach/);
+assert.ok(match, "navigate() function was not found or its collection wiring changed");
+
+function makeElement(id, dataset = {}) {
+  const values = new Set();
+  return {
+    id,
+    dataset,
+    classList: {
+      toggle(name, enabled) {
+        if (enabled) values.add(name);
+        else values.delete(name);
+      },
+      contains(name) { return values.has(name); }
+    }
+  };
+}
+const viewNames = ["overview", "contracts", "templates", "suppliers", "orders", "inventory", "rfqs", "audit"];
+const views = viewNames.map(name => makeElement("view-" + name));
+const navItems = viewNames.map(name => makeElement("", {view:name}));
+const calls = [];
+const document = {
+  querySelectorAll(selector) {
+    if (selector === ".view") return views;
+    if (selector === ".nav-item") return navItems;
+    throw new Error("Unexpected selector: " + selector);
+  }
+};
+const context = {
+  document,
+  loadContracts: () => calls.push("contracts"),
+  loadTemplates: () => calls.push("templates"),
+  loadSuppliers: () => calls.push("suppliers"),
+  loadMetrics: () => calls.push("metrics"),
+  loadOrders: () => calls.push("orders"),
+  loadWarehouseOptions: () => calls.push("warehouse-options"),
+  loadWarehouses: () => calls.push("warehouses"),
+  loadRfqs: () => calls.push("rfqs"),
+  loadAudit: () => calls.push("audit")
+};
+const navigate = vm.runInNewContext("(function navigate(view){" + match[1] + "})", context);
+navigate("contracts");
+assert.equal(views.find(view => view.id === "view-contracts").classList.contains("hidden"), false);
+assert.equal(views.filter(view => view.classList.contains("hidden")).length, viewNames.length - 1);
+assert.equal(navItems.find(item => item.dataset.view === "contracts").classList.contains("active"), true);
+assert.equal(calls.includes("contracts"), true);
+navigate("overview");
+assert.equal(views.find(view => view.id === "view-overview").classList.contains("hidden"), false);
+assert.equal(navItems.find(item => item.dataset.view === "overview").classList.contains("active"), true);
+assert.equal(calls.filter(call => call === "metrics").length, 1);
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
