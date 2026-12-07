@@ -4,7 +4,7 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-GitHub Actions run #304 validates account-enumeration protections, login throttling and authenticated account-owned session revocation alongside the contract, commercial, warehouse and inventory baseline, including PostgreSQL 16 integration, complete Compose startup, source manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
+GitHub Actions run #321 validates Windows direct-launch and SQLite file-handle lifecycle alongside account-enumeration protections, login throttling, authenticated account-wide session revocation and the contract/commercial/warehouse baseline. It includes Linux and Windows suites, PostgreSQL 16 integration, complete Compose startup, manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
@@ -38,18 +38,18 @@ GitHub Actions run #304 validates account-enumeration protections, login throttl
 
 ## Latest database and release verification
 
-GitHub Actions run #304 completed successfully:
-https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47831527784
+GitHub Actions run #321 completed successfully:
+https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47835387419
 
-- Main suite: 33 passed, 4 skipped (PostgreSQL-specific), 1 dependency deprecation warning.
+- Linux SQLite suite: 35 passed, 4 skipped, 1 dependency deprecation warning.
+- Windows SQLite suite: 35 passed, 4 skipped, 1 dependency deprecation warning.
 - Separate PostgreSQL 16 integration job: all 4 integration tests passed.
-- Python compilation, JS syntax validation and Docker build: passed.
-- Full PostgreSQL Compose startup/health smoke: passed; runtime API connected as `holding_app`.
-- Integration checks cover tenant/user RLS (including forced RLS on `warehouses`), contract approval, RFQ award, itemized PO, receipt/return allocations, company-to-warehouse validation, net inventory, direct SQL trigger rejection of over-receipt/over-return, account lockout response parity, IP-wide 429 threshold and HMAC-only throttle storage.
-- Login-throttle checks verify 401 parity for registered/unregistered emails, dummy PBKDF2 verification, IP rate-limit 429/`Retry-After`, and persistence of pseudonymous HMAC identifiers.
-- Session tests verify account-wide revocation across multiple company memberships, rejection of cross-account revocation attempts, and continued validity of another user's sessions.
-- Source manifest: 54 files verified. Clean extraction of the source ZIP also verified all 54 files.
-- CI artifacts: `holding-smart-source-bundle` (ID `16064839468`) and `holding-smart-source-manifest` (ID `16065630507`), both expire 2027-01-06.
+- Python compilation, JavaScript syntax validation, Docker build and full PostgreSQL Compose health smoke passed; runtime API connected as `holding_app`.
+- Windows runner executed `scripts/run_windows.ps1` with an isolated SQLite database and verified authenticated health, dashboard HTML and required auth/contract OpenAPI routes.
+- Windows regression checks confirm SQLite context exit closes connections and the backup/restore maintenance routines release file handles before replacement.
+- Integration checks retain tenant/user RLS, contract approval, RFQ/PO, receipt/return, warehouse, account lockout, IP rate limit, HMAC throttle and own-session revocation coverage.
+- Source manifest: 55 files verified. Clean extraction of the source ZIP also verified all 55 files.
+- CI artifacts: `holding-smart-source-bundle` (ID `16067690329`) and `holding-smart-source-manifest` (ID `16067067442`), both expire 2027-01-06.
 
 ## Remaining limits and mandatory gates before pilot
 
@@ -71,8 +71,8 @@ https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/4
 - IP throttling currently uses the ASGI client peer address (`request.client.host`). Behind a production reverse proxy, configure Uvicorn to trust only the known proxy hops and ensure untrusted forwarded headers are stripped; otherwise legitimate users may share the proxy's IP bucket.
 - Audit triggers prevent ordinary UPDATE/DELETE, but a privileged database administrator can alter triggers, schema or storage; external WORM/tamper-evident retention remains necessary.
 - Dashboard bearer tokens are held in page memory; reloading requires signing in again in authenticated mode.
-- SQLite backup/restore covers local development. PostgreSQL `pg_dump` creation is documented, but production restore/retention and disaster recovery are not yet packaged and tested.
-- CI is Linux-based. Windows host installation, service operation, ACLs and recovery are not validated.
+- SQLite backup/restore covers local development and releases file handles before replacement on Windows. PostgreSQL encrypted backup/guarded restore is in active implementation and is not yet a completed release control.
+- CI validates Linux and Windows direct execution. Native Windows installer/service operation, production ACLs and host recovery remain unvalidated.
 - Passing CI does not mean the product is production-ready or certified.
 
 ## Contract workflow invariants
