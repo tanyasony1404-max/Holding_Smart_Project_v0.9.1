@@ -4,7 +4,7 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-GitHub Actions run #272 validates the latest source and guided receipt/return dashboard workflow, including PostgreSQL 16 integration, complete Compose startup, source manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
+GitHub Actions run #275 validates the latest source and guided receipt/return dashboard workflow, including PostgreSQL 16 integration, complete Compose startup, source manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
@@ -31,8 +31,8 @@ GitHub Actions run #272 validates the latest source and guided receipt/return da
 
 ## Latest database and release verification
 
-GitHub Actions run #272 completed successfully:
-https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47745041362
+GitHub Actions run #275 completed successfully:
+https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47745386518
 
 - Main suite: 28 passed, 2 skipped (PostgreSQL-specific), 1 dependency deprecation warning.
 - Separate PostgreSQL 16 integration job: success.
@@ -40,7 +40,7 @@ https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/4
 - Full PostgreSQL Compose startup/health smoke: passed; runtime API connected as `holding_app`.
 - Integration checks cover tenant/user RLS, contract approval, RFQ award, itemized PO, receipt/return allocation and direct SQL trigger rejection of over-receipt/over-return attempts.
 - Source manifest: 51 files verified. Clean extraction of the source ZIP also verified all 51 files.
-- CI source artifact: `holding-smart-source-bundle`, artifact ID `16028250217`, expires 2027-01-06.
+- CI source artifact: `holding-smart-source-bundle`, artifact ID `16028166354`, expires 2027-01-06.
 
 ## Remaining limits and mandatory gates before pilot
 
