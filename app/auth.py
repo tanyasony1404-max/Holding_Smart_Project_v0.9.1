@@ -14,7 +14,7 @@ import secrets
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
@@ -24,6 +24,11 @@ router = APIRouter(prefix="/api/auth", tags=["authentication"])
 bearer_scheme = HTTPBearer(auto_error=False)
 PASSWORD_ITERATIONS = 310_000
 SESSION_TTL_SECONDS = 12 * 60 * 60
+LOGIN_FAILURE_WINDOW_SECONDS = 900
+LOGIN_LOCKOUT_SECONDS = 900
+MAX_EMAIL_LOGIN_FAILURES = 5
+MAX_IP_LOGIN_FAILURES = 20
+
 ROLE_LEVEL = {
     "user": 0,
     "specialist": 1,
@@ -70,6 +75,15 @@ def initialize_auth() -> None:
         );
         CREATE INDEX IF NOT EXISTS ix_auth_sessions_user
             ON auth_sessions(user_id, expires_at);
+        CREATE TABLE IF NOT EXISTS auth_login_throttle (
+            key_hash TEXT PRIMARY KEY,
+            failed_attempts INTEGER NOT NULL CHECK(failed_attempts >= 0),
+            window_started_at INTEGER NOT NULL,
+            locked_until INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_auth_login_throttle_updated
+            ON auth_login_throttle(updated_at);
         """)
 
 
@@ -156,6 +170,60 @@ def create_user_membership(
 
 def _token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _login_throttle_entries(email: str, client_ip: str) -> list[tuple[str, int]]:
+    secret_value = os.getenv("HOLDING_LOGIN_THROTTLE_SECRET", "").strip()
+    if not secret_value:
+        environment = os.getenv("HOLDING_SMART_ENV", "development").lower()
+        if is_postgres() or environment == "production":
+            raise HTTPException(503, "کلید محدودسازی تلاش ورود در تنظیمات سرویس موجود نیست")
+        secret_value = "local-development-only-login-throttle-key-change-before-deployment"
+    secret = secret_value.encode("utf-8")
+    if len(secret) < 32:
+        raise HTTPException(503, "کلید محدودسازی تلاش ورود باید حداقل ۳۲ بایت باشد")
+    email_hash = hmac.new(secret, ("email:" + email).encode(), hashlib.sha256).hexdigest()
+    ip_hash = hmac.new(secret, ("ip:" + client_ip).encode(), hashlib.sha256).hexdigest()
+    return [(email_hash, MAX_EMAIL_LOGIN_FAILURES), (ip_hash, MAX_IP_LOGIN_FAILURES)]
+
+
+def _login_lockout_until(db, entries: list[tuple[str, int]], now: int) -> int:
+    result = 0
+    for key_hash, _ in entries:
+        row = db.execute("SELECT locked_until FROM auth_login_throttle WHERE key_hash=?", (key_hash,)).fetchone()
+        if row:
+            result = max(result, int(row["locked_until"]))
+    db.execute("DELETE FROM auth_login_throttle WHERE updated_at < ?", (now - 86400,))
+    return result
+
+
+def _record_login_failure(db, entries: list[tuple[str, int]], now: int) -> int:
+    result = 0
+    reset_before = now - LOGIN_FAILURE_WINDOW_SECONDS
+    for key_hash, threshold in entries:
+        db.execute(
+            """INSERT INTO auth_login_throttle(key_hash,failed_attempts,window_started_at,locked_until,updated_at)
+               VALUES(?,1,?,0,?)
+               ON CONFLICT(key_hash) DO UPDATE SET
+                 failed_attempts=CASE WHEN auth_login_throttle.window_started_at <= ? THEN 1 ELSE auth_login_throttle.failed_attempts+1 END,
+                 window_started_at=CASE WHEN auth_login_throttle.window_started_at <= ? THEN excluded.window_started_at ELSE auth_login_throttle.window_started_at END,
+                 locked_until=CASE
+                   WHEN auth_login_throttle.locked_until > excluded.updated_at THEN auth_login_throttle.locked_until
+                   WHEN (CASE WHEN auth_login_throttle.window_started_at <= ? THEN 1 ELSE auth_login_throttle.failed_attempts+1 END) >= ?
+                     THEN excluded.updated_at + ?
+                   ELSE 0 END,
+                 updated_at=excluded.updated_at""",
+            (key_hash, now, now, reset_before, reset_before, reset_before, threshold, LOGIN_LOCKOUT_SECONDS),
+        )
+        row = db.execute("SELECT locked_until FROM auth_login_throttle WHERE key_hash=?", (key_hash,)).fetchone()
+        if row:
+            result = max(result, int(row["locked_until"]))
+    return result
+
+
+def _clear_login_failures(db, entries: list[tuple[str, int]]) -> None:
+    for key_hash, _ in entries:
+        db.execute("DELETE FROM auth_login_throttle WHERE key_hash=?", (key_hash,))
 
 
 def authenticate_token(token: str) -> dict[str, Any] | None:
@@ -251,44 +319,66 @@ class LoginRequest(BaseModel):
 
 
 @router.post("/login")
-def login(payload: LoginRequest):
+def login(payload: LoginRequest, request: Request):
     email = str(payload.email).strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    entries = _login_throttle_entries(email, client_ip)
+    now = int(time.time())
+    failed_credentials = False
+    locked_until = 0
+    login_result: dict[str, Any] | None = None
+
     with connect() as db:
-        if is_postgres():
-            user = db.execute(
-                "SELECT * FROM holding_private.lookup_active_user_by_email(?)",
-                (email,),
-            ).fetchone()
-        else:
-            user = db.execute(
-                "SELECT * FROM auth_users WHERE email=? AND is_active=1", (email,)
-            ).fetchone()
-        if user is None or not verify_password(payload.password, user["password_hash"]):
-            raise HTTPException(
-                401, "ایمیل یا گذرواژه نادرست است", headers={"WWW-Authenticate": "Bearer"}
-            )
-        set_authenticated_user_context(db, int(user["id"]))
-        token = secrets.token_urlsafe(48)
-        expiry = int(time.time()) + SESSION_TTL_SECONDS
-        db.execute(
-            "INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
-            (_token_digest(token), user["id"], expiry),
-        )
-        memberships = db.execute(
-            "SELECT company_id,role FROM company_memberships WHERE user_id=? ORDER BY company_id,role",
-            (user["id"],),
-        ).fetchall()
-        return {
-            "access_token": token,
-            "token_type": "bearer",
-            "expires_at": expiry,
-            "user": {
-                "id": user["id"],
-                "email": user["email"],
-                "full_name": user["full_name"],
-                "memberships": [dict(row) for row in memberships],
-            },
-        }
+        locked_until = _login_lockout_until(db, entries, now)
+        if locked_until <= now:
+            if is_postgres():
+                user = db.execute(
+                    "SELECT * FROM holding_private.lookup_active_user_by_email(?)",
+                    (email,),
+                ).fetchone()
+            else:
+                user = db.execute(
+                    "SELECT * FROM auth_users WHERE email=? AND is_active=1", (email,)
+                ).fetchone()
+
+            if user is None or not verify_password(payload.password, user["password_hash"]):
+                failed_credentials = True
+                locked_until = _record_login_failure(db, entries, now)
+            else:
+                _clear_login_failures(db, entries)
+                set_authenticated_user_context(db, int(user["id"]))
+                token = secrets.token_urlsafe(48)
+                expiry = now + SESSION_TTL_SECONDS
+                db.execute(
+                    "INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
+                    (_token_digest(token), user["id"], expiry),
+                )
+                memberships = db.execute(
+                    "SELECT company_id,role FROM company_memberships WHERE user_id=? ORDER BY company_id,role",
+                    (user["id"],),
+                ).fetchall()
+                login_result = {
+                    "access_token": token,
+                    "token_type": "bearer",
+                    "expires_at": expiry,
+                    "user": {
+                        "id": user["id"],
+                        "email": user["email"],
+                        "full_name": user["full_name"],
+                        "memberships": [dict(row) for row in memberships],
+                    },
+                }
+
+    if locked_until > now:
+        retry_after = max(1, locked_until - int(time.time()))
+        raise HTTPException(429, "تعداد تلاش‌های ورود بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید",
+                            headers={"Retry-After": str(retry_after)})
+    if failed_credentials:
+        raise HTTPException(401, "ایمیل یا گذرواژه نادرست است",
+                            headers={"WWW-Authenticate": "Bearer"})
+    if login_result is None:
+        raise HTTPException(503, "ورود در حال حاضر امکان‌پذیر نیست")
+    return login_result
 
 
 @router.get("/me")
