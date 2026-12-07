@@ -23,7 +23,7 @@ function Set-HoldingSmartEnvironment {
         $Bytes = New-Object byte[] 32
         $Generator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
         try { $Generator.GetBytes($Bytes) } finally { $Generator.Dispose() }
-        $DocumentKey = [Convert]::ToBase64String($Bytes).TrimEnd("=").Replace("+", "-").Replace("/", "_")
+        $DocumentKey = [Convert]::ToBase64String($Bytes).Replace("+", "-").Replace("/", "_")
         [System.IO.File]::WriteAllText($DocumentKeyPath, $DocumentKey)
     }
 

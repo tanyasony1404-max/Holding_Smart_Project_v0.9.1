@@ -86,8 +86,20 @@ def _document_key() -> bytes:
     if not value:
         raise HTTPException(503, "کلید رمزنگاری اسناد در تنظیمات سرویس موجود نیست")
     try:
-        key = base64.urlsafe_b64decode(value.encode("ascii"))
-    except Exception as exc:
+        # Windows portable installs historically wrote unpadded base64url keys.
+        # Restore the required RFC 4648 padding before strict decoding so both
+        # existing local installations and standard padded environment values work.
+        encoded = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", encoded):
+            raise ValueError("Document key must be base64url encoded.")
+        unpadded = encoded.rstrip("=")
+        if len(unpadded) % 4 == 1:
+            raise ValueError("Invalid base64url length.")
+        normalized = unpadded + ("=" * (-len(unpadded) % 4))
+        key = base64.b64decode(
+            normalized.encode("ascii"), altchars=b"-_", validate=True
+        )
+    except (ValueError, UnicodeEncodeError) as exc:
         raise HTTPException(503, "کلید رمزنگاری اسناد معتبر نیست") from exc
     if len(key) != 32:
         raise HTTPException(503, "کلید رمزنگاری اسناد باید دقیقاً ۳۲ بایت باشد")
