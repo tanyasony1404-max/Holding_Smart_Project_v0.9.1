@@ -67,6 +67,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "009_warehouse_receiving_inventory.sql",
                 "010_login_attempt_throttling.sql",
                 "011_revoke_own_sessions.sql",
+                "012_audit_hash_chain.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -522,6 +523,31 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "purchase_order.return_recorded",
         }.issubset(actions)
         assert all(event["actor_id"] == email for event in audit.json())
+        assert all(len(event["event_hash"]) == 64 for event in audit.json())
+        integrity = client.get(
+            "/api/audit/integrity?company_id=" + company, headers=headers
+        )
+        assert integrity.status_code == 200
+        assert integrity.json()["valid"] is False
+        assert integrity.json()["chain_valid"] is True
+        assert integrity.json()["coverage"] == "complete"
+        assert integrity.json()["anchored"] is False
+        assert integrity.json()["anchor_valid"] is None
+        assert integrity.json()["unverified_events"] == 0
+        assert integrity.json()["verified_events"] >= 8
+        anchored = client.get(
+            "/api/audit/integrity",
+            params={
+                "company_id": company,
+                "anchor_event_id": integrity.json()["chain_head_event_id"],
+                "anchor_hash": integrity.json()["chain_head"],
+            },
+            headers=headers,
+        )
+        assert anchored.status_code == 200
+        assert anchored.json()["valid"] is True
+        assert anchored.json()["anchor_valid"] is True
+        assert anchored.json()["anchored"] is True
 
         # Database trigger must reject UPDATE even when a caller bypasses the API.
         event_id = audit.json()[0]["id"]
@@ -758,8 +784,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 11
-            assert versions[-1]["version"] == "011_revoke_own_sessions.sql"
+            assert len(versions) == 12
+            assert [row["version"] for row in versions][-2:] == [
+                "011_revoke_own_sessions.sql",
+                "012_audit_hash_chain.sql",
+            ]
 
             function_owner = restored.execute(
                 """SELECT pg_get_userbyid(p.proowner) AS owner
@@ -899,8 +928,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 11
-            assert versions[-1]["version"] == "011_revoke_own_sessions.sql"
+            assert len(versions) == 12
+            assert [row["version"] for row in versions][-2:] == [
+                "011_revoke_own_sessions.sql",
+                "012_audit_hash_chain.sql",
+            ]
 
             function_owner = restored.execute(
                 """SELECT pg_get_userbyid(p.proowner) AS owner
