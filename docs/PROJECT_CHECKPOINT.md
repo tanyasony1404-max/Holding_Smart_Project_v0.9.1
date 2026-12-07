@@ -6,9 +6,9 @@
 
 - مخزن: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - شاخه مرجع فعلی: `main`
-- آخرین commit تأییدشدهٔ `main`: `bcd7641df2599b519567812316e9d578a46e7210`
+- آخرین commit سورس برنامه که CI کامل آن را تأیید کرده: `bcd7641df2599b519567812316e9d578a46e7210` (PR #12 پس از آن فقط مستندات را اصلاح کرد و با commit ادغام `6bb99d08db81dae8a15af2100303f99c6e866c7e` روی `main` نشست).
 - ادغام PR #11 (زنجیره صحت ممیزی): `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2` — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/11
-- CI روی دقیقاً آخرین commit یعنی `bcd7641`: اجرا #47908218230 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230
+- CI روی سورس برنامه `bcd7641`: اجرا #47908218230 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230؛ CI پس از ادغام مستنداتی PR #12 روی commit `6bb99d0`: اجرا #47913830710 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47913830710 (هر سه job موفق).
 - نتیجه CI: **موفق در هر سه گروه Linux/SQLite/Docker، Windows smoke/portable و PostgreSQL 16 integration**.
 - وضعیت branch protection در آخرین بررسی: `main` هنوز محافظت‌شده نیست و required checks اجباری نشده‌اند.
 
