@@ -1,4 +1,4 @@
-const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const headers={"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){$$(".view").forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));$$(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const headers={"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){$Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));$Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));
@@ -179,7 +179,7 @@ const roleNames={user:"کاربر",specialist:"کارشناس",manager:"مدیر
 const activeCompanyRoles=new Map();
 let activeCompanyId="";
 function syncCompanyFields(companyId){
-  $('input[name="company_id"],#order-company,#audit-company').forEach(input=>{input.value=companyId});
+  Array.from(document.querySelectorAll('input[name="company_id"],#order-company,#audit-company')).forEach(input=>{input.value=companyId});
 }
 function setActiveCompanyContext(companyId){
   activeCompanyId=String(companyId||"").trim();
@@ -225,7 +225,7 @@ function clearAuthenticatedWorkspace(){
 $("#company-switcher").addEventListener("change",()=>{
   setActiveCompanyContext($("#company-switcher").value);
   loadMetrics();
-  const current=$(".view").find(view=>!view.classList.contains("hidden"));
+  const current=Array.from(document.querySelectorAll(".view")).find(view=>!view.classList.contains("hidden"));
   navigate(current?current.id.replace("view-",""):"overview");
 });
 request("/health").then(info=>{
