@@ -175,6 +175,8 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
     expected_previous = GENESIS_HASH
     verified_events = 0
     legacy_events = 0
+    unverified_events = 0
+    chain_started = False
     errors: list[dict[str, Any]] = []
     chain_head: str | None = None
 
@@ -182,9 +184,17 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
         row = dict(raw_row)
         stored_hash = row["event_hash"]
         if not stored_hash:
-            legacy_events += 1
+            if chain_started:
+                unverified_events += 1
+                errors.append({
+                    "event_id": row["id"],
+                    "reason": "unchained_event_after_chain_start",
+                })
+            else:
+                legacy_events += 1
             continue
 
+        chain_started = True
         if row["previous_hash"] != expected_previous:
             errors.append({
                 "event_id": row["id"],
@@ -207,7 +217,8 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
 
     chain_valid = not errors
     coverage = (
-        "partial" if legacy_events
+        "invalid" if unverified_events
+        else "partial" if legacy_events
         else "complete" if verified_events
         else "empty"
     )
@@ -220,6 +231,7 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
         "coverage": coverage,
         "verified_events": verified_events,
         "legacy_events": legacy_events,
+        "unverified_events": unverified_events,
         "integrity_errors": len(errors),
         "first_invalid_event_id": errors[0]["event_id"] if errors else None,
         "chain_head": chain_head,
