@@ -528,11 +528,26 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "/api/audit/integrity?company_id=" + company, headers=headers
         )
         assert integrity.status_code == 200
-        assert integrity.json()["valid"] is True
+        assert integrity.json()["valid"] is False
         assert integrity.json()["chain_valid"] is True
         assert integrity.json()["coverage"] == "complete"
+        assert integrity.json()["anchored"] is False
+        assert integrity.json()["anchor_valid"] is None
         assert integrity.json()["unverified_events"] == 0
         assert integrity.json()["verified_events"] >= 8
+        anchored = client.get(
+            "/api/audit/integrity",
+            params={
+                "company_id": company,
+                "anchor_event_id": integrity.json()["chain_head_event_id"],
+                "anchor_hash": integrity.json()["chain_head"],
+            },
+            headers=headers,
+        )
+        assert anchored.status_code == 200
+        assert anchored.json()["valid"] is True
+        assert anchored.json()["anchor_valid"] is True
+        assert anchored.json()["anchored"] is True
 
         # Database trigger must reject UPDATE even when a caller bypasses the API.
         event_id = audit.json()[0]["id"]
