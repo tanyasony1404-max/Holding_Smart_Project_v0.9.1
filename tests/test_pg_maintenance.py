@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -8,6 +9,7 @@ from scripts.pg_maintenance import (
     _decrypt_file,
     _encrypt_file,
     _encryption_key,
+    _pg_tool,
     restore_encrypted_backup,
 )
 
@@ -63,3 +65,8 @@ def test_restore_requires_explicit_overwrite_confirmation(tmp_path):
             tmp_path / "safety.pgdump.enc",
             confirm_overwrite=False,
         )
+
+
+def test_pg_tool_uses_configured_binary(monkeypatch):
+    monkeypatch.setenv("HOLDING_PG_RESTORE_BIN", sys.executable)
+    assert _pg_tool("pg_restore") == sys.executable
