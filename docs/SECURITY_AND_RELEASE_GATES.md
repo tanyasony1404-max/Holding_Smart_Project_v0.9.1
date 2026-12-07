@@ -4,7 +4,7 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-GitHub Actions run #328 validates Windows direct-launch and SQLite file-handle lifecycle alongside account-enumeration protections, login throttling, authenticated account-wide session revocation, encrypted PostgreSQL backup/restore and the contract/commercial/warehouse baseline. It includes Linux and Windows suites, PostgreSQL 16 integration, complete Compose startup, backup maintenance image build, manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
+GitHub Actions run #335 validates the current `main` tree, including Windows direct-launch and SQLite file-handle lifecycle, account-enumeration protections, login throttling, authenticated account-wide session revocation, encrypted PostgreSQL backup/restore and the contract/commercial/warehouse baseline. It includes Linux and Windows suites, PostgreSQL 16 integration, complete Compose startup, backup maintenance image build, manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
@@ -40,8 +40,8 @@ GitHub Actions run #328 validates Windows direct-launch and SQLite file-handle l
 
 ## Latest database and release verification
 
-GitHub Actions run #328 completed successfully:
-https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47836548666
+GitHub Actions run #335 completed successfully:
+https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47837621367
 
 - Linux SQLite suite: 40 passed, 5 skipped, 1 dependency deprecation warning.
 - Windows SQLite suite: 40 passed, 5 skipped, 1 dependency deprecation warning.
@@ -53,7 +53,7 @@ https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/4
 - Windows regression checks confirm SQLite context exit closes connections and the backup/restore maintenance routines release file handles before replacement.
 - Integration checks retain tenant/user RLS, contract approval, RFQ/PO, receipt/return, warehouse, account lockout, IP rate limit, HMAC throttle and own-session revocation coverage.
 - Source manifest: 58 files verified. Clean extraction of the source ZIP also verified all 58 files.
-- CI artifacts: `holding-smart-source-bundle` (ID `16065394610`) and `holding-smart-source-manifest` (ID `16066533562`), both expire 2027-01-06.
+- CI artifacts: `holding-smart-source-bundle` (ID `16068057570`) and `holding-smart-source-manifest` (ID `16068550911`), both expire 2027-01-06.
 
 ## Remaining limits and mandatory gates before pilot
 
