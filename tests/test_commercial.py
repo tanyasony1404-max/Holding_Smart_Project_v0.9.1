@@ -164,6 +164,9 @@ def test_partial_receipts_full_receipt_and_return_limits():
         )
         assert receipt_list.status_code == 200
         assert len(receipt_list.json()) == 2
+        first_receipt_item = receipt_list.json()[0]["items"][0]
+        assert first_receipt_item["returned_quantity_milli"] == 150
+        assert first_receipt_item["remaining_returnable_quantity_milli"] == 250
         returns = client.get(
             f"/api/commercial/purchase-orders/{order_id}/returns?company_id=co-receipt"
         )
