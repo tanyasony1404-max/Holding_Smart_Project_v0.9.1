@@ -189,18 +189,25 @@ def _login_throttle_entries(email: str, client_ip: str) -> list[tuple[str, int]]
     return [(email_hash, MAX_EMAIL_LOGIN_FAILURES), (ip_hash, MAX_IP_LOGIN_FAILURES)]
 
 
-def _login_lockout_until(db, entries: list[tuple[str, int]], now: int) -> int:
-    result = 0
+def _login_lockout_until(
+    db, entries: list[tuple[str, int]], now: int
+) -> tuple[int, int]:
+    # The first bucket is account-scoped; the second is client-IP-scoped.
+    lockouts: list[int] = []
     for key_hash, _ in entries:
-        row = db.execute("SELECT locked_until FROM auth_login_throttle WHERE key_hash=?", (key_hash,)).fetchone()
-        if row:
-            result = max(result, int(row["locked_until"]))
+        row = db.execute(
+            "SELECT locked_until FROM auth_login_throttle WHERE key_hash=?",
+            (key_hash,),
+        ).fetchone()
+        lockouts.append(int(row["locked_until"]) if row else 0)
     db.execute("DELETE FROM auth_login_throttle WHERE updated_at < ?", (now - 86400,))
-    return result
+    return lockouts[0], lockouts[1]
 
 
-def _record_login_failure(db, entries: list[tuple[str, int]], now: int) -> int:
-    result = 0
+def _record_login_failure(
+    db, entries: list[tuple[str, int]], now: int
+) -> tuple[int, int]:
+    lockouts: list[int] = []
     reset_before = now - LOGIN_FAILURE_WINDOW_SECONDS
     for key_hash, threshold in entries:
         db.execute(
@@ -215,12 +222,17 @@ def _record_login_failure(db, entries: list[tuple[str, int]], now: int) -> int:
                      THEN excluded.updated_at + ?
                    ELSE 0 END,
                  updated_at=excluded.updated_at""",
-            (key_hash, now, now, reset_before, reset_before, reset_before, threshold, LOGIN_LOCKOUT_SECONDS),
+            (
+                key_hash, now, now, reset_before, reset_before, reset_before,
+                threshold, LOGIN_LOCKOUT_SECONDS,
+            ),
         )
-        row = db.execute("SELECT locked_until FROM auth_login_throttle WHERE key_hash=?", (key_hash,)).fetchone()
-        if row:
-            result = max(result, int(row["locked_until"]))
-    return result
+        row = db.execute(
+            "SELECT locked_until FROM auth_login_throttle WHERE key_hash=?",
+            (key_hash,),
+        ).fetchone()
+        lockouts.append(int(row["locked_until"]) if row else 0)
+    return lockouts[0], lockouts[1]
 
 
 def _clear_login_failures(db, entries: list[tuple[str, int]]) -> None:
@@ -332,12 +344,13 @@ def login(payload: LoginRequest, request: Request):
     entries = _login_throttle_entries(email, client_ip)
     now = int(time.time())
     failed_credentials = False
-    locked_until = 0
+    account_locked_until = 0
+    ip_locked_until = 0
     login_result: dict[str, Any] | None = None
 
     with connect() as db:
-        locked_until = _login_lockout_until(db, entries, now)
-        if locked_until <= now:
+        account_locked_until, ip_locked_until = _login_lockout_until(db, entries, now)
+        if ip_locked_until <= now and account_locked_until <= now:
             if is_postgres():
                 user = db.execute(
                     "SELECT * FROM holding_private.lookup_active_user_by_email(?)",
@@ -350,7 +363,9 @@ def login(payload: LoginRequest, request: Request):
 
             if user is None or not verify_password(payload.password, user["password_hash"]):
                 failed_credentials = True
-                locked_until = _record_login_failure(db, entries, now)
+                account_locked_until, ip_locked_until = _record_login_failure(
+                    db, entries, now
+                )
             else:
                 _clear_login_failures(db, entries)
                 set_authenticated_user_context(db, int(user["id"]))
@@ -375,14 +390,24 @@ def login(payload: LoginRequest, request: Request):
                         "memberships": [dict(row) for row in memberships],
                     },
                 }
+        elif account_locked_until > now:
+            # Keep account lockout indistinguishable from invalid credentials;
+            # only the shared IP bucket emits a rate-limit response.
+            failed_credentials = True
 
-    if locked_until > now:
-        retry_after = max(1, locked_until - int(time.time()))
-        raise HTTPException(429, "تعداد تلاش‌های ورود بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید",
-                            headers={"Retry-After": str(retry_after)})
-    if failed_credentials:
-        raise HTTPException(401, "ایمیل یا گذرواژه نادرست است",
-                            headers={"WWW-Authenticate": "Bearer"})
+    if ip_locked_until > now:
+        retry_after = max(1, ip_locked_until - int(time.time()))
+        raise HTTPException(
+            429,
+            "تعداد تلاش‌های ورود از این نشانی بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید",
+            headers={"Retry-After": str(retry_after)},
+        )
+    if failed_credentials or account_locked_until > now:
+        raise HTTPException(
+            401,
+            "ایمیل یا گذرواژه نادرست است",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     if login_result is None:
         raise HTTPException(503, "ورود در حال حاضر امکان‌پذیر نیست")
     return login_result
