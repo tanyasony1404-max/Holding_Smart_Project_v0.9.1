@@ -27,6 +27,9 @@ def test_dashboard_and_static_assets_are_served():
         assert 'readonly required' in page.text
         assert 'id="audit-table"' in page.text
         assert 'id="login-form"' in page.text
+        assert 'id="company-context"' in page.text
+        assert 'id="company-switcher"' in page.text
+        assert 'id="company-role"' in page.text
         assert 'id="logout-button"' in page.text
         assert "سفارش، رسید و مرجوعی" in page.text
         assert 'id="view-orders"' in page.text
@@ -53,6 +56,15 @@ def test_dashboard_and_static_assets_are_served():
         assert "rfq.awarded" not in js.text
         assert "#receipt-form" in js.text
         assert "/api/auth/login" in js.text
+        assert "function applyCompanyContext(memberships)" in js.text
+        assert "activeCompanyRoles" in js.text
+        assert 'const company=(activeCompanyId||' in js.text
+        assert 'syncCompanyFields(activeCompanyId)' in js.text
+        assert "function clearAuthenticatedWorkspace()" in js.text
+        assert 'Array.from(document.querySelectorAll(\'input[name="company_id"],#order-company,#audit-company\'))' in js.text
+        assert 'Array.from(document.querySelectorAll(".nav-item"))' in js.text
+        assert 'Array.from(document.querySelectorAll(".view"))' in js.text
+        assert 'const company="company-demo";' not in js.text
         assert "/api/templates/" in js.text
         assert "/api/contracts/" in js.text
         assert "/versions?company_id=" in js.text
