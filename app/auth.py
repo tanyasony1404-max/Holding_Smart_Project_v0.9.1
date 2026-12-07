@@ -173,15 +173,17 @@ def _token_digest(token: str) -> str:
 
 
 def _login_throttle_entries(email: str, client_ip: str) -> list[tuple[str, int]]:
-    secret_value = os.getenv("HOLDING_LOGIN_THROTTLE_SECRET", "").strip()
-    if not secret_value:
+    source_secret = os.getenv("HOLDING_RLS_SECRET", "").strip()
+    if not source_secret:
         environment = os.getenv("HOLDING_SMART_ENV", "development").lower()
         if is_postgres() or environment == "production":
-            raise HTTPException(503, "کلید محدودسازی تلاش ورود در تنظیمات سرویس موجود نیست")
-        secret_value = "local-development-only-login-throttle-key-change-before-deployment"
-    secret = secret_value.encode("utf-8")
-    if len(secret) < 32:
-        raise HTTPException(503, "کلید محدودسازی تلاش ورود باید حداقل ۳۲ بایت باشد")
+            raise HTTPException(503, "کلید امنیتی سازمان برای محدودسازی ورود تنظیم نشده است")
+        source_secret = "local-development-only-source-secret-change-before-deployment"
+    source = source_secret.encode("utf-8")
+    if len(source) < 32:
+        raise HTTPException(503, "کلید امنیتی سازمان باید حداقل ۳۲ بایت باشد")
+    # Domain separation derives a throttle-only key from the existing RLS secret.
+    secret = hmac.new(source, b"holding-login-throttle-v1", hashlib.sha256).digest()
     email_hash = hmac.new(secret, ("email:" + email).encode(), hashlib.sha256).hexdigest()
     ip_hash = hmac.new(secret, ("ip:" + client_ip).encode(), hashlib.sha256).hexdigest()
     return [(email_hash, MAX_EMAIL_LOGIN_FAILURES), (ip_hash, MAX_IP_LOGIN_FAILURES)]
