@@ -162,6 +162,105 @@ jobs:
             }
           }
 
+      - name: Build self-contained Windows portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install "pyinstaller>=6.10,<7"
+          $staticPath = (Resolve-Path "app\static").Path
+          $addData = "$staticPath;app/static"
+          python -m PyInstaller --noconfirm --clean --onedir --name HoldingSmart --distpath dist --workpath "$env:RUNNER_TEMP\holding-smart-pyinstaller-work" --specpath "$env:RUNNER_TEMP\holding-smart-pyinstaller-spec" --add-data $addData --collect-all fastapi --collect-all uvicorn --collect-all cryptography --hidden-import app.main --hidden-import scripts.manage_users --hidden-import email_validator scripts/windows_portable_entry.py
+          $package = Join-Path $PWD "dist\HoldingSmart"
+          $exe = Join-Path $package "HoldingSmart.exe"
+          if (-not (Test-Path $exe)) {
+            throw "PyInstaller did not create HoldingSmart.exe."
+          }
+          Copy-Item "scripts\windows\Start-HoldingSmart.ps1" $package
+          Copy-Item "scripts\windows\Provision-First-User.ps1" $package
+          Copy-Item "scripts\windows\Set-HoldingSmartEnvironment.ps1" $package
+          Copy-Item "docs\README_WINDOWS_PORTABLE.md" (Join-Path $package "README_WINDOWS_PORTABLE.md")
+          $hashes = Get-ChildItem $package -File -Recurse | ForEach-Object {
+            $relative = $_.FullName.Substring($package.Length + 1)
+            "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant())  $relative"
+          }
+          $hashes | Set-Content -Encoding ascii (Join-Path $package "SHA256SUMS.txt")
+
+      - name: Smoke-test portable EXE outside the source checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $testRoot = Join-Path $env:RUNNER_TEMP "holding-smart-portable-smoke"
+          New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
+          $env:LOCALAPPDATA = $testRoot
+          $launcher = Join-Path $PWD "dist\HoldingSmart\Start-HoldingSmart.ps1"
+          $stdout = Join-Path $testRoot "portable.stdout.log"
+          $stderr = Join-Path $testRoot "portable.stderr.log"
+          $server = Start-Process -FilePath "powershell.exe" -ArgumentList @(
+            "-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$launcher
+          ) -WorkingDirectory $testRoot -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $healthy = $false
+            for ($attempt = 0; $attempt -lt 75; $attempt++) {
+              if ($server.HasExited) {
+                throw "Portable Windows executable exited before health was available."
+              }
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -TimeoutSec 3
+                if ($health.status -eq "ok" -and $health.auth_required -eq $true) {
+                  $healthy = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Seconds 2
+                continue
+              }
+              Start-Sleep -Seconds 2
+            }
+            if (-not $healthy) {
+              throw "Portable Windows executable did not become healthy within 150 seconds."
+            }
+            $dashboard = Invoke-WebRequest -Uri "http://127.0.0.1:8000/" -TimeoutSec 10
+            if ($dashboard.StatusCode -ne 200 -or $dashboard.Content -notmatch "<html") {
+              throw "Portable dashboard did not return valid HTML."
+            }
+            $openapi = Invoke-RestMethod -Uri "http://127.0.0.1:8000/openapi.json" -TimeoutSec 10
+            $apiPaths = $openapi.paths.PSObject.Properties.Name
+            if ($apiPaths -notcontains "/api/auth/login" -or $apiPaths -notcontains "/api/contracts") {
+              throw "Portable API is missing its authentication or contract routes."
+            }
+            $dbFile = Join-Path $testRoot "HoldingSmart\holding_smart_dev.sqlite3"
+            if (-not (Test-Path $dbFile)) {
+              throw "Portable EXE did not create its isolated SQLite database."
+            }
+            Write-Host "Portable EXE verified: database, authenticated health, dashboard HTML and API routes."
+          } catch {
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+            throw
+          } finally {
+            if ($server -and -not $server.HasExited) {
+              & taskkill.exe /PID $server.Id /T /F | Out-Null
+            }
+          }
+
+      - name: Archive Windows portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Compress-Archive -Path "dist\HoldingSmart\*" -DestinationPath "holding-smart-windows-portable.zip" -CompressionLevel Optimal
+          if (-not (Test-Path "holding-smart-windows-portable.zip")) {
+            throw "Windows portable package archive was not created."
+          }
+          Write-Host "Windows portable package SHA-256:"
+          Get-FileHash -Algorithm SHA256 "holding-smart-windows-portable.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: holding-smart-windows-portable
+          path: holding-smart-windows-portable.zip
+          if-no-files-found: error
+          retention-days: 30
+
   postgres-integration:
     runs-on: ubuntu-latest
     services:
