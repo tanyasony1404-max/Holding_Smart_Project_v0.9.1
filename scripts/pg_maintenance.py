@@ -16,7 +16,6 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
