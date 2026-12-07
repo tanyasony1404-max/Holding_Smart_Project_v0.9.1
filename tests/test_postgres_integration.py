@@ -61,8 +61,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "006_identity_and_session_rls.sql",
                 "007_single_award_per_quotation.sql",
                 "008_encrypted_contract_documents.sql",
-                "009_login_attempt_throttling.sql",
                 "009_warehouse_receiving_inventory.sql",
+                "010_login_attempt_throttling.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
