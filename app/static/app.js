@@ -38,7 +38,7 @@ $("#contract-version-form").addEventListener("submit",async e=>{
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
 });
 async function loadSuppliers(){const company=($("#supplier-form [name=company_id]")?.value||"company-demo").trim();try{const rows=await request("/api/commercial/suppliers?company_id="+encodeURIComponent(company));$("#suppliers-list").innerHTML=rows.length?rows.map(x=>`<div class="list-item"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.supplier_code)} · ${escapeHtml(x.status)}</span></div>`).join(""):"<p class='muted'>تأمین‌کننده‌ای ثبت نشده است.</p>"}catch(e){toast(e.message)}}async function loadMetrics(){
-  const company="company-demo";
+  const company=(activeCompanyId||$("#contract-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const [contracts,suppliers,rfqs,orders]=await Promise.all([
       request("/api/contracts?company_id="+encodeURIComponent(company)),
@@ -173,9 +173,77 @@ $("#rfq-comparison-table").addEventListener("click",e=>{
   navigate("orders");
   toast("پیشنهاد انتخاب شد؛ شماره سفارش را بررسی و ایجاد سفارش را اجرا کنید. تعیین برنده با تأیید مدیر انجام می‌شود.");
 });
-$("#rfq-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);data.supplier_ids=data.supplier_ids.split(",").map(x=>Number(x.trim())).filter(Number.isInteger);try{const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});$("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";toast("استعلام ایجاد شد");await loadRfqs()}catch(err){toast(err.message)}});request("/health").then(info=>{authRequired=Boolean(info.auth_required);$("#connection").textContent="اتصال برقرار";if(authRequired){$("#login-panel").classList.remove("hidden")}else{loadMetrics()}}).catch(()=>{$("#connection").textContent="عدم اتصال به سرور";toast("ارتباط با سرویس برقرار نشد")});
-$("#login-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);try{const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify(data)});sessionToken=result.access_token;$("#login-panel").classList.add("hidden");$("#logout-button").classList.remove("hidden");$("#logout-all-button").classList.remove("hidden");$("#connection").textContent="ورود: "+result.user.full_name;toast("ورود با موفقیت انجام شد");loadMetrics()}catch(err){toast(err.message)}});
-$("#logout-button").addEventListener("click",async()=>{try{await request("/api/auth/logout",{method:"POST"});}catch(err){toast(err.message)}finally{sessionToken=null;$("#logout-button").classList.add("hidden");$("#logout-all-button").classList.add("hidden");$("#connection").textContent="اتصال برقرار";if(authRequired)$("#login-panel").classList.remove("hidden")}});$("#logout-all-button").addEventListener("click",async()=>{if(!window.confirm("همه نشست‌های این حساب در تمام دستگاه‌ها لغو شود؟"))return;try{const result=await request("/api/auth/logout-all",{method:"POST"});sessionToken=null;$("#logout-button").classList.add("hidden");$("#logout-all-button").classList.add("hidden");$("#connection").textContent="اتصال برقرار";if(authRequired)$("#login-panel").classList.remove("hidden");toast(Number(result.revoked_sessions).toLocaleString("fa-IR")+" نشست لغو شد")}catch(err){toast(err.message)}});
+$("#rfq-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);data.supplier_ids=data.supplier_ids.split(",").map(x=>Number(x.trim())).filter(Number.isInteger);try{const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});$("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";toast("استعلام ایجاد شد");await loadRfqs()}catch(err){toast(err.message)}});
+const roleOrder={user:0,specialist:1,manager:2,senior_manager:3};
+const roleNames={user:"کاربر",specialist:"کارشناس",manager:"مدیر",senior_manager:"مدیر ارشد"};
+const activeCompanyRoles=new Map();
+let activeCompanyId="";
+function syncCompanyFields(companyId){
+  $('input[name="company_id"],#order-company,#audit-company').forEach(input=>{input.value=companyId});
+}
+function setActiveCompanyContext(companyId){
+  activeCompanyId=String(companyId||"").trim();
+  syncCompanyFields(activeCompanyId);
+  const role=activeCompanyRoles.get(activeCompanyId);
+  $("#company-role").textContent=role?"نقش دسترسی: "+(roleNames[role]||role):"";
+  const selector=$("#company-switcher");
+  if(selector&&selector.value!==activeCompanyId)selector.value=activeCompanyId;
+}
+function applyCompanyContext(memberships){
+  activeCompanyRoles.clear();
+  for(const membership of (Array.isArray(memberships)?memberships:[])){
+    const companyId=String(membership.company_id||"").trim();
+    const role=String(membership.role||"");
+    if(!companyId||!(role in roleOrder))continue;
+    const previous=activeCompanyRoles.get(companyId);
+    if(!previous||roleOrder[role]>roleOrder[previous])activeCompanyRoles.set(companyId,role);
+  }
+  const companies=[...activeCompanyRoles.entries()].sort(([left],[right])=>left.localeCompare(right));
+  if(!companies.length)throw new Error("این حساب به هیچ شرکتی دسترسی ندارد؛ مدیر سامانه باید عضویت شرکت را تعریف کند.");
+  const selector=$("#company-switcher");
+  selector.innerHTML=companies.map(([companyId])=>'<option value="'+escapeHtml(companyId)+'">'+escapeHtml(companyId)+'</option>').join("");
+  $("#company-context").classList.remove("hidden");
+  setActiveCompanyContext(companies[0][0]);
+}
+function setWorkspaceEnabled(enabled){
+  $(".nav-item").forEach(item=>{item.disabled=!enabled});
+  if(!enabled){
+    $(".view").forEach(view=>view.classList.add("hidden"));
+    $("#company-context").classList.add("hidden");
+  }else{
+    navigate("overview");
+  }
+}
+function clearAuthenticatedWorkspace(){
+  sessionToken=null;
+  activeCompanyId="";
+  activeCompanyRoles.clear();
+  $("#company-context").classList.add("hidden");
+  setWorkspaceEnabled(false);
+  if(authRequired)$("#login-panel").classList.remove("hidden");
+}
+$("#company-switcher").addEventListener("change",()=>{
+  setActiveCompanyContext($("#company-switcher").value);
+  loadMetrics();
+  const current=$(".view").find(view=>!view.classList.contains("hidden"));
+  navigate(current?current.id.replace("view-",""):"overview");
+});
+request("/health").then(info=>{
+  authRequired=Boolean(info.auth_required);
+  $("#connection").textContent=authRequired?"ورود لازم است":"اتصال برقرار";
+  if(authRequired){
+    setWorkspaceEnabled(false);
+    $("#login-panel").classList.remove("hidden");
+  }else{
+    setWorkspaceEnabled(true);
+    loadMetrics();
+  }
+}).catch(()=>{
+  $("#connection").textContent="عدم اتصال به سرور";
+  toast("ارتباط با سرویس برقرار نشد");
+});
+$("#login-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);try{const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify(data)});sessionToken=result.access_token;try{applyCompanyContext(result.user?.memberships)}catch(contextError){await request("/api/auth/logout",{method:"POST"});sessionToken=null;throw contextError}$("#login-panel").classList.add("hidden");$("#logout-button").classList.remove("hidden");$("#logout-all-button").classList.remove("hidden");$("#connection").textContent="ورود: "+result.user.full_name;setWorkspaceEnabled(true);toast("ورود با موفقیت انجام شد")}catch(err){toast(err.message)}});
+$("#logout-button").addEventListener("click",async()=>{try{await request("/api/auth/logout",{method:"POST"});}catch(err){toast(err.message)}finally{clearAuthenticatedWorkspace();$("#logout-button").classList.add("hidden");$("#logout-all-button").classList.add("hidden");$("#connection").textContent=authRequired?"ورود لازم است":"اتصال برقرار"}});$("#logout-all-button").addEventListener("click",async()=>{if(!window.confirm("همه نشست‌های این حساب در تمام دستگاه‌ها لغو شود؟"))return;try{const result=await request("/api/auth/logout-all",{method:"POST"});clearAuthenticatedWorkspace();$("#logout-button").classList.add("hidden");$("#logout-all-button").classList.add("hidden");$("#connection").textContent=authRequired?"ورود لازم است":"اتصال برقرار";toast(Number(result.revoked_sessions).toLocaleString("fa-IR")+" نشست لغو شد")}catch(err){toast(err.message)}});
 
 
 function showOrderResult(message){const el=$("#order-result");el.textContent=message;toast(message)}
