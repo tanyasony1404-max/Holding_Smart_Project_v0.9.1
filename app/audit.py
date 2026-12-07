@@ -198,15 +198,6 @@ def verify_audit_integrity(
     result. The checkpoint must be stored outside this database and consist of
     the event ID and event hash returned by an earlier successful append.
     """
-    cursor = db.execute(
-        """SELECT id,company_id,actor_id,entity_type,entity_id,action,
-                  version_number,correlation_id,details_json,occurred_at,previous_hash,event_hash
-           FROM audit_events
-           WHERE company_id=?
-           ORDER BY id ASC""",
-        (company_id,),
-    )
-
     expected_previous = GENESIS_HASH
     verified_events = 0
     legacy_events = 0
@@ -218,8 +209,20 @@ def verify_audit_integrity(
     anchor_found = False
     anchor_valid: bool | None = None
 
+    last_seen_id = 0
     while True:
-        batch = cursor.fetchmany(256)
+        # Keyset pagination bounds memory on both SQLite and PostgreSQL. A
+        # regular psycopg client cursor can buffer its full result set even
+        # when fetchmany() is used, so each query is explicitly capped.
+        batch = db.execute(
+            """SELECT id,company_id,actor_id,entity_type,entity_id,action,
+                      version_number,correlation_id,details_json,occurred_at,previous_hash,event_hash
+               FROM audit_events
+               WHERE company_id=? AND id>?
+               ORDER BY id ASC
+               LIMIT 256""",
+            (company_id, last_seen_id),
+        ).fetchall()
         if not batch:
             break
         for raw_row in batch:
@@ -260,6 +263,7 @@ def verify_audit_integrity(
             expected_previous = stored_hash
             chain_head = stored_hash
             chain_head_event_id = row["id"]
+        last_seen_id = batch[-1]["id"]
 
     if anchor_event_id is not None and not anchor_found:
         anchor_valid = False
