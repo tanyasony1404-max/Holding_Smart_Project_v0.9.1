@@ -92,10 +92,22 @@ def _run(arguments: list[str], environment: dict[str, str], tool: str) -> None:
         message = result.stderr.decode("utf-8", errors="replace")[-4000:].strip()
         raise RuntimeError(f"{tool} failed with exit code {result.returncode}: {message}")
 
-def _verify_archive(path: Path) -> None:
-    executable = shutil.which("pg_restore")
+def _pg_tool(name: str) -> str:
+    environment_name = f"HOLDING_PG_{name.upper()}_BIN"
+    configured = os.getenv(environment_name, "").strip()
+    if configured:
+        path = Path(configured)
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise RuntimeError(f"{environment_name} does not point to an executable file: {path}")
+        return str(path)
+    executable = shutil.which(name)
     if not executable:
-        raise RuntimeError("pg_restore is not installed.")
+        raise RuntimeError(f"{name} is not installed. Use the PostgreSQL 16 maintenance container.")
+    return executable
+
+
+def _verify_archive(path: Path) -> None:
+    executable = _pg_tool("pg_restore")
     _run([executable, "--list", str(path)], os.environ.copy(), "pg_restore --list")
 
 
@@ -196,9 +208,7 @@ def create_encrypted_backup(
     if len(secret) != 32:
         raise ValueError("AES-256-GCM requires a 32-byte encryption key.")
 
-    pg_dump = shutil.which("pg_dump")
-    if not pg_dump:
-        raise RuntimeError("pg_dump is not installed. Use the PostgreSQL 16 maintenance container.")
+    pg_dump = _pg_tool("pg_dump")
     connection_args, environment = _connection_options(database_url)
     destination.parent.mkdir(parents=True, exist_ok=True)
 
@@ -248,9 +258,7 @@ def restore_encrypted_backup(
     if len(secret) != 32:
         raise ValueError("AES-256-GCM requires a 32-byte encryption key.")
 
-    pg_restore = shutil.which("pg_restore")
-    if not pg_restore:
-        raise RuntimeError("pg_restore is not installed. Use the PostgreSQL 16 maintenance container.")
+    pg_restore = _pg_tool("pg_restore")
     connection_args, environment = _connection_options(target_database_url)
 
     with tempfile.TemporaryDirectory(prefix="holding-pg-restore-") as directory:
