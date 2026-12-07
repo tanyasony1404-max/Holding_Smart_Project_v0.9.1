@@ -13,8 +13,8 @@
 - Python compilation, dashboard JavaScript syntax and Docker image build: **success**
 - Full PostgreSQL Docker Compose startup/health smoke: **success**
 - Runtime API database identity: `holding_app`
-- Source SHA-256 manifest: **53 files verified**
-- Source ZIP after clean extraction: **53 files verified against the included manifest**
+- Source SHA-256 manifest: **54 files verified**
+- Source ZIP after clean extraction: **54 files verified against the included manifest**
 - Source manifest and bundle are uploaded as `holding-smart-source-manifest` and `holding-smart-source-bundle` artifacts (30-day retention; expiry 2027-01-06).
 
 CI run #304 validates the account-enumeration protections, login throttling and authenticated account-wide session revocation together with the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
