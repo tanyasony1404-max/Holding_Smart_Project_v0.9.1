@@ -4,19 +4,19 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline verified by CI: `7c058c2c0ee12f4ef07ae3235a6bd74005ea6aa6`
-- GitHub Actions run #275: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47745386518
+- Source baseline verified by CI: `8bf030d537b0d7c291a2ea9f495a948fb02e2385`
+- GitHub Actions run #283: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47826660710
 - Overall CI conclusion: **success**
 - Main test suite: **28 passed, 2 skipped, 1 dependency deprecation warning**
 - Separate PostgreSQL 16 integration job: **success**
 - Python compilation, dashboard JavaScript syntax and Docker image build: **success**
 - Full PostgreSQL Docker Compose startup/health smoke: **success**
 - Runtime API database identity: `holding_app`
-- Source SHA-256 manifest: **51 files verified**
-- Source ZIP after clean extraction: **51 files verified against the included manifest**
+- Source SHA-256 manifest: **52 files verified**
+- Source ZIP after clean extraction: **52 files verified against the included manifest**
 - Source bundle is uploaded as the `holding-smart-source-bundle` GitHub Actions artifact (30-day retention).
 
-CI run #275 validates code, PostgreSQL integration, full Compose startup and source handover at the baseline above. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
+CI run #283 validates code, PostgreSQL integration, full Compose startup and source handover at the baseline above. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
 
 ## Implemented capabilities
 
@@ -46,9 +46,9 @@ CI run #275 validates code, PostgreSQL integration, full Compose startup and sou
 - API and database triggers enforce allocation quantity and monetary invariants.
 
 ### Warehouse and inventory
-- Company-scoped warehouse register with unique codes and one default warehouse per company.
+- Company-scoped warehouse register with unique codes and one default warehouse per company; the first warehouse is automatically the default unless an explicit default is selected later.
 - New receipt requires an active destination warehouse belonging to the same company as the purchase order.
-- Warehouse-specific on-hand stock is derived from receipt item allocations less supplier-return allocations; historical receipts remain unassigned rather than being silently reallocated.
+- Warehouse-specific on-hand stock is derived per purchase-order line from receipt item allocations less supplier-return allocations; historical receipts remain unassigned and are excluded from this new warehouse-based view.
 - Persian RTL dashboard includes warehouse register and current inventory view; receipt entry loads the company's warehouse list.
 
 ### Dashboard, documents and audit
@@ -99,7 +99,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #275 generated and verified `MANIFEST.sha256` (51 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 51 files. The bundle is uploaded as `holding-smart-source-bundle` in the run above.
+CI run #283 generated and verified `MANIFEST.sha256` (51 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 52 files. The bundle is uploaded as `holding-smart-source-bundle` in the run above.
 
 Local commands:
 
@@ -117,7 +117,7 @@ The manifest excludes secrets, private keys, database files, caches and virtual 
 - Separate legal/finance/executive permission groups and delegation policies matching the organization.
 - Independent WORM audit retention, signed hash-chain verification and retention jobs.
 - Secure attachment workflow with malware scanning, encryption, key rotation and controlled downloads.
-- Warehouse/inventory, unit conversion, serial/batch traceability, goods inspection and stock movement.
+- Standard product/SKU catalog, unit conversion, serial/batch traceability, goods inspection, stock issue/transfer/adjustment, stocktaking and inventory valuation.
 - Production PostgreSQL backup/restore drills, encrypted off-site retention, failover, connection pooling and monitoring.
 - Production TLS/reverse proxy and secrets manager, dependency scanning and penetration testing.
 - Browser E2E, native Windows service/installer testing and load testing for the expected 500+ users.

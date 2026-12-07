@@ -4,14 +4,14 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-GitHub Actions run #275 validates the latest source and guided receipt/return dashboard workflow, including PostgreSQL 16 integration, complete Compose startup, source manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
+GitHub Actions run #283 validates the latest source and guided receipt/return dashboard workflow, including PostgreSQL 16 integration, complete Compose startup, source manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
 - Passwords are hashed with PBKDF2-HMAC-SHA256 and per-password random salts.
 - Login issues a high-entropy opaque bearer token; only its SHA-256 digest is stored server-side.
 - Sessions expire after 12 hours and can be revoked by logout.
-- Company memberships and role thresholds are checked server-side for contract, template, supplier, RFQ, quotation, purchase-order, receipt and return endpoints.
+- Company memberships and role thresholds are checked server-side for contract, template, supplier, RFQ, quotation, purchase-order, receipt, return, warehouse and inventory endpoints.
 - Roles currently available: `user`, `specialist`, `manager`, `senior_manager`.
 - Authenticated creator and approver attribution is derived from the server-validated session.
 - An authenticated version creator cannot approve that same version.
@@ -20,7 +20,7 @@ GitHub Actions run #275 validates the latest source and guided receipt/return da
 - Main contract and commercial mutations write audit events. SQLite and PostgreSQL block ordinary audit event UPDATE/DELETE; the app role lacks UPDATE/DELETE rights on audit events.
 - PostgreSQL SQL migrations are ordered, protected with an advisory lock and checksum-verified.
 - PostgreSQL Compose uses distinct database administrator, migration-owner, auth-lookup (NOLOGIN), account-provisioner and runtime application roles. The runtime app role is a non-superuser, has no BYPASSRLS, does not own application tables and has no schema CREATE privilege. Account creation is isolated in the temporary `account-provisioner` service.
-- PostgreSQL RLS is enabled and forced on the main business and identity tables: contracts, templates, contract versions/approvals, suppliers, RFQs/invitations/quotations, purchase orders, purchase-order items, receipt headers and item allocations, return headers and item allocations, audit events, users, company memberships and sessions.
+- PostgreSQL RLS is enabled and forced on the main business and identity tables: contracts, templates, contract versions/approvals, suppliers, RFQs/invitations/quotations, purchase orders, purchase-order items, receipt headers and item allocations, return headers and item allocations, audit events, users, company memberships, sessions and warehouses.
 - Business RLS policies require a signed, transaction-local company/user context. Identity/session RLS requires a separately signed user-only context. Private SECURITY DEFINER functions verify short-lived proofs; the HMAC key is held in a private database schema inaccessible to the runtime app role.
 - PostgreSQL row locks serialize contract approval, purchase-order issue, item registration, delivery allocation and return allocation.
 - Receipt allocations are bound to order items and receipts; total received quantity cannot exceed ordered quantity. Return allocations are bound to a receipt item and the same receipt; returned quantity cannot exceed quantity received on that receipt line.
@@ -28,19 +28,20 @@ GitHub Actions run #275 validates the latest source and guided receipt/return da
 - Purchase orders require at least one item and exact equality between line-item total and the source quotation amount before issue.
 - RFQs have a bounded lifecycle (open, closed, awarded, cancelled). A manager can award one submitted quotation and the RFQ status update plus PO creation share a transaction. A database unique index prevents reuse of one quotation for multiple POs.
 - Dashboard receipt/return allocation forms allow quantity entry per available line, calculate monetary values automatically, and display the remaining quantity available for return.
+- Company-scoped warehouse directory enforces unique codes and one default warehouse per company. New receipts must select an active warehouse from the same company; a PostgreSQL trigger also checks this association. A basic warehouse stock view derives quantity per purchase-order line from receipt allocations minus supplier returns; historical receipts without a warehouse remain unassigned and are not included.
 
 ## Latest database and release verification
 
-GitHub Actions run #275 completed successfully:
-https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47745386518
+GitHub Actions run #283 completed successfully:
+https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47826660710
 
 - Main suite: 28 passed, 2 skipped (PostgreSQL-specific), 1 dependency deprecation warning.
 - Separate PostgreSQL 16 integration job: success.
 - Python compilation, JS syntax validation and Docker build: passed.
 - Full PostgreSQL Compose startup/health smoke: passed; runtime API connected as `holding_app`.
-- Integration checks cover tenant/user RLS, contract approval, RFQ award, itemized PO, receipt/return allocation and direct SQL trigger rejection of over-receipt/over-return attempts.
-- Source manifest: 51 files verified. Clean extraction of the source ZIP also verified all 51 files.
-- CI source artifact: `holding-smart-source-bundle`, artifact ID `16028166354`, expires 2027-01-06.
+- Integration checks cover tenant/user RLS (including forced RLS on `warehouses`), contract approval, RFQ award, itemized PO, receipt/return allocations, company-to-warehouse validation, net inventory, and direct SQL trigger rejection of over-receipt/over-return attempts.
+- Source manifest: 52 files verified. Clean extraction of the source ZIP also verified all 52 files.
+- CI source artifact: `holding-smart-source-bundle`, artifact ID `16061479727`, expires 2027-01-06.
 
 ## Remaining limits and mandatory gates before pilot
 
@@ -49,7 +50,7 @@ https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/4
 3. Define separate legal/finance/executive permission groups and delegation rules to match organizational policy. The current role ladder is a baseline, not a final segregation-of-duties matrix.
 4. Extend audit coverage to every sensitive mutation and add independently retained WORM/tamper-evident storage, signed hash-chain verification and retention jobs.
 5. Complete secure attachment operations, malware scanning, encryption at rest, key management/rotation and controlled downloads. Existing encrypted contract document storage is not an independent security review.
-6. Complete warehouse/inventory records, unit conversion, serial/batch traceability, goods inspection and stock movement controls.
+6. Complete standardized product/SKU records, unit conversion, serial/batch traceability, goods inspection, stock issue/transfer/adjustment, stocktaking and inventory valuation controls.
 7. Implement encrypted PostgreSQL backup/restore, off-site retention, recovery drills, failover and monitoring.
 8. Complete production TLS/reverse proxy, secrets manager, connection pooling, dependency scanning, penetration testing, browser E2E coverage and Windows native service/installer testing.
 9. Run realistic load tests for the expected 500+ users before committing to production sizing.
