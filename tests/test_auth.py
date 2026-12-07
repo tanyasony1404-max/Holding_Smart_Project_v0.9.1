@@ -277,6 +277,26 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
         assert duplicate_award.status_code == 409
 
 
+def test_unknown_account_uses_dummy_password_verification(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    observed_hashes = []
+    original_verify_password = auth_module.verify_password
+
+    def observe_verification(password, stored_hash):
+        observed_hashes.append(stored_hash)
+        return original_verify_password(password, stored_hash)
+
+    monkeypatch.setattr(auth_module, "verify_password", observe_verification)
+    with TestClient(app) as client:
+        response = client.post("/api/auth/login", json={
+            "email": "not-registered-dummy@example.com",
+            "password": "Wrong-Dummy-Password-2026",
+        })
+
+    assert response.status_code == 401
+    assert observed_hashes == [auth_module._DUMMY_PASSWORD_HASH]
+
+
 def test_login_attempts_are_limited_per_account_and_unlock_after_window(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     with TestClient(app) as client:
@@ -284,17 +304,33 @@ def test_login_attempts_are_limited_per_account_and_unlock_after_window(monkeypa
             "throttle@example.com", "Throttle User", "Throttle-Strong-Password-2026",
             "company-throttle", "user"
         )
+        account_responses = []
         for attempt in range(5):
             failed = client.post("/api/auth/login", json={
                 "email": "throttle@example.com", "password": f"Wrong-Password-{attempt}-2026"
             })
-            assert failed.status_code == (429 if attempt == 4 else 401)
+            account_responses.append(failed)
+            assert failed.status_code == 401
+            assert "Retry-After" not in failed.headers
 
-        limited = client.post("/api/auth/login", json={
+        blocked = client.post("/api/auth/login", json={
             "email": "throttle@example.com", "password": "Throttle-Strong-Password-2026"
         })
-        assert limited.status_code == 429
-        assert int(limited.headers["Retry-After"]) > 0
+        assert blocked.status_code == 401
+        assert "Retry-After" not in blocked.headers
+
+        unknown_responses = []
+        for attempt in range(5):
+            unknown = client.post("/api/auth/login", json={
+                "email": "not-registered@example.com",
+                "password": f"Wrong-Unknown-Password-{attempt}-2026",
+            })
+            unknown_responses.append(unknown)
+            assert unknown.status_code == 401
+            assert "Retry-After" not in unknown.headers
+
+        assert account_responses[-1].json()["detail"] == unknown_responses[-1].json()["detail"]
+        assert blocked.json()["detail"] == unknown_responses[-1].json()["detail"]
 
         current_time = auth_module.time.time()
         monkeypatch.setattr(auth_module.time, "time", lambda: current_time + 901)
