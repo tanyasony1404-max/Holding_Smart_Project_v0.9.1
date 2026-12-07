@@ -25,7 +25,8 @@ def test_aes_gcm_backup_encryption_round_trips_and_hides_plaintext(tmp_path):
     encrypted_bytes = encrypted.read_bytes()
     assert encrypted_bytes.startswith(MAGIC)
     assert payload not in encrypted_bytes
-    assert encrypted.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert encrypted.stat().st_mode & 0o777 == 0o600
 
     _decrypt_file(encrypted, restored, key)
     assert restored.read_bytes() == payload
