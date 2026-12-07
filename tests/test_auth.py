@@ -314,3 +314,33 @@ def test_login_attempts_are_limited_per_client_ip(monkeypatch):
             assert failed.status_code == (429 if attempt == 19 else 401)
             if attempt == 19:
                 assert int(failed.headers["Retry-After"]) > 0
+
+
+def test_successful_login_does_not_clear_shared_ip_failures(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        create_user_membership(
+            "ip-reset@example.com", "IP Reset User", "IP-Reset-Strong-Password-2026",
+            "company-ip-reset", "user"
+        )
+        for attempt in range(4):
+            failed = client.post("/api/auth/login", json={
+                "email": "ip-reset@example.com", "password": f"Wrong-IP-Password-{attempt}-2026"
+            })
+            assert failed.status_code == 401
+
+        successful = client.post("/api/auth/login", json={
+            "email": "ip-reset@example.com", "password": "IP-Reset-Strong-Password-2026"
+        })
+        assert successful.status_code == 200
+
+        for attempt in range(15):
+            failed = client.post("/api/auth/login", json={
+                "email": f"ip-bucket-{attempt}@example.com", "password": "Wrong-IP-Password-2026"
+            })
+            assert failed.status_code == 401
+
+        limited = client.post("/api/auth/login", json={
+            "email": "ip-bucket-final@example.com", "password": "Wrong-IP-Password-2026"
+        })
+        assert limited.status_code == 429
