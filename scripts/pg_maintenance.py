@@ -193,7 +193,7 @@ def _decrypt_file(source: Path, destination: Path, key: bytes) -> None:
                 os.fsync(plain.fileno())
 
         os.replace(temporary, destination)
-        os.chmod(destination, 0o600)
+        _set_private_permissions(destination)
     except Exception:
         if fd is not None:
             os.close(fd)
