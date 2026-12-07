@@ -116,6 +116,8 @@ jobs:
       HOLDING_SMART_DOCUMENT_KEY: Y2lfcGdfZG9jdW1lbnRfa2V5XzMyX2J5dGVzXzIwMjY=
       HOLDING_SMART_DOCUMENT_ROOT: /tmp/holding-smart-ci-documents
       HOLDING_SMART_AUTH_REQUIRED: "true"
+      HOLDING_PG_DUMP_BIN: /usr/lib/postgresql/16/bin/pg_dump
+      HOLDING_PG_RESTORE_BIN: /usr/lib/postgresql/16/bin/pg_restore
     steps:
       - name: Install PostgreSQL 16 client tools
         run: |
