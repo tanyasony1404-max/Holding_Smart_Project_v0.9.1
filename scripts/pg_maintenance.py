@@ -93,7 +93,7 @@ def _run(arguments: list[str], environment: dict[str, str], tool: str) -> None:
         raise RuntimeError(f"{tool} failed with exit code {result.returncode}: {message}")
 
 def _pg_tool(name: str) -> str:
-    environment_name = f"HOLDING_PG_{name.upper()}_BIN"
+    environment_name = f"HOLDING_{name.upper()}_BIN"
     configured = os.getenv(environment_name, "").strip()
     if configured:
         path = Path(configured)
