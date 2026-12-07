@@ -12,6 +12,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-workflow-form"' in page.text
         assert 'id="contract-version-form"' in page.text
         assert 'id="contract-versions-table"' in page.text
+        assert 'id="contract-document-form"' in page.text
+        assert 'id="contract-document-result"' in page.text
+        assert 'id="refresh-contract-documents"' in page.text
+        assert 'id="contract-documents-table"' in page.text
         assert 'id="template-choice"' in page.text
         assert 'id="view-inventory"' in page.text
         assert 'data-view="inventory"' in page.text
@@ -61,6 +65,14 @@ def test_dashboard_and_static_assets_are_served():
         assert 'const company=(activeCompanyId||' in js.text
         assert 'syncCompanyFields(activeCompanyId)' in js.text
         assert "function clearAuthenticatedWorkspace()" in js.text
+        assert 'function navigate(view){Array.from(document.querySelectorAll(".view"))' in js.text
+        assert 'Array.from(document.querySelectorAll(".nav-item"))' in js.text
+        assert "$Array" not in js.text
+        assert 'options.body instanceof FormData' in js.text
+        assert 'async function loadContractDocuments()' in js.text
+        assert 'async function downloadContractDocument' in js.text
+        assert '$("#contract-document-form").addEventListener("submit"' in js.text
+        assert '/documents?company_id=' in js.text
         assert 'Array.from(document.querySelectorAll(\'input[name="company_id"],#order-company,#audit-company\'))' in js.text
         assert 'Array.from(document.querySelectorAll(".nav-item"))' in js.text
         assert 'Array.from(document.querySelectorAll(".view"))' in js.text
