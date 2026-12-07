@@ -61,6 +61,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "006_identity_and_session_rls.sql",
                 "007_single_award_per_quotation.sql",
                 "008_encrypted_contract_documents.sql",
+                "009_login_attempt_throttling.sql",
                 "009_warehouse_receiving_inventory.sql",
             ]
             protected_tables = db.execute(
@@ -79,6 +80,16 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             ).fetchall()
             assert len(protected_tables) == 20
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
+            throttle_privileges = db.execute(
+                """SELECT
+                     has_table_privilege(current_user,'auth_login_throttle','SELECT') AS can_select,
+                     has_table_privilege(current_user,'auth_login_throttle','INSERT') AS can_insert,
+                     has_table_privilege(current_user,'auth_login_throttle','UPDATE') AS can_update,
+                     has_table_privilege(current_user,'auth_login_throttle','DELETE') AS can_delete"""
+            ).fetchone()
+            assert all(throttle_privileges[name] for name in (
+                "can_select", "can_insert", "can_update", "can_delete"
+            ))
 
 
         # The isolated provisioner can only read/create account rows; it cannot change/delete them.
@@ -616,3 +627,34 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
             accounts["finance"][0],
             accounts["executive"][0],
         ]
+
+
+
+def test_postgres_login_throttle_persists_only_hmac_identifiers(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-throttle-" + uuid.uuid4().hex[:12]
+    email = "throttle-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Postgres-Throttle-Password-2026"
+
+    with TestClient(app) as client:
+        create_user_membership(email, "Throttle Integration User", password, company, "user")
+        for attempt in range(5):
+            response = client.post("/api/auth/login", json={
+                "email": email,
+                "password": f"Wrong-Postgres-Password-{attempt}-2026",
+            })
+            assert response.status_code == (429 if attempt == 4 else 401)
+
+        blocked = client.post("/api/auth/login", json={
+            "email": email, "password": password
+        })
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) > 0
+
+    with connect() as db:
+        records = db.execute(
+            "SELECT key_hash,failed_attempts,locked_until FROM auth_login_throttle"
+        ).fetchall()
+    assert records
+    assert all(len(row["key_hash"]) == 64 for row in records)
+    assert all(email not in row["key_hash"] for row in records)
