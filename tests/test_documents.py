@@ -31,6 +31,31 @@ def create_contract(client, company_id="documents-company"):
     return response.json()
 
 
+def test_document_key_accepts_unpadded_base64url(monkeypatch):
+    from app.documents import _document_key
+
+    raw_key = b"0123456789abcdef0123456789abcdef"
+    unpadded = base64.urlsafe_b64encode(raw_key).decode("ascii").rstrip("=")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", unpadded)
+
+    assert len(unpadded) == 43
+    assert _document_key() == raw_key
+
+
+def test_document_key_rejects_malformed_base64url(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.documents import _document_key
+
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", "not a valid key")
+    try:
+        _document_key()
+    except HTTPException as exc:
+        assert exc.status_code == 503
+    else:
+        raise AssertionError("Malformed document key must be rejected.")
+
+
 def test_encrypted_document_upload_list_download_and_tenant_scope(monkeypatch, tmp_path):
     store_root = tmp_path / "encrypted-store"
     configure_document_store(monkeypatch, store_root)
