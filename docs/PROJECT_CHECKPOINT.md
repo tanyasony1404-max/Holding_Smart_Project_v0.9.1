@@ -4,71 +4,79 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Current verified source commit: `ff2daaf962cc9fb03a69b167a02308e4c485bf77`
-- GitHub Actions run #247: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47702496135
-- Overall CI result: **success**
-- Main test job: **25 passed, 2 skipped, 1 dependency deprecation warning**
+- Verified source and dashboard baseline: `0f054af63148de5fb9c106aa2bb3ab490d362e6c`
+- GitHub Actions run #272: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47745041362
+- Overall CI conclusion: **success**
+- Main test suite: **28 passed, 2 skipped, 1 dependency deprecation warning**
 - Separate PostgreSQL 16 integration job: **success**
-- Python compilation, JavaScript syntax check and Docker image build: **success**
-- Full PostgreSQL Compose startup and health smoke: **success**
-- Runtime API connection identity: `holding_app`
-- Source SHA-256 manifest: **47 files verified**
-- Source ZIP: **57 entries**; after extraction the internal manifest verified all 47 source files
-- Downloadable CI artifact: `holding-smart-source-bundle`, artifact ID `16008794439`, SHA-256 `6de307d7c030b416715b762f9c282950efe9e0bad6939aec2b633438ead382cc`, expires 2027-01-05.
+- Python compilation, dashboard JavaScript syntax check and Docker image build: **success**
+- Complete PostgreSQL Docker Compose startup/health smoke: **success**
+- Runtime API database identity: `holding_app`
+- Source SHA-256 manifest: **51 files verified**
+- Source ZIP after clean extraction: **51 files verified against the included manifest**
+- Source handover artifact: `holding-smart-source-bundle`, artifact ID `16028250217`, 101,596 bytes, expires **2027-01-06**
+- Downloaded outer artifact SHA-256: `35bf89313a3194b4fbe99288b9ae1754c0ab4d8d29bb1fef315f2fb2bb5ca728`
+- Inner source ZIP size: 106,501 bytes. The inner source ZIP comment identifies commit `0f054af63148de5fb9c106aa2bb3ab490d362e6c`.
 
-The latest CI run validates the code, PostgreSQL integration and package handover at the commit above. The artifact includes the source checkout and `MANIFEST.sha256`; it is not a database backup or signed Windows installer.
+The run validates the code and package at the commit above. The bundle contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
 
 ## Implemented capabilities
 
 ### Contracts
 - Company-scoped contract register and unique contract number.
-- Official/personal templates and contract creation from template.
-- Contract version creation from the dashboard, version history and creator attribution from the authenticated session.
-- Ordered legal → finance → executive approvals.
-- Rejection requires a new version before resubmission.
-- A new version invalidates the previous approval and returns the contract to draft.
-- Archive requires approval of the current version; archived contracts cannot receive new versions.
-- Authenticated creator cannot approve their own version.
-- Distinct authenticated accounts are required for each stage of the same version.
+- Official and personal templates; contract creation from a selected template.
+- Dashboard contract-version creation, version history and authenticated creator attribution.
+- Ordered legal → finance → executive approval stages.
+- Rejection returns the contract to draft; resubmission requires a new version.
+- A new version invalidates prior approval.
+- Archive is permitted only after approval of the current version; archived contracts cannot receive a new version.
+- The authenticated version creator cannot approve their own version.
+- Each approval stage for a version requires a distinct authenticated account.
 
 ### Commercial affairs
-- Suppliers and supplier invitations.
-- RFQs with open/closed/awarded/cancelled lifecycle and a company-scoped RFQ register.
-- Invited-supplier quotations and side-by-side comparison by supplier, amount, currency and delivery time.
-- Manager-only one-time award of a submitted quotation; the winning RFQ status and draft purchase order are created atomically.
-- A database unique index prevents one quotation from creating multiple purchase orders.
-- Itemized purchase orders with item number, description, quantity to three decimal places, unit, unit price and rounded line amount.
-- Order issue is blocked until at least one item exists and item totals exactly match the quotation amount.
-- Partial/full receipt is allocated to order items; cumulative received quantity cannot exceed ordered quantity.
-- Return is allocated to a specific receipt item; cumulative returned quantity cannot exceed that received quantity.
-- Purchase register with received, returned and outstanding amounts.
+- Supplier register and supplier invitations.
+- RFQ lifecycle: open, closed, awarded and cancelled.
+- Invited-supplier quotations and side-by-side comparison by amount, currency and delivery time.
+- Manager-authorized one-time quotation award; RFQ award and draft purchase-order creation are atomic.
+- A database uniqueness constraint prevents a quotation from creating multiple purchase orders.
+- Itemized purchase orders with item number, description, quantity to three decimal places, unit, unit price and calculated line amount.
+- A purchase order cannot be issued until it has items and the item total exactly balances the source quotation.
+- Receipt allocation to purchase-order lines; cumulative received quantity cannot exceed ordered quantity.
+- Return allocation to a receipt line; cumulative returned quantity cannot exceed the quantity received on that receipt line.
+- Receipt register displays delivered quantity, returned quantity and remaining returnable quantity.
+- Dashboard receipt and return forms now provide guided per-item quantity entry and calculate amounts automatically; manual JSON entry is not required.
+- API and database triggers enforce line allocation and quantity/amount invariants.
 
-### Dashboard and audit
-- Persian RTL responsive dashboard with live counts for contracts, suppliers, open RFQs and in-progress purchase orders.
-- Contract template/version/approval, supplier, RFQ/quotation comparison, purchase order, receipt/return and audit views.
-- Login/logout for protected mode; manager-only audit viewer and API.
-- Main contract and commercial mutations write audit events; runtime app role cannot update/delete audit rows.
+### Dashboard, documents and audit
+- Persian RTL responsive dashboard and role-gated views for contracts, templates, suppliers, RFQs/quotations, purchase orders, receipts/returns and audit.
+- Live dashboard counts for contracts, suppliers, open RFQs and purchase orders in progress.
+- Encrypted contract document storage with document SHA-256, list and authorized download endpoints.
+- Authenticated business mutations create audit events; the runtime app role cannot update/delete audit rows.
 
 ### Identity, authorization and database
-- PBKDF2-HMAC-SHA256 password hashes and random salts.
-- Opaque bearer sessions, 12-hour expiry and revocable logout.
-- Company memberships and the `user`, `specialist`, `manager`, `senior_manager` role ladder.
-- PostgreSQL 16 with separate bootstrap administrator, migrator, auth-lookup, account-provisioner and runtime app roles.
-- Seven ordered SQL migrations with checksum verification and advisory locking.
-- HMAC-signed, short-lived, transaction-local tenant/user contexts and forced PostgreSQL RLS on the main business and identity/session tables.
-- Runtime app is non-superuser, has no BYPASSRLS, does not own application tables and cannot create schema objects.
-- Windows launcher, Dockerfile, Compose, interactive account-provisioning service, SQLite development maintenance tools and SHA-256 manifest generator.
+- PBKDF2-HMAC-SHA256 password hashing with per-user random salts.
+- Opaque bearer sessions, 12-hour expiry and logout revocation.
+- Company memberships and role ladder: `user`, `specialist`, `manager`, `senior_manager`.
+- PostgreSQL 16 with distinct bootstrap administrator, migration owner, auth lookup, account provisioner and runtime application roles.
+- Eight ordered SQL migrations, checksum verification and advisory locking.
+- HMAC-signed short-lived tenant and user contexts, with forced PostgreSQL RLS over the principal business and identity/session tables.
+- Runtime `holding_app` role is not a superuser, does not have BYPASSRLS, does not own application tables and cannot create schema objects.
+- Windows launcher, Dockerfile, Compose setup, separate account-provisioning profile, SQLite development maintenance and source-manifest utilities.
 
-## Install/run pointers
+## Installation and startup pointers
 
-Windows direct-run (SQLite development):
+Windows direct-run (SQLite development only):
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
 .\\scripts\\run_windows.ps1
 ```
 
-Docker Compose (PostgreSQL 16): copy `.env.example` to `.env`, replace every credential and key placeholder with independent random values, then run:
+PostgreSQL 16 Docker Compose:
+
+1. Copy `.env.example` to `.env`.
+2. Replace every credential/key placeholder with independent random values. Use at least 24 characters for database passwords and at least 64 characters for `HOLDING_RLS_SECRET`.
+3. Run:
 
 ```powershell
 docker compose up --build -d
@@ -83,37 +91,39 @@ docker compose --profile management run --rm account-provisioner --email admin@e
 
 Dashboard: http://127.0.0.1:8000/
 
-Full setup, security settings and recovery limitations are described in `README.md`.
+Full instructions are in `README.md`. Do not use default/example credentials.
 
-## Release integrity and package handover
+## Source bundle and integrity
 
-CI #247 created and verified `MANIFEST.sha256`, generated the source ZIP, extracted it into a clean temporary directory and re-verified the manifest. The verified source bundle is uploaded as a GitHub Actions artifact:
+The GitHub Actions run #272:
+- created and verified `MANIFEST.sha256` for 51 source files;
+- built the nested source ZIP;
+- extracted it to a clean temporary folder and verified all 51 included files against that manifest;
+- uploaded the handover package under `holding-smart-source-bundle`.
 
-- Run: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47702496135
-- Artifact name: `holding-smart-source-bundle`
-- Artifact ID: `16008794439`
-- Artifact archive SHA-256: `6de307d7c030b416715b762f9c282950efe9e0bad6939aec2b633438ead382cc`
-- Retention: 30 days, until 2027-01-05.
+Artifact link: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47745041362
 
-To create/verify a local manifest:
+A separately downloaded copy of that artifact was verified in the working environment. The outer download was 101,596 bytes with SHA-256 `35bf89313a3194b4fbe99288b9ae1754c0ab4d8d29bb1fef315f2fb2bb5ca728`; its inner source ZIP was 106,501 bytes and its manifest verified 51 files.
+
+Local commands:
 
 ```powershell
 python -m scripts.release_manifest create
 python -m scripts.release_manifest verify
 ```
 
-The manifest excludes secrets, private keys, local databases, caches, virtual environments and generated Python package metadata. It includes `.env.example`.
+The manifest omits secrets, private key material, database files, caches and virtual environments; it includes the non-secret `.env.example`.
 
-## Remaining production gates
+## Remaining production release gates
 
-- Independent security review and negative testing of the per-user RLS policies, SECURITY DEFINER search paths, HMAC context/key rotation and account-provisioning grants.
-- Organization SSO, MFA, account recovery, login rate limiting and administrator session revocation.
-- Separate permission groups for legal, finance and executive approval according to organizational policy.
-- Independent WORM audit storage, cryptographic hash-chain/signature and tested retention.
-- Secure document/attachment storage with malware scanning, encryption, key lifecycle and controlled downloads.
-- Warehouse/inventory records, unit conversion rules, serial/batch traceability, goods inspection and stock movement controls.
+- Independent security review and negative testing of RLS, SECURITY DEFINER functions, tenant/user HMAC contexts, role grants and account-provisioning workflow.
+- Organization SSO, MFA, account recovery, login throttling and administrative session revocation.
+- Separate legal/finance/executive permission groups and delegation policy according to organizational rules.
+- Independent WORM audit retention, signed hash-chain verification and retention jobs.
+- Secure attachments with malware scanning, encryption, key rotation and controlled downloads; the current document path still needs independent operational review.
+- Warehouse/inventory records, unit conversion, serial/batch traceability, goods inspection and stock movement.
 - Production PostgreSQL backup/restore drills, encrypted off-site retention, failover, connection pooling and monitoring.
 - Production TLS/reverse-proxy and secrets-manager setup, dependency scanning and penetration testing.
-- Full browser E2E suite, Windows native service/installer test and load testing for the expected 500+ users.
+- Full browser E2E coverage, native Windows service/installer testing and load testing for the expected 500+ users.
 
-**Release decision:** the software is runnable and CI-validated in the tested Linux/PostgreSQL environment, and a source handover bundle is available. It is **not yet approved for production or confidential live organizational data**. CI success is not a security certification; Windows host operation and production recovery are not independently validated.
+**Release decision:** the source is runnable and CI-validated in the tested Linux/PostgreSQL environment. It is **not approved for production or confidential live organizational data**. CI success is not a security certification; Windows host operation and disaster recovery have not been independently validated.
