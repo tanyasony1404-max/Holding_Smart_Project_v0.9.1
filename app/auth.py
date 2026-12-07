@@ -455,3 +455,30 @@ def logout(actor: dict[str, Any] = Depends(require_actor)):
                 (revoked_at, actor["token_hash"]),
             )
     return {"status": "logged_out"}
+
+
+@router.post("/logout-all")
+def logout_all(actor: dict[str, Any] = Depends(require_actor)):
+    """Revoke every active session owned by the authenticated account."""
+    user_id = int(actor["user_id"])
+    revoked_at = int(time.time())
+    with connect() as db:
+        set_authenticated_user_context(db, user_id)
+        if is_postgres():
+            row = db.execute(
+                "SELECT holding_private.revoke_user_sessions(?,?) AS revoked_count",
+                (user_id, revoked_at),
+            ).fetchone()
+            revoked_count = int(row["revoked_count"]) if row else 0
+        else:
+            cursor = db.execute(
+                """UPDATE auth_sessions
+                   SET revoked_at=?
+                   WHERE user_id=? AND revoked_at IS NULL""",
+                (revoked_at, user_id),
+            )
+            revoked_count = max(0, int(cursor.rowcount))
+    return {
+        "status": "logged_out_everywhere",
+        "revoked_sessions": revoked_count,
+    }
