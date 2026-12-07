@@ -25,9 +25,10 @@ def main() -> int:
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         parser.error("The portable SQLite package only permits loopback access.")
 
+    from app.main import app as application
     import uvicorn
     uvicorn.run(
-        "app.main:app",
+        application,
         host=args.host,
         port=args.port,
         log_level="info",
