@@ -146,6 +146,8 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         assert integrity.json()["anchored"] is False
         assert integrity.json()["anchor_valid"] is None
         assert integrity.json()["chain_head_event_id"] == chained[-1]["id"]
+        assert integrity.json()["chain_head"] is not None, integrity.json()
+        assert len(integrity.json()["chain_head"]) == 64, integrity.json()
 
         # An explicitly supplied checkpoint can only be called trusted when
         # the caller has independently retained it outside this database.
@@ -157,7 +159,7 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
             },
             headers=headers,
         )
-        assert anchored.status_code == 200
+        assert anchored.status_code == 200, anchored.text
         assert anchored.json()["anchor_valid"] is True
         assert anchored.json()["anchored"] is True
         # Historical unchained rows still prevent strict full-history validity.
