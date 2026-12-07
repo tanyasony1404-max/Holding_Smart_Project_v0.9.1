@@ -28,6 +28,12 @@ LOGIN_FAILURE_WINDOW_SECONDS = 900
 LOGIN_LOCKOUT_SECONDS = 900
 MAX_EMAIL_LOGIN_FAILURES = 5
 MAX_IP_LOGIN_FAILURES = 20
+# A fixed PBKDF2 hash with a zero digest is used for unknown accounts so the
+# password-verification cost does not disclose whether an email is registered.
+_DUMMY_PASSWORD_HASH = (
+    "pbkdf2_sha256$310000$AAAAAAAAAAAAAAAAAAAAAA==$"
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+)
 
 ROLE_LEVEL = {
     "user": 0,
@@ -361,7 +367,11 @@ def login(payload: LoginRequest, request: Request):
                     "SELECT * FROM auth_users WHERE email=? AND is_active=1", (email,)
                 ).fetchone()
 
-            if user is None or not verify_password(payload.password, user["password_hash"]):
+            password_hash = (
+                user["password_hash"] if user is not None else _DUMMY_PASSWORD_HASH
+            )
+            password_matches = verify_password(payload.password, password_hash)
+            if user is None or not password_matches:
                 failed_credentials = True
                 account_locked_until, ip_locked_until = _record_login_failure(
                     db, entries, now
