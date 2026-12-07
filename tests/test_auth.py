@@ -1,5 +1,7 @@
 from fastapi.testclient import TestClient
 
+import app.auth as auth_module
+
 from app.auth import create_user_membership
 from app.main import app
 from app.database import DB_PATH
@@ -273,3 +275,72 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
             },
         )
         assert duplicate_award.status_code == 409
+
+
+def test_login_attempts_are_limited_per_account_and_unlock_after_window(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        create_user_membership(
+            "throttle@example.com", "Throttle User", "Throttle-Strong-Password-2026",
+            "company-throttle", "user"
+        )
+        for attempt in range(5):
+            failed = client.post("/api/auth/login", json={
+                "email": "throttle@example.com", "password": f"Wrong-Password-{attempt}-2026"
+            })
+            assert failed.status_code == (429 if attempt == 4 else 401)
+
+        limited = client.post("/api/auth/login", json={
+            "email": "throttle@example.com", "password": "Throttle-Strong-Password-2026"
+        })
+        assert limited.status_code == 429
+        assert int(limited.headers["Retry-After"]) > 0
+
+        current_time = auth_module.time.time()
+        monkeypatch.setattr(auth_module.time, "time", lambda: current_time + 901)
+        unlocked = client.post("/api/auth/login", json={
+            "email": "throttle@example.com", "password": "Throttle-Strong-Password-2026"
+        })
+        assert unlocked.status_code == 200
+
+
+def test_login_attempts_are_limited_per_client_ip(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        for attempt in range(20):
+            failed = client.post("/api/auth/login", json={
+                "email": f"unknown-{attempt}@example.com", "password": "Wrong-Password-2026"
+            })
+            assert failed.status_code == (429 if attempt == 19 else 401)
+            if attempt == 19:
+                assert int(failed.headers["Retry-After"]) > 0
+
+
+def test_successful_login_does_not_clear_shared_ip_failures(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        create_user_membership(
+            "ip-reset@example.com", "IP Reset User", "IP-Reset-Strong-Password-2026",
+            "company-ip-reset", "user"
+        )
+        for attempt in range(4):
+            failed = client.post("/api/auth/login", json={
+                "email": "ip-reset@example.com", "password": f"Wrong-IP-Password-{attempt}-2026"
+            })
+            assert failed.status_code == 401
+
+        successful = client.post("/api/auth/login", json={
+            "email": "ip-reset@example.com", "password": "IP-Reset-Strong-Password-2026"
+        })
+        assert successful.status_code == 200
+
+        for attempt in range(15):
+            failed = client.post("/api/auth/login", json={
+                "email": f"ip-bucket-{attempt}@example.com", "password": "Wrong-IP-Password-2026"
+            })
+            assert failed.status_code == 401
+
+        limited = client.post("/api/auth/login", json={
+            "email": "ip-bucket-final@example.com", "password": "Wrong-IP-Password-2026"
+        })
+        assert limited.status_code == 429
