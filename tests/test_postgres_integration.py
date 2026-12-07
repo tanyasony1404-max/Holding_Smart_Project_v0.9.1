@@ -638,18 +638,50 @@ def test_postgres_login_throttle_persists_only_hmac_identifiers(monkeypatch):
 
     with TestClient(app) as client:
         create_user_membership(email, "Throttle Integration User", password, company, "user")
+        account_failures = []
         for attempt in range(5):
             response = client.post("/api/auth/login", json={
                 "email": email,
                 "password": f"Wrong-Postgres-Password-{attempt}-2026",
             })
-            assert response.status_code == (429 if attempt == 4 else 401)
+            account_failures.append(response)
+            assert response.status_code == 401
+            assert "Retry-After" not in response.headers
 
         blocked = client.post("/api/auth/login", json={
             "email": email, "password": password
         })
-        assert blocked.status_code == 429
-        assert int(blocked.headers["Retry-After"]) > 0
+        assert blocked.status_code == 401
+        assert "Retry-After" not in blocked.headers
+
+        unknown_failures = []
+        for attempt in range(5):
+            response = client.post("/api/auth/login", json={
+                "email": "not-registered-pg@example.com",
+                "password": f"Wrong-Unknown-Postgres-{attempt}-2026",
+            })
+            unknown_failures.append(response)
+            assert response.status_code == 401
+            assert "Retry-After" not in response.headers
+        assert account_failures[-1].json()["detail"] == unknown_failures[-1].json()["detail"]
+        assert blocked.json()["detail"] == unknown_failures[-1].json()["detail"]
+
+        # Ten account-scoped failures above also count toward the shared IP bucket.
+        # Nine more reach 19; only the 20th IP failure should expose HTTP 429.
+        for attempt in range(9):
+            response = client.post("/api/auth/login", json={
+                "email": f"ip-bucket-pg-{attempt}@example.com",
+                "password": "Wrong-IP-Postgres-Password-2026",
+            })
+            assert response.status_code == 401
+            assert "Retry-After" not in response.headers
+
+        ip_limited = client.post("/api/auth/login", json={
+            "email": "ip-bucket-pg-final@example.com",
+            "password": "Wrong-IP-Postgres-Password-2026",
+        })
+        assert ip_limited.status_code == 429
+        assert int(ip_limited.headers["Retry-After"]) > 0
 
     with connect() as db:
         records = db.execute(
