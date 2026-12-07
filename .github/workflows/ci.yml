@@ -142,8 +142,9 @@ jobs:
               throw "Windows dashboard did not return a valid HTML page."
             }
             $openapi = Invoke-RestMethod -Uri "http://127.0.0.1:8000/openapi.json" -TimeoutSec 10
-            if (-not $openapi.paths.ContainsKey("/api/auth/login") -or
-                -not $openapi.paths.ContainsKey("/api/contracts")) {
+            $apiPaths = $openapi.paths.PSObject.Properties.Name
+            if ($apiPaths -notcontains "/api/auth/login" -or
+                $apiPaths -notcontains "/api/contracts") {
               throw "Windows API specification is missing required authentication or contract routes."
             }
             Write-Host "Windows launcher, SQLite initialization, authenticated health endpoint, dashboard and API routes verified."
