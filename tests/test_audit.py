@@ -303,3 +303,42 @@ def test_audit_integrity_detects_tail_deletion_with_external_checkpoint(monkeypa
         assert anchored_after.json()["anchor_valid"] is False
         assert anchored_after.json()["valid"] is False
         assert anchored_after.json()["first_invalid_event_id"] == checkpoint["chain_head_event_id"]
+
+
+def test_audit_integrity_verifies_history_across_bounded_pages(monkeypatch):
+    from app.audit import write_audit
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-audit-many-pages"
+    password = "Audit-Many-Pages-Strong-2026"
+    actor = {"email": "audit-many-pages@example.com"}
+
+    with TestClient(app) as client:
+        create_user_membership(
+            actor["email"], "Audit Many Pages",
+            password, company, "manager"
+        )
+        with connect() as db:
+            for index in range(260):
+                write_audit(
+                    db,
+                    company_id=company,
+                    actor=actor,
+                    entity_type="test",
+                    entity_id=index + 1,
+                    action="audit.pagination.test",
+                    details={"index": index},
+                )
+
+        token = login(client, actor["email"], password)
+        headers = {"Authorization": f"Bearer {token}"}
+        integrity = client.get(
+            f"/api/audit/integrity?company_id={company}", headers=headers
+        )
+        assert integrity.status_code == 200
+        payload = integrity.json()
+        assert payload["chain_valid"] is True
+        assert payload["coverage"] == "complete"
+        assert payload["verified_events"] == 260
+        assert payload["chain_head_event_id"] is not None
+        assert payload["valid"] is False  # No externally stored checkpoint yet.
