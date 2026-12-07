@@ -145,7 +145,9 @@ docker compose logs --tail 100 postgres
 
 ## پشتیبان‌گیری و بازیابی
 
-اسکریپت `scripts/db_maintenance.py` فقط برای SQLite توسعه است:
+### SQLite توسعه
+
+اسکریپت `scripts/db_maintenance.py` فقط برای پایگاه SQLite توسعه است:
 
 ```powershell
 python -m scripts.db_maintenance check
@@ -155,14 +157,37 @@ python -m scripts.db_maintenance restore .\\backups\\holding_smart_YYYYMMDDTHHMM
 
 پیش از بازیابی SQLite برنامه را متوقف کنید. فایل مقصد فعلی پیش از جایگزینی به‌صورت snapshot نگهداری می‌شود.
 
-برای PostgreSQL در Docker، نسخه پشتیبان منطقی را می‌توان با ابزار رسمی `pg_dump` گرفت:
+### PostgreSQL 16 در Docker Compose
+
+پشتیبان PostgreSQL با ابزار اختصاصی `database-maintenance` ساخته می‌شود. فایل خروجی یک archive سفارشی PostgreSQL است که با **AES-256-GCM** رمز شده است. کلید رمزنگاری باید مستقل و خارج از مخزن و خارج از پوشه backup نگهداری شود:
+
+```powershell
+python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
+
+خروجی را در متغیر `HOLDING_BACKUP_ENCRYPTION_KEY` در فایل محلی `.env` قرار دهید. این کلید را در کنار فایل‌های backup ذخیره نکنید؛ گم‌شدن آن به معنی غیرقابل‌بازیابی شدن archiveهای رمز‌شده است.
+
+ساخت backup:
 
 ```powershell
 New-Item -ItemType Directory -Force .\\backups
-docker compose exec -T postgres pg_dump -U postgres -d holding_smart -Fc > .\\backups\\holding_smart.dump
+docker compose --profile management run --rm database-maintenance backup --output /backups/holding_smart_YYYYMMDDTHHMMSSZ.pgdump.enc
 ```
 
-این فرمان فقط backup می‌سازد. رویه بازیابی PostgreSQL، رمزنگاری/نگهداری خارج از سایت، retention policy و آزمون disaster recovery سازمانی هنوز باید تعریف و اعتبارسنجی شود؛ بازیابی را ابتدا روی یک پایگاه جداگانه تمرین کنید.
+بازیابی به‌صورت پیش‌فرض ممنوع است و باید هم‌زمان سه شرط برقرار باشد: برنامه API متوقف باشد، archive و کلید معتبر باشند و مسیر backup حفاظتی مستقل انتخاب شده باشد. فرمان زیر ابتدا یک backup رمز‌شده از پایگاه مقصد می‌سازد، سپس صحت رمزنگاری و فهرست archive را بررسی و در نهایت restore را در یک تراکنش PostgreSQL اجرا می‌کند:
+
+```powershell
+docker compose stop holding-smart
+docker compose --profile management run --rm database-maintenance restore --source /backups/holding_smart_YYYYMMDDTHHMMSSZ.pgdump.enc --safety-backup /backups/pre_restore_YYYYMMDDTHHMMSSZ.pgdump.enc --confirm-overwrite
+docker compose up -d holding-smart
+```
+
+**شرایط و محدودیت‌های بازیابی:**
+- restore روی پایگاه موجود انجام می‌شود و با `--confirm-overwrite` نیازمند تأیید صریح است؛ پیش از تغییر، backup حفاظتی مقصد ساخته می‌شود.
+- مالکیت اشیا و ACLهای PostgreSQL حفظ می‌شوند؛ نقش‌های `holding_app`، `holding_migrator`، `holding_auth_lookup` و `holding_provisioner` باید در کلاستر مقصد موجود باشند. بازیابی روی همان کلاستر یا کلاستری که bootstrap نقش‌ها روی آن اجرا شده است، مسیر توصیه‌شده است.
+- مقدار `HOLDING_RLS_SECRET` در `.env` باید با کلید ثبت‌شده در backup هماهنگ باشد. برای رمزگشایی پیوست‌ها نیز `HOLDING_SMART_DOCUMENT_KEY` لازم است.
+- فایل‌های پیوست رمز‌شده در volume جداگانه `holding_smart_documents` نگهداری می‌شوند و داخل dump پایگاه داده نیستند؛ از volume اسناد نیز backup جداگانه بگیرید و همان کلید اسناد را به‌صورت امن نگهداری کنید.
+- این ابزار backup/restore دستی و رمز‌شده را فراهم می‌کند؛ زمان‌بندی خودکار، انتقال خارج از سایت، retention سازمانی، failover و تمرین دوره‌ای disaster recovery همچنان باید در زیرساخت مقصد راه‌اندازی و اعتبارسنجی شوند.
 
 ## آزمون و اعتبارسنجی
 
