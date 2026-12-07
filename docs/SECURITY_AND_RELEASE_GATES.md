@@ -4,13 +4,15 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-GitHub Actions run #283 validates the latest source and guided receipt/return dashboard workflow, including PostgreSQL 16 integration, complete Compose startup, source manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
+GitHub Actions run #288 validates the latest login-throttling changes alongside the contract, commercial, warehouse and inventory baseline, including PostgreSQL 16 integration, complete Compose startup, source manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
 - Passwords are hashed with PBKDF2-HMAC-SHA256 and per-password random salts.
 - Login issues a high-entropy opaque bearer token; only its SHA-256 digest is stored server-side.
 - Sessions expire after 12 hours and can be revoked by logout.
+- Persistent failed-login throttling counts attempts by normalized email and client IP: 5 account failures or 20 IP failures in a 15-minute window trigger a 15-minute lockout and HTTP 429 with `Retry-After`.
+- Only domain-separated HMAC-SHA256 identifiers are stored for throttle buckets, derived from `HOLDING_RLS_SECRET`; raw email addresses and IP addresses are not persisted. Successful login clears the account counter only and leaves the shared IP bucket intact.
 - Company memberships and role thresholds are checked server-side for contract, template, supplier, RFQ, quotation, purchase-order, receipt, return, warehouse and inventory endpoints.
 - Roles currently available: `user`, `specialist`, `manager`, `senior_manager`.
 - Authenticated creator and approver attribution is derived from the server-validated session.
@@ -32,21 +34,22 @@ GitHub Actions run #283 validates the latest source and guided receipt/return da
 
 ## Latest database and release verification
 
-GitHub Actions run #283 completed successfully:
-https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47826660710
+GitHub Actions run #288 completed successfully:
+https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47827274611
 
-- Main suite: 28 passed, 2 skipped (PostgreSQL-specific), 1 dependency deprecation warning.
-- Separate PostgreSQL 16 integration job: success.
+- Main suite: 31 passed, 3 skipped (PostgreSQL-specific), 1 dependency deprecation warning.
+- Separate PostgreSQL 16 integration job: all 3 integration tests passed.
 - Python compilation, JS syntax validation and Docker build: passed.
 - Full PostgreSQL Compose startup/health smoke: passed; runtime API connected as `holding_app`.
-- Integration checks cover tenant/user RLS (including forced RLS on `warehouses`), contract approval, RFQ award, itemized PO, receipt/return allocations, company-to-warehouse validation, net inventory, and direct SQL trigger rejection of over-receipt/over-return attempts.
-- Source manifest: 52 files verified. Clean extraction of the source ZIP also verified all 52 files.
-- CI source artifact: `holding-smart-source-bundle`, artifact ID `16061479727`, expires 2027-01-06.
+- Integration checks cover tenant/user RLS (including forced RLS on `warehouses`), contract approval, RFQ award, itemized PO, receipt/return allocations, company-to-warehouse validation, net inventory, direct SQL trigger rejection of over-receipt/over-return, and PostgreSQL account/IP login throttling.
+- Login-throttle checks verify the 5-failure account threshold, HTTP 429/`Retry-After`, and persistence of pseudonymous HMAC identifiers.
+- Source manifest: 53 files verified. Clean extraction of the source ZIP also verified all 53 files.
+- CI artifacts: `holding-smart-source-bundle` (ID `16061903615`) and `holding-smart-source-manifest` (ID `16062592319`), both expire 2027-01-06.
 
 ## Remaining limits and mandatory gates before pilot
 
 1. Complete independent review and negative testing of per-user RLS, SECURITY DEFINER search paths, HMAC context rotation and account-provisioning grants.
-2. Integrate organization SSO/MFA, account recovery, rate limiting, brute-force protections and administrative session revocation.
+2. Integrate organization SSO/MFA, account recovery and administrative session revocation. Independently validate the configured lockout thresholds and operational recovery process.
 3. Define separate legal/finance/executive permission groups and delegation rules to match organizational policy. The current role ladder is a baseline, not a final segregation-of-duties matrix.
 4. Extend audit coverage to every sensitive mutation and add independently retained WORM/tamper-evident storage, signed hash-chain verification and retention jobs.
 5. Complete secure attachment operations, malware scanning, encryption at rest, key management/rotation and controlled downloads. Existing encrypted contract document storage is not an independent security review.
@@ -59,7 +62,8 @@ https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/4
 
 - The direct SQLite development path is unauthenticated unless explicitly enabled; never expose it to untrusted networks.
 - A manager can currently satisfy legal or finance approval thresholds, but each stage requires a distinct account. Separate permission groups and delegated approvals are not complete.
-- HMAC-based RLS and trigger enforcement are validated by CI but still need independent security review and attack simulation.
+- HMAC-based RLS, login-throttling key derivation and trigger enforcement are validated by CI but still need independent security review and attack simulation.
+- IP throttling currently uses the ASGI client peer address (`request.client.host`). Behind a production reverse proxy, configure Uvicorn to trust only the known proxy hops and ensure untrusted forwarded headers are stripped; otherwise legitimate users may share the proxy's IP bucket.
 - Audit triggers prevent ordinary UPDATE/DELETE, but a privileged database administrator can alter triggers, schema or storage; external WORM/tamper-evident retention remains necessary.
 - Dashboard bearer tokens are held in page memory; reloading requires signing in again in authenticated mode.
 - SQLite backup/restore covers local development. PostgreSQL `pg_dump` creation is documented, but production restore/retention and disaster recovery are not yet packaged and tested.
