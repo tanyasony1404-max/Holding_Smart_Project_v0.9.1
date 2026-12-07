@@ -224,9 +224,9 @@ function clearAuthenticatedWorkspace(){
 }
 $("#company-switcher").addEventListener("change",()=>{
   setActiveCompanyContext($("#company-switcher").value);
-  loadMetrics();
   const current=Array.from(document.querySelectorAll(".view")).find(view=>!view.classList.contains("hidden"));
   navigate(current?current.id.replace("view-",""):"overview");
+  if(!current||current.id!=="view-overview")loadMetrics();
 });
 request("/health").then(info=>{
   authRequired=Boolean(info.auth_required);
@@ -236,7 +236,6 @@ request("/health").then(info=>{
     $("#login-panel").classList.remove("hidden");
   }else{
     setWorkspaceEnabled(true);
-    loadMetrics();
   }
 }).catch(()=>{
   $("#connection").textContent="عدم اتصال به سرور";
