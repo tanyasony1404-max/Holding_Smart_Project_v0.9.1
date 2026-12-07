@@ -30,7 +30,6 @@ services:
       DATABASE_PROVISIONER_URL: postgresql://holding_provisioner:${POSTGRES_PROVISIONER_PASSWORD:?Set POSTGRES_PROVISIONER_PASSWORD}@postgres:5432/holding_smart
       MIGRATIONS_DATABASE_URL: postgresql://holding_migrator:${POSTGRES_MIGRATOR_PASSWORD:?Set POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/holding_smart
       HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET in your local .env file}
-      HOLDING_LOGIN_THROTTLE_SECRET: ${HOLDING_LOGIN_THROTTLE_SECRET:?Set an independent login throttle secret in your local .env file}
     restart: "no"
 
   account-provisioner:
@@ -58,6 +57,7 @@ services:
       HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
       HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-true}
       HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET in your local .env file}
+      HOLDING_LOGIN_THROTTLE_SECRET: ${HOLDING_LOGIN_THROTTLE_SECRET:?Set an independent login throttle secret in your local .env file}
       HOLDING_SMART_DOCUMENT_KEY: ${HOLDING_SMART_DOCUMENT_KEY:?Set an independent base64url 32-byte document key}
       HOLDING_SMART_DOCUMENT_ROOT: /data/documents
     volumes:
