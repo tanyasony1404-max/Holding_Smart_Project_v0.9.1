@@ -401,6 +401,15 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert returned.json()["remaining_returnable_minor"] == 120000
         assert returned.json()["items"][0]["quantity_milli"] == 40
 
+        receipt_register = client.get(
+            f"/api/commercial/purchase-orders/{order_id}/receipts?company_id={company}",
+            headers=headers,
+        )
+        assert receipt_register.status_code == 200
+        listed_receipt_item = receipt_register.json()[0]["items"][0]
+        assert listed_receipt_item["returned_quantity_milli"] == 40
+        assert listed_receipt_item["remaining_returnable_quantity_milli"] == 960
+
         # Database triggers must reject over-delivery even when the API is bypassed.
         with pytest.raises(psycopg.errors.CheckViolation, match="received quantity exceeds ordered quantity"):
             with connect() as invalid_db:
