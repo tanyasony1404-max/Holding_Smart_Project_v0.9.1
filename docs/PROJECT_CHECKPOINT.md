@@ -4,20 +4,22 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline verified by CI: `119e3421b69b040a6a441c6b528ef398f6371918`
-- Merged to `main` in commit: `6fac870fad0caddfb48fa403c0466c5ea8f6c3d2`
-- GitHub Actions run #304: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47831527784
+- Source baseline verified by CI: `ba1842e237abfe9313e2101c58fb3b51a29f884b`
+- Merged to `main` in commit: `ba1842e237abfe9313e2101c58fb3b51a29f884b`
+- GitHub Actions run #321: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47835387419
 - Overall CI conclusion: **success**
-- Main test suite: **33 passed, 4 skipped, 1 dependency deprecation warning**
+- Main Linux test suite: **35 passed, 4 skipped, 1 dependency deprecation warning**
+- Windows SQLite test suite: **35 passed, 4 skipped, 1 dependency deprecation warning**
 - Separate PostgreSQL 16 integration job: **4 passed**
 - Python compilation, dashboard JavaScript syntax and Docker image build: **success**
 - Full PostgreSQL Docker Compose startup/health smoke: **success**
 - Runtime API database identity: `holding_app`
-- Source SHA-256 manifest: **54 files verified**
-- Source ZIP after clean extraction: **54 files verified against the included manifest**
-- Source manifest and bundle are uploaded as `holding-smart-source-manifest` and `holding-smart-source-bundle` artifacts (30-day retention; expiry 2027-01-06).
+- Windows PowerShell launcher, SQLite initialization, authenticated health endpoint, dashboard HTML and OpenAPI authentication/contract routes: **success**
+- Source SHA-256 manifest: **55 files verified**
+- Source ZIP after clean extraction: **55 files verified against the included manifest**
+- Source bundle artifact ID `16067690329` and manifest artifact ID `16067067442`; both expire 2027-01-06.
 
-CI run #304 validates the account-enumeration protections, login throttling and authenticated account-wide session revocation together with the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
+CI run #321 validates the Windows direct execution path and SQLite connection/file lifecycle together with the account-enumeration protections, login throttling, authenticated session revocation and the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
 
 ## Implemented capabilities
 
@@ -70,7 +72,8 @@ CI run #304 validates the account-enumeration protections, login throttling and 
 - Eleven ordered SQL migrations (001–011) with checksum verification and advisory locking; 009 adds warehouse inventory, 010 adds login throttling and 011 adds signed-context-bound account-owned session revocation.
 - HMAC-signed short-lived tenant/user contexts and forced PostgreSQL RLS on principal business and identity/session tables.
 - Runtime `holding_app` is not superuser, has no BYPASSRLS, does not own application tables and cannot create schema objects.
-- Windows launcher, Dockerfile/Compose, separate account-provisioning profile, SQLite development maintenance and SHA-256 manifest utilities.
+- Windows PowerShell launcher, direct Windows SQLite startup smoke, Dockerfile/Compose, separate account-provisioning profile, SQLite development maintenance and SHA-256 manifest utilities.
+- SQLite connections commit/rollback and close on context exit; SQLite backup/restore closes database handles before atomic file replacement, avoiding Windows file-lock errors.
 
 ## Installation pointers
 
@@ -104,7 +107,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #304 generated and verified `MANIFEST.sha256` (54 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 54 files. The manifest and bundle artifacts are uploaded in the run above.
+CI run #321 generated and verified `MANIFEST.sha256` (54 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 55 files. The manifest and bundle artifacts are uploaded in the run above.
 
 Local commands:
 
@@ -128,4 +131,4 @@ The manifest excludes secrets, private keys, database files, caches and virtual 
 - Production TLS/reverse proxy and secrets manager, dependency scanning and penetration testing.
 - Browser E2E, native Windows service/installer testing and load testing for the expected 500+ users.
 
-**Release decision:** source code is runnable and CI-validated in the tested Linux/PostgreSQL environment. It is **not approved for production or confidential live organizational data**. CI success is not security certification; Windows host operations and disaster recovery are not independently validated.
+**Release decision:** source code is runnable and CI-validated in Linux/SQLite, Windows/SQLite and PostgreSQL 16 Docker environments. It is **not approved for production or confidential live organizational data**. CI success is not security certification; native Windows installer/service deployment, production TLS, backup/restore drills, failover and disaster recovery are not yet independently validated.
