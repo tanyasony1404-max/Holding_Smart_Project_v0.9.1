@@ -4,25 +4,26 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline on `main`: `4b59f4ac1cde3726119190e204605ea309424624`
-- Windows portable application package merged in commit: `4b59f4ac1cde3726119190e204605ea309424624`
-- GitHub Actions run #341: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47884181200
+- Source baseline on `main`: `92f807a2d78156e1e8a15d441a0c57f48f25bcdf`
+- Windows portable application package originally merged in commit: `4b59f4ac1cde3726119190e204605ea309424624`
+- GitHub Actions run #347: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47886757824
 - Overall CI conclusion: **success**
-- Main Linux test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
-- Windows SQLite test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
+- Main Linux test suite: **41 passed, 5 skipped, 1 dependency deprecation warning**
+- Windows SQLite test suite: **41 passed, 5 skipped, 1 dependency deprecation warning**
 - Separate PostgreSQL 16 integration job: **5 passed**
 - Python compilation, dashboard JavaScript syntax and application/maintenance Docker image builds: **success**
 - Full PostgreSQL Docker Compose startup/health smoke: **success**
 - Encrypted PostgreSQL custom-format backup/restore to an isolated PostgreSQL 16 database, including a safety backup and owner/ACL/SECURITY DEFINER/forced-RLS verification: **success**
 - Windows PowerShell source launcher, SQLite initialization, authenticated health endpoint, dashboard HTML and auth/contract OpenAPI routes: **success**
+- First local `senior_manager` provisioning, company membership creation, password hash verification and password-output suppression: **success**
 - Windows self-contained PyInstaller package build, execution outside the source checkout, authenticated health, SQLite creation, dashboard and API smoke: **success**
 - Windows portable distribution ZIP and internal SHA-256 file manifest: **success**
 - Runtime PostgreSQL API database identity: `holding_app`
 - Source SHA-256 manifest: **63 files verified**
 - Clean-extracted source ZIP: **63 files verified against the included manifest**
-- Source bundle artifact ID `16087564117`; manifest artifact ID `16088359419`; Windows portable package artifact ID `16086569834` (27,204,460 bytes). All expire 2027-01-06.
+- Source bundle artifact ID `16091010371`; manifest artifact ID `16088858733`; Windows portable package artifact ID `16090186700` (27,206,583 bytes). All expire 2027-01-06.
 
-CI run #341 validates the merged `main` tree across Linux/SQLite, Windows/SQLite and PostgreSQL 16, including the self-contained Windows portable package. The package is a local single-machine SQLite demo/development build, not a production installer or multi-user PostgreSQL deployment. The source ZIP is source code and `MANIFEST.sha256`, not a database backup.
+CI run #347 validates the merged `main` tree across Linux/SQLite, Windows/SQLite and PostgreSQL 16, including automated first-manager provisioning and the self-contained Windows portable package. The package is a local single-machine SQLite demo/development build, not a production installer or multi-user PostgreSQL deployment. The source ZIP is source code and `MANIFEST.sha256`, not a database backup.
 
 ## Implemented capabilities
 
@@ -113,7 +114,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #341 generated and verified `MANIFEST.sha256` (63 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 63 files. The source bundle and manifest are uploaded as GitHub Actions artifacts. The separate Windows portable package includes `SHA256SUMS.txt` for package file verification.
+CI run #347 generated and verified `MANIFEST.sha256` (63 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 63 files. The source bundle and manifest are uploaded as GitHub Actions artifacts. The separate Windows portable package includes `SHA256SUMS.txt` for package file verification.
 
 Local commands:
 

@@ -4,7 +4,7 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-GitHub Actions run #341 validates the merged `main` tree, including the self-contained Windows portable EXE, direct Windows launcher and SQLite file-handle lifecycle, account-enumeration protections, login throttling, authenticated account-wide session revocation, encrypted PostgreSQL backup/restore and the contract/commercial/warehouse baseline. It includes Linux and Windows suites, PostgreSQL 16 integration, full Compose startup, maintenance image build, portable EXE startup outside the source checkout, manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
+GitHub Actions run #347 validates the merged `main` tree, including first-manager provisioning for the self-contained Windows portable EXE, direct Windows launcher and SQLite file-handle lifecycle, account-enumeration protections, login throttling, authenticated account-wide session revocation, encrypted PostgreSQL backup/restore and the contract/commercial/warehouse baseline. It includes Linux and Windows suites, PostgreSQL 16 integration, full Compose startup, maintenance image build, portable EXE startup outside the source checkout, source-manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
@@ -40,20 +40,21 @@ GitHub Actions run #341 validates the merged `main` tree, including the self-con
 
 ## Latest database and release verification
 
-GitHub Actions run #341 completed successfully:
-https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47884181200
+GitHub Actions run #347 completed successfully:
+https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47886757824
 
-- Linux SQLite suite: 40 passed, 5 skipped, 1 dependency deprecation warning.
-- Windows SQLite suite: 40 passed, 5 skipped, 1 dependency deprecation warning.
+- Linux SQLite suite: 41 passed, 5 skipped, 1 dependency deprecation warning.
+- Windows SQLite suite: 41 passed, 5 skipped, 1 dependency deprecation warning.
 - Separate PostgreSQL 16 integration job: all 5 integration tests passed, including encrypted backup and restore into an isolated PostgreSQL 16 database.
 - Python compilation, JavaScript syntax validation, both Docker image builds and full PostgreSQL Compose health smoke passed; runtime API connected as `holding_app`.
 - Windows runner executed `scripts/run_windows.ps1` with an isolated SQLite database and verified authenticated health, dashboard HTML and required auth/contract OpenAPI routes.
 - Self-contained Windows PyInstaller EXE was built, started outside the source checkout, and passed authenticated health, SQLite creation, dashboard and OpenAPI route checks. Its ZIP and `SHA256SUMS.txt` were uploaded successfully.
+- First-manager provisioning test verified the local `senior_manager` membership, password hash and non-disclosure of the password in CLI output.
 - Backup/restore integration checks validate AES-GCM tamper detection, explicit overwrite confirmation, encrypted pre-restore safety backup, restored migration history, `holding_auth_lookup` SECURITY DEFINER ownership, forced RLS on `auth_sessions`, and `holding_app` function EXECUTE privilege.
 - Windows regression checks confirm SQLite context exit closes connections and the backup/restore maintenance routines release file handles before replacement.
 - Integration checks retain tenant/user RLS, contract approval, RFQ/PO, receipt/return, warehouse, account lockout, IP rate limit, HMAC throttle and own-session revocation coverage.
 - Source manifest: 63 files verified. Clean extraction of the source ZIP also verified all 63 files.
-- CI artifacts: `holding-smart-source-bundle` (ID `16087564117`), `holding-smart-source-manifest` (ID `16088359419`) and `holding-smart-windows-portable` (ID `16086569834`, 27,204,460 bytes), all expire 2027-01-06.
+- CI artifacts: `holding-smart-source-bundle` (ID `16091010371`), `holding-smart-source-manifest` (ID `16088858733`) and `holding-smart-windows-portable` (ID `16090186700`, 27,206,583 bytes), all expire 2027-01-06.
 
 ## Remaining limits and mandatory gates before pilot
 
