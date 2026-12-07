@@ -143,6 +143,25 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         assert integrity.json()["legacy_events"] == 1
         assert integrity.json()["unverified_events"] == 0
         assert integrity.json()["integrity_errors"] == 0
+        assert integrity.json()["anchored"] is False
+        assert integrity.json()["anchor_valid"] is None
+        assert integrity.json()["chain_head_event_id"] == chained[-1]["id"]
+
+        # An explicitly supplied checkpoint can only be called trusted when
+        # the caller has independently retained it outside this database.
+        anchored = client.get(
+            f"/api/audit/integrity?company_id={company}",
+            params={
+                "anchor_event_id": integrity.json()["chain_head_event_id"],
+                "anchor_hash": integrity.json()["chain_head"],
+            },
+            headers=headers,
+        )
+        assert anchored.status_code == 200
+        assert anchored.json()["anchor_valid"] is True
+        assert anchored.json()["anchored"] is True
+        # Historical unchained rows still prevent strict full-history validity.
+        assert anchored.json()["valid"] is False
 
         # An unchained row appended after the hash chain starts is not
         # classified as legacy data; it must make verification fail.
@@ -210,3 +229,77 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         assert deleted.json()["first_invalid_event_id"] == chained[2]["id"]
         assert deleted.json()["unverified_events"] == 1
         assert deleted.json()["integrity_errors"] >= 2
+
+
+def test_audit_integrity_detects_tail_deletion_with_external_checkpoint(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-audit-tail-anchor"
+    password = "Audit-Tail-Anchor-Strong-2026"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            "audit-tail-manager@example.com", "Audit Tail Manager",
+            password, company, "manager"
+        )
+        token = login(client, "audit-tail-manager@example.com", password)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        first = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "TAIL-001",
+            "title": "قرارداد آزمون checkpoint",
+        })
+        assert first.status_code == 201
+        second = client.post("/api/commercial/suppliers", headers=headers, json={
+            "company_id": company,
+            "supplier_code": "TAIL-SUP-1",
+            "name": "تأمین‌کننده checkpoint",
+        })
+        assert second.status_code == 201
+
+        initial = client.get(
+            f"/api/audit/integrity?company_id={company}", headers=headers
+        )
+        assert initial.status_code == 200
+        checkpoint = initial.json()
+        assert checkpoint["chain_valid"] is True
+        assert checkpoint["valid"] is False  # No independent checkpoint supplied.
+        assert checkpoint["anchored"] is False
+        assert checkpoint["chain_head_event_id"] is not None
+        assert checkpoint["chain_head"] is not None
+
+        anchor_params = {
+            "company_id": company,
+            "anchor_event_id": checkpoint["chain_head_event_id"],
+            "anchor_hash": checkpoint["chain_head"],
+        }
+        anchored_before = client.get(
+            "/api/audit/integrity", params=anchor_params, headers=headers
+        )
+        assert anchored_before.status_code == 200
+        assert anchored_before.json()["valid"] is True
+        assert anchored_before.json()["anchor_valid"] is True
+
+        # Model a privileged operator bypassing database append-only controls.
+        with connect() as db:
+            db.execute("DROP TRIGGER prevent_audit_event_delete")
+            db.execute(
+                "DELETE FROM audit_events WHERE id=?",
+                (checkpoint["chain_head_event_id"],),
+            )
+
+        unanchored_after = client.get(
+            f"/api/audit/integrity?company_id={company}", headers=headers
+        )
+        assert unanchored_after.status_code == 200
+        assert unanchored_after.json()["chain_valid"] is True
+        assert unanchored_after.json()["anchored"] is False
+        assert unanchored_after.json()["valid"] is False
+
+        anchored_after = client.get(
+            "/api/audit/integrity", params=anchor_params, headers=headers
+        )
+        assert anchored_after.status_code == 200
+        assert anchored_after.json()["anchor_valid"] is False
+        assert anchored_after.json()["valid"] is False
+        assert anchored_after.json()["first_invalid_event_id"] == checkpoint["chain_head_event_id"]
