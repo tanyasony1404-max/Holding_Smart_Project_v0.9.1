@@ -18,6 +18,22 @@ def is_postgres() -> bool:
     return url.startswith("postgresql://") or url.startswith("postgres://")
 
 
+class SQLiteConnection(sqlite3.Connection):
+    """SQLite connection with the same commit/rollback/close lifecycle as PostgreSQL.
+
+    sqlite3's built-in context manager commits or rolls back but deliberately
+    leaves the connection open. Application services consistently use with
+    connect(); closing here prevents leaked file handles, especially on
+    Windows where an open database cannot be renamed or replaced.
+    """
+
+    def __exit__(self, exc_type, exc_value, traceback) -> bool:
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 class PostgresCursor:
     def __init__(self, connection: "PostgresConnection", cursor: Any):
         self._connection = connection
@@ -122,7 +138,7 @@ def connect(url: str | None = None):
         return PostgresConnection(database_url())
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=30)
+    connection = sqlite3.connect(DB_PATH, timeout=30, factory=SQLiteConnection)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 30000")
