@@ -47,6 +47,9 @@ class PostgresCursor:
     def fetchall(self):
         return self._cursor.fetchall()
 
+    def fetchmany(self, size: int | None = None):
+        return self._cursor.fetchmany(size) if size is not None else self._cursor.fetchmany()
+
     @property
     def rowcount(self) -> int:
         return self._cursor.rowcount
