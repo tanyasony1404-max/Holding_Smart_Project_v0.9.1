@@ -151,3 +151,21 @@ The manifest excludes secrets, private keys, database files, caches and virtual 
 - Browser E2E, native Windows service/installer/code-signing, production TLS/reverse proxy and load testing for the expected 500+ users. The portable Windows EXE is validated for local demo/development only.
 
 **Release decision:** source and a self-contained Windows local demo package are runnable and CI-validated; PostgreSQL 16 Docker runtime and encrypted manual backup/restore are also CI-tested. The product is **not approved for production or confidential live organizational data**. Native Windows service/installer deployment, production TLS, SSO/MFA, independent security review, scheduled/off-site backup, DR drills, browser E2E and 500+ user load testing remain release gates.
+
+
+## Continuation checkpoint — 2026-12-07 19:51 UTC
+
+This section supersedes the older baseline summary above where commit and CI numbers differ.
+
+- Current `main` HEAD: `f3038a6d549a887672bf13f31f3bfeaae8a81e77`.
+- PR #10 (security response headers and sensitive API cache controls) is merged to `main`.
+- CI run #365 for PR #10 completed successfully: Linux 47 passed / 5 skipped; Windows 47 passed / 5 skipped; PostgreSQL 16 integration passed (5 tests); Windows launcher, portable EXE smoke, Compose, source packaging and manifests passed. See https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47902744352.
+- CI run #367 for the current main documentation commit completed successfully: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47903481037.
+- CI run #368 completed successfully for main commit `c69c0449b4593d1ecab7a9e7fb8a4fa62fc076cf`: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47903489802.
+- Latest main CI #365 artifacts were downloaded and verified: source archive and Windows portable ZIP integrity passed; all 63 source-manifest files and all 969 Windows portable-file SHA-256 entries matched. These artifacts do not contain PR #11.
+- PR #11 is open and not merged: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/11.
+- PR #11 adds migration `012_audit_hash_chain.sql`, per-company SHA-256 chained audit events (including UTC-normalized timestamps), a manager-only `GET /api/audit/integrity` endpoint, explicit legacy/partial coverage reporting, and detection of modified rows, removed middle rows, and unchained insertions after chain start.
+- Local non-PostgreSQL validation on the PR #11 working snapshot: 46 passed; Python compilation and dashboard JavaScript syntax checks passed. PostgreSQL was not available in that local environment.
+- First PR #11 PostgreSQL CI run #369 exposed one stale restore-test expectation (11 migrations rather than 12). The latest branch commit `b37a681689eef9e4261a767ed5ed522a2d4a23b7` updates the encrypted-restore assertion to require 12 migrations and explicitly checks that `012_audit_hash_chain.sql` is restored.
+- A queued run #370 references an earlier branch commit; its result is not evidence for the latest PR head. CI must be rerun against the latest PR head before merge.
+- Independent WORM/off-site audit retention and external chain-head anchoring remain mandatory. The in-database chain cannot detect deletion of the last event or a privileged administrator rewriting all records and recomputing the chain.
