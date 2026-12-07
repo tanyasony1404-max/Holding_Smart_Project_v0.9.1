@@ -67,6 +67,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "009_warehouse_receiving_inventory.sql",
                 "010_login_attempt_throttling.sql",
                 "011_revoke_own_sessions.sql",
+                "012_audit_hash_chain.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -522,6 +523,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "purchase_order.return_recorded",
         }.issubset(actions)
         assert all(event["actor_id"] == email for event in audit.json())
+        assert all(len(event["event_hash"]) == 64 for event in audit.json())
+        integrity = client.get(
+            "/api/audit/integrity?company_id=" + company, headers=headers
+        )
+        assert integrity.status_code == 200
+        assert integrity.json()["valid"] is True
+        assert integrity.json()["verified_events"] >= 8
 
         # Database trigger must reject UPDATE even when a caller bypasses the API.
         event_id = audit.json()[0]["id"]
