@@ -152,8 +152,9 @@ def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
         # An explicitly supplied checkpoint can only be called trusted when
         # the caller has independently retained it outside this database.
         anchored = client.get(
-            f"/api/audit/integrity?company_id={company}",
+            "/api/audit/integrity",
             params={
+                "company_id": company,
                 "anchor_event_id": integrity.json()["chain_head_event_id"],
                 "anchor_hash": integrity.json()["chain_head"],
             },
