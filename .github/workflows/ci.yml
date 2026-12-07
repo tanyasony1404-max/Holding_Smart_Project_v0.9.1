@@ -116,15 +116,33 @@ jobs:
       HOLDING_SMART_DOCUMENT_KEY: Y2lfcGdfZG9jdW1lbnRfa2V5XzMyX2J5dGVzXzIwMjY=
       HOLDING_SMART_DOCUMENT_ROOT: /tmp/holding-smart-ci-documents
       HOLDING_SMART_AUTH_REQUIRED: "true"
-      HOLDING_PG_DUMP_BIN: /usr/lib/postgresql/16/bin/pg_dump
-      HOLDING_PG_RESTORE_BIN: /usr/lib/postgresql/16/bin/pg_restore
     steps:
-      - name: Install PostgreSQL 16 client tools
+      - name: Configure PostgreSQL 16 client tools from the service image
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
-          /usr/lib/postgresql/16/bin/pg_dump --version
-          /usr/lib/postgresql/16/bin/pg_restore --version
+          mkdir -p "$RUNNER_TEMP/holding-pg16-tools"
+          cat > "$RUNNER_TEMP/holding-pg16-tools/pg_dump" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          args=()
+          for variable in PGPASSWORD PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGCONNECT_TIMEOUT PGAPPNAME; do
+            if [[ -n "${!variable:-}" ]]; then args+=(--env "$variable=${!variable}"); fi
+          done
+          exec docker run --rm --network host --volume /tmp:/tmp "${args[@]}" postgres:16-alpine pg_dump "$@"
+          SH
+          cat > "$RUNNER_TEMP/holding-pg16-tools/pg_restore" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          args=()
+          for variable in PGPASSWORD PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGCONNECT_TIMEOUT PGAPPNAME; do
+            if [[ -n "${!variable:-}" ]]; then args+=(--env "$variable=${!variable}"); fi
+          done
+          exec docker run --rm --network host --volume /tmp:/tmp "${args[@]}" postgres:16-alpine pg_restore "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/holding-pg16-tools/pg_dump" "$RUNNER_TEMP/holding-pg16-tools/pg_restore"
+          echo "HOLDING_PG_DUMP_BIN=$RUNNER_TEMP/holding-pg16-tools/pg_dump" >> "$GITHUB_ENV"
+          echo "HOLDING_PG_RESTORE_BIN=$RUNNER_TEMP/holding-pg16-tools/pg_restore" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/holding-pg16-tools/pg_dump" --version
+          "$RUNNER_TEMP/holding-pg16-tools/pg_restore" --version
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
