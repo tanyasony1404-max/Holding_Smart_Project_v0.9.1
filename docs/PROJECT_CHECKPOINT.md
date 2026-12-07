@@ -169,3 +169,12 @@ This section supersedes the older baseline summary above where commit and CI num
 - First PR #11 PostgreSQL CI run #369 exposed one stale restore-test expectation (11 migrations rather than 12). The latest branch commit `b37a681689eef9e4261a767ed5ed522a2d4a23b7` updates the encrypted-restore assertion to require 12 migrations and explicitly checks that `012_audit_hash_chain.sql` is restored.
 - A queued run #370 references an earlier branch commit; its result is not evidence for the latest PR head. CI must be rerun against the latest PR head before merge.
 - Independent WORM/off-site audit retention and external chain-head anchoring remain mandatory. The in-database chain cannot detect deletion of the last event or a privileged administrator rewriting all records and recomputing the chain.
+
+
+## Audit chain continuation — security review follow-up
+
+- PR #11 now hashes the immutable database row ID and the UTC-normalized event timestamp; the PostgreSQL identity sequence is reserved before INSERT and SQLite reserves a writer lock before reading `sqlite_sequence`.
+- The integrity verifier uses keyset pagination with a hard 256-row batch limit; it does not fetch the entire audit history into memory.
+- Integrity verification supports an externally retained checkpoint pair `(chain_head_event_id, chain_head)`. The API exposes a candidate checkpoint and accepts the pair as query parameters to validate it. Strict `valid=true` requires a matching external checkpoint and fully chained history.
+- Regression tests added for event ID rewriting, deletion of the anchored tail event, and a 260-event history crossing the 256-row page boundary.
+- This API is a verification surface, not an external retention system. Scheduled export to independently controlled WORM/off-site storage and recovery/replay of checkpoints remain release gates.
