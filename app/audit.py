@@ -33,7 +33,7 @@ def _audit_event_hash(event: dict[str, Any], previous_hash: str) -> str:
     for field in _HASH_FIELDS:
         value = event[field]
         if field == "occurred_at" and isinstance(value, datetime):
-            value = value.isoformat(timespec="microseconds")
+            value = value.astimezone(timezone.utc).isoformat(timespec="microseconds")
         material[field] = value
     canonical = json.dumps(
         material, ensure_ascii=False, sort_keys=True, separators=(",", ":")
