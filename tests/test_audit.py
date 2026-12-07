@@ -76,3 +76,82 @@ def test_company_audit_is_visible_to_managers_only(monkeypatch):
             headers=reader_headers,
         )
         assert denied.status_code == 403
+
+
+def test_audit_hash_chain_verification_and_legacy_compatibility(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-audit-chain"
+    password = "Audit-Chain-Manager-Strong-2026"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            "audit-chain-manager@example.com", "Audit Chain Manager",
+            password, company, "manager"
+        )
+        # Existing records are not rewritten during the additive migration.
+        with connect() as db:
+            db.execute(
+                """INSERT INTO audit_events(
+                       company_id,actor_id,entity_type,entity_id,action,
+                       correlation_id,details_json
+                   ) VALUES(?,?,?,?,?,?,?)""",
+                (
+                    company, "legacy-actor", "contract", "legacy-1",
+                    "legacy.imported", "legacy-correlation", "{}",
+                ),
+            )
+
+        token = login(client, "audit-chain-manager@example.com", password)
+        headers = {"Authorization": f"Bearer {token}"}
+        created = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "CHAIN-001",
+            "title": "قرارداد زنجیره ممیزی",
+        })
+        assert created.status_code == 201
+        supplier = client.post("/api/commercial/suppliers", headers=headers, json={
+            "company_id": company,
+            "supplier_code": "CHAIN-SUP-1",
+            "name": "تأمین‌کننده آزمون زنجیره",
+        })
+        assert supplier.status_code == 201
+
+        events = client.get(
+            f"/api/audit?company_id={company}&limit=20", headers=headers
+        )
+        assert events.status_code == 200
+        chained = sorted(
+            [event for event in events.json() if event["event_hash"]],
+            key=lambda event: event["id"],
+        )
+        assert len(chained) == 2
+        assert chained[0]["previous_hash"] == "0" * 64
+        assert chained[1]["previous_hash"] == chained[0]["event_hash"]
+        assert all(len(event["event_hash"]) == 64 for event in chained)
+
+        integrity = client.get(
+            f"/api/audit/integrity?company_id={company}", headers=headers
+        )
+        assert integrity.status_code == 200
+        assert integrity.json()["valid"] is True
+        assert integrity.json()["verified_events"] == 2
+        assert integrity.json()["legacy_events"] == 1
+        assert integrity.json()["integrity_errors"] == 0
+
+        # Simulate a privileged out-of-band change: ordinary application writes
+        # remain blocked by the append-only trigger, but verification detects
+        # modified historical event content when an administrator bypasses it.
+        with connect() as db:
+            db.execute("DROP TRIGGER prevent_audit_event_update")
+            db.execute(
+                "UPDATE audit_events SET details_json=? WHERE id=?",
+                ('{"tampered":true}', chained[0]["id"]),
+            )
+
+        tampered = client.get(
+            f"/api/audit/integrity?company_id={company}", headers=headers
+        )
+        assert tampered.status_code == 200
+        assert tampered.json()["valid"] is False
+        assert tampered.json()["first_invalid_event_id"] == chained[0]["id"]
+        assert tampered.json()["integrity_errors"] >= 1
