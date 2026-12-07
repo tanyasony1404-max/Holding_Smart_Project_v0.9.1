@@ -1,16 +1,38 @@
 """Append-only application audit trail for contract and commercial mutations."""
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
 from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
 
 router = APIRouter(prefix="/api/audit", tags=["audit-trail"])
+GENESIS_HASH = "0" * 64
+_HASH_FIELDS = (
+    "company_id",
+    "actor_id",
+    "entity_type",
+    "entity_id",
+    "action",
+    "version_number",
+    "correlation_id",
+    "details_json",
+)
+
+
+def _audit_event_hash(event: dict[str, Any], previous_hash: str) -> str:
+    """Return a deterministic SHA-256 digest for one immutable audit event."""
+    material = {"previous_hash": previous_hash}
+    material.update({field: event[field] for field in _HASH_FIELDS})
+    canonical = json.dumps(
+        material, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def initialize_audit() -> None:
@@ -28,7 +50,9 @@ def initialize_audit() -> None:
             version_number INTEGER,
             correlation_id TEXT NOT NULL,
             details_json TEXT NOT NULL DEFAULT '{}',
-            occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            previous_hash TEXT,
+            event_hash TEXT
         );
         CREATE INDEX IF NOT EXISTS ix_audit_company_time
             ON audit_events(company_id, occurred_at DESC, id DESC);
@@ -45,6 +69,17 @@ def initialize_audit() -> None:
             SELECT RAISE(ABORT, 'audit events are append-only');
         END;
         """)
+        # Additive upgrade for existing SQLite databases. Historical rows stay
+        # explicitly unchained; the verifiable chain begins with the first
+        # event written by this version and does not rewrite audit history.
+        columns = {
+            row["name"]
+            for row in db.execute("PRAGMA table_info(audit_events)").fetchall()
+        }
+        if "previous_hash" not in columns:
+            db.execute("ALTER TABLE audit_events ADD COLUMN previous_hash TEXT")
+        if "event_hash" not in columns:
+            db.execute("ALTER TABLE audit_events ADD COLUMN event_hash TEXT")
 
 
 def write_audit(
@@ -59,17 +94,49 @@ def write_audit(
     details: dict[str, Any] | None = None,
     correlation_id: str | None = None,
 ) -> None:
-    """Write one event inside the caller's transaction.
+    """Write one hash-chained event inside the caller's transaction.
 
     Store identifiers and state changes only; never pass passwords, tokens,
     contract bodies, attachments or other secrets in the details object.
     """
     actor_id = actor["email"] if actor else "anonymous-development"
+    correlation = correlation_id or secrets.token_hex(16)
+    details_json = json.dumps(
+        details or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+
+    if is_postgres():
+        # Serialize chain appends per company for the lifetime of the caller's
+        # transaction. This avoids two concurrent transactions using the same
+        # predecessor hash and producing a fork.
+        db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+            (company_id,),
+        )
+
+    previous = db.execute(
+        """SELECT event_hash FROM audit_events
+           WHERE company_id=? AND event_hash IS NOT NULL
+           ORDER BY id DESC LIMIT 1""",
+        (company_id,),
+    ).fetchone()
+    previous_hash = previous["event_hash"] if previous else GENESIS_HASH
+    event = {
+        "company_id": company_id,
+        "actor_id": actor_id,
+        "entity_type": entity_type,
+        "entity_id": str(entity_id),
+        "action": action,
+        "version_number": version_number,
+        "correlation_id": correlation,
+        "details_json": details_json,
+    }
+    event_hash = _audit_event_hash(event, previous_hash)
     db.execute(
         """INSERT INTO audit_events(
                company_id,actor_id,entity_type,entity_id,action,version_number,
-               correlation_id,details_json
-           ) VALUES(?,?,?,?,?,?,?,?)""",
+               correlation_id,details_json,previous_hash,event_hash
+           ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
         (
             company_id,
             actor_id,
@@ -77,10 +144,77 @@ def write_audit(
             str(entity_id),
             action,
             version_number,
-            correlation_id or secrets.token_hex(16),
-            json.dumps(details or {}, ensure_ascii=False, sort_keys=True),
+            correlation,
+            details_json,
+            previous_hash,
+            event_hash,
         ),
     )
+
+
+def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
+    """Verify the current per-company chain and count pre-chain legacy events."""
+    rows = db.execute(
+        """SELECT id,company_id,actor_id,entity_type,entity_id,action,
+                  version_number,correlation_id,details_json,previous_hash,event_hash
+           FROM audit_events
+           WHERE company_id=?
+           ORDER BY id ASC""",
+        (company_id,),
+    ).fetchall()
+
+    expected_previous = GENESIS_HASH
+    verified_events = 0
+    legacy_events = 0
+    errors: list[dict[str, Any]] = []
+    chain_head: str | None = None
+
+    for raw_row in rows:
+        row = dict(raw_row)
+        stored_hash = row["event_hash"]
+        if not stored_hash:
+            legacy_events += 1
+            continue
+
+        if row["previous_hash"] != expected_previous:
+            errors.append({
+                "event_id": row["id"],
+                "reason": "previous_hash_mismatch",
+            })
+        calculated = _audit_event_hash(row, expected_previous)
+        if calculated != stored_hash:
+            errors.append({
+                "event_id": row["id"],
+                "reason": "event_hash_mismatch",
+            })
+        else:
+            if row["previous_hash"] == expected_previous:
+                verified_events += 1
+
+        # Use the stored digest as the next link so a single damaged event is
+        # reported without masking the state of the rest of the chain.
+        expected_previous = stored_hash
+        chain_head = stored_hash
+
+    return {
+        "company_id": company_id,
+        "valid": not errors,
+        "verified_events": verified_events,
+        "legacy_events": legacy_events,
+        "integrity_errors": len(errors),
+        "first_invalid_event_id": errors[0]["event_id"] if errors else None,
+        "chain_head": chain_head,
+    }
+
+
+@router.get("/integrity")
+def audit_integrity(
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "manager")
+        return verify_audit_integrity(db, company_id)
 
 
 @router.get("")
@@ -93,7 +227,8 @@ def list_audit_events(
         authorize_company(db, actor, company_id, "manager")
         rows = db.execute(
             """SELECT id,company_id,actor_id,entity_type,entity_id,action,
-                      version_number,correlation_id,details_json,occurred_at
+                      version_number,correlation_id,details_json,occurred_at,
+                      previous_hash,event_hash
                FROM audit_events
                WHERE company_id=?
                ORDER BY id DESC
