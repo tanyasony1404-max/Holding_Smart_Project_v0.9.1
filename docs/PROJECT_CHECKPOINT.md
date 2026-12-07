@@ -4,24 +4,25 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline verified on `main`: `794279216e1e0e99d826278cc50664dfdfe52415`
-- Encrypted PostgreSQL backup/restore feature merged in commit: `9426c344943bc553fec09710d55e36cffe7d9618`
-- GitHub Actions run #335: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47837621367
+- Source baseline on `main`: `4b59f4ac1cde3726119190e204605ea309424624`
+- Windows portable application package merged in commit: `4b59f4ac1cde3726119190e204605ea309424624`
+- GitHub Actions run #341: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47884181200
 - Overall CI conclusion: **success**
 - Main Linux test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
 - Windows SQLite test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
 - Separate PostgreSQL 16 integration job: **5 passed**
-- Python compilation, dashboard JavaScript syntax and Docker image build: **success**
+- Python compilation, dashboard JavaScript syntax and application/maintenance Docker image builds: **success**
 - Full PostgreSQL Docker Compose startup/health smoke: **success**
-- PostgreSQL maintenance image build, management-profile config and maintenance CLI smoke: **success**
-- Encrypted PostgreSQL custom-format backup and restore to an isolated test database, including safety backup, owner/ACL, SECURITY DEFINER ownership and forced-RLS verification: **success**
-- Runtime API database identity: `holding_app`
-- Windows PowerShell launcher, SQLite initialization, authenticated health endpoint, dashboard HTML and OpenAPI authentication/contract routes: **success**
-- Source SHA-256 manifest: **58 files verified**
-- Source ZIP after clean extraction: **58 files verified against the included manifest**
-- Source bundle artifact ID `16068057570` and manifest artifact ID `16068550911`; both expire 2027-01-06.
+- Encrypted PostgreSQL custom-format backup/restore to an isolated PostgreSQL 16 database, including a safety backup and owner/ACL/SECURITY DEFINER/forced-RLS verification: **success**
+- Windows PowerShell source launcher, SQLite initialization, authenticated health endpoint, dashboard HTML and auth/contract OpenAPI routes: **success**
+- Windows self-contained PyInstaller package build, execution outside the source checkout, authenticated health, SQLite creation, dashboard and API smoke: **success**
+- Windows portable distribution ZIP and internal SHA-256 file manifest: **success**
+- Runtime PostgreSQL API database identity: `holding_app`
+- Source SHA-256 manifest: **63 files verified**
+- Clean-extracted source ZIP: **63 files verified against the included manifest**
+- Source bundle artifact ID `16087564117`; manifest artifact ID `16088359419`; Windows portable package artifact ID `16086569834` (27,204,460 bytes). All expire 2027-01-06.
 
-CI run #335 validates the current `main` tree, including the updated handover and release documents, plus Windows direct execution, SQLite connection/file lifecycle, account-enumeration protections, login throttling, authenticated session revocation, encrypted PostgreSQL backup/restore and the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
+CI run #341 validates the merged `main` tree across Linux/SQLite, Windows/SQLite and PostgreSQL 16, including the self-contained Windows portable package. The package is a local single-machine SQLite demo/development build, not a production installer or multi-user PostgreSQL deployment. The source ZIP is source code and `MANIFEST.sha256`, not a database backup.
 
 ## Implemented capabilities
 
@@ -76,7 +77,8 @@ CI run #335 validates the current `main` tree, including the updated handover an
 - Eleven ordered SQL migrations (001–011) with checksum verification and advisory locking; 009 adds warehouse inventory, 010 adds login throttling and 011 adds signed-context-bound account-owned session revocation.
 - HMAC-signed short-lived tenant/user contexts and forced PostgreSQL RLS on principal business and identity/session tables.
 - Runtime `holding_app` is not superuser, has no BYPASSRLS, does not own application tables and cannot create schema objects.
-- Windows PowerShell launcher, direct Windows SQLite startup smoke, Dockerfile/Compose, separate account-provisioning profile, SQLite development maintenance and SHA-256 manifest utilities.
+- Windows PowerShell source launcher and a self-contained portable Windows EXE package (with interactive first-manager provisioning and per-user LOCALAPPDATA data/key storage); the packaged EXE is smoke-tested independently of the source checkout and binds only to localhost.
+- Dockerfile/Compose, separate PostgreSQL account-provisioning profile, SQLite development maintenance, encrypted PostgreSQL backup/restore and SHA-256 manifest utilities.
 - SQLite connections commit/rollback and close on context exit; SQLite backup/restore closes database handles before atomic file replacement, avoiding Windows file-lock errors.
 
 ## Installation pointers
@@ -111,7 +113,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #335 generated and verified `MANIFEST.sha256` (58 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 58 files. The manifest and bundle artifacts are uploaded in the run above.
+CI run #341 generated and verified `MANIFEST.sha256` (63 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 63 files. The source bundle and manifest are uploaded as GitHub Actions artifacts. The separate Windows portable package includes `SHA256SUMS.txt` for package file verification.
 
 Local commands:
 
@@ -133,6 +135,6 @@ The manifest excludes secrets, private keys, database files, caches and virtual 
 - Standard product/SKU catalog, unit conversion, serial/batch traceability, goods inspection, stock issue/transfer/adjustment, stocktaking and inventory valuation.
 - Automated backup scheduling, encrypted off-site retention, recurring restore drills, failover, connection pooling and monitoring. Encrypted manual PostgreSQL backup/restore is implemented and CI-tested, but organizational retention/DR operations are not yet scheduled.
 - Production TLS/reverse proxy and secrets manager, dependency scanning and penetration testing.
-- Browser E2E, native Windows service/installer testing and load testing for the expected 500+ users.
+- Browser E2E, native Windows service/installer/code-signing, production TLS/reverse proxy and load testing for the expected 500+ users. The portable Windows EXE is validated for local demo/development only.
 
-**Release decision:** source code is runnable and CI-validated in Linux/SQLite, Windows/SQLite and PostgreSQL 16 Docker environments. It is **not approved for production or confidential live organizational data**. CI success is not security certification; native Windows installer/service deployment, production TLS, backup/restore drills, failover and disaster recovery are not yet independently validated.
+**Release decision:** source and a self-contained Windows local demo package are runnable and CI-validated; PostgreSQL 16 Docker runtime and encrypted manual backup/restore are also CI-tested. The product is **not approved for production or confidential live organizational data**. Native Windows service/installer deployment, production TLS, SSO/MFA, independent security review, scheduled/off-site backup, DR drills, browser E2E and 500+ user load testing remain release gates.
