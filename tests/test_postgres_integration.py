@@ -703,6 +703,9 @@ def test_postgres_login_throttle_persists_only_hmac_identifiers(monkeypatch):
 
 def test_postgres_account_can_revoke_own_sessions_only(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    # Keep this integration scenario isolated from the earlier IP-lockout test.
+    with connect() as db:
+        db.execute("DELETE FROM auth_login_throttle")
     company_a = "pg-session-a-" + uuid.uuid4().hex[:8]
     company_b = "pg-session-b-" + uuid.uuid4().hex[:8]
     other_company = "pg-session-other-" + uuid.uuid4().hex[:8]
