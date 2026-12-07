@@ -4,7 +4,7 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-The latest verified `main` snapshot is commit `bcd7641df2599b519567812316e9d578a46e7210`. GitHub Actions run #47908218230 on that exact commit passed Linux/SQLite/Docker, Windows smoke/portable and PostgreSQL 16 integration. Linux and Windows each reported 52 passed, 5 skipped and 1 warning; Docker Compose health and runtime API identity `holding_app` were verified; the Windows portable executable ran on the Windows CI runner. The source manifest verified 67/67 files and the Windows portable manifest verified 969/969 files. See the [run](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230) and `docs/PROJECT_CHECKPOINT.md` for current evidence. CI success is not a security certification or production-readiness decision.
+The latest fully tested application-source snapshot is commit `bcd7641df2599b519567812316e9d578a46e7210`. Documentation-only PR #12 was then merged to `main` as `6bb99d08db81dae8a15af2100303f99c6e866c7e`; CI run #47913830710 on that merge commit also passed all Linux/SQLite/Docker, Windows smoke/portable and PostgreSQL 16 jobs. Linux and Windows each reported 52 passed, 5 skipped and 1 warning on the application-source baseline; Docker Compose health and runtime API identity `holding_app` were verified; the Windows portable executable ran on the Windows CI runner. The source manifest verified 67/67 files and the Windows portable manifest verified 969/969 files. See [source CI](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230), [post-merge CI](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47913830710) and `docs/PROJECT_CHECKPOINT.md` for evidence. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
@@ -40,7 +40,7 @@ The latest verified `main` snapshot is commit `bcd7641df2599b519567812316e9d578a
 
 ## Latest database and release verification — 2026-12-08
 
-GitHub Actions run #47908218230 on exact `main` commit `bcd7641df2599b519567812316e9d578a46e7210` completed successfully:
+GitHub Actions run #47908218230 on application-source commit `bcd7641df2599b519567812316e9d578a46e7210` completed successfully; the documentation-only merge `6bb99d0` was independently rechecked in run #47913830710:
 https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230
 
 - Linux/SQLite: 52 passed, 5 skipped, 1 warning.
@@ -104,13 +104,11 @@ The source and portable bundles are runnable evaluation artifacts. The Windows Z
 - Database triggers enforce these receipt/return quantity and monetary invariants even when the public API is bypassed.
 
 
-## Latest merged audit-chain verification — 2026-12-07
+## Historical audit-chain merge verification — 2026-12-07
 
-PR #11 was merged on 2026-12-07 at `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2`. CI run #47907034133 on that exact merge commit passed Linux/SQLite/Docker, PostgreSQL 16 integration and Windows smoke/portable packaging: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47907034133.
-
-The Windows portable app started on the Windows CI runner and passed authenticated health, dashboard HTML, required API routes and isolated SQLite checks. The portable manifest verified 969/969 files. The source manifest verified 66/66 files. Passing CI validates the tested code paths; it is not an independent security certification or approval for production data.
+PR #11 introduced migration `012_audit_hash_chain.sql` and the per-company SHA-256 chain, then merged at `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2`. CI run #47907034133 validated that merge at the time: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47907034133. The 66-file source-manifest count in the historical PR11 record belongs to that earlier artifact; the current verified source bundle is 67/67 and is recorded above.
 
 ## Repository governance blocker
 
-The `main` branch currently has no branch-protection rules and required status checks are disabled. Before further production changes are merged, connect an authenticated GitHub browser session and enable protection requiring pull requests and successful Linux, PostgreSQL and Windows checks. The connected GitHub API integration in this session can inspect branch protection but does not expose a mutation operation for it.
+The latest available repository governance check reported that `main` had no enforced branch protection or required status checks. The current connected GitHub API returns HTTP 403 (`Resource not accessible by integration`) for the branch-protection endpoint, so I cannot verify or change those settings through this connection. The repository metadata shows the signed-in repository owner has admin permission, but a separate authenticated GitHub browser session still needs to be connected before enabling pull-request-only updates and required Linux, PostgreSQL and Windows checks.
 
