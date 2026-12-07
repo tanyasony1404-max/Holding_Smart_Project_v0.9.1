@@ -16,6 +16,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -80,7 +81,7 @@ def _run(arguments: list[str], environment: dict[str, str], tool: str) -> None:
         result = subprocess.run(
             arguments,
             env=environment,
-            stdout=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             check=False,
         )
@@ -91,7 +92,6 @@ def _run(arguments: list[str], environment: dict[str, str], tool: str) -> None:
     if result.returncode:
         message = result.stderr.decode("utf-8", errors="replace")[-4000:].strip()
         raise RuntimeError(f"{tool} failed with exit code {result.returncode}: {message}")
-
 
 def _verify_archive(path: Path) -> None:
     executable = shutil.which("pg_restore")
@@ -138,11 +138,10 @@ def _decrypt_file(source: Path, destination: Path, key: bytes) -> None:
     minimum = len(MAGIC) + NONCE_BYTES + TAG_BYTES
     if size < minimum:
         raise ValueError("Encrypted backup is incomplete.")
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{destination.name}.", suffix=".decrypt", dir=destination.parent
-    )
-    temporary = Path(temporary_name)
-    os.chmod(temporary, 0o600)
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    fd: int | None = None
     try:
         with source.open("rb") as encrypted:
             if encrypted.read(len(MAGIC)) != MAGIC:
@@ -153,11 +152,17 @@ def _decrypt_file(source: Path, destination: Path, key: bytes) -> None:
             tag = encrypted.read(TAG_BYTES)
             encrypted.seek(len(MAGIC) + NONCE_BYTES)
 
+            fd, temporary_name = tempfile.mkstemp(
+                prefix=f".{destination.name}.", suffix=".decrypt", dir=destination.parent
+            )
+            temporary = Path(temporary_name)
+            os.chmod(temporary, 0o600)
             decryptor = Cipher(
                 algorithms.AES(key), modes.GCM(nonce, tag)
             ).decryptor()
             decryptor.authenticate_additional_data(MAGIC)
             with os.fdopen(fd, "wb") as plain:
+                fd = None
                 remaining = ciphertext_end - encrypted.tell()
                 while remaining:
                     chunk = encrypted.read(min(CHUNK_BYTES, remaining))
@@ -168,13 +173,15 @@ def _decrypt_file(source: Path, destination: Path, key: bytes) -> None:
                 plain.write(decryptor.finalize())
                 plain.flush()
                 os.fsync(plain.fileno())
+
         os.replace(temporary, destination)
         os.chmod(destination, 0o600)
     except Exception:
-        if temporary.exists():
+        if fd is not None:
+            os.close(fd)
+        if temporary is not None and temporary.exists():
             temporary.unlink()
         raise
-
 
 def create_encrypted_backup(
     database_url: str,
