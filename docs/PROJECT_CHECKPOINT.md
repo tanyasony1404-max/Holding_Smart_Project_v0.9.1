@@ -4,9 +4,9 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline tested by CI PR merge: `1b5b0421d8f7e7e3e9750ba902dd56a5a49d6297`
-- Merged to `main` in commit: `9426c344943bc553fec09710d55e36cffe7d9618`
-- GitHub Actions run #328: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47836548666
+- Source baseline verified on `main`: `794279216e1e0e99d826278cc50664dfdfe52415`
+- Encrypted PostgreSQL backup/restore feature merged in commit: `9426c344943bc553fec09710d55e36cffe7d9618`
+- GitHub Actions run #335: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47837621367
 - Overall CI conclusion: **success**
 - Main Linux test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
 - Windows SQLite test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
@@ -19,9 +19,9 @@
 - Windows PowerShell launcher, SQLite initialization, authenticated health endpoint, dashboard HTML and OpenAPI authentication/contract routes: **success**
 - Source SHA-256 manifest: **58 files verified**
 - Source ZIP after clean extraction: **58 files verified against the included manifest**
-- Source bundle artifact ID `16065394610` and manifest artifact ID `16066533562`; both expire 2027-01-06.
+- Source bundle artifact ID `16068057570` and manifest artifact ID `16068550911`; both expire 2027-01-06.
 
-CI run #328 validates Windows direct execution and SQLite connection/file lifecycle together with account-enumeration protections, login throttling, authenticated session revocation, encrypted PostgreSQL backup/restore and the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
+CI run #335 validates the current `main` tree, including the updated handover and release documents, plus Windows direct execution, SQLite connection/file lifecycle, account-enumeration protections, login throttling, authenticated session revocation, encrypted PostgreSQL backup/restore and the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
 
 ## Implemented capabilities
 
@@ -111,7 +111,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #328 generated and verified `MANIFEST.sha256` (58 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 58 files. The manifest and bundle artifacts are uploaded in the run above.
+CI run #335 generated and verified `MANIFEST.sha256` (58 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 58 files. The manifest and bundle artifacts are uploaded in the run above.
 
 Local commands:
 
