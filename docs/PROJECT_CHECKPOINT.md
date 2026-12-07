@@ -4,22 +4,24 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline verified by CI: `ba1842e237abfe9313e2101c58fb3b51a29f884b`
-- Merged to `main` in commit: `ba1842e237abfe9313e2101c58fb3b51a29f884b`
-- GitHub Actions run #321: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47835387419
+- Source baseline tested by CI PR merge: `1b5b0421d8f7e7e3e9750ba902dd56a5a49d6297`
+- Merged to `main` in commit: `9426c344943bc553fec09710d55e36cffe7d9618`
+- GitHub Actions run #328: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47836548666
 - Overall CI conclusion: **success**
-- Main Linux test suite: **35 passed, 4 skipped, 1 dependency deprecation warning**
-- Windows SQLite test suite: **35 passed, 4 skipped, 1 dependency deprecation warning**
-- Separate PostgreSQL 16 integration job: **4 passed**
+- Main Linux test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
+- Windows SQLite test suite: **40 passed, 5 skipped, 1 dependency deprecation warning**
+- Separate PostgreSQL 16 integration job: **5 passed**
 - Python compilation, dashboard JavaScript syntax and Docker image build: **success**
 - Full PostgreSQL Docker Compose startup/health smoke: **success**
+- PostgreSQL maintenance image build, management-profile config and maintenance CLI smoke: **success**
+- Encrypted PostgreSQL custom-format backup and restore to an isolated test database, including safety backup, owner/ACL, SECURITY DEFINER ownership and forced-RLS verification: **success**
 - Runtime API database identity: `holding_app`
 - Windows PowerShell launcher, SQLite initialization, authenticated health endpoint, dashboard HTML and OpenAPI authentication/contract routes: **success**
-- Source SHA-256 manifest: **55 files verified**
-- Source ZIP after clean extraction: **55 files verified against the included manifest**
-- Source bundle artifact ID `16067690329` and manifest artifact ID `16067067442`; both expire 2027-01-06.
+- Source SHA-256 manifest: **58 files verified**
+- Source ZIP after clean extraction: **58 files verified against the included manifest**
+- Source bundle artifact ID `16065394610` and manifest artifact ID `16066533562`; both expire 2027-01-06.
 
-CI run #321 validates the Windows direct execution path and SQLite connection/file lifecycle together with the account-enumeration protections, login throttling, authenticated session revocation and the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
+CI run #328 validates Windows direct execution and SQLite connection/file lifecycle together with account-enumeration protections, login throttling, authenticated session revocation, encrypted PostgreSQL backup/restore and the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
 
 ## Implemented capabilities
 
@@ -63,6 +65,8 @@ CI run #321 validates the Windows direct execution path and SQLite connection/fi
 ### Identity, authorization and database
 - PBKDF2-HMAC-SHA256 password hashes and per-user random salts.
 - Opaque bearer sessions, 12-hour expiry, single-session logout and authenticated account-wide logout across all company memberships.
+- PostgreSQL maintenance tooling: custom-format `pg_dump` archives encrypted with streaming AES-256-GCM; restore validates archive integrity, requires explicit overwrite confirmation and first creates a separate encrypted pre-restore safety backup.
+- Backup encryption key is independent from RLS and document keys; encrypted contract attachments are stored in a separate volume and require their own backup/key protection.
 - Account-wide logout uses a PostgreSQL SECURITY DEFINER function bound to the signed current-user context; the API cannot revoke another user’s sessions and has no direct UPDATE privilege on `auth_sessions`.
 - Persistent login throttling: 5 failures per normalized account or 20 failures per client IP in a 15-minute window, with a 15-minute lockout. Account lockout returns the same generic HTTP 401 as invalid credentials; only the IP-wide limit returns HTTP 429 with `Retry-After`.
 - Unknown-account logins perform a dummy PBKDF2 verification using the same work factor, reducing timing-based account enumeration. Tests compare the generic response for registered and unregistered emails.
@@ -107,7 +111,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #321 generated and verified `MANIFEST.sha256` (54 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 55 files. The manifest and bundle artifacts are uploaded in the run above.
+CI run #328 generated and verified `MANIFEST.sha256` (58 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 58 files. The manifest and bundle artifacts are uploaded in the run above.
 
 Local commands:
 
@@ -127,7 +131,7 @@ The manifest excludes secrets, private keys, database files, caches and virtual 
 - Independent WORM audit retention, signed hash-chain verification and retention jobs.
 - Secure attachment workflow with malware scanning, encryption, key rotation and controlled downloads.
 - Standard product/SKU catalog, unit conversion, serial/batch traceability, goods inspection, stock issue/transfer/adjustment, stocktaking and inventory valuation.
-- Production PostgreSQL backup/restore drills, encrypted off-site retention, failover, connection pooling and monitoring.
+- Automated backup scheduling, encrypted off-site retention, recurring restore drills, failover, connection pooling and monitoring. Encrypted manual PostgreSQL backup/restore is implemented and CI-tested, but organizational retention/DR operations are not yet scheduled.
 - Production TLS/reverse proxy and secrets manager, dependency scanning and penetration testing.
 - Browser E2E, native Windows service/installer testing and load testing for the expected 500+ users.
 
