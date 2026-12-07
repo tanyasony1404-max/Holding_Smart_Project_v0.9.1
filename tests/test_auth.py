@@ -411,3 +411,53 @@ def test_account_can_revoke_its_own_sessions_without_affecting_other_accounts(mo
         assert client.get("/api/auth/me", headers=headers_a).status_code == 401
         assert client.get("/api/auth/me", headers=headers_b).status_code == 401
         assert client.get("/api/auth/me", headers=headers_other).status_code == 200
+
+
+def test_windows_portable_first_manager_provisioning(monkeypatch, tmp_path, capsys):
+    import getpass
+    import sys
+
+    from app import database
+    from app.auth import verify_password
+    from scripts.windows_portable_entry import main as portable_main
+
+    database_path = tmp_path / "portable-first-run.sqlite3"
+    monkeypatch.setattr(database, "DB_PATH", database_path)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_PROVISIONER_URL", raising=False)
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+
+    password = "Portable-First-Manager-Password-2026!"
+    answers = iter([password, password])
+    monkeypatch.setattr(getpass, "getpass", lambda _prompt: next(answers))
+    monkeypatch.setattr(sys, "argv", [
+        "HoldingSmart.exe",
+        "--provision-user",
+        "--email", "First.Admin@Example.com",
+        "--full-name", "First Local Administrator",
+        "--company-id", "holding-local",
+        "--role", "senior_manager",
+    ])
+
+    assert portable_main() == 0
+
+    with database.connect() as db:
+        user = db.execute(
+            "SELECT id,email,full_name,password_hash FROM auth_users WHERE email=?",
+            ("first.admin@example.com",),
+        ).fetchone()
+        assert user is not None
+        membership = db.execute(
+            "SELECT company_id,role FROM company_memberships WHERE user_id=?",
+            (user["id"],),
+        ).fetchone()
+        assert dict(membership) == {
+            "company_id": "holding-local",
+            "role": "senior_manager",
+        }
+        assert verify_password(password, user["password_hash"])
+
+    output = capsys.readouterr()
+    assert "provisioning completed" in output.out.lower()
+    assert password not in output.out
+    assert password not in output.err
