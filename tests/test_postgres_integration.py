@@ -23,6 +23,22 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _set_signed_business_context(db, company_id: str, user_id: int) -> None:
+    issued_at = str(int(time.time()))
+    signature = hmac.new(
+        os.environ["HOLDING_RLS_SECRET"].encode("utf-8"),
+        f"{company_id}:{user_id}:{issued_at}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    for setting, value in (
+        ("holding.company_id", company_id),
+        ("holding.user_id", str(user_id)),
+        ("holding.issued_at", issued_at),
+        ("holding.signature", signature),
+    ):
+        db.execute("SELECT set_config(?, ?, true)", (setting, value))
+
+
 def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path))
@@ -384,6 +400,50 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert returned.status_code == 201
         assert returned.json()["remaining_returnable_minor"] == 120000
         assert returned.json()["items"][0]["quantity_milli"] == 40
+
+        # Database triggers must reject over-delivery even when the API is bypassed.
+        with pytest.raises(psycopg.errors.CheckViolation, match="received quantity exceeds ordered quantity"):
+            with connect() as invalid_db:
+                _set_signed_business_context(
+                    invalid_db, company, login.json()["user"]["id"]
+                )
+                extra_receipt = invalid_db.execute(
+                    """INSERT INTO purchase_order_receipts(
+                           order_id,receipt_number,amount_minor,notes
+                       ) VALUES(?,?,?,?) RETURNING id""",
+                    (order_id, "PG-GRN-BYPASS", 125, "trigger bypass test"),
+                ).fetchone()
+                invalid_db.execute(
+                    """INSERT INTO purchase_order_receipt_items(
+                           order_id,receipt_id,order_item_id,quantity_milli,amount_minor
+                       ) VALUES(?,?,?,?,?)""",
+                    (order_id, extra_receipt["id"], item.json()["id"], 1, 125),
+                )
+
+        # Database triggers must reject over-returning a receipt item without API validation.
+        with pytest.raises(psycopg.errors.CheckViolation, match="returned quantity exceeds received quantity"):
+            with connect() as invalid_db:
+                _set_signed_business_context(
+                    invalid_db, company, login.json()["user"]["id"]
+                )
+                extra_return = invalid_db.execute(
+                    """INSERT INTO purchase_order_returns(
+                           order_id,receipt_id,return_number,amount_minor,reason
+                       ) VALUES(?,?,?,?,?) RETURNING id""",
+                    (
+                        order_id, receipt.json()["receipt"]["id"],
+                        "PG-RET-BYPASS", 120125, "trigger bypass test",
+                    ),
+                ).fetchone()
+                invalid_db.execute(
+                    """INSERT INTO purchase_order_return_items(
+                           order_id,return_id,receipt_item_id,quantity_milli,amount_minor
+                       ) VALUES(?,?,?,?,?)""",
+                    (
+                        order_id, extra_return["id"], receipt.json()["items"][0]["id"],
+                        961, 120125,
+                    ),
+                )
 
         # No signed tenant context means child allocation tables reveal no records.
         with connect() as db:
