@@ -4,7 +4,7 @@
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
-GitHub Actions run #347 validates the merged `main` tree, including first-manager provisioning for the self-contained Windows portable EXE, direct Windows launcher and SQLite file-handle lifecycle, account-enumeration protections, login throttling, authenticated account-wide session revocation, encrypted PostgreSQL backup/restore and the contract/commercial/warehouse baseline. It includes Linux and Windows suites, PostgreSQL 16 integration, full Compose startup, maintenance image build, portable EXE startup outside the source checkout, source-manifest verification and source handover packaging. CI success is not a security certification or production-readiness decision.
+The latest verified `main` snapshot is commit `bcd7641df2599b519567812316e9d578a46e7210`. GitHub Actions run #47908218230 on that exact commit passed Linux/SQLite/Docker, Windows smoke/portable and PostgreSQL 16 integration. Linux and Windows each reported 52 passed, 5 skipped and 1 warning; Docker Compose health and runtime API identity `holding_app` were verified; the Windows portable executable ran on the Windows CI runner. The source manifest verified 67/67 files and the Windows portable manifest verified 969/969 files. See the [run](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230) and `docs/PROJECT_CHECKPOINT.md` for current evidence. CI success is not a security certification or production-readiness decision.
 
 ## Implemented security baseline
 
@@ -38,23 +38,22 @@ GitHub Actions run #347 validates the merged `main` tree, including first-manage
 - Dashboard receipt/return allocation forms allow quantity entry per available line, calculate monetary values automatically, and display the remaining quantity available for return.
 - Company-scoped warehouse directory enforces unique codes and one default warehouse per company. New receipts must select an active warehouse from the same company; a PostgreSQL trigger also checks this association. A basic warehouse stock view derives quantity per purchase-order line from receipt allocations minus supplier returns; historical receipts without a warehouse remain unassigned and are not included.
 
-## Latest database and release verification
+## Latest database and release verification — 2026-12-08
 
-GitHub Actions run #347 completed successfully:
-https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47886757824
+GitHub Actions run #47908218230 on exact `main` commit `bcd7641df2599b519567812316e9d578a46e7210` completed successfully:
+https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230
 
-- Linux SQLite suite: 41 passed, 5 skipped, 1 dependency deprecation warning.
-- Windows SQLite suite: 41 passed, 5 skipped, 1 dependency deprecation warning.
-- Separate PostgreSQL 16 integration job: all 5 integration tests passed, including encrypted backup and restore into an isolated PostgreSQL 16 database.
-- Python compilation, JavaScript syntax validation, both Docker image builds and full PostgreSQL Compose health smoke passed; runtime API connected as `holding_app`.
-- Windows runner executed `scripts/run_windows.ps1` with an isolated SQLite database and verified authenticated health, dashboard HTML and required auth/contract OpenAPI routes.
-- Self-contained Windows PyInstaller EXE was built, started outside the source checkout, and passed authenticated health, SQLite creation, dashboard and OpenAPI route checks. Its ZIP and `SHA256SUMS.txt` were uploaded successfully.
-- First-manager provisioning test verified the local `senior_manager` membership, password hash and non-disclosure of the password in CLI output.
-- Backup/restore integration checks validate AES-GCM tamper detection, explicit overwrite confirmation, encrypted pre-restore safety backup, restored migration history, `holding_auth_lookup` SECURITY DEFINER ownership, forced RLS on `auth_sessions`, and `holding_app` function EXECUTE privilege.
-- Windows regression checks confirm SQLite context exit closes connections and the backup/restore maintenance routines release file handles before replacement.
-- Integration checks retain tenant/user RLS, contract approval, RFQ/PO, receipt/return, warehouse, account lockout, IP rate limit, HMAC throttle and own-session revocation coverage.
-- Source manifest: 63 files verified. Clean extraction of the source ZIP also verified all 63 files.
-- CI artifacts: `holding-smart-source-bundle` (ID `16091010371`), `holding-smart-source-manifest` (ID `16088858733`) and `holding-smart-windows-portable` (ID `16090186700`, 27,206,583 bytes), all expire 2027-01-06.
+- Linux/SQLite: 52 passed, 5 skipped, 1 warning.
+- Windows/SQLite: 52 passed, 5 skipped, 1 warning.
+- PostgreSQL 16 integration and encrypted backup/guarded restore: successful.
+- Docker Compose startup and health smoke: successful; runtime API connected as `holding_app`.
+- Windows portable PyInstaller executable ran outside the source checkout on the Windows CI runner; authenticated health, SQLite creation, dashboard and API routes passed.
+- Source manifest: 67 files verified with no missing files or hash mismatches.
+- Windows portable manifest: 969 files verified with no missing files or hash mismatches.
+- CI artifacts: `holding-smart-windows-portable` (ID `16099782585`), `holding-smart-source-bundle` (ID `16099266890`) and `holding-smart-source-manifest` (ID `16100010457`), all expire 2027-01-06.
+- A separate isolated local recheck ran the non-PostgreSQL SQLite suite: 52 passed, 0 skipped, 0 failed. Authenticated manager login, contract/supplier creation and local audit-chain verification also passed. Local testing does not replace the PostgreSQL CI job or execution on the user's own infrastructure.
+
+The source and portable bundles are runnable evaluation artifacts. The Windows ZIP is a local SQLite/loopback package; PostgreSQL/Compose is CI-tested but is not deployed to the user's infrastructure. This evidence does not approve production use or confidential organizational data.
 
 ## Remaining limits and mandatory gates before pilot
 

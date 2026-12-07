@@ -1,60 +1,61 @@
-# Holding Smart v0.9.1 — Final merge delivery report
+# Holding Smart v0.9.1 — گزارش تحویل و بسته نهایی
 
-Date: 2026-12-07
+تاریخ بازبینی: 2026-12-08
 
-## Source of truth
+## مرجع نسخه
 
-- Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
-- Main commit: `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2`
-- PR #11: merged — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/11
-- CI run on exact main merge commit: #47907034133 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47907034133
+- مخزن: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
+- شاخه: `main`
+- commit مبنای سورس: `bcd7641df2599b519567812316e9d578a46e7210`
+- PR #11، زنجیره ممیزی: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/11
+- اجرای CI روی دقیقاً commit مبنا: #47908218230 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230
+- نتیجه CI: موفق در Linux/SQLite/Docker، Windows smoke/portable و PostgreSQL 16 integration.
 
-## What was merged
+## نتیجه کنترل کیفیت
 
-- PostgreSQL migration `012_audit_hash_chain.sql`.
-- Per-company SHA-256 hash chain with event ID and UTC-normalized timestamp included in the digest.
-- Rejection of unchained records written after the chain has started.
-- Manager-authorized `GET /api/audit/integrity` endpoint with legacy/partial coverage reporting and external checkpoint validation.
-- Keyset pagination capped at 256 events per query.
-- Regression tests for timestamp and ID tampering, missing/unchained rows, middle/tail deletion, external checkpoint mismatch, and histories crossing the page boundary.
+- Linux: 52 passed، 5 skipped، 1 warning.
+- Windows: 52 passed، 5 skipped، 1 warning.
+- PostgreSQL 16 integration و مسیر backup/restore رمزنگاری‌شده: موفق.
+- Docker Compose health smoke و بررسی runtime DB role یعنی `holding_app`: موفق.
+- Windows portable executable روی runner اجرا شد و health احرازشده، داشبورد، API و SQLite را گذراند.
+- سورس: 67/67 فایل manifest معتبر.
+- Windows portable: 969/969 فایل manifest معتبر.
+- آزمون محلی مستقل: 52 passed و smoke احرازشده ثبت قرارداد/تأمین‌کننده/ممیزی موفق.
 
-## Verification results
+## Artifactهای GitHub Actions
 
-- All CI jobs passed on exact main commit `cf391a8`: Linux/SQLite/Docker, PostgreSQL 16 integration, and Windows smoke/portable build.
-- Linux test suite: 52 passed, 5 skipped, 1 warning.
-- Windows test suite: 52 passed, 5 skipped, 1 warning.
-- Docker Compose startup and PostgreSQL runtime-role check passed; API runtime connected as `holding_app`.
-- PostgreSQL 16 integration and encrypted backup/guarded restore job passed.
-- Windows portable EXE launched on the CI runner and passed authenticated health, dashboard HTML, required API routes and isolated SQLite database checks.
-- Source manifest: 66/66 files verified; Windows portable manifest: 969/969 files verified. Both ZIPs passed integrity tests. No missing files or hash mismatches.
-
-## Download artifacts
-
-GitHub Actions artifacts from run #47907034133:
-
-| Artifact | ID | Expiry |
+| بسته | Artifact ID | تاریخ انقضا |
 |---|---:|---|
-| holding-smart-windows-portable | 16099510994 | 2027-01-06 |
-| holding-smart-source-bundle | 16098844833 | 2027-01-06 |
-| holding-smart-source-manifest | 16099580987 | 2027-01-06 |
+| Windows portable | 16099782585 | 2027-01-06 |
+| Source bundle | 16099266890 | 2027-01-06 |
+| Source manifest | 16100010457 | 2027-01-06 |
 
-SHA-256 of extracted release payloads:
+## SHA-256 بسته‌های تحویلی
 
-- Windows portable ZIP: `9be9396a4e2d4c289743d081481a0c7114bd2ae209642974398f8d0e65584759`
-- Source ZIP: `59efd35a25d8b2e304a0398d998be6287cc06d0c9ed5a980c6d932a55d7be6e8`
+| فایل | SHA-256 |
+|---|---|
+| `HoldingSmart_Source_0.9.1.zip` | `c61587545c3d6129b9f039077b9ebd4a4b7a8646dfd0af7d033fad8b29e4e27d` |
+| `HoldingSmart_Windows_Portable_0.9.1.zip` | `4c210ea3542dcc72d7dc3a1109aa69849492628cc4716f5ddbe7e679774dbfbe` |
+| `HoldingSmart_Final_Delivery_0.9.1_2026-12-07.zip` | `d60c61209bfb93596bce8d23d78ade2a4c30dd71c8c091ba4cadd7b2b0d88f0d` |
 
-## How to run the Windows portable package
+بسته نهایی شامل سورس، برنامه portable، راهنمای Windows، گزارش‌ها و manifestهای سطح فایل/بسته است. ZIP و manifest سطح بسته بررسی شدند؛ هر 7 ورودی manifest با SHA-256 منطبق بود.
 
-1. Extract the complete Windows ZIP to a local folder; do not run the EXE from inside the archive.
-2. In PowerShell, run `.\Provision-First-User.ps1` and follow the interactive prompts to create the first local `senior_manager` account. The password is entered interactively and should not be passed as a command-line argument.
-3. Run `.\Start-HoldingSmart.ps1`.
-4. Open `http://127.0.0.1:8000/` and sign in. Stop the application with Ctrl+C in PowerShell.
-5. Local database, documents and secrets are stored under `%LOCALAPPDATA%\\HoldingSmart\\`. Back up only while the application is stopped and protect the encryption keys separately.
+## راه‌اندازی Windows portable
 
-## Release boundary — important
+1. ZIP را به‌طور کامل در پوشه‌ای محلی استخراج کنید؛ EXE را از داخل آرشیو اجرا نکنید.
+2. در PowerShell داخل پوشه استخراج‌شده اجرا کنید:
+   ```powershell
+   .\Provision-First-User.ps1
+   .\Start-HoldingSmart.ps1
+   ```
+3. اطلاعات حساب مدیر اولیه را در prompt وارد کنید؛ گذرواژه را در command line ننویسید.
+4. به `http://127.0.0.1:8000/` بروید و وارد شوید. برای توقف، Ctrl+C را در همان PowerShell بزنید.
+5. پایگاه محلی، اسناد و اسرار در `%LOCALAPPDATA%\HoldingSmart\` نگهداری می‌شوند. فایل‌های پشتیبان و کلیدهای رمزنگاری باید جداگانه حفاظت شوند.
 
-The Windows portable package uses SQLite and loopback access on one computer. It is a demo/development build, not a multi-user PostgreSQL deployment, Windows service installer or code-signed release. It is not approved for confidential live organizational data.
+## مرز تحویل و عدم ادعای تولید
 
-The PostgreSQL/Compose implementation is CI-tested but has not been deployed into the user's production infrastructure. The following gates remain open: GitHub branch protection and required checks, independent WORM/off-site audit retention and scheduled checkpoint export/replay, SSO/MFA and account recovery, production TLS/reverse proxy and secrets management, independent security review/penetration testing, scheduled encrypted off-site backups and DR drills, browser E2E, Windows service/MSI/code signing and 500+ user load testing. The warehouse module also remains a basic register/view rather than a complete inventory-control suite.
+بسته Windows نسخه تک‌دستگاهی SQLite و صرفاً برای توسعه/نمایش است؛ سرویس Windows، MSI، code signing، TLS، SSO/MFA یا پایگاه چندکاربره PostgreSQL نصب نمی‌کند. خود بسته روی رایانه کاربر نصب یا اجرا نشده است؛ اجرای تأییدشده مربوط به runner ویندوز CI و محیط ایزوله محلی این بررسی است.
 
-See `docs/SECURITY_AND_RELEASE_GATES.md` before a pilot or production deployment.
+PostgreSQL/Compose در CI تست شده اما در زیرساخت واقعی سازمان deploy نشده است. حفاظت شاخه main، ذخیره WORM/off-site ممیزی و checkpoint مستقل، TLS و مدیریت اسرار، SSO/MFA، backup زمان‌بندی‌شده و تمرین DR، بازبینی امنیتی و تست نفوذ، E2E مرورگر، Windows service/MSI/code signing و آزمون بار 500+ کاربر، پیش‌نیازهای باقی‌مانده‌اند. انبارداری نیز در حال حاضر دفتر/نمای پایه است، نه سامانه کامل کنترل موجودی.
+
+به‌روزرسانی این گزارش، هیچ‌یک از این گیت‌ها را به‌صورت ضمنی تکمیل‌شده تلقی نمی‌کند. مرجع تفصیلی وضعیت و محدودیت‌ها در `docs/PROJECT_CHECKPOINT.md` و `docs/SECURITY_AND_RELEASE_GATES.md` نگهداری می‌شود.
