@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import secrets
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
@@ -15,6 +16,7 @@ from .database import connect, is_postgres
 router = APIRouter(prefix="/api/audit", tags=["audit-trail"])
 GENESIS_HASH = "0" * 64
 _HASH_FIELDS = (
+    "id",
     "company_id",
     "actor_id",
     "entity_type",
@@ -120,6 +122,26 @@ def write_audit(
             "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
             (company_id,),
         )
+        # Reserve the identity before hashing so the immutable row ID is also
+        # covered by the event digest.
+        allocated = db.execute(
+            """SELECT nextval(
+                   pg_get_serial_sequence('public.audit_events','id')::regclass
+               ) AS event_id"""
+        ).fetchone()
+        event_id = int(allocated["event_id"])
+    else:
+        # Reserve the SQLite writer lock before reading sqlite_sequence. Most
+        # application flows already hold it after their business mutation;
+        # direct audit writes acquire it here.
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        allocated = db.execute(
+            """SELECT COALESCE(
+                   (SELECT seq FROM sqlite_sequence WHERE name='audit_events'), 0
+               ) + 1 AS event_id"""
+        ).fetchone()
+        event_id = int(allocated["event_id"])
 
     previous = db.execute(
         """SELECT event_hash FROM audit_events
@@ -129,6 +151,7 @@ def write_audit(
     ).fetchone()
     previous_hash = previous["event_hash"] if previous else GENESIS_HASH
     event = {
+        "id": event_id,
         "company_id": company_id,
         "actor_id": actor_id,
         "entity_type": entity_type,
@@ -142,10 +165,11 @@ def write_audit(
     event_hash = _audit_event_hash(event, previous_hash)
     db.execute(
         """INSERT INTO audit_events(
-               company_id,actor_id,entity_type,entity_id,action,version_number,
+               id,company_id,actor_id,entity_type,entity_id,action,version_number,
                correlation_id,details_json,occurred_at,previous_hash,event_hash
-           ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
+            event_id,
             company_id,
             actor_id,
             entity_type,
@@ -161,16 +185,27 @@ def write_audit(
     )
 
 
-def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
-    """Verify the current per-company chain and count pre-chain legacy events."""
-    rows = db.execute(
+def verify_audit_integrity(
+    db,
+    company_id: str,
+    *,
+    anchor_event_id: int | None = None,
+    anchor_hash: str | None = None,
+) -> dict[str, Any]:
+    """Verify an ordered per-company chain in bounded batches.
+
+    An external checkpoint is optional but required for the strict `valid`
+    result. The checkpoint must be stored outside this database and consist of
+    the event ID and event hash returned by an earlier successful append.
+    """
+    cursor = db.execute(
         """SELECT id,company_id,actor_id,entity_type,entity_id,action,
                   version_number,correlation_id,details_json,occurred_at,previous_hash,event_hash
            FROM audit_events
            WHERE company_id=?
            ORDER BY id ASC""",
         (company_id,),
-    ).fetchall()
+    )
 
     expected_previous = GENESIS_HASH
     verified_events = 0
@@ -179,41 +214,55 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
     chain_started = False
     errors: list[dict[str, Any]] = []
     chain_head: str | None = None
+    chain_head_event_id: int | None = None
+    anchor_found = False
+    anchor_valid: bool | None = None
 
-    for raw_row in rows:
-        row = dict(raw_row)
-        stored_hash = row["event_hash"]
-        if not stored_hash:
-            if chain_started:
-                unverified_events += 1
+    while True:
+        batch = cursor.fetchmany(256)
+        if not batch:
+            break
+        for raw_row in batch:
+            row = dict(raw_row)
+            stored_hash = row["event_hash"]
+            if not stored_hash:
+                if chain_started:
+                    unverified_events += 1
+                    errors.append({
+                        "event_id": row["id"],
+                        "reason": "unchained_event_after_chain_start",
+                    })
+                else:
+                    legacy_events += 1
+                continue
+
+            chain_started = True
+            if row["previous_hash"] != expected_previous:
                 errors.append({
                     "event_id": row["id"],
-                    "reason": "unchained_event_after_chain_start",
+                    "reason": "previous_hash_mismatch",
                 })
-            else:
-                legacy_events += 1
-            continue
-
-        chain_started = True
-        if row["previous_hash"] != expected_previous:
-            errors.append({
-                "event_id": row["id"],
-                "reason": "previous_hash_mismatch",
-            })
-        calculated = _audit_event_hash(row, expected_previous)
-        if calculated != stored_hash:
-            errors.append({
-                "event_id": row["id"],
-                "reason": "event_hash_mismatch",
-            })
-        else:
-            if row["previous_hash"] == expected_previous:
+            calculated = _audit_event_hash(row, expected_previous)
+            if calculated != stored_hash:
+                errors.append({
+                    "event_id": row["id"],
+                    "reason": "event_hash_mismatch",
+                })
+            elif row["previous_hash"] == expected_previous:
                 verified_events += 1
 
-        # Use the stored digest as the next link so a single damaged event is
-        # reported without masking the state of the rest of the chain.
-        expected_previous = stored_hash
-        chain_head = stored_hash
+            if anchor_event_id is not None and row["id"] == anchor_event_id:
+                anchor_found = True
+                anchor_valid = hmac.compare_digest(
+                    str(stored_hash), str(anchor_hash)
+                )
+
+            expected_previous = stored_hash
+            chain_head = stored_hash
+            chain_head_event_id = row["id"]
+
+    if anchor_event_id is not None and not anchor_found:
+        anchor_valid = False
 
     chain_valid = not errors
     coverage = (
@@ -222,18 +271,26 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
         else "complete" if verified_events
         else "empty"
     )
+    # Without an externally persisted checkpoint, the database alone cannot
+    # prove that its final event was not deleted or the chain truncated.
     return {
         "company_id": company_id,
-        # valid is strict: every visible audit record must be hash-covered
-        # and the entire chained portion must pass verification.
-        "valid": chain_valid and legacy_events == 0,
+        "valid": chain_valid and legacy_events == 0 and anchor_valid is True,
         "chain_valid": chain_valid,
         "coverage": coverage,
+        "anchored": anchor_event_id is not None,
+        "anchor_event_id": anchor_event_id,
+        "anchor_valid": anchor_valid,
         "verified_events": verified_events,
         "legacy_events": legacy_events,
         "unverified_events": unverified_events,
-        "integrity_errors": len(errors),
-        "first_invalid_event_id": errors[0]["event_id"] if errors else None,
+        "integrity_errors": len(errors) + (1 if anchor_valid is False else 0),
+        "first_invalid_event_id": (
+            errors[0]["event_id"] if errors
+            else anchor_event_id if anchor_valid is False
+            else None
+        ),
+        "chain_head_event_id": chain_head_event_id,
         "chain_head": chain_head,
     }
 
@@ -241,11 +298,28 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
 @router.get("/integrity")
 def audit_integrity(
     company_id: str = Query(min_length=1, max_length=80),
+    anchor_event_id: int | None = Query(default=None, ge=1),
+    anchor_hash: str | None = Query(
+        default=None,
+        min_length=64,
+        max_length=64,
+        pattern="^[0-9a-f]{64}$",
+    ),
     actor: dict[str, Any] | None = Depends(current_actor_optional),
 ):
+    if (anchor_event_id is None) != (anchor_hash is None):
+        raise HTTPException(
+            422,
+            "anchor_event_id and anchor_hash must be supplied together",
+        )
     with connect() as db:
         authorize_company(db, actor, company_id, "manager")
-        return verify_audit_integrity(db, company_id)
+        return verify_audit_integrity(
+            db,
+            company_id,
+            anchor_event_id=anchor_event_id,
+            anchor_hash=anchor_hash,
+        )
 
 
 @router.get("")
