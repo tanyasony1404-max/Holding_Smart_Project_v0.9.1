@@ -61,6 +61,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'const company=(activeCompanyId||' in js.text
         assert 'syncCompanyFields(activeCompanyId)' in js.text
         assert "function clearAuthenticatedWorkspace()" in js.text
+        assert 'Array.from(document.querySelectorAll(\'input[name="company_id"],#order-company,#audit-company\'))' in js.text
+        assert 'Array.from(document.querySelectorAll(".nav-item"))' in js.text
+        assert 'Array.from(document.querySelectorAll(".view"))' in js.text
+        assert 'const company="company-demo";' not in js.text
         assert "/api/templates/" in js.text
         assert "/api/contracts/" in js.text
         assert "/versions?company_id=" in js.text
