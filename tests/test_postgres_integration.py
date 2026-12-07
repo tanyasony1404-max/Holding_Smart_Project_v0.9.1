@@ -80,11 +80,15 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert len(protected_tables) == 19
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
-                """SELECT has_table_privilege(
-                       current_user,'auth_login_throttle','SELECT,INSERT,UPDATE,DELETE'
-                   ) AS can_manage_throttle"""
+                """SELECT
+                     has_table_privilege(current_user,'auth_login_throttle','SELECT') AS can_select,
+                     has_table_privilege(current_user,'auth_login_throttle','INSERT') AS can_insert,
+                     has_table_privilege(current_user,'auth_login_throttle','UPDATE') AS can_update,
+                     has_table_privilege(current_user,'auth_login_throttle','DELETE') AS can_delete"""
             ).fetchone()
-            assert throttle_privileges["can_manage_throttle"] is True
+            assert all(throttle_privileges[name] for name in (
+                "can_select", "can_insert", "can_update", "can_delete"
+            ))
 
 
         # The isolated provisioner can only read/create account rows; it cannot change/delete them.
