@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import os
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ def database_path() -> Path:
 def integrity_check(path: Path) -> None:
     if not path.is_file():
         raise FileNotFoundError(f"Database file does not exist: {path}")
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
         result = db.execute("PRAGMA integrity_check").fetchone()
     if not result or result[0] != "ok":
         raise RuntimeError(f"SQLite integrity check failed for {path}: {result}")
@@ -36,9 +37,10 @@ def backup(source: Path, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists():
         raise FileExistsError(f"Refusing to overwrite existing backup: {destination}")
-    with sqlite3.connect(f"file:{source}?mode=ro", uri=True) as src:
-        with sqlite3.connect(destination) as dst:
+    with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as src:
+        with closing(sqlite3.connect(destination)) as dst:
             src.backup(dst)
+            dst.commit()
     integrity_check(destination)
     return destination
 
@@ -56,18 +58,20 @@ def restore(source: Path, destination: Path) -> Path:
     os.close(fd)
     temp_path = Path(temp_name)
     try:
-        with sqlite3.connect(f"file:{source}?mode=ro", uri=True) as src:
-            with sqlite3.connect(temp_path) as dst:
+        with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as src:
+            with closing(sqlite3.connect(temp_path)) as dst:
                 src.backup(dst)
+                dst.commit()
         integrity_check(temp_path)
         if destination.exists():
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             safety_copy = destination.with_name(
                 f"{destination.name}.pre-restore-{timestamp}.bak"
             )
-            with sqlite3.connect(f"file:{destination}?mode=ro", uri=True) as current:
-                with sqlite3.connect(safety_copy) as snapshot:
+            with closing(sqlite3.connect(f"file:{destination}?mode=ro", uri=True)) as current:
+                with closing(sqlite3.connect(safety_copy)) as snapshot:
                     current.backup(snapshot)
+                    snapshot.commit()
             integrity_check(safety_copy)
         os.replace(temp_path, destination)
         integrity_check(destination)
