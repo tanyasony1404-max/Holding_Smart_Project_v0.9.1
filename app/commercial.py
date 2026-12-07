@@ -841,7 +841,12 @@ def list_purchase_receipts(
             receipt = dict(row)
             receipt["items"] = [
                 dict(item) for item in db.execute(
-                    """SELECT ri.*,oi.item_number,oi.description,oi.unit
+                    """SELECT ri.*,oi.item_number,oi.description,oi.unit,oi.unit_price_minor,
+                              COALESCE((
+                                  SELECT SUM(rti.quantity_milli)
+                                  FROM purchase_order_return_items rti
+                                  WHERE rti.receipt_item_id=ri.id
+                              ),0) AS returned_quantity_milli
                        FROM purchase_order_receipt_items ri
                        JOIN purchase_order_items oi
                          ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
@@ -849,6 +854,11 @@ def list_purchase_receipts(
                     (row["id"],),
                 ).fetchall()
             ]
+            for receipt_item in receipt["items"]:
+                receipt_item["remaining_returnable_quantity_milli"] = max(
+                    0,
+                    receipt_item["quantity_milli"] - receipt_item["returned_quantity_milli"],
+                )
             result.append(receipt)
         return result
 
