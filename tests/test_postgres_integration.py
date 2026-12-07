@@ -529,6 +529,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         )
         assert integrity.status_code == 200
         assert integrity.json()["valid"] is True
+        assert integrity.json()["chain_valid"] is True
+        assert integrity.json()["coverage"] == "complete"
         assert integrity.json()["verified_events"] >= 8
 
         # Database trigger must reject UPDATE even when a caller bypasses the API.
