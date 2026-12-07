@@ -380,3 +380,34 @@ def test_successful_login_does_not_clear_shared_ip_failures(monkeypatch):
             "email": "ip-bucket-final@example.com", "password": "Wrong-IP-Password-2026"
         })
         assert limited.status_code == 429
+
+
+def test_account_can_revoke_its_own_sessions_without_affecting_other_accounts(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            "multi-company@example.com", "Multi Company User",
+            "Multi-Company-Strong-Password-2026", "company-a", "user"
+        )
+        assert create_user_membership(
+            "multi-company@example.com", "Multi Company User",
+            "Multi-Company-Strong-Password-2026", "company-b", "specialist"
+        ) == user_id
+        create_user_membership(
+            "independent@example.com", "Independent User",
+            "Independent-Strong-Password-2026", "company-a", "user"
+        )
+
+        token_a = login(client, "multi-company@example.com", "Multi-Company-Strong-Password-2026")
+        token_b = login(client, "multi-company@example.com", "Multi-Company-Strong-Password-2026")
+        token_other = login(client, "independent@example.com", "Independent-Strong-Password-2026")
+        headers_a = {"Authorization": f"Bearer {token_a}"}
+        headers_b = {"Authorization": f"Bearer {token_b}"}
+        headers_other = {"Authorization": f"Bearer {token_other}"}
+
+        response = client.post("/api/auth/logout-all", headers=headers_a)
+        assert response.status_code == 200
+        assert response.json()["revoked_sessions"] == 2
+        assert client.get("/api/auth/me", headers=headers_a).status_code == 401
+        assert client.get("/api/auth/me", headers=headers_b).status_code == 401
+        assert client.get("/api/auth/me", headers=headers_other).status_code == 200

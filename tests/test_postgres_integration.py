@@ -12,7 +12,7 @@ import pytest
 import psycopg
 from fastapi.testclient import TestClient
 
-from app.auth import create_user_membership
+from app.auth import create_user_membership, set_authenticated_user_context
 from app.database import connect, is_postgres
 from app.main import app
 
@@ -63,6 +63,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "008_encrypted_contract_documents.sql",
                 "009_warehouse_receiving_inventory.sql",
                 "010_login_attempt_throttling.sql",
+                "011_revoke_own_sessions.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -90,6 +91,14 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert all(throttle_privileges[name] for name in (
                 "can_select", "can_insert", "can_update", "can_delete"
             ))
+            own_session_revoke = db.execute(
+                """SELECT has_function_privilege(
+                       current_user,
+                       'holding_private.revoke_user_sessions(bigint,bigint)',
+                       'EXECUTE'
+                   ) AS can_revoke_own_sessions"""
+            ).fetchone()
+            assert own_session_revoke["can_revoke_own_sessions"] is True
 
 
         # The isolated provisioner can only read/create account rows; it cannot change/delete them.
@@ -690,3 +699,57 @@ def test_postgres_login_throttle_persists_only_hmac_identifiers(monkeypatch):
     assert records
     assert all(len(row["key_hash"]) == 64 for row in records)
     assert all(email not in row["key_hash"] for row in records)
+
+
+def test_postgres_account_can_revoke_own_sessions_only(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    # Keep this integration scenario isolated from the earlier IP-lockout test.
+    with connect() as db:
+        db.execute("DELETE FROM auth_login_throttle")
+    company_a = "pg-session-a-" + uuid.uuid4().hex[:8]
+    company_b = "pg-session-b-" + uuid.uuid4().hex[:8]
+    other_company = "pg-session-other-" + uuid.uuid4().hex[:8]
+    email = "session-owner-" + uuid.uuid4().hex[:8] + "@example.com"
+    other_email = "session-other-" + uuid.uuid4().hex[:8] + "@example.com"
+    password = "Postgres-Session-Owner-Password-2026"
+    other_password = "Postgres-Session-Other-Password-2026"
+
+    with TestClient(app) as client:
+        user_id = create_user_membership(email, "Session Owner", password, company_a, "user")
+        assert create_user_membership(
+            email, "Session Owner", password, company_b, "specialist"
+        ) == user_id
+        other_user_id = create_user_membership(
+            other_email, "Other User", other_password, other_company, "user"
+        )
+
+        owner_token_a = client.post("/api/auth/login", json={
+            "email": email, "password": password
+        }).json()["access_token"]
+        owner_token_b = client.post("/api/auth/login", json={
+            "email": email, "password": password
+        }).json()["access_token"]
+        other_token = client.post("/api/auth/login", json={
+            "email": other_email, "password": other_password
+        }).json()["access_token"]
+
+        owner_headers = {"Authorization": f"Bearer {owner_token_a}"}
+        owner_second_headers = {"Authorization": f"Bearer {owner_token_b}"}
+        other_headers = {"Authorization": f"Bearer {other_token}"}
+
+        # The signed user context cannot be used to revoke a different user's sessions.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with connect() as db:
+                set_authenticated_user_context(db, user_id)
+                db.execute(
+                    "SELECT holding_private.revoke_user_sessions(?,?)",
+                    (other_user_id, int(time.time())),
+                )
+        assert client.get("/api/auth/me", headers=other_headers).status_code == 200
+
+        response = client.post("/api/auth/logout-all", headers=owner_headers)
+        assert response.status_code == 200
+        assert response.json()["revoked_sessions"] == 2
+        assert client.get("/api/auth/me", headers=owner_headers).status_code == 401
+        assert client.get("/api/auth/me", headers=owner_second_headers).status_code == 401
+        assert client.get("/api/auth/me", headers=other_headers).status_code == 200
