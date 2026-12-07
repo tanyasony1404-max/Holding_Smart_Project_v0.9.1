@@ -141,13 +141,6 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert document_download.status_code == 200
         assert document_download.content == document_bytes
 
-        cross_tenant_document = client.get(
-            f"/api/contracts/{contract_id}/documents?company_id={other_company}",
-            headers=headers,
-        )
-        assert cross_tenant_document.status_code == 404
-
-        # Create a second tenant, then query the base table directly.
         other_company = company + "-other"
         create_user_membership(
             email, "PostgreSQL CI Manager", password, other_company, "manager"
@@ -159,6 +152,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         })
         assert other_contract.status_code == 201
 
+        cross_tenant_document = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={other_company}",
+            headers=headers,
+        )
+        assert cross_tenant_document.status_code == 404
+
+        # Query the base tables across the two registered tenants.
         # The runtime connection is neither superuser nor table owner and has no DDL rights.
         with connect() as db:
             role = db.execute(
