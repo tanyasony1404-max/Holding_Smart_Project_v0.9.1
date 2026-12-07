@@ -323,6 +323,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert purchase_order.status_code == 201
         order_id = purchase_order.json()["id"]
 
+        warehouse = client.post("/api/commercial/warehouses", headers=headers, json={
+            "company_id": company, "warehouse_code": "PG-MAIN",
+            "name": "PostgreSQL Main Warehouse", "is_default": True,
+        })
+        assert warehouse.status_code == 201
+        warehouse_id = warehouse.json()["id"]
+
         rfq_register = client.get(
             "/api/commercial/rfqs?company_id=" + company,
             headers=headers,
@@ -375,6 +382,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             json={
                 "company_id": company,
                 "receipt_number": "PG-GRN-001",
+                "warehouse_id": warehouse_id,
                 "amount_minor": 125000,
                 "notes": "Full delivery",
                 "items": [{"order_item_id": item.json()["id"], "quantity_milli": 1000}],
@@ -410,6 +418,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert listed_receipt_item["returned_quantity_milli"] == 40
         assert listed_receipt_item["remaining_returnable_quantity_milli"] == 960
 
+        inventory = client.get("/api/commercial/inventory?company_id=" + company, headers=headers)
+        assert inventory.status_code == 200
+        assert inventory.json()[0]["warehouse_id"] == warehouse_id
+        assert inventory.json()[0]["received_quantity_milli"] == 1000
+        assert inventory.json()[0]["returned_quantity_milli"] == 40
+        assert inventory.json()[0]["on_hand_quantity_milli"] == 960
+
         # Database triggers must reject over-delivery even when the API is bypassed.
         with pytest.raises(psycopg.errors.CheckViolation, match="received quantity exceeds ordered quantity"):
             with connect() as invalid_db:
@@ -418,9 +433,9 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 )
                 extra_receipt = invalid_db.execute(
                     """INSERT INTO purchase_order_receipts(
-                           order_id,receipt_number,amount_minor,notes
-                       ) VALUES(?,?,?,?) RETURNING id""",
-                    (order_id, "PG-GRN-BYPASS", 125, "trigger bypass test"),
+                           order_id,warehouse_id,receipt_number,amount_minor,notes
+                       ) VALUES(?,?,?,?,?) RETURNING id""",
+                    (order_id, warehouse_id, "PG-GRN-BYPASS", 125, "trigger bypass test"),
                 ).fetchone()
                 invalid_db.execute(
                     """INSERT INTO purchase_order_receipt_items(
@@ -456,6 +471,10 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
 
         # No signed tenant context means child allocation tables reveal no records.
         with connect() as db:
+            assert db.execute(
+                "SELECT id FROM warehouses WHERE company_id=?",
+                (company,),
+            ).fetchall() == []
             assert db.execute(
                 "SELECT id FROM purchase_order_receipt_items WHERE order_id=?",
                 (order_id,),

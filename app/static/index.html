@@ -21,6 +21,7 @@
       <button class="nav-item" data-view="suppliers">تأمین‌کنندگان</button>
       <button class="nav-item" data-view="rfqs">استعلام و پیشنهادها</button>
       <button class="nav-item" data-view="orders">سفارش، رسید و مرجوعی</button>
+      <button class="nav-item" data-view="inventory">انبار و موجودی</button>
       <button class="nav-item" data-view="audit">ممیزی رویدادها</button>
       <p class="sidebar-note">نسخه توسعه‌ای — پیش از استفاده عملیاتی، احراز هویت و مجوزها باید تکمیل شوند.</p>
     </aside>
@@ -116,6 +117,7 @@
           <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
           <label>شناسه سفارش<input name="order_id" type="number" min="1" required></label>
           <label>شماره رسید<input name="receipt_number" required></label>
+          <label>انبار مقصد<select name="warehouse_id" required><option value="">ابتدا انبارها را در بخش «انبار و موجودی» تعریف کنید.</option></select></label>
           <div class="wide allocation-toolbar"><button id="load-receipt-items" type="button">بارگذاری اقلام قابل تحویل</button><p class="muted">مقدار تحویل هر قلم را وارد کنید؛ جمع مبلغ به‌صورت خودکار محاسبه می‌شود.</p></div>
           <div class="wide allocation-list" id="receipt-allocation-list"><p class="muted">ابتدا شناسه شرکت و سفارش را وارد و اقلام قابل تحویل را بارگذاری کنید.</p></div>
           <label>جمع مبلغ تحویلی (ریال)<input name="amount_minor" type="number" min="1" readonly required></label>
@@ -137,6 +139,27 @@
         </form>
         <div class="panel"><div class="panel-heading"><h2>دفتر سفارش‌های خرید</h2><button id="refresh-orders" type="button">بروزرسانی</button></div><label class="wide">شناسه شرکت برای فهرست<input id="order-company" value="company-demo"></label><div class="table-wrap"><table><thead><tr><th>شماره سفارش</th><th>تأمین‌کننده</th><th>وضعیت</th><th>مبلغ سفارش</th><th>دریافت‌شده</th><th>مانده</th></tr></thead><tbody id="orders-table"><tr><td colspan="6">برای نمایش سفارش‌ها بروزرسانی کنید.</td></tr></tbody></table></div></div>
         <div id="order-result" class="result" aria-live="polite"></div>
+      <section id="view-inventory" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">مدیریت کالا</p><h1>انبار و موجودی</h1><p class="muted">تعریف انبارهای شرکت و مشاهده موجودی خالص بر اساس رسیدها پس از کسر مرجوعی‌ها</p></div></div>
+        <form id="warehouse-form" class="panel form-grid">
+          <h2 class="wide">تعریف انبار</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>کد انبار<input name="warehouse_code" maxlength="80" required></label>
+          <label>نام انبار<input name="name" maxlength="240" required></label>
+          <label>موقعیت / نشانی<input name="location" maxlength="500"></label>
+          <label>انبار پیش‌فرض شرکت<input name="is_default" type="checkbox"></label>
+          <button class="primary wide">ثبت انبار</button>
+        </form>
+        <div class="panel">
+          <div class="panel-heading"><h2>دفتر انبارها</h2><button id="refresh-warehouses" type="button">بروزرسانی</button></div>
+          <div class="table-wrap"><table><thead><tr><th>کد</th><th>نام</th><th>موقعیت</th><th>وضعیت</th><th>پیش‌فرض</th></tr></thead><tbody id="warehouses-table"><tr><td colspan="5">برای مشاهده، شناسه شرکت را وارد کنید.</td></tr></tbody></table></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><h2>مانده موجودی</h2><button id="refresh-inventory" type="button">محاسبه مجدد</button></div>
+          <div class="table-wrap"><table><thead><tr><th>انبار</th><th>شماره قلم سفارش</th><th>شرح</th><th>واحد</th><th>دریافت‌شده</th><th>مرجوع‌شده</th><th>موجودی خالص</th></tr></thead><tbody id="inventory-table"><tr><td colspan="7">هنوز موجودی ثبت‌شده‌ای برای نمایش وجود ندارد.</td></tr></tbody></table></div>
+        </div>
+        <div class="result" id="warehouse-result" aria-live="polite"></div>
+      </section>
       <section id="view-audit" class="view hidden">
         <div class="page-heading"><div><p class="eyebrow">کنترل و نظارت</p><h1>رویدادهای ممیزی</h1><p class="muted">مشاهده تاریخچه تغییرات ثبت‌شده برای شرکت انتخاب‌شده؛ نیازمند نقش مدیر یا بالاتر.</p></div></div>
         <div class="panel"><div class="form-grid"><label>شناسه شرکت<input id="audit-company" value="company-demo"></label><label>تعداد رویدادها<select id="audit-limit"><option value="50">۵۰ رویداد</option><option value="100" selected>۱۰۰ رویداد</option><option value="200">۲۰۰ رویداد</option></select></label><div class="wide"><button class="primary" id="refresh-audit" type="button">بارگذاری رویدادها</button></div></div></div>

@@ -13,7 +13,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-version-form"' in page.text
         assert 'id="contract-versions-table"' in page.text
         assert 'id="template-choice"' in page.text
-        assert 'id="view-audit"' in page.text
+        assert 'id="view-inventory"' in page.text
+    assert 'data-view="inventory"' in page.text
+    assert 'name="warehouse_id"' in page.text
+    assert 'id="view-audit"' in page.text
         assert 'id="purchase-order-item-form"' in page.text
         assert 'id="order-items-table"' in page.text
         assert 'id="receipts-table"' in page.text

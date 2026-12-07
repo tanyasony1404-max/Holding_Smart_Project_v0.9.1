@@ -45,6 +45,12 @@ CI run #275 validates code, PostgreSQL integration, full Compose startup and sou
 - Guided dashboard receipt/return allocation forms calculate the amount from each entered line quantity; manual JSON entry is not required.
 - API and database triggers enforce allocation quantity and monetary invariants.
 
+### Warehouse and inventory
+- Company-scoped warehouse register with unique codes and one default warehouse per company.
+- New receipt requires an active destination warehouse belonging to the same company as the purchase order.
+- Warehouse-specific on-hand stock is derived from receipt item allocations less supplier-return allocations; historical receipts remain unassigned rather than being silently reallocated.
+- Persian RTL dashboard includes warehouse register and current inventory view; receipt entry loads the company's warehouse list.
+
 ### Dashboard, documents and audit
 - Persian RTL responsive dashboard and role-gated views for contracts, templates, suppliers, RFQs/quotations, POs, receipts/returns and audit.
 - Live dashboard counts for contracts, suppliers, open RFQs and POs in progress.

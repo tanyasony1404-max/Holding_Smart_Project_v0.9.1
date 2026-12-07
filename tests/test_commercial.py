@@ -87,6 +87,17 @@ def test_non_invited_supplier_cannot_quote():
 
 def test_partial_receipts_full_receipt_and_return_limits():
     with TestClient(app) as client:
+        warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": "co-receipt", "warehouse_code": "MAIN",
+            "name": "انبار اصلی", "is_default": True,
+        })
+        assert warehouse.status_code == 201
+        warehouse_id = warehouse.json()["id"]
+        assert warehouse.json()["is_default"] == 1
+        other_warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": "other-company", "warehouse_code": "OTHER",
+            "name": "انبار شرکت دیگر",
+        }).json()
         supplier = client.post("/api/commercial/suppliers", json={
             "company_id": "co-receipt", "supplier_code": "SUP-R", "name": "تأمین‌کننده"
         }).json()
@@ -109,7 +120,7 @@ def test_partial_receipts_full_receipt_and_return_limits():
         })
         assert item.status_code == 201
         assert client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
-            "company_id": "co-receipt", "receipt_number": "GRN-0",
+            "company_id": "co-receipt", "warehouse_id": warehouse_id, "receipt_number": "GRN-0",
             "amount_minor": 100, "notes": "قبل از صدور",
             "items": [{"order_item_id": item.json()["id"], "quantity_milli": 100}]
         }).status_code == 409
@@ -118,8 +129,18 @@ def test_partial_receipts_full_receipt_and_return_limits():
             f"/api/commercial/purchase-orders/{order_id}/issue?company_id=co-receipt"
         ).status_code == 200
 
+        wrong_warehouse = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/receipts",
+            json={
+                "company_id": "co-receipt", "warehouse_id": other_warehouse["id"],
+                "receipt_number": "GRN-WRONG-WAREHOUSE", "amount_minor": 1,
+                "items": [{"order_item_id": item.json()["id"], "quantity_milli": 1}],
+            },
+        )
+        assert wrong_warehouse.status_code == 404
+
         first = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
-            "company_id": "co-receipt", "receipt_number": "GRN-1", "amount_minor": 400,
+            "company_id": "co-receipt", "warehouse_id": warehouse_id, "receipt_number": "GRN-1", "amount_minor": 400,
             "items": [{"order_item_id": item.json()["id"], "quantity_milli": 400}]
         })
         assert first.status_code == 201
@@ -127,13 +148,13 @@ def test_partial_receipts_full_receipt_and_return_limits():
         assert first.json()["order_status"] == "issued"
 
         too_much = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
-            "company_id": "co-receipt", "receipt_number": "GRN-OVER", "amount_minor": 601,
+            "company_id": "co-receipt", "warehouse_id": warehouse_id, "receipt_number": "GRN-OVER", "amount_minor": 601,
             "items": [{"order_item_id": item.json()["id"], "quantity_milli": 601}]
         })
         assert too_much.status_code == 409
 
         second = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
-            "company_id": "co-receipt", "receipt_number": "GRN-2", "amount_minor": 600,
+            "company_id": "co-receipt", "warehouse_id": warehouse_id, "receipt_number": "GRN-2", "amount_minor": 600,
             "items": [{"order_item_id": item.json()["id"], "quantity_milli": 600}]
         })
         assert second.status_code == 201
@@ -180,6 +201,21 @@ def test_partial_receipts_full_receipt_and_return_limits():
         assert order_register.json()[0]["received_amount_minor"] == 1000
         assert order_register.json()[0]["returned_amount_minor"] == 150
         assert order_register.json()[0]["outstanding_amount_minor"] == 0
+
+        inventory = client.get("/api/commercial/inventory?company_id=co-receipt")
+        assert inventory.status_code == 200
+        assert len(inventory.json()) == 1
+        stock = inventory.json()[0]
+        assert stock["warehouse_id"] == warehouse_id
+        assert stock["received_quantity_milli"] == 1000
+        assert stock["returned_quantity_milli"] == 150
+        assert stock["on_hand_quantity_milli"] == 850
+
+        scoped_inventory = client.get(
+            "/api/commercial/inventory?company_id=co-receipt&warehouse_id="+str(warehouse_id)
+        )
+        assert scoped_inventory.status_code == 200
+        assert len(scoped_inventory.json()) == 1
 
 
 def test_receipt_and_return_queries_enforce_company_scope():

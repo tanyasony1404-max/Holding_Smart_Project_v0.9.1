@@ -1,4 +1,4 @@
-const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const headers={"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){$$(".view").forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));$$(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders")loadOrders();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const headers={"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){$$(".view").forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));$$(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));
@@ -350,7 +350,7 @@ $("#receipt-form").addEventListener("submit",async e=>{
   if(!items.length){toast("حداقل یک قلم و مقدار تحویل ثبت کنید");return}
   const amount=Number(d.amount_minor||0);
   if(amount<=0){toast("جمع مبلغ رسید باید بزرگ‌تر از صفر باشد");return}
-  const payload={company_id:d.company_id,receipt_number:d.receipt_number,amount_minor:amount,notes:d.notes||"",items};
+  const payload={company_id:d.company_id,warehouse_id:Number(d.warehouse_id),receipt_number:d.receipt_number,amount_minor:amount,notes:d.notes||"",items};
   try{
     const orderId=Number(d.order_id);
     const r=await request(`/api/commercial/purchase-orders/${orderId}/receipts`,{method:"POST",body:JSON.stringify(payload)});
@@ -384,6 +384,45 @@ $("#return-form").addEventListener("submit",async e=>{
 });
 $("#refresh-orders").addEventListener("click",loadOrders);
 
+
+async function loadWarehouseOptions(){
+  const company=($("#receipt-form [name=company_id]")?.value||"company-demo").trim();
+  const select=$("#receipt-form [name=warehouse_id]");
+  if(!company||!select)return;
+  try{
+    const rows=await request("/api/commercial/warehouses?company_id="+encodeURIComponent(company));
+    const previous=select.value;
+    select.innerHTML=rows.length?rows.map(w=>"<option value=\""+Number(w.id)+"\">"+escapeHtml(w.warehouse_code)+" — "+escapeHtml(w.name)+(w.is_default?" (پیش‌فرض)":"")+"</option>").join(""):'<option value="">ابتدا در بخش انبار و موجودی انبار تعریف کنید</option>';
+    if(rows.some(w=>String(w.id)===previous))select.value=previous;
+    else if(rows.length){const preferred=rows.find(w=>w.is_default)||rows[0];select.value=String(preferred.id)}
+  }catch(err){select.innerHTML='<option value="">خطا در بارگذاری انبارها</option>';toast(err.message)}
+}
+async function loadWarehouses(){
+  const company=($("#warehouse-form [name=company_id]")?.value||"company-demo").trim();
+  if(!company)return;
+  try{
+    const rows=await request("/api/commercial/warehouses?company_id="+encodeURIComponent(company));
+    $("#warehouses-table").innerHTML=rows.length?rows.map(w=>"<tr><td>"+escapeHtml(w.warehouse_code)+"</td><td>"+escapeHtml(w.name)+"</td><td>"+escapeHtml(w.location||"—")+"</td><td>"+(w.is_active?"فعال":"غیرفعال")+"</td><td>"+(w.is_default?"بله":"—")+"</td></tr>").join(""):'<tr><td colspan="5">انبار تعریف نشده است.</td></tr>';
+    const inventory=await request("/api/commercial/inventory?company_id="+encodeURIComponent(company));
+    $("#inventory-table").innerHTML=inventory.length?inventory.map(x=>"<tr><td>"+escapeHtml(x.warehouse_code)+" — "+escapeHtml(x.warehouse_name)+"</td><td>"+escapeHtml(x.item_number)+"</td><td>"+escapeHtml(x.description)+"</td><td>"+escapeHtml(x.unit)+"</td><td>"+(Number(x.received_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</td><td>"+(Number(x.returned_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</td><td><strong>"+(Number(x.on_hand_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</strong></td></tr>").join(""):'<tr><td colspan="7">موجودی‌ای برای انبارهای این شرکت ثبت نشده است.</td></tr>';
+  }catch(err){$("#warehouses-table").innerHTML='<tr><td colspan="5">'+escapeHtml(err.message)+'</td></tr>';$("#inventory-table").innerHTML='<tr><td colspan="7">'+escapeHtml(err.message)+'</td></tr>';toast(err.message)}
+}
+$("#warehouse-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const data=formData(e.currentTarget);
+  data.is_default=e.currentTarget.elements.is_default.checked;
+  try{
+    const result=await request("/api/commercial/warehouses",{method:"POST",body:JSON.stringify(data)});
+    $("#warehouse-result").textContent="انبار "+result.warehouse_code+" ثبت شد.";
+    toast("انبار ثبت شد");
+    await loadWarehouses();
+    await loadWarehouseOptions();
+  }catch(err){$("#warehouse-result").textContent=err.message;toast(err.message)}
+});
+$("#refresh-warehouses").addEventListener("click",loadWarehouses);
+$("#refresh-inventory").addEventListener("click",loadWarehouses);
+$("#warehouse-form [name=company_id]").addEventListener("change",loadWarehouses);
+$("#receipt-form [name=company_id]").addEventListener("change",loadWarehouseOptions);
 
 async function loadAudit(){
   const company=($("#audit-company")?.value||"").trim();

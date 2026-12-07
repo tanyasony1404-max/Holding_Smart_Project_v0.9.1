@@ -19,6 +19,19 @@ def initialize_commercial() -> None:
         return
     with connect() as db:
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS warehouses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            warehouse_code TEXT NOT NULL,
+            name TEXT NOT NULL,
+            location TEXT NOT NULL DEFAULT '',
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+            is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id, warehouse_code)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_warehouses_company_default
+            ON warehouses(company_id) WHERE is_default=1;
         CREATE TABLE IF NOT EXISTS suppliers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             company_id TEXT NOT NULL,
@@ -118,6 +131,25 @@ def initialize_commercial() -> None:
         );
         """)
         # Forward-compatible SQLite schema adjustments for existing local databases.
+        receipt_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(purchase_order_receipts)")
+        }
+        if "warehouse_id" not in receipt_columns:
+            db.execute(
+                "ALTER TABLE purchase_order_receipts ADD COLUMN warehouse_id INTEGER REFERENCES warehouses(id)"
+            )
+        db.execute(
+            """CREATE TRIGGER IF NOT EXISTS validate_receipt_warehouse
+               BEFORE INSERT ON purchase_order_receipts
+               BEGIN
+                   SELECT CASE WHEN NEW.warehouse_id IS NULL
+                       THEN RAISE(ABORT, 'receipt requires warehouse') END;
+                   SELECT CASE WHEN NOT EXISTS (
+                       SELECT 1 FROM purchase_orders p JOIN warehouses w ON w.company_id=p.company_id
+                       WHERE p.id=NEW.order_id AND w.id=NEW.warehouse_id AND w.is_active=1
+                   ) THEN RAISE(ABORT, 'receipt warehouse/company mismatch or inactive') END;
+               END"""
+        )
         return_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(purchase_order_returns)")
         }
@@ -658,6 +690,14 @@ def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = De
 
 
 
+class WarehouseCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    warehouse_code: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=240)
+    location: str = Field(default="", max_length=500)
+    is_default: bool = False
+
+
 class PurchaseReceiptItemCreate(BaseModel):
     order_item_id: int = Field(gt=0)
     quantity_milli: int = Field(gt=0)
@@ -667,6 +707,7 @@ class PurchaseReceiptCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
     receipt_number: str = Field(min_length=1, max_length=100)
     amount_minor: int = Field(gt=0)
+    warehouse_id: int = Field(gt=0)
     notes: str = Field(default="", max_length=4000)
     items: list[PurchaseReceiptItemCreate] = Field(min_length=1)
 
@@ -682,6 +723,86 @@ class PurchaseReturnCreate(BaseModel):
     amount_minor: int = Field(gt=0)
     reason: str = Field(min_length=1, max_length=4000)
     items: list[PurchaseReturnItemCreate] = Field(min_length=1)
+
+
+@router.post("/warehouses", status_code=201)
+def create_warehouse(payload: WarehouseCreate, actor: dict | None = Depends(current_actor_optional)):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "manager")
+        if is_postgres():
+            db.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (payload.company_id,))
+        existing = db.execute(
+            "SELECT COUNT(*) AS total FROM warehouses WHERE company_id=?",
+            (payload.company_id,),
+        ).fetchone()["total"]
+        is_default = bool(payload.is_default or existing == 0)
+        if is_default:
+            db.execute("UPDATE warehouses SET is_default=0 WHERE company_id=?", (payload.company_id,))
+        try:
+            cur = db.execute(
+                """INSERT INTO warehouses(company_id,warehouse_code,name,location,is_default)
+                   VALUES(?,?,?,?,?)""",
+                (payload.company_id,payload.warehouse_code,payload.name,payload.location,1 if is_default else 0),
+            )
+        except Exception as exc:
+            _unique_error(exc, "کد انبار در این شرکت تکراری است")
+        row = dict(db.execute("SELECT * FROM warehouses WHERE id=?", (cur.lastrowid,)).fetchone())
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="warehouse", entity_id=cur.lastrowid, action="warehouse.created",
+            details={"warehouse_code":payload.warehouse_code,"name":payload.name,"is_default":is_default},
+        )
+        return row
+
+
+@router.get("/warehouses")
+def list_warehouses(company_id: str, actor: dict | None = Depends(current_actor_optional)):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        rows = db.execute(
+            "SELECT * FROM warehouses WHERE company_id=? ORDER BY is_default DESC,name,id",
+            (company_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@router.get("/inventory")
+def list_inventory(
+    company_id: str,
+    warehouse_id: int | None = Query(default=None, gt=0),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Net stock by warehouse and purchase-order item, after supplier returns."""
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        parameters: list[object] = [company_id]
+        warehouse_filter = ""
+        if warehouse_id is not None:
+            warehouse_filter = " AND w.id=?"
+            parameters.append(warehouse_id)
+        rows = db.execute(
+            f"""SELECT w.id AS warehouse_id,w.warehouse_code,w.name AS warehouse_name,
+                       oi.id AS order_item_id,oi.item_number,oi.description,oi.unit,
+                       SUM(ri.quantity_milli) AS received_quantity_milli,
+                       SUM(COALESCE(ret.returned_quantity_milli,0)) AS returned_quantity_milli,
+                       SUM(ri.quantity_milli-COALESCE(ret.returned_quantity_milli,0))
+                           AS on_hand_quantity_milli
+                FROM warehouses w
+                JOIN purchase_orders p ON p.company_id=w.company_id
+                JOIN purchase_order_receipts r ON r.order_id=p.id AND r.warehouse_id=w.id
+                JOIN purchase_order_receipt_items ri ON ri.order_id=p.id AND ri.receipt_id=r.id
+                JOIN purchase_order_items oi ON oi.order_id=p.id AND oi.id=ri.order_item_id
+                LEFT JOIN (
+                    SELECT receipt_item_id,SUM(quantity_milli) AS returned_quantity_milli
+                    FROM purchase_order_return_items GROUP BY receipt_item_id
+                ) ret ON ret.receipt_item_id=ri.id
+                WHERE w.company_id=?{warehouse_filter}
+                GROUP BY w.id,w.warehouse_code,w.name,oi.id,oi.item_number,oi.description,oi.unit
+                ORDER BY w.warehouse_code,oi.item_number,oi.id""",
+            parameters,
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 
 def _unique_ints(values: list[int]) -> bool:
@@ -711,6 +832,14 @@ def record_purchase_receipt(
             raise HTTPException(404, "سفارش خرید یافت نشد")
         if order["status"] not in ("issued", "received"):
             raise HTTPException(409, "فقط سفارش صادرشده قابل ثبت رسید است")
+
+        warehouse = db.execute(
+            """SELECT id,warehouse_code,name FROM warehouses
+               WHERE id=? AND company_id=? AND is_active=1""",
+            (payload.warehouse_id,payload.company_id),
+        ).fetchone()
+        if warehouse is None:
+            raise HTTPException(404, "انبار فعال متعلق به این شرکت یافت نشد")
 
         placeholders = ",".join("?" for _ in item_ids)
         order_items = db.execute(
@@ -764,9 +893,10 @@ def record_purchase_receipt(
 
         try:
             cur = db.execute(
-                """INSERT INTO purchase_order_receipts(order_id,receipt_number,amount_minor,notes)
-                   VALUES(?,?,?,?)""",
-                (order_id, payload.receipt_number, calculated_amount, payload.notes),
+                """INSERT INTO purchase_order_receipts(
+                       order_id,warehouse_id,receipt_number,amount_minor,notes
+                   ) VALUES(?,?,?,?,?)""",
+                (order_id,payload.warehouse_id,payload.receipt_number,calculated_amount,payload.notes),
             )
         except Exception as exc:
             _unique_error(exc, "شماره رسید برای این سفارش تکراری است")
@@ -802,6 +932,8 @@ def record_purchase_receipt(
             action="purchase_order.receipt_recorded",
             details={
                 "order_id": order_id, "receipt_number": payload.receipt_number,
+                "warehouse_id": payload.warehouse_id,
+                "warehouse_code": warehouse["warehouse_code"],
                 "amount_minor": calculated_amount, "order_status": new_status,
                 "items": allocated,
             },
@@ -830,10 +962,12 @@ def list_purchase_receipts(
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
         rows = db.execute(
-            """SELECT r.*,
+            """SELECT r.*,w.warehouse_code,w.name AS warehouse_name,
                       COALESCE((SELECT SUM(x.amount_minor) FROM purchase_order_returns x
                                 WHERE x.receipt_id=r.id),0) AS returned_amount_minor
-               FROM purchase_order_receipts r WHERE r.order_id=? ORDER BY r.id""",
+               FROM purchase_order_receipts r
+               LEFT JOIN warehouses w ON w.id=r.warehouse_id
+               WHERE r.order_id=? ORDER BY r.id""",
             (order_id,),
         ).fetchall()
         result = []
