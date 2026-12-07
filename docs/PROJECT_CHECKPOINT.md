@@ -4,14 +4,15 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline on `main`: `657bc6c18e5206af7b1882694bb195eae62a44fb`
+- Source baseline on `main`: `659f2020ce99bdb5f35183daeec6c3b1599439dc`
 - Windows portable application package originally merged in commit: `4b59f4ac1cde3726119190e204605ea309424624`
 - PR #7 (first-run authenticated company context) merged to `main` on 2026-12-07: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/7
 - PR #8 (Windows portable AES document-key decoding) merged to `main` on 2026-12-07: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/8
 - PR #9 (dashboard navigation and contract attachment UI) merged to `main` on 2026-12-07: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/9
-- GitHub Actions run #363 on merged `main`: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47897696965
-- Verified main commit: `657bc6c18e5206af7b1882694bb195eae62a44fb`
-- Overall CI conclusion: **success**
+- PR #10 (browser security headers, API no-store controls and production API-docs gating) merged to `main` on 2026-12-07: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/10
+- Last successful GitHub Actions run #364 (on pre-PR-10 commit `3227bce047e844005c58bd09dd8bdcaf3bcefc39`): https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47898662018
+- Verified current main commit: `659f2020ce99bdb5f35183daeec6c3b1599439dc`
+- Last pre-PR-10 CI conclusion: **success**; no GitHub Actions run is currently recorded for PR #10 or merge commit `659f2020ce99bdb5f35183daeec6c3b1599439dc`.
 - Main Linux test suite: **44 passed, 5 skipped, 1 dependency deprecation warning**
 - Windows SQLite test suite: **44 passed, 5 skipped, 1 dependency deprecation warning**
 - Separate PostgreSQL 16 integration job: **5 passed**
@@ -29,7 +30,7 @@
 - Extracted portable ZIP SHA-256: `2c8f072460e1405d734e286a02dc4f3a74fbcad28773f70f569eaf5c642adc3c`.
 - Extracted source ZIP SHA-256: `56e6379ab288283be4eef3995d84ac71a5953324809be959458c481bea18fac7`.
 
-CI run #363 validates the merged `main` tree across Linux/SQLite, Windows/SQLite and PostgreSQL 16, including automated first-manager provisioning, authenticated dashboard company selection, strict decoding of padded and unpadded AES document keys, safe dashboard view switching, and the self-contained Windows portable package. The package is a local single-machine SQLite demo/development build, not a production installer or multi-user PostgreSQL deployment. The source ZIP is source code and `MANIFEST.sha256`, not a database backup.
+CI run #364 validates the preceding `main` tree at `3227bce047e844005c58bd09dd8bdcaf3bcefc39` across Linux/SQLite, Windows/SQLite and PostgreSQL 16, including automated first-manager provisioning, authenticated dashboard company selection, strict decoding of padded and unpadded AES document keys, safe dashboard view switching, and the self-contained Windows portable package. The package is a local single-machine SQLite demo/development build, not a production installer or multi-user PostgreSQL deployment. The source ZIP is source code and `MANIFEST.sha256`, not a database backup.
 
 ## Implemented capabilities
 
@@ -126,7 +127,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #363 generated and verified `MANIFEST.sha256` (63 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 63 files. The Windows portable ZIP was independently checked: 969 package file hashes matched `SHA256SUMS.txt` with zero missing files or mismatches. The source bundle and manifest are uploaded as GitHub Actions artifacts. The separate Windows portable package includes `SHA256SUMS.txt` for package file verification.
+CI run #364 generated and verified `MANIFEST.sha256` (63 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 63 files. The Windows portable ZIP was independently checked: 969 package file hashes matched `SHA256SUMS.txt` with zero missing files or mismatches. The source bundle and manifest are uploaded as GitHub Actions artifacts. The separate Windows portable package includes `SHA256SUMS.txt` for package file verification.
 
 Local commands:
 
@@ -136,6 +137,17 @@ python -m scripts.release_manifest verify
 ```
 
 The manifest excludes secrets, private keys, database files, caches and virtual environments; it includes the non-secret `.env.example`.
+
+## Follow-up after PR #10 — 2026-12-07
+
+- Merged commit: `659f2020ce99bdb5f35183daeec6c3b1599439dc` (PR #10).
+- Application responses now include a restrictive dashboard Content-Security-Policy, `nosniff`, clickjacking protection, Referrer-Policy, Permissions-Policy, COOP and CORP. HSTS is sent only for HTTPS requests.
+- Company/business API responses use `Cache-Control: no-store`, `Pragma: no-cache` and `Expires: 0`.
+- Interactive Swagger/ReDoc consoles are disabled when authentication is required; the machine-readable `/openapi.json` endpoint remains available for health/deployment smoke checks.
+- Current `app/main.py` and `tests/test_security_headers.py` were compared against GitHub blob hashes and match the checked-out test copy exactly.
+- Local validation on that exact source content: Python compilation passed, `node --check app/static/app.js` passed, and SQLite/development pytest suite completed with **47 passed**. The PostgreSQL integration test module was excluded from this local run because `psycopg` is not installed in the local execution environment.
+- There is no new remote CI result for PR #10/current main. CI #364 is successful but ran before PR #10; do not treat its Windows, PostgreSQL, or portable-package checks as validation of commit `659f202`.
+- Windows portable and source artifacts from CI #364 predate PR #10 and must be rebuilt from the updated main tree before distributing them as this security-hardening release.
 
 ## Remaining production release gates
 
