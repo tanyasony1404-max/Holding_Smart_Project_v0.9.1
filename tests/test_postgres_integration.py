@@ -614,9 +614,8 @@ def test_postgres_login_throttle_persists_only_hmac_identifiers(monkeypatch):
     company = "pg-throttle-" + uuid.uuid4().hex[:12]
     email = "throttle-" + uuid.uuid4().hex[:10] + "@example.com"
     password = "Postgres-Throttle-Password-2026"
-    create_user_membership(email, "Throttle Integration User", password, company, "user")
-
     with TestClient(app) as client:
+        create_user_membership(email, "Throttle Integration User", password, company, "user")
         for attempt in range(5):
             response = client.post("/api/auth/login", json={
                 "email": email,
