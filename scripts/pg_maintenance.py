@@ -26,6 +26,13 @@ TAG_BYTES = 16
 CHUNK_BYTES = 1024 * 1024
 
 
+def _set_private_permissions(path: Path) -> None:
+    # POSIX mode bits are enforced by chmod. Windows uses inherited NTFS ACLs;
+    # os.chmod cannot express a private owner-only ACL there.
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+
+
 def _encryption_key(value: str | None = None) -> bytes:
     value = value if value is not None else os.getenv("HOLDING_BACKUP_ENCRYPTION_KEY", "")
     value = value.strip()
@@ -124,7 +131,7 @@ def _encrypt_file(source: Path, destination: Path, key: bytes) -> None:
         prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
     )
     temporary = Path(temporary_name)
-    os.chmod(temporary, 0o600)
+    _set_private_permissions(temporary)
     try:
         with os.fdopen(fd, "wb") as target, source.open("rb") as original:
             target.write(MAGIC)
@@ -136,7 +143,7 @@ def _encrypt_file(source: Path, destination: Path, key: bytes) -> None:
             target.flush()
             os.fsync(target.fileno())
         os.replace(temporary, destination)
-        os.chmod(destination, 0o600)
+        _set_private_permissions(destination)
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -167,7 +174,7 @@ def _decrypt_file(source: Path, destination: Path, key: bytes) -> None:
                 prefix=f".{destination.name}.", suffix=".decrypt", dir=destination.parent
             )
             temporary = Path(temporary_name)
-            os.chmod(temporary, 0o600)
+            _set_private_permissions(temporary)
             decryptor = Cipher(
                 algorithms.AES(key), modes.GCM(nonce, tag)
             ).decryptor()
