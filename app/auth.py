@@ -224,8 +224,13 @@ def _record_login_failure(db, entries: list[tuple[str, int]], now: int) -> int:
 
 
 def _clear_login_failures(db, entries: list[tuple[str, int]]) -> None:
-    for key_hash, _ in entries:
-        db.execute("DELETE FROM auth_login_throttle WHERE key_hash=?", (key_hash,))
+    # A successful login resets only that account's counter. Keep the shared
+    # client-IP bucket intact so one valid account cannot erase other failures.
+    if entries:
+        db.execute(
+            "DELETE FROM auth_login_throttle WHERE key_hash=?",
+            (entries[0][0],),
+        )
 
 
 def authenticate_token(token: str) -> dict[str, Any] | None:
