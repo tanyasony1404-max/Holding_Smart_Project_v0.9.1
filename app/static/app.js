@@ -206,9 +206,9 @@ function applyCompanyContext(memberships){
   setActiveCompanyContext(companies[0][0]);
 }
 function setWorkspaceEnabled(enabled){
-  $(".nav-item").forEach(item=>{item.disabled=!enabled});
+  Array.from(document.querySelectorAll(".nav-item")).forEach(item=>{item.disabled=!enabled});
   if(!enabled){
-    $(".view").forEach(view=>view.classList.add("hidden"));
+    Array.from(document.querySelectorAll(".view")).forEach(view=>view.classList.add("hidden"));
     $("#company-context").classList.add("hidden");
   }else{
     navigate("overview");
