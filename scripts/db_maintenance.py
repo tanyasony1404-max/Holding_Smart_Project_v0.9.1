@@ -73,7 +73,17 @@ def restore(source: Path, destination: Path) -> Path:
                     current.backup(snapshot)
                     snapshot.commit()
             integrity_check(safety_copy)
-        os.replace(temp_path, destination)
+        if destination.exists():
+            # Replacing an open SQLite file with os.replace is not reliable on
+            # Windows. SQLite's backup API updates the existing database through
+            # its own transaction and commits the restored image atomically.
+            with closing(sqlite3.connect(f"file:{temp_path}?mode=ro", uri=True)) as restored:
+                with closing(sqlite3.connect(destination)) as current:
+                    restored.backup(current)
+                    current.commit()
+            temp_path.unlink()
+        else:
+            os.replace(temp_path, destination)
         integrity_check(destination)
         return destination
     finally:
