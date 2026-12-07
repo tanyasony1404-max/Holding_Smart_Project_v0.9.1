@@ -127,7 +127,7 @@ jobs:
           for variable in PGPASSWORD PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGCONNECT_TIMEOUT PGAPPNAME; do
             if [[ -n "${!variable:-}" ]]; then args+=(--env "$variable=${!variable}"); fi
           done
-          exec docker run --rm --network host --volume /tmp:/tmp "${args[@]}" postgres:16-alpine pg_dump "$@"
+          exec docker run --rm --network host --user root --volume /tmp:/tmp "${args[@]}" postgres:16-alpine pg_dump "$@"
           SH
           cat > "$RUNNER_TEMP/holding-pg16-tools/pg_restore" <<'SH'
           #!/usr/bin/env bash
@@ -136,7 +136,7 @@ jobs:
           for variable in PGPASSWORD PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGCONNECT_TIMEOUT PGAPPNAME; do
             if [[ -n "${!variable:-}" ]]; then args+=(--env "$variable=${!variable}"); fi
           done
-          exec docker run --rm --network host --volume /tmp:/tmp "${args[@]}" postgres:16-alpine pg_restore "$@"
+          exec docker run --rm --network host --user root --volume /tmp:/tmp "${args[@]}" postgres:16-alpine pg_restore "$@"
           SH
           chmod +x "$RUNNER_TEMP/holding-pg16-tools/pg_dump" "$RUNNER_TEMP/holding-pg16-tools/pg_restore"
           echo "HOLDING_PG_DUMP_BIN=$RUNNER_TEMP/holding-pg16-tools/pg_dump" >> "$GITHUB_ENV"
