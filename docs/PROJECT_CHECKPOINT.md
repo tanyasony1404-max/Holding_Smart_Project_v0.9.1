@@ -4,9 +4,11 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline on `main`: `92f807a2d78156e1e8a15d441a0c57f48f25bcdf`
+- Source baseline on `main`: `2d241c681bd7518fd893a61ada19d8d21a64e9d1`
 - Windows portable application package originally merged in commit: `4b59f4ac1cde3726119190e204605ea309424624`
-- GitHub Actions run #347: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47886757824
+- PR #7 (first-run authenticated company context) merged to `main` on 2026-12-07: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/7
+- GitHub Actions run #354 on merged `main`: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47892053267
+- Verified main commit: `2d241c681bd7518fd893a61ada19d8d21a64e9d1`
 - Overall CI conclusion: **success**
 - Main Linux test suite: **41 passed, 5 skipped, 1 dependency deprecation warning**
 - Windows SQLite test suite: **41 passed, 5 skipped, 1 dependency deprecation warning**
@@ -21,9 +23,9 @@
 - Runtime PostgreSQL API database identity: `holding_app`
 - Source SHA-256 manifest: **63 files verified**
 - Clean-extracted source ZIP: **63 files verified against the included manifest**
-- Source bundle artifact ID `16091010371`; manifest artifact ID `16088858733`; Windows portable package artifact ID `16090186700` (27,206,583 bytes). All expire 2027-01-06.
+- Source bundle artifact ID `16092149026` (132,550-byte GitHub artifact; extracted source ZIP 138,438 bytes); manifest artifact ID `16092506545`; Windows portable package artifact ID `16091293475` (27,208,772-byte GitHub artifact; extracted package ZIP 27,400,318 bytes). All expire 2027-01-06.
 
-CI run #347 validates the merged `main` tree across Linux/SQLite, Windows/SQLite and PostgreSQL 16, including automated first-manager provisioning and the self-contained Windows portable package. The package is a local single-machine SQLite demo/development build, not a production installer or multi-user PostgreSQL deployment. The source ZIP is source code and `MANIFEST.sha256`, not a database backup.
+CI run #354 validates the merged `main` tree across Linux/SQLite, Windows/SQLite and PostgreSQL 16, including automated first-manager provisioning, authenticated dashboard company selection and the self-contained Windows portable package. The package is a local single-machine SQLite demo/development build, not a production installer or multi-user PostgreSQL deployment. The source ZIP is source code and `MANIFEST.sha256`, not a database backup.
 
 ## Implemented capabilities
 
@@ -60,6 +62,9 @@ CI run #347 validates the merged `main` tree across Linux/SQLite, Windows/SQLite
 
 ### Dashboard, documents and audit
 - Persian RTL responsive dashboard and role-gated views for contracts, templates, suppliers, RFQs/quotations, POs, receipts/returns and audit.
+- Authenticated company selector is populated from the signed-in user’s actual company memberships; the highest assigned role per company is displayed.
+- Switching companies synchronizes every company-scoped form, order register and audit filter; dashboard metrics query the active company rather than a hard-coded demo identifier.
+- With authentication required, operational navigation/views stay hidden until login and are cleared again on logout.
 - Live dashboard counts for contracts, suppliers, open RFQs and POs in progress.
 - Encrypted contract document storage with SHA-256, list and authorized download endpoints.
 - Contract/commercial mutations write audit events; runtime app role cannot update/delete audit rows.
@@ -114,7 +119,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #347 generated and verified `MANIFEST.sha256` (63 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 63 files. The source bundle and manifest are uploaded as GitHub Actions artifacts. The separate Windows portable package includes `SHA256SUMS.txt` for package file verification.
+CI run #354 generated and verified `MANIFEST.sha256` (63 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 63 files. The source bundle and manifest are uploaded as GitHub Actions artifacts. The separate Windows portable package includes `SHA256SUMS.txt` for package file verification.
 
 Local commands:
 
