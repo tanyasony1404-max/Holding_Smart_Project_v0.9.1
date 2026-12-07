@@ -111,7 +111,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
-const match = source.match(/function navigate\\(view\\)\\{([\\s\\S]*?)\\}\\$\\$\\("\\.nav-item"\\)\\.forEach/);
+const match = source.match(/function navigate\(view\)\{([\s\S]*?)\}\$\$\("\.nav-item"\)\.forEach/);
 assert.ok(match, "navigate() function was not found or its collection wiring changed");
 
 function makeElement(id, dataset = {}) {
