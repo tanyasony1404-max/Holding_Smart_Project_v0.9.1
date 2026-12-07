@@ -23,10 +23,11 @@
       <button class="nav-item" data-view="orders">سفارش، رسید و مرجوعی</button>
       <button class="nav-item" data-view="inventory">انبار و موجودی</button>
       <button class="nav-item" data-view="audit">ممیزی رویدادها</button>
-      <p class="sidebar-note">نسخه توسعه‌ای — پیش از استفاده عملیاتی، احراز هویت و مجوزها باید تکمیل شوند.</p>
+      <p class="sidebar-note">دسترسی‌ها بر اساس عضویت شرکت و سطح نقش کنترل می‌شوند؛ بهره‌برداری سازمانی نیازمند تأیید گیت‌های امنیتی و زیرساختی است.</p>
     </aside>
     <main class="content">
-      <section class="notice"><strong>محیط توسعه/آزمایش</strong><span>برای داده‌های محرمانه یا بهره‌برداری واقعی، فقط پس از استقرار کامل کنترل‌های امنیتی استفاده شود.</span></section>
+      <section class="notice"><strong>وضعیت اجرا</strong><span>احراز هویت و مجوزها بر اساس تنظیمات سرویس و عضویت شرکت کنترل می‌شوند؛ بهره‌برداری سازمانی منوط به تکمیل گیت‌های امنیتی و زیرساختی است.</span></section>
+      <section id="company-context" class="panel context-bar hidden" aria-label="شرکت فعال"><label for="company-switcher">شرکت فعال</label><select id="company-switcher" aria-label="انتخاب شرکت فعال"></select><span id="company-role" class="muted"></span></section>
       <section id="login-panel" class="panel form-grid hidden">
         <h2 class="wide">ورود امن به سامانه</h2>
         <p class="muted wide">ورود با حساب ایجادشده توسط مدیر سامانه انجام می‌شود.</p>
