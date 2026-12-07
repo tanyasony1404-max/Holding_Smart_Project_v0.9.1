@@ -4,19 +4,20 @@
 
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - Branch: `main`
-- Source baseline verified by CI: `8bf030d537b0d7c291a2ea9f495a948fb02e2385`
-- GitHub Actions run #283: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47826660710
+- Source baseline verified by CI: `9defa1acfc23a603dbf5d20ac683194811707e0f`
+- Merged to `main` in commit: `290fa8b175d30cbef660658c9f395f9cd6dd526d`
+- GitHub Actions run #288: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47827274611
 - Overall CI conclusion: **success**
-- Main test suite: **28 passed, 2 skipped, 1 dependency deprecation warning**
-- Separate PostgreSQL 16 integration job: **success**
+- Main test suite: **31 passed, 3 skipped, 1 dependency deprecation warning**
+- Separate PostgreSQL 16 integration job: **3 passed**
 - Python compilation, dashboard JavaScript syntax and Docker image build: **success**
 - Full PostgreSQL Docker Compose startup/health smoke: **success**
 - Runtime API database identity: `holding_app`
-- Source SHA-256 manifest: **52 files verified**
-- Source ZIP after clean extraction: **52 files verified against the included manifest**
-- Source bundle is uploaded as the `holding-smart-source-bundle` GitHub Actions artifact (30-day retention).
+- Source SHA-256 manifest: **53 files verified**
+- Source ZIP after clean extraction: **53 files verified against the included manifest**
+- Source manifest and bundle are uploaded as `holding-smart-source-manifest` and `holding-smart-source-bundle` artifacts (30-day retention; expiry 2027-01-06).
 
-CI run #283 validates code, PostgreSQL integration, full Compose startup and source handover at the baseline above. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
+CI run #288 validates the login-throttling changes together with the existing contract, commercial, warehouse and inventory baseline. The source archive contains source code and `MANIFEST.sha256`; it is not a database backup, signed installer or production deployment package.
 
 ## Implemented capabilities
 
@@ -60,9 +61,11 @@ CI run #283 validates code, PostgreSQL integration, full Compose startup and sou
 ### Identity, authorization and database
 - PBKDF2-HMAC-SHA256 password hashes and per-user random salts.
 - Opaque bearer sessions, 12-hour expiry and logout revocation.
+- Persistent login throttling: 5 failures per normalized account or 20 failures per client IP in a 15-minute window; a 15-minute lockout returns HTTP 429 with `Retry-After`.
+- Throttle identifiers are domain-separated HMAC-SHA256 values; raw email addresses and IP addresses are not stored. A successful login clears only the account counter, not the shared IP counter.
 - Company memberships and role ladder: `user`, `specialist`, `manager`, `senior_manager`.
 - PostgreSQL 16 with distinct bootstrap administrator, migrator, auth lookup, account provisioner and runtime app roles.
-- Eight ordered SQL migrations with checksum verification and advisory locking.
+- Ten ordered SQL migrations (001–010) with checksum verification and advisory locking; 009 adds warehouse inventory and 010 adds login throttling.
 - HMAC-signed short-lived tenant/user contexts and forced PostgreSQL RLS on principal business and identity/session tables.
 - Runtime `holding_app` is not superuser, has no BYPASSRLS, does not own application tables and cannot create schema objects.
 - Windows launcher, Dockerfile/Compose, separate account-provisioning profile, SQLite development maintenance and SHA-256 manifest utilities.
@@ -99,7 +102,7 @@ Full setup is documented in `README.md`.
 
 ## Source integrity
 
-CI run #283 generated and verified `MANIFEST.sha256` (51 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 52 files. The bundle is uploaded as `holding-smart-source-bundle` in the run above.
+CI run #288 generated and verified `MANIFEST.sha256` (53 source files), created the source ZIP, extracted it into a clean temporary directory and re-verified all 53 files. The manifest and bundle artifacts are uploaded in the run above.
 
 Local commands:
 
@@ -113,7 +116,8 @@ The manifest excludes secrets, private keys, database files, caches and virtual 
 ## Remaining production release gates
 
 - Independent security review and negative testing of RLS, SECURITY DEFINER functions, tenant/user HMAC contexts, grants and account provisioning.
-- Organization SSO/MFA, recovery, login throttling and administrator session revocation.
+- Organization SSO/MFA, account recovery and administrator session revocation.
+- Independent security review of rate-limit policy, trusted reverse-proxy identity handling and operational lockout recovery.
 - Separate legal/finance/executive permission groups and delegation policies matching the organization.
 - Independent WORM audit retention, signed hash-chain verification and retention jobs.
 - Secure attachment workflow with malware scanning, encryption, key rotation and controlled downloads.
