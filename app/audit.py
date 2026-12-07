@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
 import secrets
 from typing import Any
 
@@ -22,13 +23,18 @@ _HASH_FIELDS = (
     "version_number",
     "correlation_id",
     "details_json",
+    "occurred_at",
 )
 
 
 def _audit_event_hash(event: dict[str, Any], previous_hash: str) -> str:
     """Return a deterministic SHA-256 digest for one immutable audit event."""
     material = {"previous_hash": previous_hash}
-    material.update({field: event[field] for field in _HASH_FIELDS})
+    for field in _HASH_FIELDS:
+        value = event[field]
+        if field == "occurred_at" and isinstance(value, datetime):
+            value = value.isoformat(timespec="microseconds")
+        material[field] = value
     canonical = json.dumps(
         material, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
@@ -104,6 +110,7 @@ def write_audit(
     details_json = json.dumps(
         details or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
+    occurred_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
     if is_postgres():
         # Serialize chain appends per company for the lifetime of the caller's
@@ -130,13 +137,14 @@ def write_audit(
         "version_number": version_number,
         "correlation_id": correlation,
         "details_json": details_json,
+        "occurred_at": occurred_at,
     }
     event_hash = _audit_event_hash(event, previous_hash)
     db.execute(
         """INSERT INTO audit_events(
                company_id,actor_id,entity_type,entity_id,action,version_number,
-               correlation_id,details_json,previous_hash,event_hash
-           ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+               correlation_id,details_json,occurred_at,previous_hash,event_hash
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
         (
             company_id,
             actor_id,
@@ -146,6 +154,7 @@ def write_audit(
             version_number,
             correlation,
             details_json,
+            occurred_at,
             previous_hash,
             event_hash,
         ),
@@ -156,7 +165,7 @@ def verify_audit_integrity(db, company_id: str) -> dict[str, Any]:
     """Verify the current per-company chain and count pre-chain legacy events."""
     rows = db.execute(
         """SELECT id,company_id,actor_id,entity_type,entity_id,action,
-                  version_number,correlation_id,details_json,previous_hash,event_hash
+                  version_number,correlation_id,details_json,occurred_at,previous_hash,event_hash
            FROM audit_events
            WHERE company_id=?
            ORDER BY id ASC""",
