@@ -14,7 +14,11 @@ ALTER TABLE contract_templates
 UPDATE contract_templates SET is_official=0;
 
 ALTER TABLE contract_templates
-    ADD CONSTRAINT uq_contract_template_company_id UNIQUE(company_id,id);
+    ADD CONSTRAINT uq_contract_template_company_id UNIQUE(company_id,id),
+    ADD CONSTRAINT ck_contract_template_scope_owner CHECK (
+        (scope='company' AND owner_user_id IS NULL)
+        OR (scope='personal' AND owner_user_id IS NOT NULL)
+    );
 
 CREATE INDEX ix_contract_templates_company_scope_owner
     ON contract_templates(company_id,scope,owner_user_id,active);
@@ -57,6 +61,41 @@ INSERT INTO contract_template_versions(
 )
 SELECT company_id,id,current_version,name,body,category,'DRAFT',created_by
 FROM contract_templates;
+
+ALTER TABLE contract_templates
+    ADD CONSTRAINT fk_contract_template_published_version
+    FOREIGN KEY(company_id,id,published_version)
+    REFERENCES contract_template_versions(company_id,template_id,version_number)
+    ON DELETE RESTRICT;
+
+ALTER TABLE contract_templates
+    ADD CONSTRAINT ck_contract_template_published_pointer CHECK (
+        published_version IS NULL OR published_version <= current_version
+    );
+
+CREATE FUNCTION public.validate_contract_template_published_pointer()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+    IF NEW.published_version IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM contract_template_versions v
+        WHERE v.company_id=NEW.company_id
+          AND v.template_id=NEW.id
+          AND v.version_number=NEW.published_version
+          AND v.status='PUBLISHED'
+    ) THEN
+        RAISE EXCEPTION 'published template pointer must reference a published version';
+    END IF;
+    RETURN NEW;
+END;
+$;
+
+CREATE TRIGGER trg_contract_template_published_pointer
+BEFORE INSERT OR UPDATE OF published_version
+ON contract_templates
+FOR EACH ROW
+EXECUTE FUNCTION public.validate_contract_template_published_pointer();
 
 ALTER TABLE contract_template_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE contract_template_versions FORCE ROW LEVEL SECURITY;
@@ -139,6 +178,62 @@ BEFORE UPDATE OF name_snapshot,body_snapshot,category_snapshot
 ON contract_template_versions
 FOR EACH ROW
 EXECUTE FUNCTION public.prevent_template_snapshot_mutation_after_review();
+
+CREATE FUNCTION public.validate_contract_template_version_transition()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+DECLARE
+    v_scope TEXT;
+BEGIN
+    IF NEW.status = OLD.status THEN
+        RETURN NEW;
+    END IF;
+    SELECT scope INTO v_scope
+    FROM contract_templates
+    WHERE id=OLD.template_id AND company_id=OLD.company_id;
+    IF OLD.status IN ('DRAFT','REVIEW','APPROVED','PUBLISHED')
+       AND NEW.status='RETIRED' THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.status='DRAFT' AND NEW.status='REVIEW' THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.status='REVIEW' AND NEW.status='APPROVED' THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.status='APPROVED' AND NEW.status='PUBLISHED' THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.status='DRAFT' AND NEW.status='PUBLISHED' AND v_scope='personal' THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'invalid contract template version status transition: % -> %',
+        OLD.status, NEW.status;
+END;
+$;
+
+CREATE TRIGGER trg_contract_template_version_transition
+BEFORE UPDATE OF status
+ON contract_template_versions
+FOR EACH ROW
+EXECUTE FUNCTION public.validate_contract_template_version_transition();
+
+CREATE FUNCTION public.prevent_contract_template_version_delete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+    RAISE EXCEPTION 'contract template version history cannot be deleted';
+END;
+$;
+
+CREATE TRIGGER trg_contract_template_version_no_delete
+BEFORE DELETE ON contract_template_versions
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_contract_template_version_delete();
+
+REVOKE DELETE ON contract_template_versions FROM holding_app;
 
 ALTER TABLE contracts
     ADD COLUMN source_template_id BIGINT,
