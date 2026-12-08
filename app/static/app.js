@@ -216,7 +216,8 @@ async function loadContractAmendments(parentContractId,companyId){
         "<td>"+escapeHtml(row.amendment_title)+"</td><td>"+escapeHtml(amendmentTypeLabels[row.amendment_type]||row.amendment_type)+"</td>"+
         "<td>"+escapeHtml(row.parent_version_number)+"</td><td>"+escapeHtml(state)+"</td>"+
         "<td>"+escapeHtml(row.reason)+"<div class='muted'>"+escapeHtml(row.change_summary)+"</div></td>"+
-        "<td><button type='button' data-amendment-open-child='"+escapeHtml(row.amendment_contract_id)+"'>باز کردن پرونده</button></td></tr>";
+        "<td><button type='button' data-amendment-view='"+escapeHtml(row.amendment_contract_id)+"'>متن قبل / بعد</button> "+
+        "<button type='button' data-amendment-open-child='"+escapeHtml(row.amendment_contract_id)+"'>باز کردن پرونده</button></td></tr>";
     }).join(""):"<tr><td colspan='8'>برای این قرارداد الحاقیه‌ای ثبت نشده است.</td></tr>";
   }catch(err){
     body.innerHTML="<tr><td colspan='8'>"+escapeHtml(err.message)+"</td></tr>";
@@ -225,6 +226,8 @@ async function loadContractAmendments(parentContractId,companyId){
 }
 async function openContractAmendmentWorkbench(parent){
   const panel=$("#contract-amendment-panel");
+  $("#contract-amendment-child-lineage").classList.add("hidden");
+  $("#contract-amendment-diff").classList.add("hidden");
   const form=$("#contract-amendment-form");
   form.reset();
   const companyId=String($("#contract-form [name=company_id]")?.value||activeCompanyId||"").trim();
@@ -250,6 +253,18 @@ async function openContractAmendmentWorkbench(parent){
 }
 async function openAmendmentChildContract(contractId){
   const companyId=String($("#contract-form [name=company_id]")?.value||activeCompanyId||"").trim();
+  const lineagePanel=$("#contract-amendment-child-lineage");
+  lineagePanel.classList.add("hidden");
+  try{
+    const lineage=await request("/api/contracts/"+Number(contractId)+"/amendment?company_id="+encodeURIComponent(companyId));
+    $("#contract-amendment-child-lineage-text").textContent=
+      "این پرونده الحاقیه شماره "+lineage.amendment_number+" برای قرارداد مادر "+
+      lineage.parent_contract_number+" («"+lineage.parent_contract_title+"») و مبتنی بر نسخه "+
+      lineage.parent_version_number+" است. اثر انگشت نسخه مبنا: "+lineage.parent_version_sha256;
+    lineagePanel.classList.remove("hidden");
+  }catch(err){
+    // A regular contract has no amendment lineage; keep the optional panel hidden.
+  }
   $("#contract-version-form [name=company_id]").value=companyId;
   $("#contract-version-form [name=contract_id]").value=String(contractId);
   $("#contract-document-form [name=company_id]").value=companyId;
@@ -422,6 +437,24 @@ $("#refresh-contract-amendments").addEventListener("click",()=>{
   );
 });
 $("#contract-amendments-table").addEventListener("click",async e=>{
+  const viewButton=e.target.closest("[data-amendment-view]");
+  if(viewButton){
+    const form=$("#contract-amendment-form");
+    const companyId=form.elements.company_id.value;
+    const childId=Number(viewButton.dataset.amendmentView);
+    try{
+      const item=await request("/api/contracts/"+childId+"/amendment?company_id="+encodeURIComponent(companyId));
+      $("#contract-amendment-diff").innerHTML=
+        "<h3>"+escapeHtml(item.amendment_contract_number)+" — "+escapeHtml(item.amendment_title)+"</h3>"+
+        "<p><strong>نسخه مبنا:</strong> "+escapeHtml(item.parent_version_number)+
+        " | <strong>اثر انگشت نسخه مادر:</strong> <code>"+escapeHtml(item.parent_version_sha256)+"</code></p>"+
+        "<h4>متن قبل از تغییر</h4><pre class='diff-text'>"+escapeHtml(item.before_text)+"</pre>"+
+        "<h4>متن پیشنهادی / بعد از تغییر</h4><pre class='diff-text'>"+escapeHtml(item.after_text)+"</pre>";
+      $("#contract-amendment-diff").classList.remove("hidden");
+      $("#contract-amendment-diff").scrollIntoView({behavior:"smooth",block:"nearest"});
+    }catch(err){toast(err.message)}
+    return;
+  }
   const button=e.target.closest("[data-amendment-open-child]");
   if(!button)return;
   try{await openAmendmentChildContract(Number(button.dataset.amendmentOpenChild))}
