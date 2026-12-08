@@ -19,6 +19,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-versions-table"' in page.text
         assert 'id="contract-document-form"' in page.text
         assert 'id="contract-document-result"' in page.text
+        assert 'id="contract-obligation-register"' in page.text
+        assert 'id="contract-obligation-form"' in page.text
+        assert 'id="contract-obligations-table"' in page.text
+        assert 'id="refresh-contract-obligations"' in page.text
         assert 'id="refresh-contract-documents"' in page.text
         assert 'id="contract-documents-table"' in page.text
         assert 'id="template-choice"' in page.text
@@ -86,6 +90,9 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/contracts/" in js.text
         assert "/versions?company_id=" in js.text
         assert "loadContractVersions" in js.text
+        assert "loadContractObligationRegister" in js.text
+        assert "/api/contract-obligations?" in js.text
+        assert 'data-contract-obligations="' in js.text
         assert 'data-contract-versions="' in js.text
         assert "/api/audit?company_id=" in js.text
         assert "/items?company_id=" in js.text
@@ -142,6 +149,7 @@ const document = {
 const context = {
   document,
   loadContracts: () => calls.push("contracts"),
+  loadContractObligationRegister: () => calls.push("obligations"),
   loadTemplates: () => calls.push("templates"),
   loadSuppliers: () => calls.push("suppliers"),
   loadMetrics: () => calls.push("metrics"),
@@ -157,6 +165,7 @@ assert.equal(views.find(view => view.id === "view-contracts").classList.contains
 assert.equal(views.filter(view => view.classList.contains("hidden")).length, viewNames.length - 1);
 assert.equal(navItems.find(item => item.dataset.view === "contracts").classList.contains("active"), true);
 assert.equal(calls.includes("contracts"), true);
+assert.equal(calls.includes("obligations"), true);
 navigate("overview");
 assert.equal(views.find(view => view.id === "view-overview").classList.contains("hidden"), false);
 assert.equal(navItems.find(item => item.dataset.view === "overview").classList.contains("active"), true);
