@@ -99,6 +99,8 @@ def test_signature_evidence_is_bound_to_approved_version_and_document_hash(monke
         )
         assert listed.status_code == 200
         assert [row["id"] for row in listed.json()] == [evidence["id"]]
+        assert listed.json()[0]["current_version_number"] == contract["current_version"]
+        assert listed.json()[0]["version_number"] == contract["current_version"]
 
         # One signed-copy file may contain several authorized signers.
         second_signer = signature_payload(signed_copy["id"])
@@ -224,6 +226,15 @@ def test_signature_evidence_rejects_unapproved_wrong_contract_and_archived_case(
             json=signature_payload(approved_copy["id"]),
         )
         assert evidence.status_code == 201, evidence.text
+
+        # The legacy lifecycle status must not bypass the archive evidence/review gate.
+        with connect() as db:
+            with pytest.raises(Exception, match="legacy status-based archive is disabled"):
+                db.execute(
+                    "UPDATE contracts SET status='archived' WHERE id=?",
+                    (approved["id"],),
+                )
+
         blocked_without_review = client.post(
             f"/api/contracts/{approved['id']}/transition?target=archived&company_id={company}"
         )
