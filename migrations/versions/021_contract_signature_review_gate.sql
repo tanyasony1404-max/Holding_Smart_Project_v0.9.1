@@ -151,7 +151,7 @@ CREATE OR REPLACE FUNCTION reject_new_contract_with_legacy_archive_status()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, holding_private
-AS $
+AS $legacy_archive_guard$
 BEGIN
     IF NEW.status='archived' THEN
         RAISE EXCEPTION 'new contracts cannot use the legacy archived lifecycle status; use archive_status after approval'
@@ -159,7 +159,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$legacy_archive_guard$;
 
 CREATE TRIGGER trg_contracts_reject_legacy_archive_insert
 BEFORE INSERT ON contracts
