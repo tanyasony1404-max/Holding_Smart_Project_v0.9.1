@@ -72,6 +72,8 @@ def test_template_to_contract_requires_independent_company_publication():
         assert result.json()["status"] == "approved"
         archived = client.post(f"/api/contracts/{cid}/transition?target=archived&company_id=co-1")
         assert archived.status_code == 200
+        assert archived.json()["status"] == "approved"
+        assert archived.json()["archive_status"] == "archived"
         assert client.post(f"/api/contracts/{cid}/versions?company_id=co-1", json={
             "title": "نسخه بعدی", "body": "تغییر", "created_by": "dev-user"
         }).status_code == 409
