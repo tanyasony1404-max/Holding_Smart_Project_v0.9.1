@@ -245,6 +245,18 @@ def create_contract_amendment(
                 "متن قبل از تغییر باید دقیقاً با متن نسخه مبنای تأییدشده قرارداد مادر یکسان باشد",
             )
 
+        effective_start = payload.start_date or (
+            date.fromisoformat(str(parent["start_date"])) if parent["start_date"] else None
+        )
+        effective_end = payload.end_date or (
+            date.fromisoformat(str(parent["end_date"])) if parent["end_date"] else None
+        )
+        if effective_start and effective_end and effective_end < effective_start:
+            raise HTTPException(
+                422,
+                "تاریخ پایان مؤثر الحاقیه نمی‌تواند پیش از تاریخ شروع مؤثر آن باشد",
+            )
+
         template = db.execute(
             "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1",
             (payload.template_id, company_id),
