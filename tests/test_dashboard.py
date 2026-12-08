@@ -218,9 +218,9 @@ const context = {
   escapeHtml:value=>String(value)
 };
 const sourceToEvaluate =
-  source.slice(guardStart, guardEnd) + "\\n" +
+  source.slice(guardStart, guardEnd) + ";" +
   source.slice(actionsStart, actionsEnd) +
-  "\\n({canManageSignatureEvidence,canReviewSignatureEvidence,signatureEvidenceReviewActions})";
+  ";({canManageSignatureEvidence,canReviewSignatureEvidence,signatureEvidenceReviewActions})";
 const api = vm.runInNewContext(sourceToEvaluate, context);
 
 assert.equal(api.canManageSignatureEvidence("co-user"), false);
