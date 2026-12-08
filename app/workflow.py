@@ -757,7 +757,7 @@ def add_version(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
-        if row["status"] == "archived":
+        if row["archive_status"] == "archived" or row["status"] == "archived":
             raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
         number = row["current_version"] + 1
         db.execute(

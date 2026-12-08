@@ -75,6 +75,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
+                "019_contract_archive_state.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -86,6 +87,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "contract_type", "counterparty_name", "counterparty_registration_no",
                 "responsible_person", "amount_minor", "currency", "start_date",
                 "end_date", "notes", "source_template_id", "source_template_version",
+                "archive_status", "archived_at", "archived_by",
             }.issubset(contract_columns)
 
             protected_tables = db.execute(
@@ -921,12 +923,13 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 18
+            assert len(versions) == 19
             assert [row["version"] for row in versions][-4:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
+                "019_contract_archive_state.sql",
             ]
 
             function_owner = restored.execute(
@@ -1067,12 +1070,13 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 18
-            assert [row["version"] for row in versions][-4:] == [
+            assert len(versions) == 19
+            assert [row["version"] for row in versions][-5:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
+                "019_contract_archive_state.sql",
             ]
 
             function_owner = restored.execute(
