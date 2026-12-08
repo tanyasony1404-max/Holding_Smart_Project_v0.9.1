@@ -934,6 +934,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
                 "020_contract_signature_evidence.sql",
+                "021_contract_signature_review_gate.sql",
             ]
 
             function_owner = restored.execute(
