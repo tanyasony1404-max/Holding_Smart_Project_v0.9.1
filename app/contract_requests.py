@@ -125,11 +125,11 @@ class ContractRequestOut(ContractRequestCreate):
     request_number: str
     status: RequestStatus
     created_by: str
-    created_at: str
+    created_at: datetime
     review_started_by: str | None = None
-    review_started_at: str | None = None
+    review_started_at: datetime | None = None
     decided_by: str | None = None
-    decided_at: str | None = None
+    decided_at: datetime | None = None
     decision_comment: str = ""
 
 
