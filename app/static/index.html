@@ -17,6 +17,7 @@
       <p class="nav-caption">فضای کاری</p>
       <button class="nav-item active" data-view="overview">نمای کلی</button>
       <button class="nav-item" data-view="contracts">قراردادها</button>
+      <button class="nav-item" data-view="requests">درخواست قرارداد</button>
       <button class="nav-item" data-view="templates">الگوهای قرارداد</button>
       <button class="nav-item" data-view="suppliers">تأمین‌کنندگان</button>
       <button class="nav-item" data-view="rfqs">استعلام و پیشنهادها</button>
@@ -99,6 +100,52 @@
         </div>
         <form id="contract-workflow-form" class="panel form-grid"><h2 class="wide">گردش کار و تأیید قرارداد</h2><label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label><label>عملیات<select name="action"><option value="submit">ارسال برای بررسی</option><option value="approve">تأیید مرحله</option><option value="reject">رد و بازگشت به پیش‌نویس</option><option value="archive">بایگانی پس از تأیید کامل</option></select></label><label>مرحله تأیید<select name="stage"><option value="legal">حقوقی</option><option value="finance">مالی</option><option value="executive">مدیر ارشد</option></select></label><label>شناسه تأییدکننده (فقط حالت توسعه)<input name="approver_id" value="local-approver"></label><label class="wide">توضیحات / علت رد<input name="comment" maxlength="4000"></label><button class="primary wide">اجرای عملیات</button></form>
         <div id="contract-workflow-result" class="result" aria-live="polite"></div>
+      </section>
+      <section id="view-requests" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">TPL-001 · شروع فرایند قرارداد</p><h1>درخواست قرارداد</h1><p class="muted">نیاز قراردادی را ثبت کنید تا پس از بررسی اولیه، برای تهیه پیش‌نویس از الگوی مناسب ارجاع شود.</p></div></div>
+        <form id="contract-request-form" class="panel form-grid">
+          <h2 class="wide">ثبت درخواست جدید</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>واحد / معاونت درخواست‌کننده<input name="department" maxlength="160"></label>
+          <label>نام درخواست‌کننده<input name="requester_name" maxlength="160" required></label>
+          <label>نوع قرارداد<select name="contract_type"><option value="other">سایر</option><option value="service">خدمات</option><option value="goods_purchase">خرید کالا و تجهیزات</option><option value="construction">پیمانکاری / اجرایی</option><option value="nda">محرمانگی</option><option value="amendment">الحاقیه / اصلاحیه</option></select></label>
+          <label class="wide">موضوع / عنوان نیاز<input name="subject" maxlength="300" required></label>
+          <label class="wide">شرح ضرورت و محدوده کار<textarea name="justification" rows="4" maxlength="5000" required></textarea></label>
+          <label>طرف قرارداد پیشنهادی<input name="proposed_counterparty_name" maxlength="240"></label>
+          <label>مرجع بودجه / ردیف مالی<input name="budget_reference" maxlength="120"></label>
+          <label>مبلغ برآوردی<input name="amount_minor" type="number" min="0" step="1"></label>
+          <label>واحد پول<input name="currency" value="IRR" maxlength="3" pattern="[A-Za-z]{3}" required></label>
+          <label>تاریخ موردنیاز<input name="needed_by" type="date"></label>
+          <label>اولویت<select name="priority"><option value="normal">عادی</option><option value="high">زیاد</option><option value="urgent">فوری</option></select></label>
+          <label>وضعیت اعلام تعارض منافع<select name="conflict_of_interest"><option value="not_declared">هنوز اعلام نشده</option><option value="none">تعارضی اعلام نمی‌شود</option><option value="declared">تعارض اعلام می‌شود</option></select></label>
+          <label>توضیح تعارض منافع<input name="conflict_details" maxlength="2000"></label>
+          <p class="muted wide">مبلغ و تاریخ، برآورد/نیاز اولیه‌اند و به‌معنی تخصیص بودجه یا تأیید حقوقی نیستند. وضعیت «هنوز اعلام نشده» به‌معنی نبود تعارض منافع نیست.</p>
+          <button class="primary wide">ثبت درخواست و دریافت شماره پیگیری</button>
+        </form>
+        <div id="contract-request-result" class="result" aria-live="polite"></div>
+        <div class="panel">
+          <div class="panel-heading"><h2>دفتر درخواست‌های قرارداد</h2><button id="refresh-contract-requests" type="button">بروزرسانی</button></div>
+          <div class="form-grid">
+            <label>جست‌وجو<input id="contract-requests-search" placeholder="شماره، موضوع، درخواست‌کننده یا طرف پیشنهادی"></label>
+            <label>وضعیت<select id="contract-requests-status"><option value="">همه وضعیت‌ها</option><option value="submitted">ثبت‌شده</option><option value="under_review">در بررسی اولیه</option><option value="approved">تأیید اولیه</option><option value="rejected">ردشده</option></select></label>
+            <label class="wide">نوع قرارداد<select id="contract-requests-type"><option value="">همه انواع</option><option value="service">خدمات</option><option value="goods_purchase">خرید کالا و تجهیزات</option><option value="construction">پیمانکاری / اجرایی</option><option value="nda">محرمانگی</option><option value="amendment">الحاقیه / اصلاحیه</option><option value="other">سایر</option></select></label>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>شماره پیگیری</th><th>موضوع</th><th>درخواست‌کننده</th><th>طرف پیشنهادی</th><th>نوع</th><th>مبلغ برآوردی</th><th>اولویت</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="contract-requests-table"><tr><td colspan="9">برای مشاهده، شرکت را انتخاب و بروزرسانی کنید.</td></tr></tbody></table></div>
+        </div>
+        <div id="contract-request-detail-panel" class="panel hidden">
+          <div class="panel-heading"><h2>جزئیات درخواست انتخاب‌شده</h2><button id="close-contract-request-detail" type="button">بستن جزئیات</button></div>
+          <div id="contract-request-detail" class="form-grid" aria-live="polite"></div>
+        </div>
+        <form id="contract-request-decision-form" class="panel form-grid">
+          <h2 class="wide">تصمیم بررسی اولیه مدیر</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>شناسه درخواست<input name="request_id" type="number" min="1" required></label>
+          <label>نتیجه<select name="decision"><option value="approved">تأیید برای تهیه پیش‌نویس</option><option value="rejected">رد درخواست</option></select></label>
+          <label class="wide">علت / توضیح تصمیم<textarea name="comment" rows="3" maxlength="4000"></textarea></label>
+          <p class="muted wide">ابتدا از دفتر درخواست‌ها «شروع بررسی» را انتخاب کنید. رد درخواست نیازمند درج علت است. تأیید این مرحله، جایگزین تأیید حقوقی/مالی یا تصویب نهایی قرارداد نیست.</p>
+          <button class="primary wide">ثبت تصمیم بررسی اولیه</button>
+        </form>
+        <div id="contract-request-decision-result" class="result" aria-live="polite"></div>
       </section>
       <section id="view-templates" class="view hidden">
         <div class="page-heading"><div><p class="eyebrow">مدیریت الگو</p><h1>الگوهای قرارداد</h1><p class="muted">الگوهای رسمی و شخصی شرکت را ثبت و از آن‌ها قرارداد ایجاد کنید.</p></div></div>

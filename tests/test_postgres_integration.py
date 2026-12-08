@@ -70,6 +70,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "012_audit_hash_chain.sql",
                 "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
+                "015_contract_requests.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -93,11 +94,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_receipts','purchase_order_returns','audit_events',
                      'purchase_order_items','purchase_order_receipt_items',
                      'purchase_order_return_items','auth_users',
-                     'company_memberships','auth_sessions','contract_documents','warehouses'
+                     'company_memberships','auth_sessions','contract_documents','warehouses',
+                     'contract_requests'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 20
+            assert len(protected_tables) == 21
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
                 """SELECT
@@ -156,6 +158,44 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert login.status_code == 200
         headers = {"Authorization": "Bearer " + login.json()["access_token"]}
 
+        request_payload = {
+            "company_id": company,
+            "department": "واحد آزمون",
+            "requester_name": "درخواست‌کننده PostgreSQL",
+            "contract_type": "service",
+            "subject": "درخواست خدمات پشتیبانی",
+            "justification": "تأمین نیاز عملیاتی",
+            "proposed_counterparty_name": "شرکت پیشنهادی",
+            "amount_minor": 950000,
+            "currency": "IRR",
+            "priority": "high",
+            "conflict_of_interest": "not_declared",
+        }
+        contract_request = client.post(
+            "/api/contract-requests", headers=headers, json=request_payload
+        )
+        assert contract_request.status_code == 201
+        request_row = contract_request.json()
+        assert request_row["status"] == "submitted"
+        assert request_row["request_number"].startswith("CR-")
+        start_review = client.post(
+            f"/api/contract-requests/{request_row['id']}/start-review?company_id={company}",
+            headers=headers,
+        )
+        assert start_review.status_code == 200
+        approved_request = client.post(
+            f"/api/contract-requests/{request_row['id']}/decision?company_id={company}",
+            headers=headers,
+            json={"decision": "approved", "comment": "بررسی اولیه انجام شد"},
+        )
+        assert approved_request.status_code == 200
+        assert approved_request.json()["status"] == "approved"
+        filtered_requests = client.get(
+            f"/api/contract-requests?company_id={company}&status=approved",
+            headers=headers,
+        )
+        assert [item["id"] for item in filtered_requests.json()] == [request_row["id"]]
+
         contract = client.post("/api/contracts", headers=headers, json={
             "company_id": company,
             "contract_number": "PG-CONTRACT-001",
@@ -212,6 +252,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             headers=headers,
         )
         assert cross_tenant_document.status_code == 404
+
+        cross_tenant_requests = client.get(
+            f"/api/contract-requests?company_id={other_company}",
+            headers=headers,
+        )
+        assert cross_tenant_requests.status_code == 200
+        assert cross_tenant_requests.json() == []
 
         # Query the base tables across the two registered tenants.
         # The runtime connection is neither superuser nor table owner and has no DDL rights.
@@ -798,11 +845,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 14
+            assert len(versions) == 15
             assert [row["version"] for row in versions][-3:] == [
-                "012_audit_hash_chain.sql",
                 "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
+                "015_contract_requests.sql",
             ]
 
             function_owner = restored.execute(
@@ -943,11 +990,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 14
+            assert len(versions) == 15
             assert [row["version"] for row in versions][-3:] == [
-                "012_audit_hash_chain.sql",
                 "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
+                "015_contract_requests.sql",
             ]
 
             function_owner = restored.execute(
