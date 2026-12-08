@@ -34,7 +34,7 @@ def publish_template(client, company_id):
 PARENT_BASE_TEXT = "متن کامل و دقیق نسخه مبنای قرارداد مادر برای آزمون الحاقیه"
 
 
-def create_approved_parent(client, company_id, number="PARENT-001"):
+def create_approved_parent(client, company_id, number="PARENT-001", body_text=PARENT_BASE_TEXT):
     created = client.post("/api/contracts", json={
         "company_id": company_id,
         "contract_number": number,
@@ -50,7 +50,7 @@ def create_approved_parent(client, company_id, number="PARENT-001"):
         f"/api/contracts/{parent['id']}/versions?company_id={company_id}",
         json={
             "title": "نسخه مبنای قرارداد مادر",
-            "body": PARENT_BASE_TEXT,
+            "body": body_text,
             "created_by": "amendment-test",
         },
     )
@@ -359,3 +359,36 @@ def test_template_registry_exposes_published_snapshot_for_amendment_prefill(monk
         selected = next(row for row in rows.json() if int(row["id"]) == int(template_id))
         assert selected["published_version"] == 1
         assert selected["published_body"] == "متن الگوی الحاقیه"
+
+
+def test_amendment_accepts_snapshots_larger_than_50000_characters(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-large-snapshot"
+        template_id = publish_template(client, company)
+        base_text = "متن مبنای بلند قرارداد:" + ("ب" * 50001)
+        after_text = "متن اصلاح‌شده بلند:" + ("ج" * 50001)
+        parent = create_approved_parent(
+            client, company, "PARENT-LARGE-001", body_text=base_text
+        )
+        response = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json={
+                "template_id": template_id,
+                "contract_number": "PARENT-LARGE-AMD-01",
+                "title": "الحاقیه با متن بلند",
+                "amendment_type": "modifying",
+                "reason": "آزمون متن قراردادی بلند",
+                "change_summary": "اطمینان از حفظ Snapshotهای بزرگ‌تر از پنجاه‌هزار نویسه",
+                "before_text": base_text,
+                "after_text": after_text,
+            },
+        )
+        assert response.status_code == 201, response.text
+        with connect() as db:
+            row = db.execute(
+                "SELECT before_text,after_text FROM contract_amendments WHERE amendment_contract_id=?",
+                (response.json()["amendment_contract_id"],),
+            ).fetchone()
+        assert row["before_text"] == base_text
+        assert row["after_text"] == after_text
