@@ -157,3 +157,154 @@ def test_request_review_requires_manager_role(monkeypatch):
             headers=headers,
         )
         assert denied.status_code == 403
+
+
+
+def test_approved_request_converts_to_one_draft_contract_from_selected_template():
+    with TestClient(app) as client:
+        template = client.post("/api/templates", json={
+            "company_id": "request-company",
+            "code": "SERVICE-BASE",
+            "name": "الگوی خدمات",
+            "category": "خدمات",
+            "body": "متن پایه قرارداد خدمات",
+            "is_official": True,
+        })
+        assert template.status_code == 201
+
+        request_row = client.post(
+            "/api/contract-requests", json=request_payload()
+        ).json()
+        request_id = request_row["id"]
+        assert client.post(
+            f"/api/contract-requests/{request_id}/start-review?company_id=request-company"
+        ).status_code == 200
+        approved = client.post(
+            f"/api/contract-requests/{request_id}/decision?company_id=request-company",
+            json={"decision": "approved", "comment": "تأیید برای تهیه پیش‌نویس"},
+        )
+        assert approved.status_code == 200
+        assert approved.json()["contract_id"] is None
+
+        converted = client.post(
+            f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
+            json={
+                "template_id": template.json()["id"],
+                "contract_number": "CTR-REQUEST-001",
+                "title": "قرارداد خدمات پشتیبانی",
+            },
+        )
+        assert converted.status_code == 201
+        request_link = converted.json()["request"]
+        contract = converted.json()["contract"]
+        assert request_link["contract_id"] == contract["id"]
+        assert request_link["status"] == "approved"
+        assert contract["status"] == "draft"
+        assert contract["contract_number"] == "CTR-REQUEST-001"
+        assert contract["contract_type"] == "service"
+        assert contract["counterparty_name"] == "شرکت خدماتی نمونه"
+        assert contract["responsible_person"] == "کارشناس درخواست"
+        assert contract["amount_minor"] == 2500000
+        assert contract["currency"] == "IRR"
+        assert "درخواست مرتبط: " + request_row["request_number"] in contract["notes"]
+
+        versions = client.get(
+            f"/api/contracts/{contract['id']}/versions?company_id=request-company"
+        )
+        assert versions.status_code == 200
+        assert versions.json()[0]["body_snapshot"] == "متن پایه قرارداد خدمات"
+
+        listed = client.get("/api/contract-requests?company_id=request-company")
+        assert listed.status_code == 200
+        assert listed.json()[0]["contract_id"] == contract["id"]
+
+        duplicate = client.post(
+            f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
+            json={
+                "template_id": template.json()["id"],
+                "contract_number": "CTR-REQUEST-DUP",
+                "title": "قرارداد تکراری",
+            },
+        )
+        assert duplicate.status_code == 409
+        contracts = client.get("/api/contracts?company_id=request-company")
+        assert len(contracts.json()) == 1
+
+
+def test_request_conversion_requires_approval_and_company_owned_template():
+    with TestClient(app) as client:
+        request_row = client.post(
+            "/api/contract-requests", json=request_payload()
+        ).json()
+        own_template = client.post("/api/templates", json={
+            "company_id": "request-company", "code": "OWN-1",
+            "name": "الگوی شرکت", "body": "متن الگو",
+        }).json()
+        other_template = client.post("/api/templates", json={
+            "company_id": "another-company", "code": "OTHER-1",
+            "name": "الگوی شرکت دیگر", "body": "نباید استفاده شود",
+        }).json()
+
+        not_approved = client.post(
+            f"/api/contract-requests/{request_row['id']}/create-contract?company_id=request-company",
+            json={"template_id": own_template["id"], "contract_number": "CTR-NO", "title": "نباید ساخته شود"},
+        )
+        assert not_approved.status_code == 409
+
+        client.post(
+            f"/api/contract-requests/{request_row['id']}/start-review?company_id=request-company"
+        )
+        client.post(
+            f"/api/contract-requests/{request_row['id']}/decision?company_id=request-company",
+            json={"decision": "approved", "comment": "تأیید شد"},
+        )
+
+        wrong_company_template = client.post(
+            f"/api/contract-requests/{request_row['id']}/create-contract?company_id=request-company",
+            json={"template_id": other_template["id"], "contract_number": "CTR-WRONG", "title": "الگوی غیرمجاز"},
+        )
+        assert wrong_company_template.status_code == 404
+
+        created = client.post(
+            f"/api/contract-requests/{request_row['id']}/create-contract?company_id=request-company",
+            json={"template_id": own_template["id"], "contract_number": "CTR-OWN", "title": "قرارداد مجاز"},
+        )
+        assert created.status_code == 201
+        assert created.json()["request"]["contract_id"] == created.json()["contract"]["id"]
+
+
+def test_contract_request_sqlite_upgrade_adds_contract_link_to_existing_table():
+    from app.database import connect, initialize
+    from app.contract_requests import initialize_contract_requests
+
+    initialize()
+    with connect() as db:
+        db.execute("""CREATE TABLE contract_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_number TEXT,
+            company_id TEXT NOT NULL,
+            department TEXT NOT NULL DEFAULT '',
+            requester_name TEXT NOT NULL,
+            contract_type TEXT NOT NULL DEFAULT 'other',
+            subject TEXT NOT NULL,
+            justification TEXT NOT NULL,
+            needed_by TEXT,
+            priority TEXT NOT NULL DEFAULT 'normal',
+            created_by TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'submitted'
+        )""")
+        db.execute(
+            """INSERT INTO contract_requests(
+                   request_number,company_id,requester_name,subject,justification,created_by
+               ) VALUES(?,?,?,?,?,?)""",
+            ("CR-LEGACY-001", "request-company", "درخواست‌کننده", "موضوع", "شرح", "legacy-user"),
+        )
+    initialize_contract_requests()
+    with connect() as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(contract_requests)")}
+        assert "contract_id" in columns
+        old = db.execute(
+            "SELECT contract_id FROM contract_requests WHERE request_number=?",
+            ("CR-LEGACY-001",),
+        ).fetchone()
+        assert old["contract_id"] is None

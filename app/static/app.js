@@ -29,6 +29,8 @@ async function loadContractRequests(){
       let action=details;
       if(x.status==="submitted")action="<button type='button' data-request-start-review='"+x.id+"'>شروع بررسی</button> "+details;
       else if(x.status==="under_review")action="<button type='button' data-request-select-decision='"+x.id+"'>ثبت تصمیم</button> "+details;
+      else if(x.status==="approved"&&!x.contract_id)action="<button type='button' data-request-convert='"+x.id+"'>تهیه پیش‌نویس</button> "+details;
+      else if(x.contract_id)action="<button type='button' data-request-open-contract='"+x.id+"'>مشاهده قرارداد #"+x.contract_id+"</button> "+details;
       return "<tr><td>"+escapeHtml(x.request_number)+"</td><td>"+escapeHtml(x.subject)+"</td><td>"+escapeHtml(x.requester_name)+"</td><td>"+escapeHtml(x.proposed_counterparty_name||"—")+"</td><td>"+escapeHtml(contractTypeLabels[x.contract_type]||"سایر")+"</td><td>"+amount+"</td><td>"+escapeHtml(contractRequestPriorityLabels[x.priority]||x.priority)+"</td><td>"+escapeHtml(contractRequestStatusLabels[x.status]||x.status)+"</td><td>"+action+"</td></tr>";
     }).join(""):"<tr><td colspan='9'>درخواستی با این مشخصات یافت نشد.</td></tr>";
   }catch(e){toast(e.message)}
@@ -63,6 +65,8 @@ $("#contract-requests-table").addEventListener("click",async e=>{
   const details=e.target.closest("[data-request-details]");
   const start=e.target.closest("[data-request-start-review]");
   const select=e.target.closest("[data-request-select-decision]");
+  const convert=e.target.closest("[data-request-convert]");
+  const openContract=e.target.closest("[data-request-open-contract]");
   const company=($("#contract-request-form [name=company_id]")?.value||activeCompanyId||"company-demo").trim();
   if(details){
     const row=contractRequestRows.find(item=>item.id===Number(details.dataset.requestDetails));
@@ -84,11 +88,44 @@ $("#contract-requests-table").addEventListener("click",async e=>{
       ["اعلام تعارض منافع",contractRequestConflictLabels[row.conflict_of_interest]||row.conflict_of_interest],
       ["توضیح تعارض منافع",row.conflict_details||"—"],
       ["ثبت‌کننده سامانه",row.created_by],
-      ["توضیح تصمیم",row.decision_comment||"—"]
+      ["توضیح تصمیم",row.decision_comment||"—"],
+      ["قرارداد ایجادشده",row.contract_id?("شناسه پرونده قرارداد: "+row.contract_id):"هنوز ایجاد نشده"]
     ];
     $("#contract-request-detail").innerHTML=fields.map(([label,value])=>"<div class='panel'><strong>"+escapeHtml(label)+"</strong><p>"+escapeHtml(value)+"</p></div>").join("");
     $("#contract-request-detail-panel").classList.remove("hidden");
     $("#contract-request-detail-panel").scrollIntoView({behavior:"smooth",block:"start"});
+    return;
+  }
+  if(convert){
+    const row=contractRequestRows.find(item=>item.id===Number(convert.dataset.requestConvert));
+    if(!row||row.status!=="approved"||row.contract_id)return;
+    try{
+      const templates=await request("/api/templates?company_id="+encodeURIComponent(company));
+      const selector=$("#request-conversion-template");
+      selector.innerHTML=templates.length?'<option value="">انتخاب الگوی متناسب</option>'+templates.map(item=>"<option value='"+item.id+"'>"+escapeHtml(item.category||"عمومی")+" — "+escapeHtml(item.name)+" — "+escapeHtml(item.code)+"</option>").join(""):'<option value="">برای این شرکت الگویی ثبت نشده است</option>';
+      $("#contract-request-convert-form [name=company_id]").value=company;
+      $("#contract-request-convert-form [name=request_id]").value=String(row.id);
+      $("#contract-request-convert-form [name=contract_number]").value="CTR-"+row.request_number;
+      $("#contract-request-convert-form [name=title]").value=row.subject;
+      $("#contract-request-convert-form").classList.remove("hidden");
+      $("#contract-request-convert-result").textContent="درخواست "+row.request_number+"؛ الگوی مناسب را انتخاب و شماره قرارداد را بررسی کنید.";
+      $("#contract-request-convert-form").scrollIntoView({behavior:"smooth",block:"start"});
+    }catch(err){toast(err.message)}
+    return;
+  }
+  if(openContract){
+    const row=contractRequestRows.find(item=>item.id===Number(openContract.dataset.requestOpenContract));
+    if(!row||!row.contract_id)return;
+    $("#contract-form [name=company_id]").value=company;
+    $("#contract-version-form [name=company_id]").value=company;
+    $("#contract-version-form [name=contract_id]").value=String(row.contract_id);
+    $("#contract-document-form [name=company_id]").value=company;
+    $("#contract-document-form [name=contract_id]").value=String(row.contract_id);
+    $("#contract-workflow-form [name=contract_id]").value=String(row.contract_id);
+    navigate("contracts");
+    await loadContractVersions();
+    await loadContractDocuments();
+    $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
     return;
   }
   if(start){
@@ -119,6 +156,32 @@ $("#contract-request-decision-form").addEventListener("submit",async e=>{
     await loadContractRequests();
     toast("تصمیم بررسی اولیه ثبت شد.");
   }catch(err){$("#contract-request-decision-result").textContent=err.message;toast(err.message)}
+});
+$("#contract-request-convert-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const data=formData(e.currentTarget);
+  const requestId=Number(data.request_id);
+  const templateId=Number(data.template_id);
+  try{
+    const result=await request("/api/contract-requests/"+requestId+"/create-contract?company_id="+encodeURIComponent(data.company_id),{
+      method:"POST",
+      body:JSON.stringify({template_id:templateId,contract_number:data.contract_number,title:data.title})
+    });
+    $("#contract-request-convert-result").textContent="پیش‌نویس قرارداد "+result.contract.contract_number+" ایجاد و به درخواست "+result.request.request_number+" متصل شد.";
+    e.currentTarget.classList.add("hidden");
+    await loadContractRequests();
+    toast("پیش‌نویس قرارداد از درخواست ایجاد شد.");
+    $("#contract-form [name=company_id]").value=data.company_id;
+    $("#contract-version-form [name=company_id]").value=data.company_id;
+    $("#contract-version-form [name=contract_id]").value=String(result.contract.id);
+    $("#contract-document-form [name=company_id]").value=data.company_id;
+    $("#contract-document-form [name=contract_id]").value=String(result.contract.id);
+    $("#contract-workflow-form [name=contract_id]").value=String(result.contract.id);
+    navigate("contracts");
+    await loadContractVersions();
+    await loadContractDocuments();
+    $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
+  }catch(err){$("#contract-request-convert-result").textContent=err.message;toast(err.message)}
 });
 function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();

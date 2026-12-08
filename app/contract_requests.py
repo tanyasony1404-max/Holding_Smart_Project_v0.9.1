@@ -28,6 +28,7 @@ def initialize_contract_requests() -> None:
         CREATE TABLE IF NOT EXISTS contract_requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             request_number TEXT,
+            contract_id INTEGER REFERENCES contracts(id),
             company_id TEXT NOT NULL,
             department TEXT NOT NULL DEFAULT '',
             requester_name TEXT NOT NULL,
@@ -63,6 +64,17 @@ def initialize_contract_requests() -> None:
         CREATE INDEX IF NOT EXISTS ix_contract_requests_company_needed_by
             ON contract_requests(company_id, needed_by);
         """)
+        request_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(contract_requests)")
+        }
+        if "contract_id" not in request_columns:
+            db.execute(
+                "ALTER TABLE contract_requests ADD COLUMN contract_id INTEGER REFERENCES contracts(id)"
+            )
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_contract_requests_company_contract "
+            "ON contract_requests(company_id,contract_id) WHERE contract_id IS NOT NULL"
+        )
 
 
 class ContractRequestCreate(BaseModel):
@@ -141,6 +153,21 @@ class ContractRequestOut(ContractRequestCreate):
     decided_by: str | None = None
     decided_at: datetime | None = None
     decision_comment: str = ""
+    contract_id: int | None = None
+
+
+class ContractRequestConvert(BaseModel):
+    template_id: int = Field(gt=0)
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+
+    @field_validator("contract_number", "title")
+    @classmethod
+    def trim_required_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("شماره و عنوان قرارداد نمی‌توانند خالی باشند")
+        return normalized
 
 
 def _request_by_id(db, request_id: int, company_id: str, *, lock: bool = False):
@@ -298,3 +325,108 @@ def decide_contract_request(
         return dict(db.execute(
             "SELECT * FROM contract_requests WHERE id=?", (request_id,)
         ).fetchone())
+
+
+@router.post("/{request_id}/create-contract", status_code=201)
+def create_contract_from_approved_request(
+    request_id: int,
+    payload: ContractRequestConvert,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Create one draft contract from an approved request and a selected company template."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        request_row = _request_by_id(db, request_id, company_id, lock=True)
+        if request_row is None:
+            raise HTTPException(404, "درخواست قرارداد یافت نشد")
+        if request_row["status"] != "approved":
+            raise HTTPException(409, "تهیه پیش‌نویس فقط برای درخواست تأییدشده مجاز است")
+        if request_row["contract_id"] is not None:
+            raise HTTPException(409, "برای این درخواست قبلاً پیش‌نویس قرارداد ایجاد شده است")
+
+        template = db.execute(
+            "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1",
+            (payload.template_id, company_id),
+        ).fetchone()
+        if template is None:
+            raise HTTPException(404, "الگوی فعال متعلق به شرکت درخواست یافت نشد")
+
+        request_notes = [
+            f"درخواست مرتبط: {request_row['request_number']}",
+            f"شناسه درخواست: {request_row['id']}",
+            f"واحد درخواست‌کننده: {request_row['department'] or 'اعلام نشده'}",
+            f"مرجع بودجه: {request_row['budget_reference'] or 'اعلام نشده'}",
+            f"اولویت درخواست: {request_row['priority']}",
+            f"وضعیت تعارض منافع: {request_row['conflict_of_interest']}",
+        ]
+        if request_row["decision_comment"]:
+            request_notes.append(f"توضیح تأیید اولیه: {request_row['decision_comment']}")
+        if request_row["needed_by"]:
+            request_notes.append(f"تاریخ موردنیاز اعلام‌شده: {request_row['needed_by']}")
+        notes = "\n".join(request_notes)[:4000]
+        created_by = actor["email"] if actor else request_row["created_by"]
+
+        try:
+            cursor = db.execute(
+                """INSERT INTO contracts(
+                       company_id,contract_number,title,contract_type,
+                       counterparty_name,counterparty_registration_no,
+                       responsible_person,amount_minor,currency,start_date,end_date,notes
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    company_id, payload.contract_number, payload.title,
+                    request_row["contract_type"],
+                    request_row["proposed_counterparty_name"],
+                    "", request_row["requester_name"],
+                    request_row["amount_minor"], request_row["currency"],
+                    None, None, notes,
+                ),
+            )
+            contract_id = int(cursor.lastrowid)
+            db.execute(
+                """INSERT INTO contract_versions(
+                       contract_id,version_number,title_snapshot,body_snapshot,created_by
+                   ) VALUES(?,?,?,?,?)""",
+                (contract_id, 1, payload.title, template["body"], created_by),
+            )
+        except Exception as exc:
+            if "UNIQUE constraint failed" in str(exc) or getattr(exc, "sqlstate", None) == "23505":
+                raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
+            raise
+
+        updated = db.execute(
+            """UPDATE contract_requests SET contract_id=?
+               WHERE id=? AND company_id=? AND contract_id IS NULL""",
+            (contract_id, request_id, company_id),
+        )
+        if updated.rowcount != 1:
+            raise HTTPException(409, "درخواست هم‌زمان به قرارداد دیگری متصل شده است")
+
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract", entity_id=contract_id,
+            action="contract.created_from_request", version_number=1,
+            details={
+                "request_id": request_id,
+                "request_number": request_row["request_number"],
+                "contract_number": payload.contract_number,
+                "template_id": payload.template_id,
+            },
+        )
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_request", entity_id=request_id,
+            action="contract_request.converted_to_contract",
+            details={"contract_id": contract_id, "contract_number": payload.contract_number},
+        )
+        contract = dict(db.execute(
+            "SELECT * FROM contracts WHERE id=? AND company_id=?",
+            (contract_id, company_id),
+        ).fetchone())
+        linked_request = dict(db.execute(
+            "SELECT * FROM contract_requests WHERE id=? AND company_id=?",
+            (request_id, company_id),
+        ).fetchone())
+        return {"request": linked_request, "contract": contract}
