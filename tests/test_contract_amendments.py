@@ -183,8 +183,8 @@ def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypa
                 )
             with pytest.raises(sqlite3.IntegrityError, match="contract version snapshots are immutable"):
                 db.execute(
-                    "UPDATE contract_versions SET body_snapshot='tampered' WHERE contract_id=? AND version_number=1",
-                    (parent_id,),
+                    "UPDATE contract_versions SET body_snapshot='tampered' WHERE contract_id=? AND version_number=?",
+                    (parent_id, parent["approved_version"]),
                 )
 
         listed = client.get(f"/api/contracts/{parent_id}/amendments?company_id={company}")
