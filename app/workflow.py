@@ -393,6 +393,30 @@ def create_template_revision(
         ).fetchone())
 
 
+@router.get("/templates/{template_id}/versions")
+def list_template_versions(
+    template_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        template = _template_for_company(db, template_id, company_id)
+        if template is None:
+            raise HTTPException(404, "الگو یافت نشد")
+        _template_owner_required(template, actor)
+        rows = db.execute(
+            """SELECT id,template_id,version_number,name_snapshot,category_snapshot,
+                      status,created_by,created_at,submitted_by,submitted_at,
+                      approved_by,approved_at,published_by,published_at
+               FROM contract_template_versions
+               WHERE company_id=? AND template_id=?
+               ORDER BY version_number DESC""",
+            (company_id,template_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 @router.post("/templates/{template_id}/submit")
 def submit_template_for_review(
     template_id: int,
@@ -480,6 +504,8 @@ def publish_template_version(
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        # Establish the tenant RLS context before reading the template row.
+        authorize_company(db, actor, company_id, "user")
         template = _template_for_company(db, template_id, company_id, lock=True)
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
@@ -527,6 +553,36 @@ def publish_template_version(
             details={"scope":template["scope"],"official":bool(official)},
         )
         return dict(_template_with_status(db,template_id))
+
+
+@router.post("/templates/{template_id}/retire")
+def retire_template(
+    template_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # Bind RLS context before reading or updating the tenant template.
+        authorize_company(db, actor, company_id, "senior_manager")
+        template = _template_for_company(db, template_id, company_id, lock=True)
+        if template is None:
+            raise HTTPException(404, "الگو یافت نشد")
+        if template["active"] != 1:
+            raise HTTPException(409, "الگو قبلاً از چرخه فعال خارج شده است")
+        db.execute(
+            """UPDATE contract_templates
+               SET active=0,is_official=0,published_version=NULL
+               WHERE id=? AND company_id=?""",
+            (template_id,company_id),
+        )
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_template", entity_id=template_id,
+            action="template.retired", version_number=template["current_version"],
+            details={"scope":template["scope"]},
+        )
+        return {"template_id":template_id,"active":False,"retired":True}
 
 
 @router.post("/templates/{template_id}/contracts", status_code=201)
