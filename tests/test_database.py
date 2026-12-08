@@ -46,3 +46,37 @@ def test_sqlite_context_manager_rolls_back_and_closes_on_error(monkeypatch, tmp_
     with database.connect() as db:
         row = db.execute("SELECT value FROM sample").fetchone()
         assert row is None
+
+
+def test_sqlite_initialize_separates_legacy_archive_state(monkeypatch, tmp_path):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    path = tmp_path / "legacy-archive.sqlite3"
+    monkeypatch.setattr(database, "DB_PATH", path)
+    with database.connect() as db:
+        db.execute("""CREATE TABLE contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            contract_number TEXT NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft',
+            current_version INTEGER NOT NULL DEFAULT 1,
+            approved_version INTEGER,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id, contract_number)
+        )""")
+        db.execute(
+            "INSERT INTO contracts(company_id,contract_number,title,status,current_version,approved_version) "
+            "VALUES('legacy-co','LEG-1','قرارداد قدیمی','archived',2,2)"
+        )
+
+    database.initialize()
+
+    with database.connect() as db:
+        row = db.execute(
+            "SELECT status,archive_status,archived_at,archived_by "
+            "FROM contracts WHERE contract_number='LEG-1'"
+        ).fetchone()
+        assert row["status"] == "approved"
+        assert row["archive_status"] == "archived"
+        assert row["archived_at"] is None
+        assert row["archived_by"] is None
