@@ -155,7 +155,7 @@ def test_document_upload_requires_key_and_cannot_attach_to_archived_contract(mon
 
         with connect() as db:
             db.execute(
-                "UPDATE contracts SET status='archived' WHERE id=?",
+                "UPDATE contracts SET archive_status='archived',archived_at=CURRENT_TIMESTAMP WHERE id=?",
                 (contract_id,),
             )
 
