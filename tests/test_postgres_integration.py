@@ -77,6 +77,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
                 "020_contract_signature_evidence.sql",
+                "021_contract_signature_review_gate.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -103,11 +104,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_return_items','auth_users',
                      'company_memberships','auth_sessions','contract_documents','warehouses',
                      'contract_requests','contract_template_versions','contract_obligations',
-                     'contract_signatures'
+                     'contract_signatures','contract_signature_reviews'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 24
+            assert len(protected_tables) == 25
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
                 """SELECT
@@ -925,8 +926,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 20
-            assert [row["version"] for row in versions][-6:] == [
+            assert len(versions) == 21
+            assert [row["version"] for row in versions][-7:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
@@ -1403,6 +1404,22 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         assert evidence["verification_status"] == "recorded_unverified"
         assert evidence["evidence_sha256"] == uploaded.json()["sha256"]
         assert evidence["version_number"] == contract.json()["current_version"]
+
+        # The recorder cannot review their own evidence; a different manager must review it.
+        self_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{evidence['id']}/review?company_id={company}",
+            headers=tokens["author"],
+            json={"decision": "accepted", "review_note": "self-review must be blocked"},
+        )
+        assert self_review.status_code == 409
+        independent_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{evidence['id']}/review?company_id={company}",
+            headers=tokens["legal"],
+            json={"decision": "accepted", "review_note": "signed copy checked against approved version"},
+        )
+        assert independent_review.status_code == 200, independent_review.text
+        assert independent_review.json()["review_status"] == "accepted"
+        assert independent_review.json()["last_reviewed_by"] == accounts["legal"][0]
 
         listed = client.get(
             f"/api/contracts/{contract_id}/signatures?company_id={company}",
