@@ -1411,6 +1411,20 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         assert listed.status_code == 200
         assert [row["id"] for row in listed.json()] == [evidence["id"]]
 
+        second_signer = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            headers=tokens["author"],
+            json={
+                "signer_name": "Second Authorized Representative",
+                "signer_capacity": "Board Member",
+                "authority_reference": "board-resolution-test-002",
+                "signing_method": "manual",
+                "signed_at": datetime.now(timezone.utc).isoformat(),
+                "evidence_document_id": uploaded.json()["id"],
+            },
+        )
+        assert second_signer.status_code == 201, second_signer.text
+
         cross_tenant = client.get(
             f"/api/contracts/{contract_id}/signatures?company_id={other_company}",
             headers=tokens["outsider"],
