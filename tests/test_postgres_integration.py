@@ -1511,3 +1511,127 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
                     "UPDATE contract_signatures SET signer_name='tampered' WHERE id=%s",
                     (evidence["id"],),
                 )
+
+
+def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-amendment-" + uuid.uuid4().hex[:12]
+    other_company = "pg-amendment-other-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:10]
+    accounts = {
+        "author": ("amd-author-" + suffix + "@example.com", uuid.uuid4().hex + "A!", "specialist"),
+        "reviewer": ("amd-reviewer-" + suffix + "@example.com", uuid.uuid4().hex + "B!", "manager"),
+        "publisher": ("amd-publisher-" + suffix + "@example.com", uuid.uuid4().hex + "C!", "senior_manager"),
+        "outsider": ("amd-outsider-" + suffix + "@example.com", uuid.uuid4().hex + "D!", "manager"),
+    }
+
+    with TestClient(app) as client:
+        headers = {}
+        for role, (email, password, membership_role) in accounts.items():
+            membership_company = other_company if role == "outsider" else company
+            create_user_membership(email, role.title(), password, membership_company, membership_role)
+            login = client.post("/api/auth/login", json={"email": email, "password": password})
+            assert login.status_code == 200, login.text
+            headers[role] = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        template = client.post("/api/templates", headers=headers["author"], json={
+            "company_id": company,
+            "code": "PG-AMD-" + suffix,
+            "name": "الگوی PostgreSQL الحاقیه",
+            "body": "متن الگوی الحاقیه",
+            "category": "الحاقیه",
+            "scope": "company",
+        })
+        assert template.status_code == 201, template.text
+        template_id = int(template.json()["id"])
+        submitted = client.post(
+            f"/api/templates/{template_id}/submit?company_id={company}",
+            headers=headers["author"],
+        )
+        assert submitted.status_code == 200, submitted.text
+        approved = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company}",
+            headers=headers["reviewer"],
+        )
+        assert approved.status_code == 200, approved.text
+        published = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company}",
+            headers=headers["publisher"],
+        )
+        assert published.status_code == 200, published.text
+
+        parent = client.post("/api/contracts", headers=headers["author"], json={
+            "company_id": company,
+            "contract_number": "PG-PARENT-" + suffix,
+            "title": "قرارداد مادر PostgreSQL",
+            "contract_type": "service",
+        })
+        assert parent.status_code == 201, parent.text
+        parent_id = int(parent.json()["id"])
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            admin.execute(
+                "UPDATE contracts SET status='approved',approved_version=current_version WHERE id=%s",
+                (parent_id,),
+            )
+            base_version = admin.execute(
+                "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=1",
+                (parent_id,),
+            ).fetchone()
+
+        payload = {
+            "template_id": template_id,
+            "contract_number": "PG-AMD-CHILD-" + suffix,
+            "title": "الحاقیه مستقل PostgreSQL",
+            "amendment_type": "supplemental",
+            "reason": "تکمیل توافق",
+            "change_summary": "افزودن پیوست فنی",
+            "before_text": "متن مبنای قرارداد",
+            "after_text": "متن الحاقیه و پیوست فنی",
+        }
+        created = client.post(
+            f"/api/contracts/{parent_id}/amendments?company_id={company}",
+            headers=headers["author"],
+            json=payload,
+        )
+        assert created.status_code == 201, created.text
+        child_id = int(created.json()["amendment_contract_id"])
+        assert created.json()["parent_version_number"] == 1
+
+        listed = client.get(
+            f"/api/contracts/{parent_id}/amendments?company_id={company}",
+            headers=headers["author"],
+        )
+        assert listed.status_code == 200, listed.text
+        assert [row["amendment_contract_id"] for row in listed.json()] == [child_id]
+
+        hidden = client.get(
+            f"/api/contracts/{parent_id}/amendments?company_id={other_company}",
+            headers=headers["outsider"],
+        )
+        assert hidden.status_code == 404
+
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            rls = admin.execute(
+                """SELECT relrowsecurity,relforcerowsecurity
+                   FROM pg_class WHERE oid='public.contract_amendments'::regclass"""
+            ).fetchone()
+            assert rls["relrowsecurity"] is True
+            assert rls["relforcerowsecurity"] is True
+            after_version = admin.execute(
+                "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=1",
+                (parent_id,),
+            ).fetchone()
+            assert after_version == base_version
+
+        with pytest.raises(psycopg.errors.IntegrityConstraintViolation):
+            with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+                admin.execute(
+                    "UPDATE contract_amendments SET reason='tampered' WHERE amendment_contract_id=%s",
+                    (child_id,),
+                )
+        with pytest.raises(psycopg.errors.IntegrityConstraintViolation):
+            with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+                admin.execute(
+                    "UPDATE contract_versions SET body_snapshot='tampered' WHERE contract_id=%s AND version_number=1",
+                    (parent_id,),
+                )
