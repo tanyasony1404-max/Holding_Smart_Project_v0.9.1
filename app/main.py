@@ -15,6 +15,7 @@ from .documents import router as documents_router, initialize_documents
 from .contract_requests import router as contract_requests_router, initialize_contract_requests
 from .contract_obligations import router as contract_obligations_router, initialize_contract_obligations
 from .contract_amendments import router as contract_amendments_router, initialize_contract_amendments
+from .reports import router as reports_router
 from .contract_signatures import (
     router as contract_signatures_router,
     initialize_contract_signatures,
@@ -109,6 +110,7 @@ app.include_router(contract_requests_router)
 app.include_router(contract_obligations_router)
 app.include_router(contract_signatures_router)
 app.include_router(contract_amendments_router)
+app.include_router(reports_router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 
