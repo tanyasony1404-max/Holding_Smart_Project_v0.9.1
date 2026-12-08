@@ -81,6 +81,16 @@ BEGIN
             USING ERRCODE='check_violation';
     END IF;
 
+    SELECT body_snapshot INTO parent_body
+    FROM public.contract_versions
+    WHERE contract_id=NEW.parent_contract_id
+      AND version_number=NEW.parent_version_number;
+
+    IF NOT FOUND OR parent_body IS DISTINCT FROM NEW.before_text THEN
+        RAISE EXCEPTION 'amendment before text must match the exact approved parent version snapshot'
+            USING ERRCODE='check_violation';
+    END IF;
+
     SELECT company_id,contract_type,status,archive_status,current_version
       INTO child_company,child_type,child_status,child_archive_status,child_current_version
     FROM public.contracts
