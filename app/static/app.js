@@ -184,7 +184,7 @@ $("#contract-request-convert-form").addEventListener("submit",async e=>{
     $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(err){$("#contract-request-convert-result").textContent=err.message;toast(err.message)}
 });
-function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   const params=new URLSearchParams({company_id:company});
   const search=$("#contracts-search")?.value?.trim()||"";
@@ -623,6 +623,35 @@ let activeCompanyId="";
 function syncCompanyFields(companyId){
   Array.from(document.querySelectorAll('input[name="company_id"],#order-company,#audit-company')).forEach(input=>{input.value=companyId});
 }
+function canManageSignatureEvidence(companyId=activeCompanyId){
+  // The unauthenticated development workspace may register test evidence, but
+  // once a user signs in the company role is authoritative in every environment.
+  if(!sessionToken)return !authRequired;
+  const role=activeCompanyRoles.get(String(companyId||"").trim());
+  return Boolean(role&&roleOrder[role]>=roleOrder.manager);
+}
+function canReviewSignatureEvidence(companyId=activeCompanyId){
+  if(!sessionToken)return false;
+  const role=activeCompanyRoles.get(String(companyId||"").trim());
+  return Boolean(role&&roleOrder[role]>=roleOrder.manager);
+}
+function signatureEvidenceReviewActions(row,companyId=activeCompanyId){
+  const current=Number(row.version_number)===Number(row.current_version_number);
+  if(!current)return "<span>نسخه تاریخی؛ اقدام بررسی برای نسخه جاری انجام می‌شود.</span>";
+  if(row.review_status==="accepted")return "—";
+  if(canReviewSignatureEvidence(companyId)){
+    return "<button type='button' data-signature-review='accepted' data-evidence-id='"+escapeHtml(row.id)+"'>پذیرش</button> "+
+      "<button type='button' data-signature-review='rejected' data-evidence-id='"+escapeHtml(row.id)+"'>رد</button>";
+  }
+  return "<button type='button' data-signature-login>ورود برای بررسی مستقل</button>";
+}
+function updateSignatureEvidenceAccess(){
+  const allowed=canManageSignatureEvidence(activeCompanyId);
+  const form=$("#contract-signature-form");
+  if(form)form.classList.toggle("hidden",!allowed);
+  const note=$("#contract-signature-access-note");
+  if(note)note.classList.toggle("hidden",allowed);
+}
 function setActiveCompanyContext(companyId){
   activeCompanyId=String(companyId||"").trim();
   syncCompanyFields(activeCompanyId);
@@ -630,6 +659,7 @@ function setActiveCompanyContext(companyId){
   $("#company-role").textContent=role?"نقش دسترسی: "+(roleNames[role]||role):"";
   const selector=$("#company-switcher");
   if(selector&&selector.value!==activeCompanyId)selector.value=activeCompanyId;
+  updateSignatureEvidenceAccess();
 }
 function applyCompanyContext(memberships){
   activeCompanyRoles.clear();
@@ -954,7 +984,7 @@ async function loadContractDocuments(){
   const contractId=Number(form.elements.contract_id.value||0);
   const table=$("#contract-documents-table");
   if(!company||!contractId){
-    table.innerHTML='<tr><td colspan="7">ابتدا شناسه شرکت و قرارداد را وارد کنید.</td></tr>';
+    table.innerHTML='<tr><td colspan="8">ابتدا شناسه شرکت و قرارداد را وارد کنید.</td></tr>';
     return;
   }
   try{
@@ -967,9 +997,10 @@ async function loadContractDocuments(){
       <td><span title="${escapeHtml(row.sha256)}">${escapeHtml(row.sha256.slice(0,16))}…</span></td>
       <td>${escapeHtml(row.created_at)}</td>
       <td><button type="button" data-document-download="${escapeHtml(row.id)}" data-document-filename="${escapeHtml(row.original_filename)}">دریافت</button></td>
-    </tr>`).join(""):'<tr><td colspan="7">برای این قرارداد پیوستی ثبت نشده است.</td></tr>';
+      <td><button type="button" data-signature-document="${escapeHtml(row.id)}" data-signature-company="${escapeHtml(row.company_id)}" data-signature-contract="${Number(row.contract_id)}" data-signature-filename="${escapeHtml(row.original_filename)}" data-signature-version="${Number(row.version_number)}">انتخاب</button></td>
+    </tr>`).join(""):'<tr><td colspan="8">برای این قرارداد پیوستی ثبت نشده است.</td></tr>';
   }catch(err){
-    table.innerHTML=`<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;
+    table.innerHTML=`<tr><td colspan="8">${escapeHtml(err.message)}</td></tr>`;
     toast(err.message);
   }
 }
@@ -1017,10 +1048,147 @@ $("#contract-document-form").addEventListener("submit",async e=>{
     toast(err.message);
   }
 });
+
+const signatureReviewLabels={
+  pending_review:"در انتظار بررسی مستقل",
+  accepted:"بررسی پذیرفته شد",
+  rejected:"رد شده؛ نیازمند رسیدگی مجدد"
+};
+async function loadContractSignatures(){
+  const form=$("#contract-signature-form");
+  if(!form)return;
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  const table=$("#contract-signatures-table");
+  if(!company||!contractId){
+    table.innerHTML='<tr><td colspan="9">شناسه شرکت و قرارداد را وارد کنید یا از جدول اسناد انتخاب کنید.</td></tr>';
+    return;
+  }
+  if(!canManageSignatureEvidence(company)){
+    table.innerHTML='<tr><td colspan="9">دفتر شواهد امضا فقط برای نقش مدیر یا مدیر ارشد فعال است.</td></tr>';
+    return;
+  }
+  try{
+    const rows=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`);
+    table.innerHTML=rows.length?rows.map(row=>{
+      const reviewStatus=signatureReviewLabels[row.review_status]||signatureReviewLabels.pending_review;
+      const reviewer=row.last_reviewed_by?" · "+escapeHtml(row.last_reviewed_by):"";
+      const note=row.review_note?"<small>"+escapeHtml(row.review_note)+"</small>":"";
+      const actions=signatureEvidenceReviewActions(row,company);
+      const isCurrentVersion=Number(row.version_number)===Number(row.current_version_number);
+      const versionLabel=String(row.version_number)+(isCurrentVersion?" (جاری)":" (تاریخی)");
+      return `<tr>
+        <td>${escapeHtml(row.signer_name)}</td>
+        <td>${escapeHtml(row.signer_capacity)}</td>
+        <td>${escapeHtml(versionLabel)}</td>
+        <td>${row.signing_method==="manual"?"دستی":"الکترونیکی"}</td>
+        <td>${escapeHtml(row.signed_at)}</td>
+        <td>${escapeHtml(row.authority_reference)}</td>
+        <td><span title="${escapeHtml(row.evidence_sha256)}">${escapeHtml(row.evidence_sha256.slice(0,16))}…</span></td>
+        <td>${reviewStatus}${reviewer}<br>${note}</td>
+        <td>${actions}</td>
+      </tr>`;
+    }).join(""):'<tr><td colspan="9">برای نسخه جاری مدرک امضایی ثبت نشده است.</td></tr>';
+  }catch(err){
+    table.innerHTML=`<tr><td colspan="9">${escapeHtml(err.message)}</td></tr>`;
+    toast(err.message);
+  }
+}
+$("#contract-signature-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  if(!canManageSignatureEvidence(company)){
+    const message="ثبت و بررسی شواهد امضا فقط برای مدیر یا مدیر ارشد مجاز است.";
+    $("#contract-signature-result").textContent=message;
+    return;
+  }
+  const signedInput=form.elements.signed_at.value;
+  const signedAt=new Date(signedInput);
+  const result=$("#contract-signature-result");
+  if(!company||!contractId||!form.elements.evidence_document_id.value){
+    result.textContent="شرکت، قرارداد و سند امضاشده را از جدول اسناد انتخاب کنید.";
+    return;
+  }
+  if(!signedInput||Number.isNaN(signedAt.getTime())){
+    result.textContent="تاریخ و زمان امضا معتبر نیست.";
+    return;
+  }
+  const payload={
+    signer_name:form.elements.signer_name.value,
+    signer_capacity:form.elements.signer_capacity.value,
+    authority_reference:form.elements.authority_reference.value,
+    signing_method:form.elements.signing_method.value,
+    signed_at:signedAt.toISOString(),
+    evidence_document_id:form.elements.evidence_document_id.value
+  };
+  try{
+    const row=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`,{
+      method:"POST",body:JSON.stringify(payload)
+    });
+    result.textContent="شاهد امضا برای نسخه "+row.version_number+
+      " ثبت شد. وضعیت اعتبارسنجی: انجام نشده. SHA-256: "+row.evidence_sha256;
+    form.elements.signer_name.value="";
+    form.elements.signer_capacity.value="";
+    form.elements.authority_reference.value="";
+    form.elements.signed_at.value="";
+    await loadContractSignatures();
+    toast("شاهد امضا ثبت شد؛ اعتبار حقوقی یا رمزنگاری آن جداگانه باید بررسی شود.");
+  }catch(err){
+    result.textContent=err.message;
+    toast(err.message);
+  }
+});
+$("#refresh-contract-signatures").addEventListener("click",loadContractSignatures);
+$("#contract-signatures-table").addEventListener("click",e=>{
+  const button=e.target.closest("[data-signature-login]");
+  if(!button)return;
+  $("#login-panel").classList.remove("hidden");
+  $("#login-form").scrollIntoView({behavior:"smooth",block:"center"});
+});
+$("#contract-signature-form [name=company_id]").addEventListener("change",loadContractSignatures);
+$("#contract-signature-form [name=contract_id]").addEventListener("change",loadContractSignatures);
+$("#contract-signatures-table").addEventListener("click",async e=>{
+  const button=e.target.closest("[data-signature-review]");
+  if(!button)return;
+  const decision=button.dataset.signatureReview;
+  const decisionLabel=decision==="accepted"?"پذیرش":"رد";
+  const reviewNote=window.prompt("شرح بررسی مستقل مدرک امضا را برای «"+decisionLabel+"» وارد کنید:");
+  if(reviewNote===null)return;
+  if(!reviewNote.trim()){
+    toast("ثبت شرح بررسی الزامی است.");
+    return;
+  }
+  const form=$("#contract-signature-form");
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  try{
+    await request(
+      `/api/contracts/${contractId}/signatures/${encodeURIComponent(button.dataset.evidenceId)}/review?company_id=${encodeURIComponent(company)}`,
+      {method:"POST",body:JSON.stringify({decision,review_note:reviewNote.trim()})}
+    );
+    await loadContractSignatures();
+    toast("نتیجه بررسی مستقل ثبت شد.");
+  }catch(err){toast(err.message)}
+});
+
 $("#refresh-contract-documents").addEventListener("click",loadContractDocuments);
 $("#contract-document-form [name=company_id]").addEventListener("change",loadContractDocuments);
 $("#contract-document-form [name=contract_id]").addEventListener("change",loadContractDocuments);
 $("#contract-documents-table").addEventListener("click",async e=>{
+  const signatureButton=e.target.closest("[data-signature-document]");
+  if(signatureButton){
+    const form=$("#contract-signature-form");
+    form.elements.company_id.value=signatureButton.dataset.signatureCompany;
+    form.elements.contract_id.value=signatureButton.dataset.signatureContract;
+    form.elements.evidence_document_id.value=signatureButton.dataset.signatureDocument;
+    $("#contract-signature-selected-document").textContent=
+      "مدرک انتخاب‌شده: "+signatureButton.dataset.signatureFilename+
+      " — نسخه "+signatureButton.dataset.signatureVersion;
+    await loadContractSignatures();
+    return;
+  }
   const button=e.target.closest("[data-document-download]");
   if(!button)return;
   try{

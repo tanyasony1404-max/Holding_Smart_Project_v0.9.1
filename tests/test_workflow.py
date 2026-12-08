@@ -1,6 +1,10 @@
+import base64
+from datetime import datetime, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
+from app.auth import create_user_membership
 from app.database import DB_PATH, connect, initialize
 from app.workflow import initialize_workflow
 
@@ -10,7 +14,7 @@ def setup_function():
         DB_PATH.unlink()
 
 
-def test_template_to_contract_requires_independent_company_publication():
+def test_template_to_contract_requires_independent_company_publication(monkeypatch, tmp_path):
     with TestClient(app) as client:
         template = client.post("/api/templates", json={
             "company_id": "co-1", "code": "NDA", "name": "محرمانگی",
@@ -70,6 +74,42 @@ def test_template_to_contract_requires_independent_company_publication():
             })
             assert result.status_code == 200
         assert result.json()["status"] == "approved"
+        document_key = base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
+        monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", document_key)
+        monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "workflow-documents"))
+        uploaded = client.post(
+            f"/api/contracts/{cid}/documents?company_id=co-1",
+            files={"file": ("signed-copy.pdf", b"%PDF-1.7\\nWorkflow signed contract\\n", "application/pdf")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        evidence = client.post(
+            f"/api/contracts/{cid}/signatures?company_id=co-1",
+            json={
+                "signer_name": "نماینده طرف قرارداد",
+                "signer_capacity": "نماینده مجاز",
+                "authority_reference": "مرجع اختیار آزمون",
+                "signing_method": "manual",
+                "signed_at": datetime.now(timezone.utc).isoformat(),
+                "evidence_document_id": uploaded.json()["id"],
+            },
+        )
+        assert evidence.status_code == 201, evidence.text
+        reviewer_email = "workflow-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Workflow Reviewer", "Workflow-Reviewer-Password-2026",
+            "co-1", "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Workflow-Reviewer-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        reviewed = client.post(
+            f"/api/contracts/{cid}/signatures/{evidence.json()['id']}/review?company_id=co-1",
+            headers={"Authorization": "Bearer " + login.json()["access_token"]},
+            json={"decision": "accepted", "review_note": "فایل امضاشده و نسخه تأییدشده تطبیق داده شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        assert reviewed.json()["review_status"] == "accepted"
         archived = client.post(f"/api/contracts/{cid}/transition?target=archived&company_id=co-1")
         assert archived.status_code == 200
         assert archived.json()["status"] == "approved"

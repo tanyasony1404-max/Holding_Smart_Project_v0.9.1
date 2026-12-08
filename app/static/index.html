@@ -126,7 +126,27 @@
         <div id="contract-document-result" class="result" aria-live="polite"></div>
         <div class="panel">
           <div class="panel-heading"><h2>فهرست پیوست‌های قرارداد</h2><button id="refresh-contract-documents" type="button">بارگذاری اسناد</button></div>
-          <div class="table-wrap"><table><thead><tr><th>نام فایل</th><th>نسخه</th><th>نوع</th><th>حجم</th><th>SHA-256</th><th>تاریخ</th><th>دریافت</th></tr></thead><tbody id="contract-documents-table"><tr><td colspan="7">شناسه قرارداد را وارد و بارگذاری کنید.</td></tr></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>نام فایل</th><th>نسخه</th><th>نوع</th><th>حجم</th><th>SHA-256</th><th>تاریخ</th><th>دریافت</th><th>مدرک امضا</th></tr></thead><tbody id="contract-documents-table"><tr><td colspan="8">شناسه قرارداد را وارد و بارگذاری کنید.</td></tr></tbody></table></div>
+        </div>
+        <p id="contract-signature-access-note" class="muted hidden">دفتر شواهد امضا و بررسی مستقل فقط در اختیار نقش مدیر و مدیر ارشد است. سایر نقش‌ها می‌توانند از بخش قراردادها و اسناد مجاز خود استفاده کنند.</p>
+        <form id="contract-signature-form" class="panel form-grid">
+          <h2 class="wide">ثبت شواهد امضای قرارداد</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label>
+          <input name="evidence_document_id" type="hidden" required>
+          <p id="contract-signature-selected-document" class="muted wide">از جدول اسناد، فایل امضاشده مربوط به نسخه جاری را انتخاب کنید.</p>
+          <label>نام امضاکننده<input name="signer_name" maxlength="240" required></label>
+          <label>سمت / ظرفیت امضا<input name="signer_capacity" maxlength="160" required></label>
+          <label>مرجع اختیار امضا<input name="authority_reference" maxlength="240" required></label>
+          <label>روش امضا<select name="signing_method"><option value="manual">دستی / نسخه اسکن‌شده</option><option value="electronic">الکترونیکی / فایل ارائه‌شده</option></select></label>
+          <label>تاریخ و زمان امضا<input name="signed_at" type="datetime-local" required></label>
+          <p class="muted wide">ثبت این مدرک، وجود فایل و اتصال آن به نسخه تأییدشده را ثبت می‌کند؛ اعتبار حقوقی اختیار امضاکننده یا صحت رمزنگاری امضای الکترونیکی را مستقلاً تأیید نمی‌کند.</p>
+          <button class="primary wide">ثبت مدرک امضا و اثر انگشت فایل</button>
+        </form>
+        <div id="contract-signature-result" class="result" aria-live="polite"></div>
+        <div class="panel">
+          <div class="panel-heading"><h2>دفتر شواهد امضای قرارداد</h2><button id="refresh-contract-signatures" type="button">بارگذاری شواهد</button></div>
+          <div class="table-wrap"><table><thead><tr><th>امضاکننده</th><th>سمت</th><th>نسخه</th><th>روش</th><th>زمان امضا</th><th>مرجع اختیار</th><th>SHA-256 مدرک</th><th>نتیجه بررسی مستقل</th><th>اقدام بازبین</th></tr></thead><tbody id="contract-signatures-table"><tr><td colspan="9">شناسه شرکت و قرارداد را وارد کنید.</td></tr></tbody></table></div>
         </div>
         <form id="contract-workflow-form" class="panel form-grid"><h2 class="wide">گردش کار و تأیید قرارداد</h2><label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label><label>عملیات<select name="action"><option value="submit">ارسال برای بررسی</option><option value="approve">تأیید مرحله</option><option value="reject">رد و بازگشت به پیش‌نویس</option><option value="archive">بایگانی پس از تأیید کامل</option></select></label><label>مرحله تأیید<select name="stage"><option value="legal">حقوقی</option><option value="finance">مالی</option><option value="executive">مدیر ارشد</option></select></label><label>شناسه تأییدکننده (فقط حالت توسعه)<input name="approver_id" value="local-approver"></label><label class="wide">توضیحات / علت رد<input name="comment" maxlength="4000"></label><button class="primary wide">اجرای عملیات</button></form>
         <div id="contract-workflow-result" class="result" aria-live="polite"></div>

@@ -1,4 +1,7 @@
+import base64
 from datetime import date, timedelta
+
+from app.auth import create_user_membership
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +25,7 @@ def test_contract_creation_listing_and_company_scope():
         assert client.get("/api/contracts?company_id=company-b").json() == []
 
 
-def test_archive_is_blocked_until_current_version_approved():
+def test_archive_is_blocked_until_current_version_approved_and_signature_reviewed(monkeypatch, tmp_path):
     with TestClient(app) as client:
         item = client.post("/api/contracts", json={
             "company_id": "company-a", "contract_number": "C-002", "title": "قرارداد دوم"
@@ -39,6 +42,50 @@ def test_archive_is_blocked_until_current_version_approved():
                 "stage": stage, "approver_id": f"{stage}-tester", "decision": "approved"
             })
             assert decision.status_code == 200
+        # Store a signed-copy artifact, bind it to the approved version, and require a second user to review it.
+        document_key = base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
+        monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", document_key)
+        monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "contract-documents"))
+        uploaded = client.post(
+            f"/api/contracts/{item['id']}/documents?company_id=company-a",
+            files={"file": ("signed-copy.pdf", b"%PDF-1.7\\nSigned contract copy\\n", "application/pdf")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        signature = client.post(
+            f"/api/contracts/{item['id']}/signatures?company_id=company-a",
+            json={
+                "signer_name": "نماینده امضاکننده",
+                "signer_capacity": "مدیرعامل",
+                "authority_reference": "مصوبه اختیار امضا ۰۰۱",
+                "signing_method": "manual",
+                "signed_at": "2026-12-08T12:00:00+03:30",
+                "evidence_document_id": uploaded.json()["id"],
+            },
+        )
+        assert signature.status_code == 201, signature.text
+        blocked_without_review = client.post(
+            f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a"
+        )
+        assert blocked_without_review.status_code == 409
+
+        reviewer_email = "contract-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Contract Reviewer", "Contract-Reviewer-Password-2026",
+            "company-a", "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Contract-Reviewer-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        reviewer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        reviewed = client.post(
+            f"/api/contracts/{item['id']}/signatures/{signature.json()['id']}/review?company_id=company-a",
+            headers=reviewer_headers,
+            json={"decision": "accepted", "review_note": "نسخه امضاشده با نسخه تأییدشده تطبیق داده شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        assert reviewed.json()["review_status"] == "accepted"
+
         archived = client.post(f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a")
         assert archived.status_code == 200
         assert archived.json()["status"] == "approved"

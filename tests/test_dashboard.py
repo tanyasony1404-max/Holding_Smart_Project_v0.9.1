@@ -25,6 +25,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="refresh-contract-obligations"' in page.text
         assert 'id="refresh-contract-documents"' in page.text
         assert 'id="contract-documents-table"' in page.text
+        assert 'id="contract-signature-form"' in page.text
+        assert 'id="contract-signatures-table"' in page.text
+        assert 'id="refresh-contract-signatures"' in page.text
+        assert 'id="contract-signature-access-note"' in page.text
         assert 'id="template-choice"' in page.text
         assert 'id="view-inventory"' in page.text
         assert 'data-view="inventory"' in page.text
@@ -79,6 +83,11 @@ def test_dashboard_and_static_assets_are_served():
         assert "$Array" not in js.text
         assert 'options.body instanceof FormData' in js.text
         assert 'async function loadContractDocuments()' in js.text
+        assert 'async function loadContractSignatures()' in js.text
+        assert '/signatures?company_id=' in js.text
+        assert 'function canManageSignatureEvidence(companyId=activeCompanyId)' in js.text
+        assert 'if(!canManageSignatureEvidence(company))' in js.text
+        assert 'updateSignatureEvidenceAccess()' in js.text
         assert 'async function downloadContractDocument' in js.text
         assert '$("#contract-document-form").addEventListener("submit"' in js.text
         assert '/documents?company_id=' in js.text
@@ -150,6 +159,7 @@ const context = {
   document,
   loadContracts: () => calls.push("contracts"),
   loadContractObligationRegister: () => calls.push("obligations"),
+  loadContractSignatures: () => calls.push("signatures"),
   loadTemplates: () => calls.push("templates"),
   loadSuppliers: () => calls.push("suppliers"),
   loadMetrics: () => calls.push("metrics"),
@@ -166,10 +176,80 @@ assert.equal(views.filter(view => view.classList.contains("hidden")).length, vie
 assert.equal(navItems.find(item => item.dataset.view === "contracts").classList.contains("active"), true);
 assert.equal(calls.includes("contracts"), true);
 assert.equal(calls.includes("obligations"), true);
+assert.equal(calls.includes("signatures"), true);
 navigate("overview");
 assert.equal(views.find(view => view.id === "view-overview").classList.contains("hidden"), false);
 assert.equal(navItems.find(item => item.dataset.view === "overview").classList.contains("active"), true);
 assert.equal(calls.filter(call => call === "metrics").length, 1);
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+def test_signature_register_ui_access_matches_company_roles_and_versions():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the signature register access test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const guardStart = source.indexOf("function canManageSignatureEvidence(companyId=activeCompanyId)");
+const guardEnd = source.indexOf("function updateSignatureEvidenceAccess()", guardStart);
+const actionsStart = source.indexOf("function signatureEvidenceReviewActions(row,companyId=activeCompanyId)");
+const actionsEnd = source.indexOf("function updateSignatureEvidenceAccess()", actionsStart);
+assert.ok(guardStart >= 0 && guardEnd > guardStart, "signature evidence role guards were not found");
+assert.ok(actionsStart >= 0 && actionsEnd > actionsStart, "version-aware review renderer was not found");
+
+const roleOrder = {user:0,specialist:1,manager:2,senior_manager:3};
+const activeCompanyRoles = new Map([
+  ["co-user","user"],["co-specialist","specialist"],
+  ["co-manager","manager"],["co-senior","senior_manager"]
+]);
+const context = {
+  roleOrder, activeCompanyRoles, authRequired:true,
+  activeCompanyId:"co-user", sessionToken:null,
+  escapeHtml:value=>String(value)
+};
+const sourceToEvaluate =
+  source.slice(guardStart, guardEnd) + ";" +
+  source.slice(actionsStart, actionsEnd) +
+  ";({canManageSignatureEvidence,canReviewSignatureEvidence,signatureEvidenceReviewActions})";
+const api = vm.runInNewContext(sourceToEvaluate, context);
+
+assert.equal(api.canManageSignatureEvidence("co-user"), false);
+assert.equal(api.canManageSignatureEvidence("co-specialist"), false);
+assert.equal(api.canManageSignatureEvidence("co-manager"), false, "an unverified role map without a session must not grant access");
+assert.equal(api.canReviewSignatureEvidence("co-manager"), false, "review requires an authenticated session");
+assert.equal(api.signatureEvidenceReviewActions(
+  {id:"old",version_number:1,current_version_number:2,review_status:"pending_review"},"co-manager"
+).includes("data-signature-review"), false, "historical evidence must never expose review actions");
+
+context.sessionToken = "authenticated-manager-session";
+assert.equal(api.canManageSignatureEvidence("co-manager"), true);
+assert.equal(api.canReviewSignatureEvidence("co-manager"), true);
+assert.equal(api.canReviewSignatureEvidence("co-user"), false);
+assert.equal(api.signatureEvidenceReviewActions(
+  {id:"current",version_number:2,current_version_number:2,review_status:"pending_review"},"co-manager"
+).includes("data-signature-review='accepted'"), true);
+
+context.authRequired = false;
+context.sessionToken = null;
+assert.equal(api.canManageSignatureEvidence("co-user"), true, "local development may register evidence");
+assert.equal(api.canReviewSignatureEvidence("co-user"), false, "local development must still require a signed-in reviewer");
+assert.equal(api.signatureEvidenceReviewActions(
+  {id:"current",version_number:2,current_version_number:2,review_status:"pending_review"},"co-user"
+).includes("data-signature-login"), true, "unauthenticated development users need a visible login path");
+
+context.sessionToken = "authenticated-user-session";
+assert.equal(api.canManageSignatureEvidence("co-user"), false, "an authenticated lower role must not inherit development manager access");
+assert.equal(api.canReviewSignatureEvidence("co-user"), false);
 """
     subprocess.run(
         [node, "-e", script, str(app_js)],

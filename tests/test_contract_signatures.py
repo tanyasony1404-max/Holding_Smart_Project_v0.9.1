@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.database import DB_PATH, connect
+from app.auth import create_user_membership
+from app.main import app
+
+
+def setup_function():
+    if DB_PATH.exists():
+        DB_PATH.unlink()
+
+
+def configure_document_store(monkeypatch, root: Path):
+    key = base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", key)
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(root))
+
+
+def create_approved_contract(client, company_id: str, contract_number: str):
+    created = client.post("/api/contracts", json={
+        "company_id": company_id,
+        "contract_number": contract_number,
+        "title": "قرارداد آماده امضا",
+    })
+    assert created.status_code == 201, created.text
+    contract = created.json()
+    submitted = client.post(
+        f"/api/contracts/{contract['id']}/transition?target=review&company_id={company_id}"
+    )
+    assert submitted.status_code == 200, submitted.text
+    for stage in ("legal", "finance", "executive"):
+        decision = client.post(
+            f"/api/contracts/{contract['id']}/approvals?company_id={company_id}",
+            json={
+                "stage": stage,
+                "approver_id": f"{stage}-reviewer",
+                "decision": "approved",
+            },
+        )
+        assert decision.status_code == 200, decision.text
+    current = client.get(f"/api/contracts?company_id={company_id}")
+    approved = next(item for item in current.json() if item["id"] == contract["id"])
+    assert approved["status"] == "approved"
+    assert approved["approved_version"] == approved["current_version"]
+    return approved
+
+
+def upload_signed_copy(client, contract_id: int, company_id: str):
+    document = client.post(
+        f"/api/contracts/{contract_id}/documents?company_id={company_id}",
+        files={"file": ("signed-copy.pdf", b"%PDF-1.7\nSigned agreement evidence\n", "application/pdf")},
+    )
+    assert document.status_code == 201, document.text
+    return document.json()
+
+
+def signature_payload(document_id: str):
+    return {
+        "signer_name": "نماینده مجاز طرف قرارداد",
+        "signer_capacity": "مدیرعامل",
+        "authority_reference": "مصوبه-اختیار-آزمون-001",
+        "signing_method": "manual",
+        "signed_at": datetime.now(timezone.utc).isoformat(),
+        "evidence_document_id": document_id,
+    }
+
+
+def test_signature_evidence_is_bound_to_approved_version_and_document_hash(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "signature-company"
+
+    with TestClient(app) as client:
+        contract = create_approved_contract(client, company, "SIG-001")
+        signed_copy = upload_signed_copy(client, contract["id"], company)
+
+        response = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=signature_payload(signed_copy["id"]),
+        )
+        assert response.status_code == 201, response.text
+        evidence = response.json()
+        assert evidence["contract_id"] == contract["id"]
+        assert evidence["version_number"] == contract["current_version"]
+        assert evidence["evidence_document_id"] == signed_copy["id"]
+        assert evidence["evidence_sha256"] == signed_copy["sha256"]
+        assert evidence["verification_status"] == "recorded_unverified"
+        assert evidence["signing_method"] == "manual"
+        assert evidence["recorded_by"] == "development"
+
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+        )
+        assert listed.status_code == 200
+        assert [row["id"] for row in listed.json()] == [evidence["id"]]
+        assert listed.json()[0]["current_version_number"] == contract["current_version"]
+        assert listed.json()[0]["version_number"] == contract["current_version"]
+
+        # One signed-copy file may contain several authorized signers.
+        second_signer = signature_payload(signed_copy["id"])
+        second_signer["signer_name"] = "نماینده دوم طرف قرارداد"
+        second_signer["signer_capacity"] = "عضو هیئت‌مدیره"
+        second_signer["authority_reference"] = "مصوبه-اختیار-آزمون-002"
+        second_response = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=second_signer,
+        )
+        assert second_response.status_code == 201, second_response.text
+        listed_after_second = client.get(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+        )
+        assert {row["id"] for row in listed_after_second.json()} == {
+            evidence["id"], second_response.json()["id"]
+        }
+
+        reviewer_email = "signature-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Signature Reviewer", "Signature-Reviewer-Password-2026",
+            company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Signature-Reviewer-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        reviewer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        for evidence_id in (evidence["id"], second_response.json()["id"]):
+            reviewed = client.post(
+                f"/api/contracts/{contract['id']}/signatures/{evidence_id}/review?company_id={company}",
+                headers=reviewer_headers,
+                json={"decision": "accepted", "review_note": "مدرک با نسخه تأییدشده مطابقت دارد"},
+            )
+            assert reviewed.status_code == 200, reviewed.text
+            assert reviewed.json()["review_status"] == "accepted"
+
+        reviewed_rows = client.get(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+        )
+        assert reviewed_rows.status_code == 200
+        assert all(row["review_status"] == "accepted" for row in reviewed_rows.json())
+
+        wrong_company = client.get(
+            f"/api/contracts/{contract['id']}/signatures?company_id=other-company"
+        )
+        assert wrong_company.status_code == 404
+
+        duplicate = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=signature_payload(signed_copy["id"]),
+        )
+        assert duplicate.status_code == 409
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=100")
+        assert audit.status_code == 200
+        assert any(
+            row["action"] == "contract.signature_evidence_recorded"
+            and row["entity_id"] == evidence["id"]
+            for row in audit.json()
+        )
+
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contract_signatures SET signer_name=? WHERE id=?",
+                    ("نام تغییر یافته", evidence["id"]),
+                )
+            with pytest.raises(Exception):
+                db.execute(
+                    "DELETE FROM contract_signatures WHERE id=?",
+                    (evidence["id"],),
+                )
+
+
+def test_signature_evidence_rejects_unapproved_wrong_contract_and_archived_case(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "signature-guards"
+
+    with TestClient(app) as client:
+        draft = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "SIG-DRAFT-001",
+            "title": "قرارداد پیش‌نویس",
+        }).json()
+        draft_copy = upload_signed_copy(client, draft["id"], company)
+        not_approved = client.post(
+            f"/api/contracts/{draft['id']}/signatures?company_id={company}",
+            json=signature_payload(draft_copy["id"]),
+        )
+        assert not_approved.status_code == 409
+
+        # Database guards must reject a direct insert even if an API caller is bypassed.
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    """INSERT INTO contract_signatures(
+                           id,company_id,contract_id,version_number,
+                           signer_name,signer_capacity,authority_reference,
+                           signing_method,signed_at,evidence_document_id,evidence_sha256,
+                           verification_status,recorded_by
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        "b" * 32, company, draft["id"], 1,
+                        "نماینده", "مدیرعامل", "authority-001",
+                        "manual", datetime.now(timezone.utc).isoformat(),
+                        draft_copy["id"], draft_copy["sha256"],
+                        "recorded_unverified", "test-bypass",
+                    ),
+                )
+
+        approved = create_approved_contract(client, company, "SIG-APPROVED-001")
+        unrelated_copy = upload_signed_copy(client, draft["id"], company)
+        wrong_contract_document = client.post(
+            f"/api/contracts/{approved['id']}/signatures?company_id={company}",
+            json=signature_payload(unrelated_copy["id"]),
+        )
+        assert wrong_contract_document.status_code == 404
+
+        approved_copy = upload_signed_copy(client, approved["id"], company)
+        evidence = client.post(
+            f"/api/contracts/{approved['id']}/signatures?company_id={company}",
+            json=signature_payload(approved_copy["id"]),
+        )
+        assert evidence.status_code == 201, evidence.text
+
+        # The legacy lifecycle status must not bypass the archive evidence/review gate.
+        with connect() as db:
+            with pytest.raises(Exception, match="legacy status-based archive is disabled"):
+                db.execute(
+                    "UPDATE contracts SET status='archived' WHERE id=?",
+                    (approved["id"],),
+                )
+
+        blocked_without_review = client.post(
+            f"/api/contracts/{approved['id']}/transition?target=archived&company_id={company}"
+        )
+        assert blocked_without_review.status_code == 409
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contracts SET archive_status='archived' WHERE id=?",
+                    (approved["id"],),
+                )
+
+        reviewer_email = "signature-archive-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Archive Reviewer", "Signature-Archive-Password-2026",
+            company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Signature-Archive-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        reviewed = client.post(
+            f"/api/contracts/{approved['id']}/signatures/{evidence.json()['id']}/review?company_id={company}",
+            headers={"Authorization": "Bearer " + login.json()["access_token"]},
+            json={"decision": "accepted", "review_note": "مدرک امضا تأیید شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        archived = client.post(
+            f"/api/contracts/{approved['id']}/transition?target=archived&company_id={company}"
+        )
+        assert archived.status_code == 200, archived.text
+        cannot_register_after_archive = client.post(
+            f"/api/contracts/{approved['id']}/signatures?company_id={company}",
+            json=signature_payload(approved_copy["id"]),
+        )
+        assert cannot_register_after_archive.status_code == 409
+
+
+def test_signature_evidence_requires_timezone_and_rejects_non_pdf_or_image(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "signature-validation"
+
+    with TestClient(app) as client:
+        contract = create_approved_contract(client, company, "SIG-VALID-001")
+        payload = signature_payload("missing-document")
+        payload["signed_at"] = "2026-12-08T12:00:00"
+        no_timezone = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=payload,
+        )
+        assert no_timezone.status_code == 422
+
+        png_copy = client.post(
+            f"/api/contracts/{contract['id']}/documents?company_id={company}",
+            files={"file": ("signed-copy.png", b"\x89PNG\r\n\x1a\nEvidence", "image/png")},
+        )
+        assert png_copy.status_code == 201
+        valid = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=signature_payload(png_copy.json()["id"]),
+        )
+        assert valid.status_code == 201
