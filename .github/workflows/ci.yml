@@ -173,7 +173,7 @@ jobs:
           python -m pip install "pyinstaller>=6.10,<7"
           $staticPath = (Resolve-Path "app\static").Path
           $addData = "$staticPath;app/static"
-          python -m PyInstaller --noconfirm --clean --onedir --name HoldingSmart --distpath dist --workpath "$env:RUNNER_TEMP\holding-smart-pyinstaller-work" --specpath "$env:RUNNER_TEMP\holding-smart-pyinstaller-spec" --add-data $addData --collect-all fastapi --collect-all uvicorn --collect-all cryptography --hidden-import app.main --hidden-import scripts.manage_users --hidden-import email_validator scripts/windows_portable_entry.py
+          python -m PyInstaller --noconfirm --clean --onedir --name HoldingSmart --distpath dist --workpath "$env:RUNNER_TEMP\holding-smart-pyinstaller-work" --specpath "$env:RUNNER_TEMP\holding-smart-pyinstaller-spec" --add-data $addData --collect-all fastapi --collect-all uvicorn --collect-all cryptography --collect-all docx --collect-all lxml --hidden-import app.main --hidden-import scripts.manage_users --hidden-import email_validator scripts/windows_portable_entry.py
           $package = Join-Path $PWD "dist\HoldingSmart"
           $exe = Join-Path $package "HoldingSmart.exe"
           if (-not (Test-Path $exe)) {
