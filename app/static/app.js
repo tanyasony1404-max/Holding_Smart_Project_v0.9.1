@@ -623,6 +623,18 @@ let activeCompanyId="";
 function syncCompanyFields(companyId){
   Array.from(document.querySelectorAll('input[name="company_id"],#order-company,#audit-company')).forEach(input=>{input.value=companyId});
 }
+function canManageSignatureEvidence(companyId=activeCompanyId){
+  if(!authRequired)return true;
+  const role=activeCompanyRoles.get(String(companyId||"").trim());
+  return Boolean(role&&roleOrder[role]>=roleOrder.manager);
+}
+function updateSignatureEvidenceAccess(){
+  const allowed=canManageSignatureEvidence(activeCompanyId);
+  const form=$("#contract-signature-form");
+  if(form)form.classList.toggle("hidden",!allowed);
+  const note=$("#contract-signature-access-note");
+  if(note)note.classList.toggle("hidden",allowed);
+}
 function setActiveCompanyContext(companyId){
   activeCompanyId=String(companyId||"").trim();
   syncCompanyFields(activeCompanyId);
@@ -630,6 +642,7 @@ function setActiveCompanyContext(companyId){
   $("#company-role").textContent=role?"نقش دسترسی: "+(roleNames[role]||role):"";
   const selector=$("#company-switcher");
   if(selector&&selector.value!==activeCompanyId)selector.value=activeCompanyId;
+  updateSignatureEvidenceAccess();
 }
 function applyCompanyContext(memberships){
   activeCompanyRoles.clear();
@@ -1034,6 +1047,10 @@ async function loadContractSignatures(){
     table.innerHTML='<tr><td colspan="8">شناسه شرکت و قرارداد را وارد کنید یا از جدول اسناد انتخاب کنید.</td></tr>';
     return;
   }
+  if(!canManageSignatureEvidence(company)){
+    table.innerHTML='<tr><td colspan="8">دفتر شواهد امضا فقط برای نقش مدیر یا مدیر ارشد فعال است.</td></tr>';
+    return;
+  }
   try{
     const rows=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`);
     table.innerHTML=rows.length?rows.map(row=>{
@@ -1065,6 +1082,11 @@ $("#contract-signature-form").addEventListener("submit",async e=>{
   const form=e.currentTarget;
   const company=(form.elements.company_id.value||activeCompanyId||"").trim();
   const contractId=Number(form.elements.contract_id.value||0);
+  if(!canManageSignatureEvidence(company)){
+    const message="ثبت و بررسی شواهد امضا فقط برای مدیر یا مدیر ارشد مجاز است.";
+    $("#contract-signature-result").textContent=message;
+    return;
+  }
   const signedInput=form.elements.signed_at.value;
   const signedAt=new Date(signedInput);
   const result=$("#contract-signature-result");
