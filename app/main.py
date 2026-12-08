@@ -13,6 +13,7 @@ from .auth import router as auth_router, initialize_auth, current_actor_optional
 from .audit import router as audit_router, initialize_audit
 from .documents import router as documents_router, initialize_documents
 from .contract_requests import router as contract_requests_router, initialize_contract_requests
+from .contract_obligations import router as contract_obligations_router, initialize_contract_obligations
 
 
 @asynccontextmanager
@@ -24,6 +25,7 @@ async def lifespan(_: FastAPI):
     initialize_audit()
     initialize_documents()
     initialize_contract_requests()
+    initialize_contract_obligations()
     yield
 
 
@@ -96,6 +98,7 @@ app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(documents_router)
 app.include_router(contract_requests_router)
+app.include_router(contract_obligations_router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 

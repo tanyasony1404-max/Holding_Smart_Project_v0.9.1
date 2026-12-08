@@ -1,0 +1,333 @@
+"""Contract obligation and due-date tracking, scoped to the owning company."""
+from __future__ import annotations
+
+from datetime import date
+from typing import Literal, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, field_validator
+
+from .auth import authorize_company, current_actor_optional
+from .audit import write_audit
+from .database import connect, is_postgres
+
+router = APIRouter(prefix="/api", tags=["contract-obligations"])
+
+OBLIGATION_TYPES = ("delivery", "payment", "report", "insurance", "renewal", "other")
+OBLIGATION_STATUSES = ("open", "in_progress", "completed", "waived")
+ALLOWED_TRANSITIONS = {
+    "open": {"in_progress", "completed", "waived"},
+    "in_progress": {"open", "completed", "waived"},
+    "completed": set(),
+    "waived": set(),
+}
+
+
+def initialize_contract_obligations() -> None:
+    """Create the local schema and safely upgrade existing SQLite databases."""
+    if is_postgres():
+        return
+    with connect() as db:
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_contracts_company_id "
+            "ON contracts(company_id,id)"
+        )
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS contract_obligations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            contract_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            obligation_type TEXT NOT NULL DEFAULT 'other'
+                CHECK(obligation_type IN ('delivery','payment','report','insurance','renewal','other')),
+            description TEXT NOT NULL DEFAULT '',
+            responsible_person TEXT NOT NULL DEFAULT '',
+            due_date TEXT NOT NULL,
+            reminder_date TEXT,
+            status TEXT NOT NULL DEFAULT 'open'
+                CHECK(status IN ('open','in_progress','completed','waived')),
+            resolution_note TEXT NOT NULL DEFAULT '',
+            resolved_at TEXT,
+            created_by TEXT NOT NULL,
+            updated_by TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(company_id,contract_id)
+                REFERENCES contracts(company_id,id) ON DELETE RESTRICT,
+            CHECK(reminder_date IS NULL OR reminder_date <= due_date)
+        );
+        CREATE INDEX IF NOT EXISTS ix_contract_obligations_company_due
+            ON contract_obligations(company_id,due_date,status,id);
+        CREATE INDEX IF NOT EXISTS ix_contract_obligations_contract
+            ON contract_obligations(company_id,contract_id,due_date,id);
+
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_obligation_reparent
+        BEFORE UPDATE OF company_id,contract_id ON contract_obligations
+        WHEN NEW.company_id != OLD.company_id OR NEW.contract_id != OLD.contract_id
+        BEGIN
+            SELECT RAISE(ABORT, 'contract obligation cannot be moved to another company or contract');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS validate_contract_obligation_status
+        BEFORE UPDATE OF status ON contract_obligations
+        WHEN OLD.status != NEW.status
+         AND NOT (
+            (OLD.status='open' AND NEW.status IN ('in_progress','completed','waived'))
+            OR (OLD.status='in_progress' AND NEW.status IN ('open','completed','waived'))
+         )
+        BEGIN
+            SELECT RAISE(ABORT, 'invalid contract obligation status transition');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_obligation_delete
+        BEFORE DELETE ON contract_obligations
+        BEGIN
+            SELECT RAISE(ABORT, 'contract obligation history cannot be deleted');
+        END;
+        """)
+
+
+class ContractObligationCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=240)
+    obligation_type: Literal["delivery", "payment", "report", "insurance", "renewal", "other"] = "other"
+    description: str = Field(default="", max_length=4000)
+    responsible_person: str = Field(default="", max_length=160)
+    due_date: date
+    reminder_date: date | None = None
+
+    @field_validator("title")
+    @classmethod
+    def trim_title(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("عنوان تعهد الزامی است")
+        return normalized
+
+
+class ContractObligationTransition(BaseModel):
+    resolution_note: str = Field(default="", max_length=2000)
+
+
+def _date_value(value: Any) -> date:
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def _decorate_obligation(row: Any) -> dict[str, Any]:
+    item = dict(row)
+    due = _date_value(item["due_date"])
+    reminder_value = item.get("reminder_date")
+    reminder = _date_value(reminder_value) if reminder_value else None
+    today = date.today()
+    item["days_to_due"] = (due - today).days
+    if item["status"] in {"completed", "waived"}:
+        item["due_state"] = "resolved"
+    elif due < today:
+        item["due_state"] = "overdue"
+    elif due == today:
+        item["due_state"] = "due_today"
+    elif reminder is not None and reminder <= today:
+        item["due_state"] = "reminder_due"
+    else:
+        item["due_state"] = "upcoming"
+    item["action_required"] = item["status"] in {"open", "in_progress"}
+    return item
+
+
+def _contract_for_company(db, contract_id: int, company_id: str, *, lock: bool = False):
+    query = "SELECT id,contract_number,title,status FROM contracts WHERE id=? AND company_id=?"
+    if lock and is_postgres():
+        query += " FOR UPDATE"
+    return db.execute(query, (contract_id, company_id)).fetchone()
+
+
+@router.post("/contracts/{contract_id}/obligations", status_code=201)
+def create_contract_obligation(
+    contract_id: int,
+    payload: ContractObligationCreate,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    if payload.reminder_date and payload.reminder_date > payload.due_date:
+        raise HTTPException(422, "تاریخ یادآوری نمی‌تواند بعد از سررسید تعهد باشد")
+    with connect() as db:
+        _ = authorize_company(db, actor, company_id, "specialist")
+        contract = _contract_for_company(db, contract_id, company_id, lock=True)
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
+        created_by = actor["email"] if actor else "local-development"
+        try:
+            cursor = db.execute(
+                """INSERT INTO contract_obligations(
+                       company_id,contract_id,title,obligation_type,description,
+                       responsible_person,due_date,reminder_date,created_by,updated_by
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    company_id, contract_id, payload.title, payload.obligation_type,
+                    payload.description, payload.responsible_person,
+                    payload.due_date.isoformat(),
+                    payload.reminder_date.isoformat() if payload.reminder_date else None,
+                    created_by, created_by,
+                ),
+            )
+        except Exception as exc:
+            if "FOREIGN KEY constraint failed" in str(exc) or getattr(exc, "sqlstate", None) == "23503":
+                raise HTTPException(404, "قرارداد متعلق به شرکت انتخاب‌شده نیست") from exc
+            raise
+        obligation_id = cursor.lastrowid
+        row = db.execute(
+            """SELECT o.*,c.contract_number,c.title AS contract_title
+               FROM contract_obligations o
+               JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
+               WHERE o.id=? AND o.company_id=?""",
+            (obligation_id, company_id),
+        ).fetchone()
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_obligation", entity_id=obligation_id,
+            action="contract_obligation.created",
+            details={
+                "contract_id": contract_id,
+                "contract_number": contract["contract_number"],
+                "title": payload.title,
+                "obligation_type": payload.obligation_type,
+                "due_date": payload.due_date.isoformat(),
+                "reminder_date": payload.reminder_date.isoformat() if payload.reminder_date else None,
+            },
+        )
+        return _decorate_obligation(row)
+
+
+@router.get("/contracts/{contract_id}/obligations")
+def list_contract_obligations(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    status: Literal["open", "in_progress", "completed", "waived"] | None = None,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        contract = _contract_for_company(db, contract_id, company_id)
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
+        filters = ["o.company_id=?", "o.contract_id=?"]
+        params: list[Any] = [company_id, contract_id]
+        if status:
+            filters.append("o.status=?")
+            params.append(status)
+        rows = db.execute(
+            """SELECT o.*,c.contract_number,c.title AS contract_title
+               FROM contract_obligations o
+               JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
+               WHERE """ + " AND ".join(filters) + " ORDER BY o.due_date ASC,o.id ASC",
+            params,
+        ).fetchall()
+        return [_decorate_obligation(row) for row in rows]
+
+
+@router.get("/contract-obligations")
+def list_company_contract_obligations(
+    company_id: str = Query(min_length=1, max_length=80),
+    status: Literal["open", "in_progress", "completed", "waived"] | None = None,
+    due_from: date | None = None,
+    due_to: date | None = None,
+    overdue_only: bool = False,
+    q: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=200, ge=1, le=500),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    if due_from and due_to and due_from > due_to:
+        raise HTTPException(422, "بازه سررسید نامعتبر است")
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        filters = ["o.company_id=?"]
+        params: list[Any] = [company_id]
+        if status:
+            filters.append("o.status=?")
+            params.append(status)
+        if due_from:
+            filters.append("o.due_date>=?")
+            params.append(due_from.isoformat())
+        if due_to:
+            filters.append("o.due_date<=?")
+            params.append(due_to.isoformat())
+        if overdue_only:
+            filters.append("o.due_date<?")
+            params.append(date.today().isoformat())
+            filters.append("o.status IN ('open','in_progress')")
+        if q and q.strip():
+            pattern = "%" + q.strip().lower() + "%"
+            filters.append(
+                "(LOWER(o.title) LIKE ? OR LOWER(o.responsible_person) LIKE ? "
+                "OR LOWER(c.contract_number) LIKE ? OR LOWER(c.title) LIKE ?)"
+            )
+            params.extend([pattern, pattern, pattern, pattern])
+        params.append(limit)
+        rows = db.execute(
+            """SELECT o.*,c.contract_number,c.title AS contract_title
+               FROM contract_obligations o
+               JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
+               WHERE """ + " AND ".join(filters) + " ORDER BY o.due_date ASC,o.id ASC LIMIT ?",
+            params,
+        ).fetchall()
+        return [_decorate_obligation(row) for row in rows]
+
+
+@router.post("/contracts/{contract_id}/obligations/{obligation_id}/transition")
+def transition_contract_obligation(
+    contract_id: int,
+    obligation_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    target: Literal["open", "in_progress", "completed", "waived"] = Query(...),
+    payload: ContractObligationTransition = ContractObligationTransition(),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    required_role = "manager" if target == "waived" else "specialist"
+    with connect() as db:
+        authorize_company(db, actor, company_id, required_role)
+        contract = _contract_for_company(db, contract_id, company_id, lock=True)
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
+        query = (
+            "SELECT * FROM contract_obligations WHERE id=? AND company_id=? AND contract_id=?"
+            + (" FOR UPDATE" if is_postgres() else "")
+        )
+        row = db.execute(query, (obligation_id, company_id, contract_id)).fetchone()
+        if row is None:
+            raise HTTPException(404, "تعهد قرارداد یافت نشد")
+        if target not in ALLOWED_TRANSITIONS[row["status"]]:
+            raise HTTPException(409, f"تغییر وضعیت تعهد از {row['status']} به {target} مجاز نیست")
+        if target in {"completed", "waived"} and not payload.resolution_note.strip():
+            raise HTTPException(422, "برای بستن تعهد، درج توضیح نتیجه الزامی است")
+        updated_by = actor["email"] if actor else "local-development"
+        resolved_at = target in {"completed", "waived"}
+        db.execute(
+            """UPDATE contract_obligations
+               SET status=?,resolution_note=?,resolved_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE NULL END,
+                   updated_by=?,updated_at=CURRENT_TIMESTAMP
+               WHERE id=? AND company_id=? AND contract_id=?""",
+            (
+                target, payload.resolution_note.strip(), resolved_at, updated_by,
+                obligation_id, company_id, contract_id,
+            ),
+        )
+        updated = db.execute(
+            """SELECT o.*,c.contract_number,c.title AS contract_title
+               FROM contract_obligations o
+               JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
+               WHERE o.id=? AND o.company_id=?""",
+            (obligation_id, company_id),
+        ).fetchone()
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_obligation", entity_id=obligation_id,
+            action="contract_obligation.status_changed",
+            details={
+                "contract_id": contract_id,
+                "previous_status": row["status"],
+                "new_status": target,
+                "resolution_note": payload.resolution_note.strip(),
+            },
+        )
+        return _decorate_obligation(updated)
