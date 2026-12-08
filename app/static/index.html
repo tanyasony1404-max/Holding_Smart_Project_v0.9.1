@@ -44,8 +44,32 @@
       </section>
       <section id="view-contracts" class="view hidden">
         <div class="page-heading"><div><p class="eyebrow">مدیریت اسناد</p><h1>قراردادها</h1><p class="muted">ثبت و مشاهده قراردادهای شرکت انتخاب‌شده</p></div></div>
-        <form id="contract-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>شماره قرارداد<input name="contract_number" required></label><label class="wide">عنوان قرارداد<input name="title" required></label><button class="primary wide">ثبت قرارداد</button></form>
-        <div class="panel"><div class="panel-heading"><h2>فهرست قراردادها</h2><button id="refresh-contracts" type="button">بروزرسانی</button></div><div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شماره</th><th>عنوان</th><th>وضعیت</th><th>نسخه جاری</th><th>اقدام</th></tr></thead><tbody id="contracts-table"><tr><td colspan="6">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div></div>
+        <form id="contract-form" class="panel form-grid">
+          <h2 class="wide">ثبت پرونده قرارداد</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>شماره قرارداد<input name="contract_number" required maxlength="100"></label>
+          <label class="wide">عنوان قرارداد<input name="title" required maxlength="300"></label>
+          <label>نوع قرارداد<select name="contract_type"><option value="other">سایر</option><option value="service">خدمات</option><option value="goods_purchase">خرید کالا و تجهیزات</option><option value="construction">پیمانکاری / اجرایی</option><option value="nda">محرمانگی</option><option value="amendment">الحاقیه / اصلاحیه</option></select></label>
+          <label>طرف قرارداد<input name="counterparty_name" maxlength="240"></label>
+          <label>شناسه / شماره ثبت طرف قرارداد<input name="counterparty_registration_no" maxlength="80"></label>
+          <label>مسئول پیگیری قرارداد<input name="responsible_person" maxlength="160"></label>
+          <label>مبلغ کل قرارداد<input name="amount_minor" type="number" min="0" step="1"></label>
+          <label>واحد پول<input name="currency" value="IRR" maxlength="3" pattern="[A-Za-z]{3}" required></label>
+          <label>تاریخ شروع<input name="start_date" type="date"></label>
+          <label>تاریخ پایان<input name="end_date" type="date"></label>
+          <label class="wide">توضیحات و نکات پرونده<textarea name="notes" rows="3" maxlength="4000"></textarea></label>
+          <p class="muted wide">اطلاعات طرف قرارداد، مبلغ و تاریخ‌ها در صورت نامشخص بودن اختیاری‌اند. ثبت این اطلاعات، جایگزین مدارک هویتی، بررسی حقوقی یا تأیید مالی نیست.</p>
+          <button class="primary wide">ثبت قرارداد</button>
+        </form>
+        <div class="panel">
+          <div class="panel-heading"><h2>دفتر قراردادها</h2><button id="refresh-contracts" type="button">بروزرسانی</button></div>
+          <div class="form-grid">
+            <label>جست‌وجو<input id="contracts-search" placeholder="شماره، عنوان یا طرف قرارداد"></label>
+            <label>وضعیت<select id="contracts-status-filter"><option value="">همه وضعیت‌ها</option><option value="draft">پیش‌نویس</option><option value="review">در بررسی</option><option value="approved">تأییدشده</option><option value="archived">بایگانی‌شده</option></select></label>
+            <label class="wide">نوع قرارداد<select id="contracts-type-filter"><option value="">همه انواع</option><option value="service">خدمات</option><option value="goods_purchase">خرید کالا و تجهیزات</option><option value="construction">پیمانکاری / اجرایی</option><option value="nda">محرمانگی</option><option value="amendment">الحاقیه / اصلاحیه</option><option value="other">سایر</option></select></label>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شماره</th><th>عنوان</th><th>طرف قرارداد</th><th>نوع</th><th>مبلغ</th><th>پایان</th><th>وضعیت</th><th>نسخه</th><th>اقدام</th></tr></thead><tbody id="contracts-table"><tr><td colspan="10">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div>
+        </div>
         <form id="contract-version-form" class="panel form-grid">
           <h2 class="wide">ایجاد نسخه جدید قرارداد</h2>
           <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
@@ -81,7 +105,24 @@
         <form id="template-form" class="panel form-grid"><h2 class="wide">ثبت الگوی جدید</h2><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد الگو<input name="code" required></label><label>نام الگو<input name="name" required></label><label>دسته‌بندی الگو<input name="category" list="contract-template-categories" value="عمومی" maxlength="80" required></label><label class="wide">متن پایه قرارداد<textarea name="body" rows="6" required></textarea></label><label class="check"><input type="checkbox" name="is_official"> الگوی رسمی</label><button class="primary wide">ثبت الگو</button></form>
         <datalist id="contract-template-categories"><option value="عمومی"></option><option value="محرمانگی"></option><option value="خدمات"></option><option value="تأمین کالا"></option><option value="پیمانکاری"></option><option value="فروش"></option><option value="اجاره"></option><option value="مشاوره"></option><option value="مشارکت"></option><option value="تعمیر و نگهداری"></option></datalist>
         <div class="panel"><div class="panel-heading"><h2>الگوهای فعال</h2><label>نمایش دسته‌بندی<select id="template-category-filter"><option value="">همه دسته‌ها</option></select></label><button id="refresh-templates" type="button">بروزرسانی</button></div><div id="templates-list" class="list"></div></div>
-        <form id="template-contract-form" class="panel form-grid"><h2 class="wide">ایجاد قرارداد از الگو</h2><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>الگوی قرارداد<select name="template_id" id="template-choice" required><option value="">ابتدا الگوها را بارگذاری کنید</option></select></label><label>شماره قرارداد<input name="contract_number" required></label><label>عنوان قرارداد<input name="title" required></label><label class="wide">شناسه ایجادکننده (فقط حالت توسعه)<input name="created_by" value="local-operator" required></label><button class="primary wide">ایجاد قرارداد از الگو</button></form>
+        <form id="template-contract-form" class="panel form-grid">
+          <h2 class="wide">ایجاد پرونده از الگوی انتخابی</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>الگوی قرارداد<select name="template_id" id="template-choice" required><option value="">ابتدا الگوها را بارگذاری کنید</option></select></label>
+          <label>شماره قرارداد<input name="contract_number" required></label>
+          <label>عنوان قرارداد<input name="title" required></label>
+          <label>نوع قرارداد<select name="contract_type"><option value="other">سایر</option><option value="service">خدمات</option><option value="goods_purchase">خرید کالا و تجهیزات</option><option value="construction">پیمانکاری / اجرایی</option><option value="nda">محرمانگی</option><option value="amendment">الحاقیه / اصلاحیه</option></select></label>
+          <label>طرف قرارداد<input name="counterparty_name" maxlength="240"></label>
+          <label>شماره ثبت طرف قرارداد<input name="counterparty_registration_no" maxlength="80"></label>
+          <label>مسئول پیگیری<input name="responsible_person" maxlength="160"></label>
+          <label>مبلغ کل<input name="amount_minor" type="number" min="0" step="1"></label>
+          <label>واحد پول<input name="currency" value="IRR" maxlength="3" required></label>
+          <label>تاریخ شروع<input name="start_date" type="date"></label>
+          <label>تاریخ پایان<input name="end_date" type="date"></label>
+          <label class="wide">توضیحات پرونده<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
+          <label class="wide">شناسه ایجادکننده (فقط حالت توسعه)<input name="created_by" value="local-operator" required></label>
+          <button class="primary wide">ایجاد قرارداد از الگو</button>
+        </form>
         <div id="template-result" class="result"></div>
       </section>
       <section id="view-suppliers" class="view hidden"><div class="page-heading"><div><p class="eyebrow">تدارکات</p><h1>تأمین‌کنندگان</h1></div></div><form id="supplier-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد تأمین‌کننده<input name="supplier_code" required></label><label class="wide">نام تأمین‌کننده<input name="name" required></label><label>نام رابط<input name="contact_name"></label><label>تلفن<input name="phone"></label><label class="wide">ایمیل<input name="email" type="email"></label><button class="primary wide">ثبت تأمین‌کننده</button></form><div class="panel"><div class="panel-heading"><h2>فهرست تأمین‌کنندگان</h2><button id="refresh-suppliers">بروزرسانی</button></div><div id="suppliers-list" class="list"></div></div></section>

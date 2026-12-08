@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
+from .schemas import ContractMetadata
 
 router = APIRouter(prefix="/api", tags=["templates-and-approvals"])
 APPROVAL_STAGES = ("legal", "finance", "executive")
@@ -90,7 +91,7 @@ class TemplateCreate(BaseModel):
         return normalized
 
 
-class ContractFromTemplate(BaseModel):
+class ContractFromTemplate(ContractMetadata):
     company_id: str = Field(min_length=1, max_length=80)
     contract_number: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=300)
@@ -169,8 +170,16 @@ def create_from_template(template_id: int, payload: ContractFromTemplate, actor:
             raise HTTPException(404, "الگوی فعال در شرکت موردنظر یافت نشد")
         try:
             cur = db.execute(
-                "INSERT INTO contracts(company_id,contract_number,title) VALUES(?,?,?)",
-                (payload.company_id, payload.contract_number, payload.title),
+                """INSERT INTO contracts(
+                       company_id, contract_number, title, contract_type,
+                       counterparty_name, counterparty_registration_no,
+                       responsible_person, amount_minor, currency,
+                       start_date, end_date, notes
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    payload.company_id, payload.contract_number, payload.title,
+                    *payload.sql_values(),
+                ),
             )
             contract_id = cur.lastrowid
             db.execute(

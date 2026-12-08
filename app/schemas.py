@@ -1,0 +1,74 @@
+"""Shared API schemas for contract master data and versioned workflows."""
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+ContractType = Literal[
+    "service",
+    "goods_purchase",
+    "construction",
+    "nda",
+    "amendment",
+    "other",
+]
+
+
+class ContractMetadata(BaseModel):
+    contract_type: ContractType = "other"
+    counterparty_name: str = Field(default="", max_length=240)
+    counterparty_registration_no: str = Field(default="", max_length=80)
+    responsible_person: str = Field(default="", max_length=160)
+    amount_minor: int | None = Field(default=None, ge=0)
+    currency: str = Field(default="IRR", min_length=3, max_length=3)
+    start_date: date | None = None
+    end_date: date | None = None
+    notes: str = Field(default="", max_length=4000)
+
+    @field_validator("counterparty_name", "counterparty_registration_no", "responsible_person", "notes")
+    @classmethod
+    def trim_text(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("currency")
+    @classmethod
+    def normalize_currency(cls, value: str) -> str:
+        currency = value.strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise ValueError("واحد پول باید یک کد سه‌حرفی لاتین باشد")
+        return currency
+
+    @model_validator(mode="after")
+    def validate_date_range(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("تاریخ پایان نمی‌تواند پیش از تاریخ شروع باشد")
+        return self
+
+    def sql_values(self) -> tuple:
+        return (
+            self.contract_type,
+            self.counterparty_name,
+            self.counterparty_registration_no,
+            self.responsible_person,
+            self.amount_minor,
+            self.currency,
+            self.start_date.isoformat() if self.start_date else None,
+            self.end_date.isoformat() if self.end_date else None,
+            self.notes,
+        )
+
+
+class ContractCreate(ContractMetadata):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+
+
+class ContractResponse(ContractCreate):
+    id: int
+    status: str
+    current_version: int
+    approved_version: int | None

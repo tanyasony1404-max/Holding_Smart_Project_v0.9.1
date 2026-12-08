@@ -180,3 +180,28 @@ def initialize() -> None:
             UNIQUE(company_id, contract_number)
         );
         """)
+        contract_columns = {
+            "contract_type": "TEXT NOT NULL DEFAULT 'other'",
+            "counterparty_name": "TEXT NOT NULL DEFAULT ''",
+            "counterparty_registration_no": "TEXT NOT NULL DEFAULT ''",
+            "responsible_person": "TEXT NOT NULL DEFAULT ''",
+            "amount_minor": "INTEGER",
+            "currency": "TEXT NOT NULL DEFAULT 'IRR'",
+            "start_date": "TEXT",
+            "end_date": "TEXT",
+            "notes": "TEXT NOT NULL DEFAULT ''",
+        }
+        existing_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(contracts)")
+        }
+        for column, definition in contract_columns.items():
+            if column not in existing_columns:
+                db.execute(f"ALTER TABLE contracts ADD COLUMN {column} {definition}")
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS ix_contracts_company_type_status "
+            "ON contracts(company_id, contract_type, status, id DESC)"
+        )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS ix_contracts_company_end_date "
+            "ON contracts(company_id, end_date)"
+        )
