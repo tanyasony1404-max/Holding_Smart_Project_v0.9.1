@@ -225,13 +225,14 @@ const api = vm.runInNewContext(sourceToEvaluate, context);
 
 assert.equal(api.canManageSignatureEvidence("co-user"), false);
 assert.equal(api.canManageSignatureEvidence("co-specialist"), false);
-assert.equal(api.canManageSignatureEvidence("co-manager"), true);
+assert.equal(api.canManageSignatureEvidence("co-manager"), false, "an unverified role map without a session must not grant access");
 assert.equal(api.canReviewSignatureEvidence("co-manager"), false, "review requires an authenticated session");
 assert.equal(api.signatureEvidenceReviewActions(
   {id:"old",version_number:1,current_version_number:2,review_status:"pending_review"},"co-manager"
 ).includes("data-signature-review"), false, "historical evidence must never expose review actions");
 
 context.sessionToken = "authenticated-manager-session";
+assert.equal(api.canManageSignatureEvidence("co-manager"), true);
 assert.equal(api.canReviewSignatureEvidence("co-manager"), true);
 assert.equal(api.canReviewSignatureEvidence("co-user"), false);
 assert.equal(api.signatureEvidenceReviewActions(
