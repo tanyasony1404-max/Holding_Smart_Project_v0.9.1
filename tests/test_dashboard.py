@@ -28,6 +28,7 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-signature-form"' in page.text
         assert 'id="contract-signatures-table"' in page.text
         assert 'id="refresh-contract-signatures"' in page.text
+        assert 'id="contract-signature-access-note"' in page.text
         assert 'id="template-choice"' in page.text
         assert 'id="view-inventory"' in page.text
         assert 'data-view="inventory"' in page.text
@@ -84,6 +85,9 @@ def test_dashboard_and_static_assets_are_served():
         assert 'async function loadContractDocuments()' in js.text
         assert 'async function loadContractSignatures()' in js.text
         assert '/signatures?company_id=' in js.text
+        assert 'function canManageSignatureEvidence(companyId=activeCompanyId)' in js.text
+        assert 'if(!canManageSignatureEvidence(company))' in js.text
+        assert 'updateSignatureEvidenceAccess()' in js.text
         assert 'async function downloadContractDocument' in js.text
         assert '$("#contract-document-form").addEventListener("submit"' in js.text
         assert '/documents?company_id=' in js.text
@@ -184,3 +188,42 @@ assert.equal(calls.filter(call => call === "metrics").length, 1);
         capture_output=True,
         text=True,
     )
+
+def test_signature_register_ui_access_matches_company_roles():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the signature register access test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("function canManageSignatureEvidence(companyId=activeCompanyId)");
+const end = source.indexOf("function updateSignatureEvidenceAccess()", start);
+assert.ok(start >= 0 && end > start, "signature evidence role guard was not found");
+const guardSource = source.slice(start, end) + ";canManageSignatureEvidence";
+const roleOrder = {user:0,specialist:1,manager:2,senior_manager:3};
+const activeCompanyRoles = new Map([["co-user","user"],["co-specialist","specialist"],["co-manager","manager"],["co-senior","senior_manager"]]);
+const context = {
+  roleOrder,
+  activeCompanyRoles,
+  authRequired: true,
+  activeCompanyId: "co-user"
+};
+const canManage = vm.runInNewContext(guardSource, context);
+assert.equal(canManage("co-user"), false);
+assert.equal(canManage("co-specialist"), false);
+assert.equal(canManage("co-manager"), true);
+assert.equal(canManage("co-senior"), true);
+context.authRequired = false;
+assert.equal(canManage("co-user"), true, "local development mode should not require an authenticated role");
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
