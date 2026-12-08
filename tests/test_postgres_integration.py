@@ -68,6 +68,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "010_login_attempt_throttling.sql",
                 "011_revoke_own_sessions.sql",
                 "012_audit_hash_chain.sql",
+                "013_contract_template_categories.sql",
             ]
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
@@ -784,10 +785,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 12
-            assert [row["version"] for row in versions][-2:] == [
+            assert len(versions) == 13
+            assert [row["version"] for row in versions][-3:] == [
                 "011_revoke_own_sessions.sql",
                 "012_audit_hash_chain.sql",
+                "013_contract_template_categories.sql",
             ]
 
             function_owner = restored.execute(
@@ -928,10 +930,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 12
-            assert [row["version"] for row in versions][-2:] == [
+            assert len(versions) == 13
+            assert [row["version"] for row in versions][-3:] == [
                 "011_revoke_own_sessions.sql",
                 "012_audit_hash_chain.sql",
+                "013_contract_template_categories.sql",
             ]
 
             function_owner = restored.execute(
