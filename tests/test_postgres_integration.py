@@ -1571,6 +1571,17 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         })
         assert parent.status_code == 201, parent.text
         parent_id = int(parent.json()["id"])
+        parent_base_text = "متن کامل و دقیق نسخه مبنای قرارداد مادر PostgreSQL"
+        parent_version_response = client.post(
+            f"/api/contracts/{parent_id}/versions?company_id={company}",
+            headers=headers["author"],
+            json={
+                "title": "نسخه مبنای قرارداد مادر PostgreSQL",
+                "body": parent_base_text,
+                "created_by": "forged-client-value",
+            },
+        )
+        assert parent_version_response.status_code == 201, parent_version_response.text
         parent_submit = client.post(
             f"/api/contracts/{parent_id}/submit?company_id={company}",
             headers=headers["author"],
@@ -1586,7 +1597,7 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
 
         with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
             base_version = admin.execute(
-                "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=1",
+                "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=2",
                 (parent_id,),
             ).fetchone()
 
@@ -1597,7 +1608,7 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
             "amendment_type": "supplemental",
             "reason": "تکمیل توافق",
             "change_summary": "افزودن پیوست فنی",
-            "before_text": "متن مبنای قرارداد",
+            "before_text": parent_base_text,
             "after_text": "متن الحاقیه و پیوست فنی",
         }
         created = client.post(
@@ -1607,7 +1618,7 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         )
         assert created.status_code == 201, created.text
         child_id = int(created.json()["amendment_contract_id"])
-        assert created.json()["parent_version_number"] == 1
+        assert created.json()["parent_version_number"] == 2
 
         listed = client.get(
             f"/api/contracts/{parent_id}/amendments?company_id={company}",
