@@ -653,7 +653,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "purchase_order.receipt_recorded",
             "purchase_order.return_recorded",
         }.issubset(actions)
-        assert all(event["actor_id"] == email for event in audit.json())
+        audit_actors = {event["actor_id"] for event in audit.json()}
+        assert email in audit_actors
+        assert template_approver_email in audit_actors
+        assert template_publisher_email in audit_actors
+        assert audit_actors.issubset({email, template_approver_email, template_publisher_email})
         assert all(len(event["event_hash"]) == 64 for event in audit.json())
         integrity = client.get(
             "/api/audit/integrity?company_id=" + company, headers=headers
