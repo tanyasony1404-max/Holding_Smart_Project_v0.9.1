@@ -63,7 +63,8 @@ def initialize_documents() -> None:
         CREATE TRIGGER IF NOT EXISTS trg_contract_documents_insert_guard
         BEFORE INSERT ON contract_documents
         WHEN
-            (SELECT status FROM contracts WHERE id=NEW.contract_id) = 'archived'
+            (SELECT archive_status FROM contracts WHERE id=NEW.contract_id) = 'archived'
+            OR (SELECT status FROM contracts WHERE id=NEW.contract_id) = 'archived'
             OR (SELECT current_version FROM contracts WHERE id=NEW.contract_id) != NEW.version_number
         BEGIN
             SELECT RAISE(ABORT, 'documents can only be attached to the current unarchived contract version');
@@ -249,12 +250,12 @@ async def upload_contract_document(
     with connect() as db:
         authorize_company(db, actor, company_id, "specialist")
         contract = db.execute(
-            "SELECT id,status,current_version FROM contracts WHERE id=? AND company_id=?",
+            "SELECT id,status,archive_status,current_version FROM contracts WHERE id=? AND company_id=?",
             (contract_id, company_id),
         ).fetchone()
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
-        if contract["status"] == "archived":
+        if contract["archive_status"] == "archived" or contract["status"] == "archived":
             raise HTTPException(409, "برای قرارداد بایگانی‌شده نمی‌توان سند جدید افزود")
 
         document_id = uuid.uuid4().hex
