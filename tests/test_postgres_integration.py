@@ -1378,7 +1378,7 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
             )
             assert decision.status_code == 200, decision.text
 
-        signed_bytes = b"%PDF-1.7\\nPostgreSQL signed copy evidence\\n"
+        signed_bytes = b"%PDF-1.7\nPostgreSQL signed copy evidence\n"
         uploaded = client.post(
             f"/api/contracts/{contract_id}/documents?company_id={company}",
             headers=tokens["author"],
