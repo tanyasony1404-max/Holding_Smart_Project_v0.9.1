@@ -199,6 +199,9 @@ def change_contract_status(
     actor: dict | None = Depends(current_actor_optional),
 ):
     with connect() as db:
+        # Serialize SQLite archive/version transitions; PostgreSQL uses SELECT FOR UPDATE below.
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         required_role = "manager" if target in ("approved", "archived") else "specialist"
         authorize_company(db, actor, company_id, required_role)
         row = db.execute(
