@@ -183,9 +183,21 @@ jobs:
           Copy-Item "scripts\windows\Provision-First-User.ps1" $package
           Copy-Item "scripts\windows\Set-HoldingSmartEnvironment.ps1" $package
           Copy-Item "docs\README_WINDOWS_PORTABLE.md" (Join-Path $package "README_WINDOWS_PORTABLE.md")
-          $hashes = Get-ChildItem $package -File -Recurse | ForEach-Object {
-            $relative = $_.FullName.Substring($package.Length + 1)
-            "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant())  $relative"
+          $files = @(Get-ChildItem -LiteralPath $package -File -Recurse)
+          if ($files.Count -eq 0) {
+            throw "Portable package contains no files to hash."
+          }
+          $hashes = [System.Collections.Generic.List[string]]::new()
+          foreach ($item in $files) {
+            if ($null -eq $item -or [string]::IsNullOrWhiteSpace($item.FullName)) {
+              throw "Portable package contains an invalid file entry."
+            }
+            $relative = [System.IO.Path]::GetRelativePath($package, $item.FullName).Replace('', '/')
+            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+            if ([string]::IsNullOrWhiteSpace($hash)) {
+              throw "SHA-256 could not be calculated for $relative."
+            }
+            $hashes.Add("$($hash.ToLowerInvariant())  $relative")
           }
           $hashes | Set-Content -Encoding ascii (Join-Path $package "SHA256SUMS.txt")
 
