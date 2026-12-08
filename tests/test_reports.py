@@ -1,0 +1,161 @@
+import csv
+from io import StringIO
+
+from fastapi.testclient import TestClient
+
+from app.database import DB_PATH, connect
+from app.main import app
+
+
+def setup_function():
+    if DB_PATH.exists():
+        DB_PATH.unlink()
+
+
+def parse_csv_response(response):
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/csv")
+    assert response.headers["cache-control"] == "no-store"
+    text = response.content.decode("utf-8-sig")
+    return list(csv.reader(StringIO(text)))
+
+
+def test_contract_export_is_company_scoped_and_neutralizes_spreadsheet_formulas():
+    with TestClient(app) as client:
+        created = client.post("/api/contracts", json={
+            "company_id": "report-company-a",
+            "contract_number": "=1+1",
+            "title": "قرارداد نمونه",
+            "counterparty_name": "+SUM(1,1)",
+            "amount_minor": 123456,
+            "currency": "IRR",
+        })
+        assert created.status_code == 201, created.text
+        other = client.post("/api/contracts", json={
+            "company_id": "report-company-b",
+            "contract_number": "SECRET-OTHER",
+            "title": "نباید در خروجی شرکت دیگر باشد",
+        })
+        assert other.status_code == 201, other.text
+
+        rows = parse_csv_response(client.get(
+            "/api/reports/contracts.csv?company_id=report-company-a"
+        ))
+        assert rows[0][0:3] == ["شناسه", "شماره قرارداد", "عنوان"]
+        assert len(rows) == 2
+        assert rows[1][1] == "'=1+1"
+        assert rows[1][4] == "'+SUM(1,1)"
+        assert "SECRET-OTHER" not in str(rows)
+        with connect() as db:
+            event = db.execute(
+                "SELECT action,entity_type,entity_id,details_json FROM audit_events "
+                "WHERE action='report.exported' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        assert event["action"] == "report.exported"
+        assert event["entity_type"] == "report"
+        assert event["entity_id"] == "contracts"
+        assert '"row_count":1' in event["details_json"]
+
+
+def test_purchase_order_export_uses_company_join_and_existing_receipt_totals():
+    with TestClient(app) as client:
+        with connect() as db:
+            supplier = db.execute(
+                """INSERT INTO suppliers(company_id,supplier_code,name)
+                   VALUES(?,?,?)""",
+                ("report-purchasing", "SUP-1", "تأمین‌کننده گزارش"),
+            )
+            supplier_id = supplier.lastrowid
+            warehouse = db.execute(
+                "INSERT INTO warehouses(company_id,warehouse_code,name) VALUES(?,?,?)",
+                ("report-purchasing", "WH-1", "انبار گزارش"),
+            )
+            warehouse_id = warehouse.lastrowid
+            order = db.execute(
+                """INSERT INTO purchase_orders(company_id,po_number,supplier_id,amount_minor,currency,status)
+                   VALUES(?,?,?,?,?,?)""",
+                ("report-purchasing", "PO-1", supplier_id, 9000, "IRR", "issued"),
+            )
+            order_id = order.lastrowid
+            db.execute(
+                """INSERT INTO purchase_order_receipts(order_id,receipt_number,amount_minor,warehouse_id)
+                   VALUES(?,?,?,?)""",
+                (order_id, "RC-1", 4000, warehouse_id),
+            )
+        rows = parse_csv_response(client.get(
+            "/api/reports/purchase-orders.csv?company_id=report-purchasing"
+        ))
+        assert len(rows) == 2
+        assert rows[1][0:7] == ["PO-1", "SUP-1", "تأمین‌کننده گزارش", "issued", "9000", "IRR", "4000"]
+
+
+def test_obligation_export_applies_due_filters_and_company_scope():
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": "obligation-report-a",
+            "contract_number": "OBL-1",
+            "title": "قرارداد تعهدات",
+        })
+        assert contract.status_code == 201
+        contract_id = contract.json()["id"]
+        from datetime import date, timedelta
+        due = date.today() - timedelta(days=1)
+        obligation = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id=obligation-report-a",
+            json={"title": "پرداخت معوق", "obligation_type": "payment", "due_date": due.isoformat()},
+        )
+        assert obligation.status_code == 201
+        result = client.get(
+            "/api/reports/contract-obligations.csv?company_id=obligation-report-a&overdue_only=true"
+        )
+        rows = parse_csv_response(result)
+        assert len(rows) == 2
+        assert rows[1][1] == "OBL-1"
+        assert rows[1][3] == "پرداخت معوق"
+        assert rows[1][10] == "overdue"
+        assert rows[1][11] == "-1"  # Numeric lateness stays numeric in spreadsheet imports.
+
+
+def test_export_rejects_invalid_date_range_and_caps_rows():
+    with TestClient(app) as client:
+        invalid = client.get(
+            "/api/reports/contract-obligations.csv?company_id=reports&due_from=2026-12-10&due_to=2026-12-01"
+        )
+        assert invalid.status_code == 422
+        with connect() as db:
+            for index in range(2):
+                db.execute(
+                    "INSERT INTO contracts(company_id,contract_number,title) VALUES(?,?,?)",
+                    ("reports", f"C-{index}", f"قرارداد {index}"),
+                )
+                contract_id = db.execute("SELECT id FROM contracts WHERE company_id=? AND contract_number=?", ("reports", f"C-{index}")).fetchone()["id"]
+                db.execute(
+                    "INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by) VALUES(?,?,?,?,?)",
+                    (contract_id, 1, f"قرارداد {index}", "", "test"),
+                )
+        limited = client.get("/api/reports/contracts.csv?company_id=reports&limit=1")
+        assert limited.status_code == 413
+        assert limited.json()["detail"]["code"] == "REPORT_ROW_LIMIT_EXCEEDED"
+
+
+def test_export_rejects_cross_company_membership_for_authenticated_user():
+    from app.auth import create_user_membership
+
+    with TestClient(app) as client:
+        create_user_membership(
+            "report-user@example.com", "Report User", "Report-Password-2026",
+            "report-authorized-company", "user",
+        )
+        login = client.post("/api/auth/login", json={
+            "email": "report-user@example.com", "password": "Report-Password-2026",
+        })
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        allowed = client.get(
+            "/api/reports/contracts.csv?company_id=report-authorized-company", headers=headers,
+        )
+        denied = client.get(
+            "/api/reports/contracts.csv?company_id=report-other-company", headers=headers,
+        )
+        assert allowed.status_code == 200
+        assert denied.status_code == 403
