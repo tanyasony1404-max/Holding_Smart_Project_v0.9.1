@@ -148,6 +148,25 @@ def test_signature_evidence_rejects_unapproved_wrong_contract_and_archived_case(
         )
         assert not_approved.status_code == 409
 
+        # Database guards must reject a direct insert even if an API caller is bypassed.
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    """INSERT INTO contract_signatures(
+                           id,company_id,contract_id,version_number,
+                           signer_name,signer_capacity,authority_reference,
+                           signing_method,signed_at,evidence_document_id,evidence_sha256,
+                           verification_status,recorded_by
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        "b" * 32, company, draft["id"], 1,
+                        "نماینده", "مدیرعامل", "authority-001",
+                        "manual", datetime.now(timezone.utc).isoformat(),
+                        draft_copy["id"], draft_copy["sha256"],
+                        "recorded_unverified", "test-bypass",
+                    ),
+                )
+
         approved = create_approved_contract(client, company, "SIG-APPROVED-001")
         unrelated_copy = upload_signed_copy(client, draft["id"], company)
         wrong_contract_document = client.post(
