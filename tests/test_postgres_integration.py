@@ -1627,8 +1627,8 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
                 """SELECT relrowsecurity,relforcerowsecurity
                    FROM pg_class WHERE oid='public.contract_amendments'::regclass"""
             ).fetchone()
-            assert rls["relrowsecurity"] is True
-            assert rls["relforcerowsecurity"] is True
+            assert rls[0] is True
+            assert rls[1] is True
             after_version = admin.execute(
                 "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=1",
                 (parent_id,),
