@@ -228,6 +228,12 @@ def test_signature_evidence_rejects_unapproved_wrong_contract_and_archived_case(
             f"/api/contracts/{approved['id']}/transition?target=archived&company_id={company}"
         )
         assert blocked_without_review.status_code == 409
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contracts SET archive_status='archived' WHERE id=?",
+                    (approved["id"],),
+                )
 
         reviewer_email = "signature-archive-reviewer@example.com"
         create_user_membership(
