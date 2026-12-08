@@ -98,7 +98,17 @@ def test_template_to_contract_preserves_master_data():
             "name": "قالب خدمات", "body": "متن پایه"
         })
         assert template.status_code == 201
-        created = client.post(f"/api/templates/{template.json()['id']}/contracts", json={
+        template_id = template.json()["id"]
+        assert client.post(
+            f"/api/templates/{template_id}/submit?company_id=co-template-master"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/approve?company_id=co-template-master"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/publish?company_id=co-template-master"
+        ).status_code == 200
+        created = client.post(f"/api/templates/{template_id}/contracts", json={
             "company_id": "co-template-master", "contract_number": "SRV-2026-01",
             "title": "خدمات پشتیبانی", "created_by": "operator",
             "contract_type": "service", "counterparty_name": "تأمین‌کننده الف",

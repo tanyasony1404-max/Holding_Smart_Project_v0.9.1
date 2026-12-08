@@ -131,6 +131,51 @@ def initialize_workflow() -> None:
             "CREATE INDEX IF NOT EXISTS ix_contract_templates_company_scope_owner "
             "ON contract_templates(company_id, scope, owner_user_id, active)"
         )
+        db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_scope_owner_insert
+        BEFORE INSERT ON contract_templates
+        WHEN NOT (
+            (NEW.scope='company' AND NEW.owner_user_id IS NULL)
+            OR (NEW.scope='personal' AND NEW.owner_user_id IS NOT NULL)
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'contract template scope/owner mismatch');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_scope_owner_update
+        BEFORE UPDATE OF scope,owner_user_id ON contract_templates
+        WHEN NOT (
+            (NEW.scope='company' AND NEW.owner_user_id IS NULL)
+            OR (NEW.scope='personal' AND NEW.owner_user_id IS NOT NULL)
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'contract template scope/owner mismatch');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_published_pointer_insert
+        BEFORE INSERT ON contract_templates
+        WHEN NEW.published_version IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM contract_template_versions v
+            WHERE v.template_id=NEW.id
+              AND v.version_number=NEW.published_version
+              AND v.status='PUBLISHED'
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'published template pointer must reference a published version');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_published_pointer_update
+        BEFORE UPDATE OF published_version ON contract_templates
+        WHEN NEW.published_version IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM contract_template_versions v
+            WHERE v.template_id=NEW.id
+              AND v.version_number=NEW.published_version
+              AND v.status='PUBLISHED'
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'published template pointer must reference a published version');
+        END;
+        """)
 
         contract_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(contracts)")
