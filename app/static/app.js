@@ -1019,6 +1019,11 @@ $("#contract-document-form").addEventListener("submit",async e=>{
   }
 });
 
+const signatureReviewLabels={
+  pending_review:"در انتظار بررسی مستقل",
+  accepted:"بررسی پذیرفته شد",
+  rejected:"رد شده؛ نیازمند رسیدگی مجدد"
+};
 async function loadContractSignatures(){
   const form=$("#contract-signature-form");
   if(!form)return;
@@ -1026,22 +1031,32 @@ async function loadContractSignatures(){
   const contractId=Number(form.elements.contract_id.value||0);
   const table=$("#contract-signatures-table");
   if(!company||!contractId){
-    table.innerHTML='<tr><td colspan="7">شناسه شرکت و قرارداد را وارد کنید یا از جدول اسناد انتخاب کنید.</td></tr>';
+    table.innerHTML='<tr><td colspan="8">شناسه شرکت و قرارداد را وارد کنید یا از جدول اسناد انتخاب کنید.</td></tr>';
     return;
   }
   try{
     const rows=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`);
-    table.innerHTML=rows.length?rows.map(row=>`<tr>
-      <td>${escapeHtml(row.signer_name)}</td>
-      <td>${escapeHtml(row.signer_capacity)}</td>
-      <td>${row.signing_method==="manual"?"دستی":"الکترونیکی"}</td>
-      <td>${escapeHtml(row.signed_at)}</td>
-      <td>${escapeHtml(row.authority_reference)}</td>
-      <td><span title="${escapeHtml(row.evidence_sha256)}">${escapeHtml(row.evidence_sha256.slice(0,16))}…</span></td>
-      <td>ثبت‌شده؛ اعتبارسنجی نشده</td>
-    </tr>`).join(""):'<tr><td colspan="7">برای نسخه جاری مدرک امضایی ثبت نشده است.</td></tr>';
+    table.innerHTML=rows.length?rows.map(row=>{
+      const reviewStatus=signatureReviewLabels[row.review_status]||signatureReviewLabels.pending_review;
+      const reviewer=row.last_reviewed_by?" · "+escapeHtml(row.last_reviewed_by):"";
+      const note=row.review_note?"<small>"+escapeHtml(row.review_note)+"</small>":"";
+      const actions=row.review_status==="accepted"
+        ? "—"
+        : "<button type='button' data-signature-review='accepted' data-evidence-id='"+escapeHtml(row.id)+"'>پذیرش</button> "+
+          "<button type='button' data-signature-review='rejected' data-evidence-id='"+escapeHtml(row.id)+"'>رد</button>";
+      return `<tr>
+        <td>${escapeHtml(row.signer_name)}</td>
+        <td>${escapeHtml(row.signer_capacity)}</td>
+        <td>${row.signing_method==="manual"?"دستی":"الکترونیکی"}</td>
+        <td>${escapeHtml(row.signed_at)}</td>
+        <td>${escapeHtml(row.authority_reference)}</td>
+        <td><span title="${escapeHtml(row.evidence_sha256)}">${escapeHtml(row.evidence_sha256.slice(0,16))}…</span></td>
+        <td>${reviewStatus}${reviewer}<br>${note}</td>
+        <td>${actions}</td>
+      </tr>`;
+    }).join(""):'<tr><td colspan="8">برای نسخه جاری مدرک امضایی ثبت نشده است.</td></tr>';
   }catch(err){
-    table.innerHTML=`<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;
+    table.innerHTML=`<tr><td colspan="8">${escapeHtml(err.message)}</td></tr>`;
     toast(err.message);
   }
 }
@@ -1089,6 +1104,29 @@ $("#contract-signature-form").addEventListener("submit",async e=>{
 $("#refresh-contract-signatures").addEventListener("click",loadContractSignatures);
 $("#contract-signature-form [name=company_id]").addEventListener("change",loadContractSignatures);
 $("#contract-signature-form [name=contract_id]").addEventListener("change",loadContractSignatures);
+$("#contract-signatures-table").addEventListener("click",async e=>{
+  const button=e.target.closest("[data-signature-review]");
+  if(!button)return;
+  const decision=button.dataset.signatureReview;
+  const decisionLabel=decision==="accepted"?"پذیرش":"رد";
+  const reviewNote=window.prompt("شرح بررسی مستقل مدرک امضا را برای «"+decisionLabel+"» وارد کنید:");
+  if(reviewNote===null)return;
+  if(!reviewNote.trim()){
+    toast("ثبت شرح بررسی الزامی است.");
+    return;
+  }
+  const form=$("#contract-signature-form");
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  try{
+    await request(
+      `/api/contracts/${contractId}/signatures/${encodeURIComponent(button.dataset.evidenceId)}/review?company_id=${encodeURIComponent(company)}`,
+      {method:"POST",body:JSON.stringify({decision,review_note:reviewNote.trim()})}
+    );
+    await loadContractSignatures();
+    toast("نتیجه بررسی مستقل ثبت شد.");
+  }catch(err){toast(err.message)}
+});
 
 $("#refresh-contract-documents").addEventListener("click",loadContractDocuments);
 $("#contract-document-form [name=company_id]").addEventListener("change",loadContractDocuments);
