@@ -127,6 +127,11 @@ def test_request_validation_rejects_invalid_amount_currency_and_conflict_declara
             "/api/contract-requests",
             json=request_payload(conflict_of_interest="declared", conflict_details=""),
         ).status_code == 422
+        for field in ("requester_name", "subject", "justification"):
+            assert client.post(
+                "/api/contract-requests",
+                json=request_payload(**{field: "   "}),
+            ).status_code == 422
 
 
 def test_request_review_requires_manager_role(monkeypatch):

@@ -98,7 +98,17 @@ class ContractRequestCreate(BaseModel):
         return result
 
     @model_validator(mode="after")
-    def validate_conflict_disclosure(self):
+    def validate_request_integrity(self):
+        required_text = {
+            "requester_name": self.requester_name,
+            "subject": self.subject,
+            "justification": self.justification,
+        }
+        empty_fields = [field for field, value in required_text.items() if not value]
+        if empty_fields:
+            raise ValueError(
+                "نام درخواست‌کننده، موضوع و شرح ضرورت پس از حذف فاصله‌ها نباید خالی باشند"
+            )
         if self.conflict_of_interest == "declared" and not self.conflict_details:
             raise ValueError("در صورت اعلام تعارض منافع، توضیح آن الزامی است")
         return self
