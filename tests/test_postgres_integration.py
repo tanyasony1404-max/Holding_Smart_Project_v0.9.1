@@ -1075,14 +1075,15 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 20
-            assert [row["version"] for row in versions][-6:] == [
+            assert len(versions) == 21
+            assert [row["version"] for row in versions][-7:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
                 "020_contract_signature_evidence.sql",
+                "021_contract_signature_review_gate.sql",
             ]
 
             function_owner = restored.execute(
@@ -1406,6 +1407,20 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         assert evidence["evidence_sha256"] == uploaded.json()["sha256"]
         assert evidence["version_number"] == contract.json()["current_version"]
 
+        second_signer = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            headers=tokens["author"],
+            json={
+                "signer_name": "Second Authorized Representative",
+                "signer_capacity": "Board Member",
+                "authority_reference": "board-resolution-test-002",
+                "signing_method": "manual",
+                "signed_at": datetime.now(timezone.utc).isoformat(),
+                "evidence_document_id": uploaded.json()["id"],
+            },
+        )
+        assert second_signer.status_code == 201, second_signer.text
+
         # The recorder cannot review their own evidence; a different manager must review it.
         self_review = client.post(
             f"/api/contracts/{contract_id}/signatures/{evidence['id']}/review?company_id={company}",
@@ -1427,6 +1442,21 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         assert independent_review.status_code == 200, independent_review.text
         assert independent_review.json()["review_status"] == "accepted"
 
+        # One accepted record is insufficient while another signer is still pending.
+        blocked_with_second_pending = client.post(
+            f"/api/contracts/{contract_id}/transition?company_id={company}&target=archived",
+            headers=tokens["author"],
+        )
+        assert blocked_with_second_pending.status_code == 409, blocked_with_second_pending.text
+
+        second_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{second_signer.json()['id']}/review?company_id={company}",
+            headers=tokens["legal"],
+            json={"decision": "accepted", "review_note": "second signer checked against approved version"},
+        )
+        assert second_review.status_code == 200, second_review.text
+        assert second_review.json()["review_status"] == "accepted"
+
         archived = client.post(
             f"/api/contracts/{contract_id}/transition?company_id={company}&target=archived",
             headers=tokens["author"],
@@ -1440,21 +1470,9 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
             headers=tokens["author"],
         )
         assert listed.status_code == 200
-        assert [row["id"] for row in listed.json()] == [evidence["id"]]
-
-        second_signer = client.post(
-            f"/api/contracts/{contract_id}/signatures?company_id={company}",
-            headers=tokens["author"],
-            json={
-                "signer_name": "Second Authorized Representative",
-                "signer_capacity": "Board Member",
-                "authority_reference": "board-resolution-test-002",
-                "signing_method": "manual",
-                "signed_at": datetime.now(timezone.utc).isoformat(),
-                "evidence_document_id": uploaded.json()["id"],
-            },
-        )
-        assert second_signer.status_code == 201, second_signer.text
+        assert {row["id"] for row in listed.json()} == {
+            evidence["id"], second_signer.json()["id"]
+        }
 
         cross_tenant = client.get(
             f"/api/contracts/{contract_id}/signatures?company_id={other_company}",
