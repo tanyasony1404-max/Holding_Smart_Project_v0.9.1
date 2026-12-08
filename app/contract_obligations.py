@@ -248,13 +248,13 @@ def list_company_contract_obligations(
             params.append(status)
         if due_from:
             filters.append("o.due_date>=?")
-            params.append(due_from)
+            params.append(due_from.isoformat())
         if due_to:
             filters.append("o.due_date<=?")
-            params.append(due_to)
+            params.append(due_to.isoformat())
         if overdue_only:
             filters.append("o.due_date<?")
-            params.append(date.today())
+            params.append(date.today().isoformat())
             filters.append("o.status IN ('open','in_progress')")
         if q and q.strip():
             pattern = "%" + q.strip().lower() + "%"
