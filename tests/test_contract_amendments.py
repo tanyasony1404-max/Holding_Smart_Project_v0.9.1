@@ -280,3 +280,34 @@ def test_amendment_numbers_are_sequential_and_duplicate_contract_numbers_conflic
             json={**payload, "contract_number": "PARENT-NUM-AMD-01", "title": "شماره تکراری"},
         )
         assert duplicate.status_code == 409
+
+
+def test_amendment_rejects_before_text_that_does_not_match_approved_parent_snapshot(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-before-text"
+        template_id = publish_template(client, company)
+        parent = create_approved_parent(client, company, "PARENT-BEFORE-001")
+        payload = {
+            "template_id": template_id,
+            "contract_number": "PARENT-BEFORE-AMD-01",
+            "title": "الحاقیه با متن مبنای نامعتبر",
+            "amendment_type": "modifying",
+            "reason": "دلیل تغییر",
+            "change_summary": "خلاصه تغییر",
+            "before_text": "این متن در نسخه تأییدشده قرارداد مادر وجود ندارد",
+            "after_text": "متن جدید الحاقیه",
+        }
+        response = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json=payload,
+        )
+        assert response.status_code == 409
+        assert "Snapshot" in response.text or "نسخه مبنا" in response.text
+
+        with connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_amendments WHERE parent_contract_id=?",
+                (parent["id"],),
+            ).fetchone()["total"]
+        assert count == 0
