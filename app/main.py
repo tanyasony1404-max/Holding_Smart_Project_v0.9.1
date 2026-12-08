@@ -14,7 +14,11 @@ from .audit import router as audit_router, initialize_audit
 from .documents import router as documents_router, initialize_documents
 from .contract_requests import router as contract_requests_router, initialize_contract_requests
 from .contract_obligations import router as contract_obligations_router, initialize_contract_obligations
-from .contract_signatures import router as contract_signatures_router, initialize_contract_signatures
+from .contract_signatures import (
+    router as contract_signatures_router,
+    initialize_contract_signatures,
+    require_contract_signature_approval,
+)
 
 
 @asynccontextmanager
@@ -230,6 +234,10 @@ def change_contract_status(
                 archive_contract(contract)
             except DomainError as exc:
                 raise HTTPException(409, str(exc)) from exc
+            # The database trigger repeats this guard so direct SQL cannot bypass it.
+            require_contract_signature_approval(
+                db, company_id, contract_id, contract.current_version
+            )
             archived_by = actor["email"] if actor else "development-archive"
             changed = db.execute(
                 """UPDATE contracts
