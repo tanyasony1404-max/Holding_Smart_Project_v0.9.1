@@ -32,21 +32,29 @@ class ContractAmendmentCreate(BaseModel):
     amendment_type: AmendmentType = "modifying"
     reason: str = Field(min_length=1, max_length=2000)
     change_summary: str = Field(min_length=1, max_length=2000)
-    before_text: str = Field(min_length=1, max_length=50000)
-    after_text: str = Field(min_length=1, max_length=50000)
+    before_text: str = Field(min_length=1)
+    after_text: str = Field(min_length=1)
     amount_minor: int | None = Field(default=None, ge=0)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     start_date: date | None = None
     end_date: date | None = None
     created_by: str | None = Field(default=None, max_length=120)
 
-    @field_validator("contract_number", "title", "reason", "change_summary", "before_text", "after_text")
+    @field_validator("contract_number", "title", "reason", "change_summary")
     @classmethod
     def trim_required_text(cls, value: str) -> str:
         normalized = value.strip()
         if not normalized:
             raise ValueError("این فیلد الزامی است")
         return normalized
+
+    @field_validator("before_text", "after_text")
+    @classmethod
+    def preserve_snapshot_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("متن Snapshot نمی‌تواند خالی باشد")
+        # Do not normalize legal content: boundary whitespace is part of the exact snapshot.
+        return value
 
     @field_validator("currency")
     @classmethod
@@ -85,8 +93,8 @@ def initialize_contract_amendments() -> None:
                 CHECK(amendment_type IN ('supplemental','modifying','replacement','termination','other')),
             reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 2000),
             change_summary TEXT NOT NULL CHECK(length(trim(change_summary)) BETWEEN 1 AND 2000),
-            before_text TEXT NOT NULL CHECK(length(trim(before_text)) BETWEEN 1 AND 50000),
-            after_text TEXT NOT NULL CHECK(length(trim(after_text)) BETWEEN 1 AND 50000),
+            before_text TEXT NOT NULL CHECK(length(trim(before_text)) > 0),
+            after_text TEXT NOT NULL CHECK(length(trim(after_text)) > 0),
             parent_version_sha256 TEXT NOT NULL
                 CHECK(length(parent_version_sha256)=64 AND parent_version_sha256 NOT GLOB '*[^0-9a-f]*'),
             created_by TEXT NOT NULL CHECK(length(trim(created_by)) > 0),
