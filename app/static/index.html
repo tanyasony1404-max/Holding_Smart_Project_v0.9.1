@@ -71,6 +71,50 @@
           </div>
           <div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شماره</th><th>عنوان</th><th>طرف قرارداد</th><th>نوع</th><th>مبلغ</th><th>پایان</th><th>وضعیت</th><th>نسخه</th><th>اقدام</th></tr></thead><tbody id="contracts-table"><tr><td colspan="10">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div>
         </div>
+        <div id="contract-amendment-panel" class="panel hidden">
+          <div class="panel-heading">
+            <div>
+              <h2>کارگاه اصلاحیه و الحاقیه</h2>
+              <p class="muted" id="contract-amendment-parent-context">قرارداد مادر و نسخه مبنای تأییدشده</p>
+            </div>
+            <button type="button" id="close-contract-amendment-panel">بستن</button>
+          </div>
+          <form id="contract-amendment-form" class="form-grid">
+            <input name="company_id" type="hidden">
+            <input name="parent_contract_id" type="hidden">
+            <label class="wide">الگوی منتشرشده الحاقیه
+              <select name="template_id" id="contract-amendment-template" required>
+                <option value="">بارگذاری الگوهای شرکت…</option>
+              </select>
+            </label>
+            <label>شماره مستقل الحاقیه / اصلاحیه<input name="contract_number" maxlength="100" required></label>
+            <label>عنوان سند جدید<input name="title" maxlength="300" required></label>
+            <label>نوع تغییر
+              <select name="amendment_type">
+                <option value="modifying">اصلاح مفاد</option>
+                <option value="supplemental">افزودن مفاد / تکمیلی</option>
+                <option value="replacement">جایگزینی مفاد</option>
+                <option value="termination">خاتمه / فسخ توافقی</option>
+                <option value="other">سایر</option>
+              </select>
+            </label>
+            <label>مبلغ جدید (در صورت تغییر)<input name="amount_minor" type="number" min="0" step="1"></label>
+            <label>واحد پول جدید (در صورت تغییر)<input name="currency" maxlength="3" pattern="[A-Za-z]{3}" placeholder="ارث‌بری از قرارداد مادر"></label>
+            <label>تاریخ شروع جدید (در صورت تغییر)<input name="start_date" type="date"></label>
+            <label>تاریخ پایان جدید (در صورت تغییر)<input name="end_date" type="date"></label>
+            <label class="wide">دلیل حقوقی / تجاری تغییر<textarea name="reason" rows="2" maxlength="2000" required></textarea></label>
+            <label class="wide">خلاصه تغییرات<textarea name="change_summary" rows="2" maxlength="2000" required></textarea></label>
+            <label class="wide">متن مبنا / بخش قبل از تغییر<textarea name="before_text" rows="5" maxlength="50000" required></textarea></label>
+            <label class="wide">متن پیشنهادی / بخش پس از تغییر<textarea name="after_text" rows="7" maxlength="50000" required></textarea></label>
+            <p class="muted wide">این عملیات یک پرونده قرارداد مستقل با نوع «الحاقیه / اصلاحیه» می‌سازد و آن را به نسخه تأییدشده قرارداد مادر متصل می‌کند. هیچ متن، نسخه، سند یا وضعیت قرارداد مادر بازنویسی نمی‌شود. متن نهایی در نسخه اول پرونده فرزند ذخیره و برای تأیید و امضای مستقل آماده می‌شود.</p>
+            <button class="primary wide">ایجاد پرونده مرتبط الحاقیه</button>
+          </form>
+          <div id="contract-amendment-result" class="result" aria-live="polite"></div>
+          <div class="panel">
+            <div class="panel-heading"><h3>الحاقیه‌های مرتبط با این قرارداد مادر</h3><button type="button" id="refresh-contract-amendments">بروزرسانی</button></div>
+            <div class="table-wrap"><table><thead><tr><th>شماره الحاقیه</th><th>شماره سند</th><th>عنوان</th><th>نوع</th><th>نسخه مبنا</th><th>وضعیت</th><th>دلیل / خلاصه</th><th>پرونده</th></tr></thead><tbody id="contract-amendments-table"><tr><td colspan="8">الحاقیه‌ای ثبت نشده است.</td></tr></tbody></table></div>
+          </div>
+        </div>
         <div class="panel" id="contract-obligation-register">
           <div class="panel-heading">
             <div><h2>دفتر تعهدات و سررسیدهای شرکت</h2><p class="muted">تعهدهای باز، معوق، موعد امروز و تعهدهای انجام‌شده</p></div>
