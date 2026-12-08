@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
+from app.auth import create_user_membership
 from app.main import app
 
 
@@ -153,11 +154,56 @@ def test_document_upload_requires_key_and_cannot_attach_to_archived_contract(mon
             base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii"),
         )
 
-        with connect() as db:
-            db.execute(
-                "UPDATE contracts SET archive_status='archived',archived_at=CURRENT_TIMESTAMP WHERE id=?",
-                (contract_id,),
+        # Archive through the production workflow: approvals, exact-version signed copy,
+        # and a distinct authenticated manager reviewing that evidence.
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/transition?company_id=document-state-company&target=review"
+        )
+        assert submitted.status_code == 200, submitted.text
+        for stage in ("legal", "finance", "executive"):
+            approved = client.post(
+                f"/api/contracts/{contract_id}/approvals?company_id=document-state-company",
+                json={"stage": stage, "approver_id": f"{stage}-documents-test", "decision": "approved"},
             )
+            assert approved.status_code == 200, approved.text
+
+        signed_copy = client.post(
+            f"/api/contracts/{contract_id}/documents?company_id=document-state-company",
+            files={"file": ("signed-agreement.pdf", document_bytes, "application/pdf")},
+        )
+        assert signed_copy.status_code == 201, signed_copy.text
+        signature = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id=document-state-company",
+            json={
+                "signer_name": "نماینده مجاز",
+                "signer_capacity": "مدیرعامل",
+                "authority_reference": "مصوبه اختیار ۰۰۱",
+                "signing_method": "manual",
+                "signed_at": "2026-12-08T10:00:00+01:00",
+                "evidence_document_id": signed_copy.json()["id"],
+            },
+        )
+        assert signature.status_code == 201, signature.text
+
+        reviewer_email = "documents-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Documents Reviewer", "Documents-Reviewer-Password-2026",
+            "document-state-company", "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Documents-Reviewer-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        reviewed = client.post(
+            f"/api/contracts/{contract_id}/signatures/{signature.json()['id']}/review?company_id=document-state-company",
+            headers={"Authorization": "Bearer " + login.json()["access_token"]},
+            json={"decision": "accepted", "review_note": "نسخه امضاشده با نسخه تأییدشده تطبیق داده شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        archived = client.post(
+            f"/api/contracts/{contract_id}/transition?company_id=document-state-company&target=archived"
+        )
+        assert archived.status_code == 200, archived.text
 
         archived_upload = client.post(
             f"/api/contracts/{contract_id}/documents?company_id=document-state-company",
