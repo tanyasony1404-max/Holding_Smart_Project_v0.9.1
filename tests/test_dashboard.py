@@ -275,6 +275,7 @@ def test_contract_amendment_workbench_is_present_and_calls_parent_linked_api():
     assert 'data-contract-amendments' in script
     assert 'data-amendment-view' in script
     assert 'parent_version_sha256' in script
+    assert 'template.published_body' in script
     assert '"/api/contracts/"+parentId+"/amendments?company_id="' in script
     assert 'data-amendment-open-child' in script
     assert 'amendment_contract_id' in script
