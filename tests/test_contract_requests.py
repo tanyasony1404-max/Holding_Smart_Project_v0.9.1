@@ -11,6 +11,12 @@ def setup_function():
         DB_PATH.unlink()
 
 
+def publish_company_template(client, template_id, company_id):
+    assert client.post(f"/api/templates/{template_id}/submit?company_id={company_id}").status_code == 200
+    assert client.post(f"/api/templates/{template_id}/approve?company_id={company_id}").status_code == 200
+    assert client.post(f"/api/templates/{template_id}/publish?company_id={company_id}").status_code == 200
+
+
 def request_payload(**overrides):
     payload = {
         "company_id": "request-company",
@@ -168,9 +174,10 @@ def test_approved_request_converts_to_one_draft_contract_from_selected_template(
             "name": "الگوی خدمات",
             "category": "خدمات",
             "body": "متن پایه قرارداد خدمات",
-            "is_official": True,
+            "scope": "company",
         })
         assert template.status_code == 201
+        publish_company_template(client, template.json()["id"], "request-company")
 
         request_row = client.post(
             "/api/contract-requests", json=request_payload()
@@ -206,6 +213,8 @@ def test_approved_request_converts_to_one_draft_contract_from_selected_template(
         assert contract["responsible_person"] == "کارشناس درخواست"
         assert contract["amount_minor"] == 2500000
         assert contract["currency"] == "IRR"
+        assert contract["source_template_id"] == template.json()["id"]
+        assert contract["source_template_version"] == 1
         assert "درخواست مرتبط: " + request_row["request_number"] in contract["notes"]
 
         versions = client.get(
@@ -265,6 +274,7 @@ def test_request_conversion_requires_approval_and_company_owned_template():
         )
         assert wrong_company_template.status_code == 404
 
+        publish_company_template(client, own_template["id"], "request-company")
         created = client.post(
             f"/api/contract-requests/{request_row['id']}/create-contract?company_id=request-company",
             json={"template_id": own_template["id"], "contract_number": "CTR-OWN", "title": "قرارداد مجاز"},

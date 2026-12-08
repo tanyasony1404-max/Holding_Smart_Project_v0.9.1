@@ -101,8 +101,9 @@ $("#contract-requests-table").addEventListener("click",async e=>{
     if(!row||row.status!=="approved"||row.contract_id)return;
     try{
       const templates=await request("/api/templates?company_id="+encodeURIComponent(company));
+      const publishedTemplates=templates.filter(item=>item.published_version!==null&&item.published_version!==undefined);
       const selector=$("#request-conversion-template");
-      selector.innerHTML=templates.length?'<option value="">انتخاب الگوی متناسب</option>'+templates.map(item=>"<option value='"+item.id+"'>"+escapeHtml(item.category||"عمومی")+" — "+escapeHtml(item.name)+" — "+escapeHtml(item.code)+"</option>").join(""):'<option value="">برای این شرکت الگویی ثبت نشده است</option>';
+      selector.innerHTML=publishedTemplates.length?'<option value="">انتخاب الگوی منتشرشده</option>'+publishedTemplates.map(item=>"<option value='"+item.id+"'>"+escapeHtml(item.published_category||item.category||"عمومی")+" — "+escapeHtml(item.published_name||item.name)+" — "+escapeHtml(item.code)+" (نسخه "+item.published_version+")</option>").join(""):'<option value="">برای این شرکت الگوی منتشرشده‌ای موجود نیست</option>';
       $("#contract-request-convert-form [name=company_id]").value=company;
       $("#contract-request-convert-form [name=request_id]").value=String(row.id);
       $("#contract-request-convert-form [name=contract_number]").value="CTR-"+row.request_number;
@@ -261,10 +262,15 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
     e.currentTarget.reset();e.currentTarget.company_id.value="company-demo";
     await loadContracts();
   }catch(err){toast(err.message)}
-});$("#refresh-contracts").addEventListener("click",loadContracts);async function loadTemplates(){
+});$("#refresh-contracts").addEventListener("click",loadContracts);let contractTemplateRows=[];
+let selectedContractTemplate=null;
+const templateStatusLabels={DRAFT:"پیش‌نویس",REVIEW:"در انتظار تأیید مدیر",APPROVED:"تأیید شده و آماده انتشار",PUBLISHED:"منتشرشده",RETIRED:"خارج از چرخه فعال"};
+const templateScopeLabels={company:"شرکتی",personal:"شخصی"};
+async function loadTemplates(){
   const company=($("#template-contract-form [name=company_id]")?.value||$("#template-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const rows=await request("/api/templates?company_id="+encodeURIComponent(company));
+    contractTemplateRows=rows;
     const filter=$("#template-category-filter");
     const previous=filter?.value||"";
     const categories=[...new Set(rows.map(x=>x.category||"عمومی"))].sort((a,b)=>a.localeCompare(b,"fa"));
@@ -274,22 +280,114 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
     }
     const selected=filter?.value||"";
     const visibleRows=selected?rows.filter(x=>(x.category||"عمومی")===selected):rows;
-    $("#templates-list").innerHTML=visibleRows.length?visibleRows.map(x=>"<div class='list-item'><strong>"+escapeHtml(x.name)+"</strong><span>"+escapeHtml(x.category||"عمومی")+" · "+escapeHtml(x.code)+" · "+(x.is_official?"رسمی":"شخصی")+" · #"+x.id+"</span></div>").join(""):"<p class='muted'>در این دسته‌بندی الگویی ثبت نشده است.</p>";
-    $("#template-choice").innerHTML=rows.length?'<option value="">انتخاب الگو</option>'+rows.map(x=>"<option value='"+x.id+"'>"+escapeHtml(x.category||"عمومی")+" — "+escapeHtml(x.name)+" — "+escapeHtml(x.code)+"</option>").join(""):'<option value="">الگویی موجود نیست</option>';
+    $("#templates-list").innerHTML=visibleRows.length?visibleRows.map(x=>{
+      const status=x.current_version_status||"DRAFT";
+      const publication=x.published_version?"منتشرشده: نسخه "+x.published_version:"هنوز منتشر نشده";
+      return "<div class='list-item'><div><strong>"+escapeHtml(x.name)+"</strong><span>"+escapeHtml(x.category||"عمومی")+" · "+escapeHtml(x.code)+" · "+escapeHtml(templateScopeLabels[x.scope]||"شرکتی")+" · "+escapeHtml(templateStatusLabels[status]||status)+" · "+escapeHtml(publication)+"</span></div><button type='button' data-template-manage='"+x.id+"'>مدیریت</button></div>";
+    }).join(""):"<p class='muted'>در این دسته‌بندی الگویی ثبت نشده است.</p>";
+    const published=rows.filter(x=>x.published_version!==null&&x.published_version!==undefined);
+    $("#template-choice").innerHTML=published.length?'<option value="">انتخاب الگوی منتشرشده</option>'+published.map(x=>"<option value='"+x.id+"'>"+escapeHtml(x.published_category||x.category||"عمومی")+" — "+escapeHtml(x.published_name||x.name)+" — "+escapeHtml(x.code)+" (نسخه "+x.published_version+")</option>").join(""):'<option value="">برای این شرکت الگوی منتشرشده‌ای موجود نیست</option>';
+    const requestChoice=$("#request-conversion-template");
+    if(requestChoice){
+      requestChoice.innerHTML=published.length?'<option value="">انتخاب الگوی منتشرشده</option>'+published.map(x=>"<option value='"+x.id+"'>"+escapeHtml(x.published_category||x.category||"عمومی")+" — "+escapeHtml(x.published_name||x.name)+" — "+escapeHtml(x.code)+" (نسخه "+x.published_version+")</option>").join(""):'<option value="">برای این شرکت الگوی منتشرشده‌ای موجود نیست</option>';
+    }
+    if(selectedContractTemplate){
+      selectedContractTemplate=rows.find(x=>x.id===selectedContractTemplate.id)||null;
+      if(selectedContractTemplate)renderTemplateGovernance(selectedContractTemplate);
+      else $("#template-governance-panel").classList.add("hidden");
+    }
   }catch(err){toast(err.message)}
 }
+function renderTemplateGovernance(row){
+  selectedContractTemplate=row;
+  const status=row.current_version_status||"DRAFT";
+  $("#template-governance-panel").classList.remove("hidden");
+  $("#template-governance-title").textContent=row.name+" · "+row.code;
+  $("#template-governance-status").textContent="قلمرو: "+(templateScopeLabels[row.scope]||"شرکتی")+" · نسخه جاری: "+row.current_version+" · وضعیت: "+(templateStatusLabels[status]||status)+" · نسخه منتشرشده: "+(row.published_version||"ندارد");
+  const visibility={
+    submit:row.scope==="company"&&status==="DRAFT",
+    approve:row.scope==="company"&&status==="REVIEW",
+    publish:(row.scope==="company"&&status==="APPROVED")||(row.scope==="personal"&&status==="DRAFT"),
+    revise:status==="PUBLISHED",
+    history:true,
+    retire:row.active===1
+  };
+  $$("#template-governance-actions [data-template-action]").forEach(button=>{
+    button.hidden=!visibility[button.dataset.templateAction];
+  });
+  $("#template-revision-form").classList.add("hidden");
+  $("#template-version-history").classList.add("hidden");
+}
+$("#templates-list").addEventListener("click",e=>{
+  const button=e.target.closest("[data-template-manage]");
+  if(!button)return;
+  const row=contractTemplateRows.find(x=>x.id===Number(button.dataset.templateManage));
+  if(!row)return;
+  renderTemplateGovernance(row);
+  $("#template-governance-panel").scrollIntoView({behavior:"smooth",block:"start"});
+});
+$("#close-template-governance").addEventListener("click",()=>{
+  $("#template-governance-panel").classList.add("hidden");
+  selectedContractTemplate=null;
+});
+$("#template-governance-actions").addEventListener("click",async e=>{
+  const button=e.target.closest("[data-template-action]");
+  if(!button||!selectedContractTemplate)return;
+  const action=button.dataset.templateAction;
+  const row=selectedContractTemplate;
+  const company=($("#template-form [name=company_id]")?.value||"").trim();
+  if(action==="revise"){
+    const form=$("#template-revision-form");
+    form.elements.name.value=row.name;
+    form.elements.category.value=row.category||"عمومی";
+    form.elements.body.value=row.body;
+    form.classList.remove("hidden");
+    form.scrollIntoView({behavior:"smooth",block:"start"});
+    return;
+  }
+  if(action==="history"){
+    try{
+      const history=await request("/api/templates/"+row.id+"/versions?company_id="+encodeURIComponent(company));
+      $("#template-version-history-body").innerHTML=history.length?history.map(v=>"<tr><td>"+v.version_number+"</td><td>"+escapeHtml(v.name_snapshot)+"</td><td>"+escapeHtml(v.category_snapshot)+"</td><td>"+escapeHtml(templateStatusLabels[v.status]||v.status)+"</td><td>"+escapeHtml(v.created_by||"—")+"</td><td>"+escapeHtml(v.approved_by||"—")+"</td><td>"+escapeHtml(v.published_by||"—")+"</td></tr>").join(""):"<tr><td colspan='7'>نسخه‌ای ثبت نشده است.</td></tr>";
+      $("#template-version-history").classList.remove("hidden");
+    }catch(err){toast(err.message)}
+    return;
+  }
+  try{
+    const result=await request("/api/templates/"+row.id+"/"+action+"?company_id="+encodeURIComponent(company),{method:"POST"});
+    $("#template-governance-status").textContent="عملیات انجام شد. وضعیت نسخه جاری: "+(templateStatusLabels[result.current_version_status]||result.current_version_status||result.status||"به‌روزرسانی شد");
+    toast(action==="submit"?"نسخه برای بررسی ارسال شد":action==="approve"?"نسخه الگو تأیید شد":action==="publish"?"نسخه الگو منتشر شد":"الگو از چرخه فعال خارج شد");
+    await loadTemplates();
+  }catch(err){toast(err.message)}
+});
+$("#template-revision-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(!selectedContractTemplate)return;
+  const data=formData(e.currentTarget);
+  const company=($("#template-form [name=company_id]")?.value||"").trim();
+  try{
+    const version=await request("/api/templates/"+selectedContractTemplate.id+"/revisions?company_id="+encodeURIComponent(company),{method:"POST",body:JSON.stringify(data)});
+    $("#template-governance-status").textContent="نسخه پیش‌نویس "+version.version_number+" ایجاد شد. نسخه منتشرشده قبلی تا انتشار نسخه جدید بدون تغییر باقی می‌ماند.";
+    e.currentTarget.classList.add("hidden");
+    await loadTemplates();
+    toast("نسخه جدید الگو ثبت شد");
+  }catch(err){toast(err.message)}
+});
 $("#template-form").addEventListener("submit",async e=>{
-  e.preventDefault();const data=formData(e.currentTarget);data.is_official=e.currentTarget.is_official.checked;
+  e.preventDefault();
+  const data=formData(e.currentTarget);
   try{
     const result=await request("/api/templates",{method:"POST",body:JSON.stringify(data)});
-    $("#template-result").textContent="الگو با شناسه "+result.id+" ثبت شد.";
+    $("#template-result").textContent="الگو با شناسه "+result.id+" و نسخه ۱ (پیش‌نویس) ثبت شد.";
     $("#template-contract-form [name=company_id]").value=data.company_id;
     $("#template-form [name=company_id]").value=data.company_id;
-    await loadTemplates();toast("الگوی قرارداد ثبت شد");
+    await loadTemplates();
+    toast("نسخه اول الگوی قرارداد ثبت شد");
   }catch(err){toast(err.message)}
 });
 $("#refresh-templates").addEventListener("click",loadTemplates);
 $("#template-category-filter").addEventListener("change",loadTemplates);
+$("#template-form [name=company_id]").addEventListener("change",loadTemplates);
 $("#template-contract-form [name=company_id]").addEventListener("change",loadTemplates);
 $("#template-contract-form").addEventListener("submit",async e=>{
   e.preventDefault();const data=formData(e.currentTarget);const templateId=Number(data.template_id);

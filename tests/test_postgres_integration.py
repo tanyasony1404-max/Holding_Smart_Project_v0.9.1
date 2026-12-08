@@ -72,6 +72,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "014_contract_master_data.sql",
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
+                "017_template_publication_governance.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -82,7 +83,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert {
                 "contract_type", "counterparty_name", "counterparty_registration_no",
                 "responsible_person", "amount_minor", "currency", "start_date",
-                "end_date", "notes",
+                "end_date", "notes", "source_template_id", "source_template_version",
             }.issubset(contract_columns)
 
             protected_tables = db.execute(
@@ -96,11 +97,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_items','purchase_order_receipt_items',
                      'purchase_order_return_items','auth_users',
                      'company_memberships','auth_sessions','contract_documents','warehouses',
-                     'contract_requests'
+                     'contract_requests','contract_template_versions'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 21
+            assert len(protected_tables) == 22
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
                 """SELECT
@@ -202,10 +203,42 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "code": "PG-REQUEST-TEMPLATE",
             "name": "الگوی درخواست PostgreSQL",
             "category": "خدمات",
+            "scope": "company",
             "body": "متن الگوی قرارداد ایجادشده از درخواست",
-            "is_official": True,
         })
         assert template.status_code == 201
+        template_id = template.json()["id"]
+        assert client.post(
+            f"/api/templates/{template_id}/submit?company_id={company}",
+            headers=headers,
+        ).status_code == 200
+        template_approver_email = "request-template-approver-" + uuid.uuid4().hex[:10] + "@example.com"
+        template_approver_password = "Request-Template-Approver-2026"
+        create_user_membership(template_approver_email, "Request Template Approver",
+                               template_approver_password, company, "manager")
+        template_approver_login = client.post("/api/auth/login", json={
+            "email": template_approver_email, "password": template_approver_password
+        })
+        assert template_approver_login.status_code == 200
+        template_approver_headers = {"Authorization":"Bearer "+template_approver_login.json()["access_token"]}
+        assert client.post(
+            f"/api/templates/{template_id}/approve?company_id={company}",
+            headers=template_approver_headers,
+        ).status_code == 200
+        template_publisher_email = "request-template-publisher-" + uuid.uuid4().hex[:10] + "@example.com"
+        template_publisher_password = "Request-Template-Publisher-2026"
+        create_user_membership(template_publisher_email, "Request Template Publisher",
+                               template_publisher_password, company, "senior_manager")
+        template_publisher_login = client.post("/api/auth/login", json={
+            "email": template_publisher_email, "password": template_publisher_password
+        })
+        assert template_publisher_login.status_code == 200
+        template_publisher_headers = {"Authorization":"Bearer "+template_publisher_login.json()["access_token"]}
+        published_template = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company}",
+            headers=template_publisher_headers,
+        )
+        assert published_template.status_code == 200, published_template.text
         request_conversion = client.post(
             f"/api/contract-requests/{request_row['id']}/create-contract?company_id={company}",
             headers=headers,
@@ -221,6 +254,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert converted_contract["counterparty_name"] == "شرکت پیشنهادی"
         assert converted_contract["amount_minor"] == 950000
         assert request_conversion.json()["request"]["contract_id"] == converted_contract["id"]
+        assert converted_contract["source_template_id"] == template_id
+        assert converted_contract["source_template_version"] == 1
         assert client.post(
             f"/api/contract-requests/{request_row['id']}/create-contract?company_id={company}",
             headers=headers,
@@ -880,12 +915,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 16
+            assert len(versions) == 17
             assert [row["version"] for row in versions][-4:] == [
-                "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
+                "017_template_publication_governance.sql",
             ]
 
             function_owner = restored.execute(
@@ -1026,12 +1061,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 16
+            assert len(versions) == 17
             assert [row["version"] for row in versions][-4:] == [
-                "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
+                "017_template_publication_governance.sql",
             ]
 
             function_owner = restored.execute(
@@ -1065,3 +1100,121 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                     psycopg.sql.Identifier(target_database)
                 )
             )
+
+
+def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-approval-" + uuid.uuid4().hex[:12]
+    suffix = uuid.uuid4().hex[:8]
+    accounts = {
+        "author": ("author-" + suffix + "@example.com", "Author-Password-Strong-2026", "manager"),
+        "legal": ("legal-" + suffix + "@example.com", "Legal-Password-Strong-2026", "manager"),
+        "finance": ("finance-" + suffix + "@example.com", "Finance-Password-Strong-2026", "manager"),
+        "executive": ("executive-" + suffix + "@example.com", "Executive-Password-Strong-2026", "senior_manager"),
+    }
+
+    with TestClient(app) as client:
+        tokens = {}
+        for role, (email, password, membership_role) in accounts.items():
+            create_user_membership(email, role.title(), password, company, membership_role)
+            response = client.post("/api/auth/login", json={
+                "email": email,
+                "password": password,
+            })
+            assert response.status_code == 200
+            tokens[role] = {"Authorization": "Bearer " + response.json()["access_token"]}
+
+        author_email = accounts["author"][0]
+        template = client.post("/api/templates", headers=tokens["author"], json={
+            "company_id": company,
+            "code": "PG-TEMPLATE-001",
+            "name": "الگوی آزمون PostgreSQL",
+            "body": "متن مبنای قرارداد آزمون",
+            "scope": "company",
+        })
+        assert template.status_code == 201
+        assert client.post(
+            f"/api/templates/{template.json()['id']}/submit?company_id={company}",
+            headers=tokens["author"],
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template.json()['id']}/approve?company_id={company}",
+            headers=tokens["legal"],
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template.json()['id']}/publish?company_id={company}",
+            headers=tokens["executive"],
+        ).status_code == 200
+
+        contract = client.post(
+            f"/api/templates/{template.json()['id']}/contracts",
+            headers=tokens["author"],
+            json={
+                "company_id": company,
+                "contract_number": "PG-FROM-TEMPLATE-001",
+                "title": "قرارداد ساخته‌شده از الگو",
+                "created_by": "forged-caller-value",
+            },
+        )
+        assert contract.status_code == 201
+        contract_id = contract.json()["id"]
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert versions.status_code == 200
+        assert versions.json()[0]["created_by"] == author_email
+
+        assert client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}", headers=tokens["author"]
+        ).status_code == 200
+
+        self_approval = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=tokens["author"],
+            json={"stage": "legal", "approver_id": "forged", "decision": "approved"},
+        )
+        assert self_approval.status_code == 403
+
+        legal = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=tokens["legal"],
+            json={"stage": "legal", "approver_id": "forged", "decision": "approved"},
+        )
+        assert legal.status_code == 200
+
+        same_user_finance = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=tokens["legal"],
+            json={"stage": "finance", "approver_id": "forged", "decision": "approved"},
+        )
+        assert same_user_finance.status_code == 409
+
+        finance = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=tokens["finance"],
+            json={"stage": "finance", "approver_id": "forged", "decision": "approved"},
+        )
+        assert finance.status_code == 200
+
+        executive = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=tokens["executive"],
+            json={"stage": "executive", "approver_id": "forged", "decision": "approved"},
+        )
+        assert executive.status_code == 200
+        assert executive.json()["status"] == "approved"
+
+        approval_rows = client.get(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert [row["approver_id"] for row in approval_rows.json()] == [
+            accounts["legal"][0],
+            accounts["finance"][0],
+            accounts["executive"][0],
+        ]
+
+
+

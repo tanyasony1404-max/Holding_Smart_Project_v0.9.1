@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.database import DB_PATH, connect, initialize
@@ -9,20 +10,57 @@ def setup_function():
         DB_PATH.unlink()
 
 
-def test_template_to_contract_and_sequential_approval():
+def test_template_to_contract_requires_independent_company_publication():
     with TestClient(app) as client:
         template = client.post("/api/templates", json={
             "company_id": "co-1", "code": "NDA", "name": "محرمانگی",
-            "body": "متن پایه محرمانگی", "is_official": True
+            "body": "متن پایه محرمانگی", "category": "محرمانگی", "scope": "company"
         })
         assert template.status_code == 201
-        contract = client.post(f"/api/templates/{template.json()['id']}/contracts", json={
+        assert template.json()["current_version_status"] == "DRAFT"
+        assert template.json()["is_official"] == 0
+        assert template.json()["published_version"] is None
+
+        payload = {
             "company_id": "co-1", "contract_number": "NDA-001",
             "title": "توافق محرمانگی", "created_by": "dev-user"
-        })
+        }
+        blocked = client.post(
+            f"/api/templates/{template.json()['id']}/contracts", json=payload
+        )
+        assert blocked.status_code == 409
+
+        submitted = client.post(
+            f"/api/templates/{template.json()['id']}/submit?company_id=co-1"
+        )
+        assert submitted.status_code == 200
+        assert submitted.json()["current_version_status"] == "REVIEW"
+
+        approved = client.post(
+            f"/api/templates/{template.json()['id']}/approve?company_id=co-1"
+        )
+        assert approved.status_code == 200
+        assert approved.json()["current_version_status"] == "APPROVED"
+
+        published = client.post(
+            f"/api/templates/{template.json()['id']}/publish?company_id=co-1"
+        )
+        assert published.status_code == 200
+        assert published.json()["current_version_status"] == "PUBLISHED"
+        assert published.json()["is_official"] == 1
+        assert published.json()["published_version"] == 1
+
+        contract = client.post(
+            f"/api/templates/{template.json()['id']}/contracts", json=payload
+        )
         assert contract.status_code == 201
         cid = contract.json()["id"]
-        assert len(client.get(f"/api/contracts/{cid}/versions?company_id=co-1").json()) == 1
+        assert contract.json()["source_template_id"] == template.json()["id"]
+        assert contract.json()["source_template_version"] == 1
+        versions = client.get(f"/api/contracts/{cid}/versions?company_id=co-1").json()
+        assert len(versions) == 1
+        assert versions[0]["body_snapshot"] == "متن پایه محرمانگی"
+
         assert client.post(f"/api/contracts/{cid}/submit?company_id=co-1").status_code == 200
 
         for stage in ("legal", "finance", "executive"):
@@ -82,10 +120,18 @@ def test_contract_templates_are_categorized_and_filterable():
 
         services = client.post("/api/templates", json={
             "company_id": "co-categories", "code": "SERV-1", "name": "قرارداد خدمات",
-            "body": "متن خدمات", "category": "خدمات", "is_official": True
+            "body": "متن خدمات", "category": "خدمات", "scope": "company"
         })
         assert services.status_code == 201
         assert services.json()["category"] == "خدمات"
+        assert services.json()["is_official"] == 0
+        assert services.json()["current_version_status"] == "DRAFT"
+
+        forged_official = client.post("/api/templates", json={
+            "company_id": "co-categories", "code": "FORGED", "name": "الگوی متظاهر رسمی",
+            "body": "نباید ایجاد شود", "is_official": True
+        })
+        assert forged_official.status_code == 422
 
         procurement = client.post("/api/templates", json={
             "company_id": "co-categories", "code": "SUP-1", "name": "تأمین کالا",
@@ -134,3 +180,258 @@ def test_existing_sqlite_template_table_receives_default_category():
             ("co-legacy", "OLD-1"),
         ).fetchone()
         assert row["category"] == "عمومی"
+
+
+
+def test_template_revision_keeps_published_version_immutable_and_usable():
+    with TestClient(app) as client:
+        created = client.post("/api/templates", json={
+            "company_id": "co-template-revision", "code": "SRV-REV",
+            "name": "قالب خدمات نسخه اول", "body": "متن نسخه اول"
+        })
+        assert created.status_code == 201
+        template_id = created.json()["id"]
+        assert client.post(f"/api/templates/{template_id}/submit?company_id=co-template-revision").status_code == 200
+        assert client.post(f"/api/templates/{template_id}/approve?company_id=co-template-revision").status_code == 200
+        assert client.post(f"/api/templates/{template_id}/publish?company_id=co-template-revision").status_code == 200
+
+        created_contract = client.post(f"/api/templates/{template_id}/contracts", json={
+            "company_id": "co-template-revision", "contract_number": "REV-001",
+            "title": "قرارداد بر پایه نسخه اول", "created_by": "operator"
+        })
+        assert created_contract.status_code == 201
+        first_contract_id = created_contract.json()["id"]
+        assert created_contract.json()["source_template_version"] == 1
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id=co-template-revision",
+            json={"name": "قالب خدمات نسخه دوم", "body": "متن نسخه دوم", "category": "خدمات"},
+        )
+        assert revision.status_code == 201
+        assert revision.json()["version_number"] == 2
+        assert revision.json()["status"] == "DRAFT"
+
+        current = client.get("/api/templates?company_id=co-template-revision").json()[0]
+        assert current["current_version"] == 2
+        assert current["published_version"] == 1
+        assert current["current_version_status"] == "DRAFT"
+
+        second_contract = client.post(f"/api/templates/{template_id}/contracts", json={
+            "company_id": "co-template-revision", "contract_number": "REV-002",
+            "title": "قرارداد همچنان بر پایه نسخه منتشرشده اول", "created_by": "operator"
+        })
+        assert second_contract.status_code == 201
+        assert second_contract.json()["source_template_version"] == 1
+        first_snapshot = client.get(
+            f"/api/contracts/{first_contract_id}/versions?company_id=co-template-revision"
+        ).json()[0]
+        assert first_snapshot["body_snapshot"] == "متن نسخه اول"
+
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contract_template_versions SET body_snapshot=? WHERE template_id=? AND version_number=1",
+                    ("متن دستکاری شده", template_id),
+                )
+        still_first = client.get(
+            f"/api/contracts/{first_contract_id}/versions?company_id=co-template-revision"
+        ).json()[0]
+        assert still_first["body_snapshot"] == "متن نسخه اول"
+
+        assert client.post(f"/api/templates/{template_id}/submit?company_id=co-template-revision").status_code == 200
+        assert client.post(f"/api/templates/{template_id}/approve?company_id=co-template-revision").status_code == 200
+        published_v2 = client.post(f"/api/templates/{template_id}/publish?company_id=co-template-revision")
+        assert published_v2.status_code == 200
+        assert published_v2.json()["published_version"] == 2
+        latest_contract = client.post(f"/api/templates/{template_id}/contracts", json={
+            "company_id": "co-template-revision", "contract_number": "REV-003",
+            "title": "قرارداد بر پایه نسخه دوم", "created_by": "operator"
+        })
+        assert latest_contract.status_code == 201
+        assert latest_contract.json()["source_template_version"] == 2
+
+
+def test_personal_template_is_private_and_owner_published_only(monkeypatch):
+    from app.auth import create_user_membership
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        alice_id = create_user_membership(
+            "alice-template@example.com", "Alice Template", "Alice-Template-Password-2026",
+            "co-personal", "specialist"
+        )
+        create_user_membership(
+            "bob-template@example.com", "Bob Template", "Bob-Template-Password-2026",
+            "co-personal", "specialist"
+        )
+        alice_login = client.post("/api/auth/login", json={
+            "email": "alice-template@example.com", "password": "Alice-Template-Password-2026"
+        })
+        bob_login = client.post("/api/auth/login", json={
+            "email": "bob-template@example.com", "password": "Bob-Template-Password-2026"
+        })
+        assert alice_login.status_code == 200
+        assert bob_login.status_code == 200
+        alice_headers = {"Authorization": "Bearer " + alice_login.json()["access_token"]}
+        bob_headers = {"Authorization": "Bearer " + bob_login.json()["access_token"]}
+
+        created = client.post("/api/templates", headers=alice_headers, json={
+            "company_id": "co-personal", "code": "ALICE-PRIVATE",
+            "name": "قالب شخصی آلیس", "body": "متن خصوصی",
+            "scope": "personal"
+        })
+        assert created.status_code == 201
+        template_id = created.json()["id"]
+        assert created.json()["is_official"] == 0
+        assert created.json()["scope"] == "personal"
+
+        alice_templates = client.get(
+            "/api/templates?company_id=co-personal", headers=alice_headers
+        ).json()
+        bob_templates = client.get(
+            "/api/templates?company_id=co-personal", headers=bob_headers
+        ).json()
+        assert any(row["id"] == template_id for row in alice_templates)
+        assert all(row["id"] != template_id for row in bob_templates)
+
+        forbidden = client.post(
+            f"/api/templates/{template_id}/publish?company_id=co-personal",
+            headers=bob_headers,
+        )
+        assert forbidden.status_code == 404
+        published = client.post(
+            f"/api/templates/{template_id}/publish?company_id=co-personal",
+            headers=alice_headers,
+        )
+        assert published.status_code == 200
+        assert published.json()["is_official"] == 0
+
+        hidden_from_bob = client.post(
+            f"/api/templates/{template_id}/contracts",
+            headers=bob_headers,
+            json={"company_id":"co-personal","contract_number":"BOB-1",
+                  "title":"نباید ساخته شود","created_by":"bob"}
+        )
+        assert hidden_from_bob.status_code == 404
+
+
+def test_existing_sqlite_template_table_receives_unpublished_legacy_version():
+    initialize()
+    with connect() as db:
+        db.execute("""CREATE TABLE contract_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            code TEXT NOT NULL,
+            name TEXT NOT NULL,
+            body TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'عمومی',
+            is_official INTEGER NOT NULL DEFAULT 1,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id, code)
+        )""")
+        db.execute(
+            "INSERT INTO contract_templates(company_id,code,name,body,is_official) VALUES(?,?,?,?,1)",
+            ("co-legacy", "OLD-1", "الگوی قدیمی", "متن قبلی"),
+        )
+
+    initialize_workflow()
+
+    with connect() as db:
+        row = db.execute(
+            """SELECT t.category,t.is_official,t.scope,t.current_version,t.published_version,
+                      v.status,v.body_snapshot
+               FROM contract_templates t
+               JOIN contract_template_versions v ON v.template_id=t.id
+               WHERE t.company_id=? AND t.code=?""",
+            ("co-legacy", "OLD-1"),
+        ).fetchone()
+        assert row["category"] == "عمومی"
+        assert row["is_official"] == 0
+        assert row["scope"] == "company"
+        assert row["current_version"] == 1
+        assert row["published_version"] is None
+        assert row["status"] == "DRAFT"
+        assert row["body_snapshot"] == "متن قبلی"
+
+
+
+def test_template_version_state_and_family_constraints_are_database_enforced():
+    with TestClient(app) as client:
+        template = client.post("/api/templates", json={
+            "company_id": "co-db-guards", "code": "DB-GUARD",
+            "name": "قالب کنترل پایگاه", "body": "متن کنترل"
+        })
+        assert template.status_code == 201
+        template_id = template.json()["id"]
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contract_templates SET scope='personal' WHERE id=?",
+                    (template_id,),
+                )
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contract_templates SET published_version=1 WHERE id=?",
+                    (template_id,),
+                )
+
+        assert client.post(
+            f"/api/templates/{template_id}/submit?company_id=co-db-guards"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/approve?company_id=co-db-guards"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/publish?company_id=co-db-guards"
+        ).status_code == 200
+
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    """UPDATE contract_template_versions SET status='DRAFT'
+                       WHERE template_id=? AND version_number=1""",
+                    (template_id,),
+                )
+            with pytest.raises(Exception):
+                db.execute(
+                    "DELETE FROM contract_template_versions WHERE template_id=?",
+                    (template_id,),
+                )
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id=co-db-guards",
+            json={"name":"نسخه بعدی","body":"متن جدید","category":"عمومی"},
+        )
+        assert revision.status_code == 201
+
+
+def test_republishing_retires_previous_published_version_in_history():
+    with TestClient(app) as client:
+        template = client.post("/api/templates", json={
+            "company_id":"co-republish","code":"REP-1",
+            "name":"قالب نسخه یک","body":"متن نسخه یک"
+        }).json()
+        template_id = template["id"]
+        for action in ("submit","approve","publish"):
+            assert client.post(
+                f"/api/templates/{template_id}/{action}?company_id=co-republish"
+            ).status_code == 200
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id=co-republish",
+            json={"name":"قالب نسخه دو","body":"متن نسخه دو","category":"خدمات"}
+        )
+        assert revision.status_code == 201
+        for action in ("submit","approve","publish"):
+            assert client.post(
+                f"/api/templates/{template_id}/{action}?company_id=co-republish"
+            ).status_code == 200
+
+        history = client.get(
+            f"/api/templates/{template_id}/versions?company_id=co-republish"
+        ).json()
+        assert [(v["version_number"],v["status"]) for v in history] == [
+            (2,"PUBLISHED"),(1,"RETIRED")
+        ]
+        assert client.get("/api/templates?company_id=co-republish").json()[0]["published_version"] == 2
