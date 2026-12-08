@@ -392,3 +392,20 @@ def test_amendment_accepts_snapshots_larger_than_50000_characters(monkeypatch):
             ).fetchone()
         assert row["before_text"] == base_text
         assert row["after_text"] == after_text
+
+        register = client.get(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}"
+        )
+        assert register.status_code == 200, register.text
+        assert len(register.json()) == 1
+        register_row = register.json()[0]
+        assert "before_text" not in register_row
+        assert "after_text" not in register_row
+        assert register_row["parent_version_sha256"]
+
+        detail = client.get(
+            f"/api/contracts/{response.json()['amendment_contract_id']}/amendment?company_id={company}"
+        )
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["before_text"] == base_text
+        assert detail.json()["after_text"] == after_text
