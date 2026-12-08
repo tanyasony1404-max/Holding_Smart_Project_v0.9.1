@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from .schemas import ContractCreate, ContractResponse
 
-from .database import connect, initialize
+from .database import connect, initialize, is_postgres
 from .domain import Contract, DomainError, transition, archive_contract
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
