@@ -1412,6 +1412,12 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
             json={"decision": "accepted", "review_note": "self-review must be blocked"},
         )
         assert self_review.status_code == 409
+        blocked_archive = client.post(
+            f"/api/contracts/{contract_id}/transition?company_id={company}&target=archived",
+            headers=tokens["author"],
+        )
+        assert blocked_archive.status_code == 409, blocked_archive.text
+
         independent_review = client.post(
             f"/api/contracts/{contract_id}/signatures/{evidence['id']}/review?company_id={company}",
             headers=tokens["legal"],
@@ -1419,6 +1425,13 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         )
         assert independent_review.status_code == 200, independent_review.text
         assert independent_review.json()["review_status"] == "accepted"
+
+        archived = client.post(
+            f"/api/contracts/{contract_id}/transition?company_id={company}&target=archived",
+            headers=tokens["author"],
+        )
+        assert archived.status_code == 200, archived.text
+        assert archived.json()["archive_status"] == "archived"
         assert independent_review.json()["last_reviewed_by"] == accounts["legal"][0]
 
         listed = client.get(
