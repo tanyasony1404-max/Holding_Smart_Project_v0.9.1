@@ -114,11 +114,14 @@ def initialize_contract_amendments() -> None:
               ON c.id=NEW.amendment_contract_id AND c.company_id=NEW.company_id
             JOIN contract_versions cv
               ON cv.contract_id=c.id AND cv.version_number=1
+            JOIN contract_versions pv
+              ON pv.contract_id=p.id AND pv.version_number=NEW.parent_version_number
             WHERE p.id=NEW.parent_contract_id
               AND p.company_id=NEW.company_id
               AND p.status='approved'
               AND p.approved_version=p.current_version
               AND p.current_version=NEW.parent_version_number
+              AND pv.body_snapshot=NEW.before_text
               AND c.contract_type='amendment'
               AND c.status='draft'
               AND c.archive_status='active'
