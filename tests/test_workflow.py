@@ -477,3 +477,133 @@ def test_republishing_retires_previous_published_version_in_history():
             (2,"PUBLISHED"),(1,"RETIRED")
         ]
         assert client.get("/api/templates?company_id=co-republish").json()[0]["published_version"] == 2
+
+
+def test_ordinary_members_only_receive_published_template_snapshots(monkeypatch):
+    from app.auth import create_user_membership
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        create_user_membership(
+            "catalog-author@example.com", "Catalog Author",
+            "Catalog-Author-Password-2026", "co-catalog-visibility", "specialist"
+        )
+        create_user_membership(
+            "catalog-manager@example.com", "Catalog Manager",
+            "Catalog-Manager-Password-2026", "co-catalog-visibility", "manager"
+        )
+        create_user_membership(
+            "catalog-publisher@example.com", "Catalog Publisher",
+            "Catalog-Publisher-Password-2026", "co-catalog-visibility", "senior_manager"
+        )
+        create_user_membership(
+            "catalog-reader@example.com", "Catalog Reader",
+            "Catalog-Reader-Password-2026", "co-catalog-visibility", "user"
+        )
+
+        def login(email, password):
+            response = client.post("/api/auth/login", json={"email": email, "password": password})
+            assert response.status_code == 200
+            return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+        author = login("catalog-author@example.com", "Catalog-Author-Password-2026")
+        manager = login("catalog-manager@example.com", "Catalog-Manager-Password-2026")
+        publisher = login("catalog-publisher@example.com", "Catalog-Publisher-Password-2026")
+        reader = login("catalog-reader@example.com", "Catalog-Reader-Password-2026")
+
+        published = client.post("/api/templates", headers=author, json={
+            "company_id": "co-catalog-visibility", "code": "POLICY-001",
+            "name": "الگوی منتشرشده نسخه اول", "body": "متن عمومی نسخه اول",
+            "category": "خدمات", "scope": "company"
+        })
+        assert published.status_code == 201
+        template_id = published.json()["id"]
+        assert client.post(
+            f"/api/templates/{template_id}/submit?company_id=co-catalog-visibility",
+            headers=author
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/approve?company_id=co-catalog-visibility",
+            headers=manager
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/publish?company_id=co-catalog-visibility",
+            headers=publisher
+        ).status_code == 200
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id=co-catalog-visibility",
+            headers=author,
+            json={"name": "پیش‌نویس نسخه دوم", "body": "متن محرمانه پیش‌نویس دوم", "category": "داخلی"}
+        )
+        assert revision.status_code == 201
+
+        unpublished = client.post("/api/templates", headers=author, json={
+            "company_id": "co-catalog-visibility", "code": "DRAFT-ONLY",
+            "name": "الگوی منتشرنشده", "body": "محتوای منتشرنشده",
+            "category": "داخلی", "scope": "company"
+        })
+        assert unpublished.status_code == 201
+
+        reader_rows = client.get(
+            "/api/templates?company_id=co-catalog-visibility", headers=reader
+        )
+        assert reader_rows.status_code == 200
+        assert len(reader_rows.json()) == 1
+        visible = reader_rows.json()[0]
+        assert visible["id"] == template_id
+        assert visible["name"] == "الگوی منتشرشده نسخه اول"
+        assert visible["body"] == "متن عمومی نسخه اول"
+        assert visible["category"] == "خدمات"
+        assert visible["current_version"] == 1
+        assert visible["current_version_status"] == "PUBLISHED"
+        assert "متن محرمانه پیش‌نویس دوم" not in reader_rows.text
+        assert "محتوای منتشرنشده" not in reader_rows.text
+
+        specialist_rows = client.get(
+            "/api/templates?company_id=co-catalog-visibility", headers=author
+        )
+        assert specialist_rows.status_code == 200
+        specialist_by_id = {row["id"]: row for row in specialist_rows.json()}
+        assert specialist_by_id[template_id]["body"] == "متن محرمانه پیش‌نویس دوم"
+        assert specialist_by_id[template_id]["current_version_status"] == "DRAFT"
+        assert any(row["id"] == unpublished.json()["id"] for row in specialist_rows.json())
+
+        published_category = client.get(
+            "/api/templates?company_id=co-catalog-visibility&category=%D8%AE%D8%AF%D9%85%D8%A7%D8%AA",
+            headers=reader
+        )
+        assert published_category.status_code == 200
+        assert [row["id"] for row in published_category.json()] == [template_id]
+
+        # The public snapshot body remains available for safe amendment prefill,
+        # while latest draft metadata and authorship are hidden from ordinary users.
+        assert visible["published_body"] == "متن عمومی نسخه اول"
+        assert visible["approved_by"] is None
+        assert visible["published_by"] is None
+
+        reader_history = client.get(
+            f"/api/templates/{template_id}/versions?company_id=co-catalog-visibility",
+            headers=reader,
+        )
+        assert reader_history.status_code == 200
+        assert [row["version_number"] for row in reader_history.json()] == [1]
+        assert reader_history.json()[0]["status"] == "PUBLISHED"
+        assert "پیش‌نویس نسخه دوم" not in reader_history.text
+
+        specialist_history = client.get(
+            f"/api/templates/{template_id}/versions?company_id=co-catalog-visibility",
+            headers=author,
+        )
+        assert specialist_history.status_code == 200
+        assert {row["version_number"]: row["status"] for row in specialist_history.json()} == {
+            2: "DRAFT",
+            1: "PUBLISHED",
+        }
+
+        reader_unpublished_category = client.get(
+            "/api/templates?company_id=co-catalog-visibility&category=%D8%AF%D8%A7%D8%AE%D9%84%DB%8C",
+            headers=reader,
+        )
+        assert reader_unpublished_category.status_code == 200
+        assert reader_unpublished_category.json() == []

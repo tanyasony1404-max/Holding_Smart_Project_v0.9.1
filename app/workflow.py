@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database import connect, is_postgres
-from .auth import authorize_company, current_actor_optional
+from .auth import ROLE_LEVEL, authorize_company, current_actor_optional
 from .audit import write_audit
 from .schemas import ContractMetadata
 
@@ -313,6 +313,23 @@ def _template_owner_required(template, actor: dict | None) -> None:
             raise HTTPException(404, "الگوی شخصی یافت نشد")
 
 
+
+def _template_catalog_is_privileged(db, actor: dict | None, company_id: str) -> bool:
+    # Unauthenticated requests are allowed only by the explicit local-development
+    # compatibility mode. Production/PostgreSQL requests require a verified actor.
+    if actor is None:
+        return True
+    memberships = db.execute(
+        "SELECT role FROM company_memberships WHERE user_id=? AND company_id=?",
+        (actor["user_id"], company_id),
+    ).fetchall()
+    highest_role = max(
+        (ROLE_LEVEL.get(row["role"], -1) for row in memberships),
+        default=-1,
+    )
+    return highest_role >= ROLE_LEVEL["specialist"]
+
+
 def _template_with_status(db, template_id: int):
     return db.execute(
         """SELECT t.*,v.status AS current_version_status,
@@ -389,9 +406,22 @@ def list_templates(
         else:
             filters.append("(t.scope='company' OR (t.scope='personal' AND t.owner_user_id=?))")
             parameters.append(int(actor["user_id"]))
+        privileged_catalog = _template_catalog_is_privileged(db, actor, company_id)
+        if not privileged_catalog:
+            filters.append(
+                "((t.scope='company' AND t.is_official=1 AND t.published_version IS NOT NULL) "
+                "OR (t.scope='personal' AND t.owner_user_id=? AND t.published_version IS NOT NULL))"
+            )
+            parameters.append(int(actor["user_id"]))
         if category is not None:
-            filters.append("t.category=?")
+            category_column = "t.category" if privileged_catalog else "p.category_snapshot"
+            filters.append(category_column + "=?")
             parameters.append(category.strip())
+        order_by = (
+            "t.category,t.name,t.id"
+            if privileged_catalog
+            else "p.category_snapshot,p.name_snapshot,t.id"
+        )
         rows = db.execute(
             """SELECT t.*,v.status AS current_version_status,
                       v.created_by AS current_version_created_by,
@@ -404,10 +434,29 @@ def list_templates(
                LEFT JOIN contract_template_versions p
                  ON p.template_id=t.id AND p.version_number=t.published_version
                     AND p.status='PUBLISHED'
-               WHERE """ + " AND ".join(filters) + " ORDER BY t.category,t.name",
+               WHERE """ + " AND ".join(filters) + " ORDER BY " + order_by,
             parameters,
         ).fetchall()
-        return [dict(row) for row in rows]
+        if privileged_catalog:
+            return [dict(row) for row in rows]
+
+        # Ordinary members receive the exact immutable published snapshot. Draft
+        # fields, status and current-version authorship must not leak via t.*.
+        visible = []
+        for row in rows:
+            item = dict(row)
+            item["name"] = item["published_name"]
+            item["body"] = item["published_body"]
+            item["category"] = item["published_category"]
+            item["current_version"] = item["published_version"]
+            item["current_version_status"] = "PUBLISHED"
+            item["current_version_created_by"] = None
+            item["approved_by"] = None
+            item["published_by"] = None
+            # published_body is intentionally retained: it is the public content
+            # of the published snapshot and is used by amendment template prefill.
+            visible.append(item)
+        return visible
 
 
 @router.post("/templates/{template_id}/revisions", status_code=201)
@@ -472,13 +521,27 @@ def list_template_versions(
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
         _template_owner_required(template, actor)
+        privileged_catalog = _template_catalog_is_privileged(db, actor, company_id)
+        personal_owner = (
+            template["scope"] == "personal"
+            and actor is not None
+            and template["owner_user_id"] is not None
+            and int(template["owner_user_id"]) == int(actor["user_id"])
+        )
+        version_filter = ""
+        if not privileged_catalog and not personal_owner:
+            # Ordinary members may inspect only versions that were actually
+            # published. DRAFT/REVIEW/APPROVED metadata remains specialist-only.
+            version_filter = (
+                " AND status IN ('PUBLISHED','RETIRED') AND published_at IS NOT NULL"
+            )
         rows = db.execute(
             """SELECT id,template_id,version_number,name_snapshot,category_snapshot,
                       status,created_by,created_at,submitted_by,submitted_at,
                       approved_by,approved_at,published_by,published_at
                FROM contract_template_versions
-               WHERE company_id=? AND template_id=?
-               ORDER BY version_number DESC""",
+               WHERE company_id=? AND template_id=?""" + version_filter +
+            " ORDER BY version_number DESC",
             (company_id,template_id),
         ).fetchall()
         return [dict(row) for row in rows]
