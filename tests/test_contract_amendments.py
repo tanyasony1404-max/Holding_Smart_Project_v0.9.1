@@ -1,0 +1,140 @@
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.database import DB_PATH, connect
+from app.main import app
+
+
+def setup_function():
+    if DB_PATH.exists():
+        DB_PATH.unlink()
+
+
+def publish_template(client, company_id):
+    created = client.post("/api/templates", json={
+        "company_id": company_id,
+        "code": "AMD-TEMPLATE-01",
+        "name": "الگوی الحاقیه",
+        "body": "متن الگوی الحاقیه",
+        "category": "الحاقیه",
+        "scope": "company",
+    })
+    assert created.status_code == 201, created.text
+    template_id = created.json()["id"]
+    for action in ("submit", "approve", "publish"):
+        result = client.post(f"/api/templates/{template_id}/{action}?company_id={company_id}")
+        assert result.status_code == 200, result.text
+    return template_id
+
+
+def create_approved_parent(client, company_id, number="PARENT-001"):
+    created = client.post("/api/contracts", json={
+        "company_id": company_id,
+        "contract_number": number,
+        "title": "قرارداد مادر",
+        "contract_type": "service",
+        "counterparty_name": "طرف قرارداد",
+        "amount_minor": 1250000,
+        "currency": "IRR",
+    })
+    assert created.status_code == 201, created.text
+    parent = created.json()
+    with connect() as db:
+        db.execute(
+            "UPDATE contracts SET status='approved',approved_version=current_version WHERE id=?",
+            (parent["id"],),
+        )
+    return parent
+
+
+def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-test"
+        template_id = publish_template(client, company)
+        parent = create_approved_parent(client, company)
+        parent_id = int(parent["id"])
+
+        with connect() as db:
+            before_parent = dict(db.execute(
+                "SELECT * FROM contracts WHERE id=?", (parent_id,)
+            ).fetchone())
+            before_version = dict(db.execute(
+                "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=1",
+                (parent_id,),
+            ).fetchone())
+
+        payload = {
+            "template_id": template_id,
+            "contract_number": "PARENT-001-AMD-01",
+            "title": "الحاقیه اول",
+            "amendment_type": "modifying",
+            "reason": "تغییر توافق‌شده در دامنه خدمات",
+            "change_summary": "اصلاح دامنه و زمان‌بندی",
+            "before_text": "ارائه خدمات در روزهای کاری انجام می‌شود.",
+            "after_text": "ارائه خدمات طبق برنامه پیوست و در همه روزهای تقویمی انجام می‌شود.",
+        }
+        created = client.post(
+            f"/api/contracts/{parent_id}/amendments?company_id={company}",
+            json=payload,
+        )
+        assert created.status_code == 201, created.text
+        amendment = created.json()
+        child_id = int(amendment["amendment_contract_id"])
+        assert amendment["parent_contract_id"] == parent_id
+        assert amendment["parent_version_number"] == 1
+        assert amendment["amendment_number"] == 1
+        assert amendment["amendment_contract_number"] == payload["contract_number"]
+        assert amendment["amendment_type"] == "modifying"
+        assert len(amendment["parent_version_sha256"]) == 64
+        assert amendment["amendment_status"] == "draft"
+        assert amendment["amendment_archive_status"] == "active"
+
+        with connect() as db:
+            after_parent = dict(db.execute(
+                "SELECT * FROM contracts WHERE id=?", (parent_id,)
+            ).fetchone())
+            after_version = dict(db.execute(
+                "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=1",
+                (parent_id,),
+            ).fetchone())
+            child = dict(db.execute(
+                "SELECT * FROM contracts WHERE id=?", (child_id,)
+            ).fetchone())
+            child_version = dict(db.execute(
+                "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=1",
+                (child_id,),
+            ).fetchone())
+            assert after_parent == before_parent
+            assert after_version == before_version
+            assert child["contract_type"] == "amendment"
+            assert child["status"] == "draft"
+            assert child["archive_status"] == "active"
+            assert child_version["body_snapshot"] == payload["after_text"]
+            with pytest.raises(sqlite3.IntegrityError, match="contract amendment lineage is immutable"):
+                db.execute(
+                    "UPDATE contract_amendments SET reason='tampered' WHERE amendment_contract_id=?",
+                    (child_id,),
+                )
+            with pytest.raises(sqlite3.IntegrityError, match="contract version snapshots are immutable"):
+                db.execute(
+                    "UPDATE contract_versions SET body_snapshot='tampered' WHERE contract_id=? AND version_number=1",
+                    (parent_id,),
+                )
+
+        listed = client.get(f"/api/contracts/{parent_id}/amendments?company_id={company}")
+        assert listed.status_code == 200, listed.text
+        assert [row["amendment_contract_id"] for row in listed.json()] == [child_id]
+        lineage = client.get(f"/api/contracts/{child_id}/amendment?company_id={company}")
+        assert lineage.status_code == 200, lineage.text
+        assert lineage.json()["parent_contract_number"] == parent["contract_number"]
+
+        child_signatures = client.get(f"/api/contracts/{child_id}/signatures?company_id={company}")
+        assert child_signatures.status_code == 200, child_signatures.text
+        assert child_signatures.json() == []
+        blocked_archive = client.post(
+            f"/api/contracts/{child_id}/transition?target=archived&company_id={company}"
+        )
+        assert blocked_archive.status_code == 409
