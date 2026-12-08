@@ -1,4 +1,4 @@
-"""Contract domain rules. Archive is allowed only after current-version approval."""
+"""Contract lifecycle and independent archive-state rules."""
 from dataclasses import dataclass
 
 
@@ -16,19 +16,27 @@ class Contract:
     current_version: int
     approved_version: int | None
     created_at: str | None = None
+    archive_status: str = "active"
 
 
 def transition(contract: Contract, target: str) -> tuple[str, int | None]:
+    """Change the business lifecycle without changing the separate archive state."""
+    if contract.archive_status == "archived" or contract.status == "archived":
+        raise DomainError("قرارداد بایگانی‌شده قابل تغییر در چرخه جاری نیست")
     allowed = {
         "draft": {"review"},
         "review": {"draft"},
-        "approved": {"archived"},
-        "archived": set(),
+        "approved": set(),
     }
     if target not in allowed.get(contract.status, set()):
         raise DomainError(f"انتقال از {contract.status} به {target} مجاز نیست")
-    if target == "approved":
-        return target, contract.current_version
-    if target == "archived" and contract.approved_version != contract.current_version:
-        raise DomainError("بایگانی فقط پس از تأیید نسخه جاری مجاز است")
     return target, contract.approved_version
+
+
+def archive_contract(contract: Contract) -> str:
+    """Archive only an approved current version; do not overwrite lifecycle status."""
+    if contract.archive_status == "archived" or contract.status == "archived":
+        raise DomainError("قرارداد قبلاً بایگانی شده است")
+    if contract.status != "approved" or contract.approved_version != contract.current_version:
+        raise DomainError("بایگانی فقط پس از تکمیل تأییدهای نسخه جاری مجاز است")
+    return "archived"
