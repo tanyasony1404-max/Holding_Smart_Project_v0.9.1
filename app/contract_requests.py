@@ -347,11 +347,29 @@ def create_contract_from_approved_request(
             raise HTTPException(409, "برای این درخواست قبلاً پیش‌نویس قرارداد ایجاد شده است")
 
         template = db.execute(
-            "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1",
+            "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1"
+            + (" FOR UPDATE" if is_postgres() else ""),
             (payload.template_id, company_id),
         ).fetchone()
         if template is None:
             raise HTTPException(404, "الگوی فعال متعلق به شرکت درخواست یافت نشد")
+        if template["scope"] == "personal":
+            if (
+                actor is None
+                or template["owner_user_id"] is None
+                or int(actor["user_id"]) != int(template["owner_user_id"])
+            ):
+                raise HTTPException(404, "الگوی شخصی متعلق به کاربر درخواست‌کننده یافت نشد")
+        if template["published_version"] is None:
+            raise HTTPException(409, "پیش‌نویس فقط از نسخه منتشرشده الگو قابل تهیه است")
+        template_version = db.execute(
+            """SELECT * FROM contract_template_versions
+               WHERE company_id=? AND template_id=? AND version_number=?
+                 AND status='PUBLISHED'""",
+            (company_id, payload.template_id, template["published_version"]),
+        ).fetchone()
+        if template_version is None:
+            raise HTTPException(409, "نسخه منتشرشده الگو در دسترس نیست")
 
         request_notes = [
             f"درخواست مرتبط: {request_row['request_number']}",
@@ -373,15 +391,16 @@ def create_contract_from_approved_request(
                 """INSERT INTO contracts(
                        company_id,contract_number,title,contract_type,
                        counterparty_name,counterparty_registration_no,
-                       responsible_person,amount_minor,currency,start_date,end_date,notes
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       responsible_person,amount_minor,currency,start_date,end_date,notes,
+                       source_template_id,source_template_version
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     company_id, payload.contract_number, payload.title,
                     request_row["contract_type"],
                     request_row["proposed_counterparty_name"],
                     "", request_row["requester_name"],
                     request_row["amount_minor"], request_row["currency"],
-                    None, None, notes,
+                    None, None, notes, payload.template_id, template["published_version"],
                 ),
             )
             contract_id = int(cursor.lastrowid)
@@ -389,7 +408,7 @@ def create_contract_from_approved_request(
                 """INSERT INTO contract_versions(
                        contract_id,version_number,title_snapshot,body_snapshot,created_by
                    ) VALUES(?,?,?,?,?)""",
-                (contract_id, 1, payload.title, template["body"], created_by),
+                (contract_id, 1, payload.title, template_version["body_snapshot"], created_by),
             )
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc) or getattr(exc, "sqlstate", None) == "23505":
@@ -413,6 +432,7 @@ def create_contract_from_approved_request(
                 "request_number": request_row["request_number"],
                 "contract_number": payload.contract_number,
                 "template_id": payload.template_id,
+                "template_version": template["published_version"],
             },
         )
         write_audit(

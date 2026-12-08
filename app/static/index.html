@@ -160,9 +160,29 @@
       </section>
       <section id="view-templates" class="view hidden">
         <div class="page-heading"><div><p class="eyebrow">مدیریت الگو</p><h1>الگوهای قرارداد</h1><p class="muted">الگوهای رسمی و شخصی شرکت را ثبت و از آن‌ها قرارداد ایجاد کنید.</p></div></div>
-        <form id="template-form" class="panel form-grid"><h2 class="wide">ثبت الگوی جدید</h2><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد الگو<input name="code" required></label><label>نام الگو<input name="name" required></label><label>دسته‌بندی الگو<input name="category" list="contract-template-categories" value="عمومی" maxlength="80" required></label><label class="wide">متن پایه قرارداد<textarea name="body" rows="6" required></textarea></label><label class="check"><input type="checkbox" name="is_official"> الگوی رسمی</label><button class="primary wide">ثبت الگو</button></form>
+        <form id="template-form" class="panel form-grid"><h2 class="wide">ثبت الگوی جدید</h2><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد الگو<input name="code" required></label><label>نام الگو<input name="name" required></label><label>دسته‌بندی الگو<input name="category" list="contract-template-categories" value="عمومی" maxlength="80" required></label><label>قلمرو الگو<select name="scope"><option value="company">الگوی شرکتی (نیازمند تأیید و انتشار)</option><option value="personal">الگوی شخصی (فقط در دسترس مالک)</option></select></label><label class="wide">متن پایه قرارداد<textarea name="body" rows="6" required></textarea></label><button class="primary wide">ثبت نسخه اول الگو</button></form>
         <datalist id="contract-template-categories"><option value="عمومی"></option><option value="محرمانگی"></option><option value="خدمات"></option><option value="تأمین کالا"></option><option value="پیمانکاری"></option><option value="فروش"></option><option value="اجاره"></option><option value="مشاوره"></option><option value="مشارکت"></option><option value="تعمیر و نگهداری"></option></datalist>
         <div class="panel"><div class="panel-heading"><h2>الگوهای فعال</h2><label>نمایش دسته‌بندی<select id="template-category-filter"><option value="">همه دسته‌ها</option></select></label><button id="refresh-templates" type="button">بروزرسانی</button></div><div id="templates-list" class="list"></div></div>
+        <div id="template-governance-panel" class="panel hidden">
+          <div class="panel-heading"><h2 id="template-governance-title">مدیریت الگو</h2><button type="button" id="close-template-governance">بستن</button></div>
+          <p id="template-governance-status" class="muted" aria-live="polite"></p>
+          <div id="template-governance-actions" class="quick-actions">
+            <button type="button" data-template-action="submit">ارسال برای تأیید</button>
+            <button type="button" data-template-action="approve">تأیید مدیر</button>
+            <button type="button" data-template-action="publish">انتشار</button>
+            <button type="button" data-template-action="revise">ایجاد نسخه جدید</button>
+            <button type="button" data-template-action="history">تاریخچه نسخه‌ها</button>
+            <button type="button" data-template-action="retire">خروج از چرخه فعال</button>
+          </div>
+          <form id="template-revision-form" class="form-grid hidden">
+            <h3 class="wide">ثبت نسخه جدید الگو</h3>
+            <label>نام نسخه<input name="name" required maxlength="200"></label>
+            <label>دسته‌بندی<input name="category" required maxlength="80"></label>
+            <label class="wide">متن نسخه جدید<textarea name="body" rows="6" required></textarea></label>
+            <button class="primary wide">ثبت نسخه پیش‌نویس</button>
+          </form>
+          <div id="template-version-history" class="table-wrap hidden"><table><thead><tr><th>نسخه</th><th>نام</th><th>دسته‌بندی</th><th>وضعیت</th><th>ایجادکننده</th><th>تأییدکننده</th><th>منتشرکننده</th></tr></thead><tbody id="template-version-history-body"></tbody></table></div>
+        </div>
         <form id="template-contract-form" class="panel form-grid">
           <h2 class="wide">ایجاد پرونده از الگوی انتخابی</h2>
           <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
