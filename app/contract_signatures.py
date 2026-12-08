@@ -64,6 +64,7 @@ class SignatureEvidenceResponse(BaseModel):
     company_id: str
     contract_id: int
     version_number: int
+    current_version_number: int | None = None
     signer_name: str
     signer_capacity: str
     authority_reference: str
@@ -202,6 +203,20 @@ def initialize_contract_signatures() -> None:
         BEFORE DELETE ON contract_signature_reviews
         BEGIN
             SELECT RAISE(ABORT, 'contract signature reviews cannot be deleted');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_contracts_legacy_archive_insert_guard
+        BEFORE INSERT ON contracts
+        WHEN NEW.status='archived'
+        BEGIN
+            SELECT RAISE(ABORT, 'new contracts cannot use the legacy archived lifecycle status; use archive_status after approval');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_contracts_legacy_archive_update_guard
+        BEFORE UPDATE OF status ON contracts
+        WHEN NEW.status='archived' AND OLD.status<>'archived'
+        BEGIN
+            SELECT RAISE(ABORT, 'legacy status-based archive is disabled; use archive_status');
         END;
 
         CREATE TRIGGER IF NOT EXISTS trg_contracts_archive_signature_gate
@@ -361,13 +376,13 @@ def list_contract_signature_evidence(
     with connect() as db:
         authorize_company(db, actor, company_id, "manager")
         contract = db.execute(
-            "SELECT id FROM contracts WHERE id=? AND company_id=?",
+            "SELECT id,current_version FROM contracts WHERE id=? AND company_id=?",
             (contract_id, company_id),
         ).fetchone()
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
         rows = db.execute(
-            """SELECT s.*,
+            """SELECT s.*, c.current_version AS current_version_number,
                       COALESCE((
                           SELECT r.decision FROM contract_signature_reviews r
                           WHERE r.signature_id=s.id
@@ -389,6 +404,8 @@ def list_contract_signature_evidence(
                           ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
                       ) AS review_note
                FROM contract_signatures s
+               JOIN contracts c
+                 ON c.id=s.contract_id AND c.company_id=s.company_id
                WHERE s.company_id=? AND s.contract_id=?
                ORDER BY s.signed_at ASC,s.created_at ASC,s.id ASC""",
             (company_id, contract_id),
