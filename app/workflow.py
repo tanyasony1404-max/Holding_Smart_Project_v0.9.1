@@ -5,7 +5,7 @@ server-side and the approver identity is derived from the authenticated session.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
@@ -26,6 +26,7 @@ def initialize_workflow() -> None:
             code TEXT NOT NULL,
             name TEXT NOT NULL,
             body TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'عمومی',
             is_official INTEGER NOT NULL DEFAULT 0 CHECK(is_official IN (0,1)),
             active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -59,6 +60,17 @@ def initialize_workflow() -> None:
             SELECT RAISE(ABORT, 'archived contracts cannot receive new versions');
         END;
         """)
+        template_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(contract_templates)")
+        }
+        if "category" not in template_columns:
+            db.execute(
+                "ALTER TABLE contract_templates ADD COLUMN category TEXT NOT NULL DEFAULT 'عمومی'"
+            )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS ix_contract_templates_company_category_active "
+            "ON contract_templates(company_id, category, active, name)"
+        )
 
 
 class TemplateCreate(BaseModel):
@@ -66,7 +78,16 @@ class TemplateCreate(BaseModel):
     code: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1)
+    category: str = Field(default="عمومی", min_length=1, max_length=80)
     is_official: bool = False
+
+    @field_validator("category")
+    @classmethod
+    def normalize_category(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if not normalized:
+            raise ValueError("دسته‌بندی الگو نمی‌تواند خالی باشد")
+        return normalized
 
 
 class ContractFromTemplate(BaseModel):
@@ -95,15 +116,17 @@ def create_template(payload: TemplateCreate, actor: dict | None = Depends(curren
         with connect() as db:
             authorize_company(db, actor, payload.company_id, "specialist")
             cur = db.execute(
-                """INSERT INTO contract_templates(company_id,code,name,body,is_official)
-                   VALUES(?,?,?,?,?)""",
-                (payload.company_id, payload.code, payload.name, payload.body, int(payload.is_official)),
+                """INSERT INTO contract_templates(company_id,code,name,body,category,is_official)
+                   VALUES(?,?,?,?,?,?)""",
+                (payload.company_id, payload.code, payload.name, payload.body,
+                 payload.category, int(payload.is_official)),
             )
             row = db.execute("SELECT * FROM contract_templates WHERE id=?", (cur.lastrowid,)).fetchone()
             write_audit(db, company_id=payload.company_id, actor=actor,
                         entity_type="contract_template", entity_id=cur.lastrowid,
                         action="template.created",
-                        details={"code": payload.code, "is_official": payload.is_official})
+                        details={"code": payload.code, "category": payload.category,
+                                 "is_official": payload.is_official})
             return dict(row)
     except Exception as exc:
         if "UNIQUE constraint failed" in str(exc):
@@ -112,13 +135,25 @@ def create_template(payload: TemplateCreate, actor: dict | None = Depends(curren
 
 
 @router.get("/templates")
-def list_templates(company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def list_templates(
+    company_id: str,
+    category: str | None = Query(default=None, min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
-        rows = db.execute(
-            "SELECT * FROM contract_templates WHERE company_id=? AND active=1 ORDER BY name",
-            (company_id,),
-        ).fetchall()
+        if category is None:
+            rows = db.execute(
+                "SELECT * FROM contract_templates WHERE company_id=? AND active=1 "
+                "ORDER BY category, name",
+                (company_id,),
+            ).fetchall()
+        else:
+            rows = db.execute(
+                "SELECT * FROM contract_templates WHERE company_id=? AND category=? AND active=1 "
+                "ORDER BY name",
+                (company_id, category.strip()),
+            ).fetchall()
         return [dict(row) for row in rows]
 
 
