@@ -31,6 +31,9 @@ def publish_template(client, company_id):
     return template_id
 
 
+PARENT_BASE_TEXT = "متن کامل و دقیق نسخه مبنای قرارداد مادر برای آزمون الحاقیه"
+
+
 def create_approved_parent(client, company_id, number="PARENT-001"):
     created = client.post("/api/contracts", json={
         "company_id": company_id,
@@ -43,11 +46,26 @@ def create_approved_parent(client, company_id, number="PARENT-001"):
     })
     assert created.status_code == 201, created.text
     parent = created.json()
+    version = client.post(
+        f"/api/contracts/{parent['id']}/versions?company_id={company_id}",
+        json={
+            "title": "نسخه مبنای قرارداد مادر",
+            "body": PARENT_BASE_TEXT,
+            "created_by": "amendment-test",
+        },
+    )
+    assert version.status_code == 201, version.text
+    version_number = int(version.json()["version_number"])
     with connect() as db:
         db.execute(
             "UPDATE contracts SET status='approved',approved_version=current_version WHERE id=?",
             (parent["id"],),
         )
+    parent.update({
+        "status": "approved",
+        "current_version": version_number,
+        "approved_version": version_number,
+    })
     return parent
 
 
@@ -107,8 +125,8 @@ def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypa
                 "SELECT * FROM contracts WHERE id=?", (parent_id,)
             ).fetchone())
             before_version = dict(db.execute(
-                "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=1",
-                (parent_id,),
+                "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
+                (parent_id, parent["approved_version"]),
             ).fetchone())
 
         payload = {
@@ -118,7 +136,7 @@ def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypa
             "amendment_type": "modifying",
             "reason": "تغییر توافق‌شده در دامنه خدمات",
             "change_summary": "اصلاح دامنه و زمان‌بندی",
-            "before_text": "ارائه خدمات در روزهای کاری انجام می‌شود.",
+            "before_text": PARENT_BASE_TEXT,
             "after_text": "ارائه خدمات طبق برنامه پیوست و در همه روزهای تقویمی انجام می‌شود.",
         }
         created = client.post(
@@ -129,7 +147,7 @@ def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypa
         amendment = created.json()
         child_id = int(amendment["amendment_contract_id"])
         assert amendment["parent_contract_id"] == parent_id
-        assert amendment["parent_version_number"] == 1
+        assert amendment["parent_version_number"] == parent["approved_version"]
         assert amendment["amendment_number"] == 1
         assert amendment["amendment_contract_number"] == payload["contract_number"]
         assert amendment["amendment_type"] == "modifying"
@@ -142,8 +160,8 @@ def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypa
                 "SELECT * FROM contracts WHERE id=?", (parent_id,)
             ).fetchone())
             after_version = dict(db.execute(
-                "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=1",
-                (parent_id,),
+                "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
+                (parent_id, parent["approved_version"]),
             ).fetchone())
             child = dict(db.execute(
                 "SELECT * FROM contracts WHERE id=?", (child_id,)
@@ -202,7 +220,7 @@ def test_amendment_rejects_unapproved_or_stale_parent_and_cross_company_access(m
             "amendment_type": "supplemental",
             "reason": "دلیل تغییر",
             "change_summary": "خلاصه تغییر",
-            "before_text": "متن مبنا",
+            "before_text": PARENT_BASE_TEXT,
             "after_text": "متن پیشنهادی",
         }
 
@@ -241,7 +259,7 @@ def test_amendment_numbers_are_sequential_and_duplicate_contract_numbers_conflic
             "amendment_type": "supplemental",
             "reason": "تکمیل مفاد قرارداد",
             "change_summary": "افزودن پیوست",
-            "before_text": "بدون پیوست",
+            "before_text": PARENT_BASE_TEXT,
             "after_text": "پیوست شماره یک",
         }
         first = client.post(
