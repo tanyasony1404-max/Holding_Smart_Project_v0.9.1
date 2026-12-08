@@ -192,7 +192,7 @@ jobs:
             if ($null -eq $item -or [string]::IsNullOrWhiteSpace($item.FullName)) {
               throw "Portable package contains an invalid file entry."
             }
-            $relative = [System.IO.Path]::GetRelativePath($package, $item.FullName).Replace('', '/')
+            $relative = [System.IO.Path]::GetRelativePath($package, $item.FullName)
             $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
             if ([string]::IsNullOrWhiteSpace($hash)) {
               throw "SHA-256 could not be calculated for $relative."
