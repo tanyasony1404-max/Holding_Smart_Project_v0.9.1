@@ -98,7 +98,7 @@ CREATE OR REPLACE FUNCTION guard_contract_archive_signature_review()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, holding_private
-AS $
+AS $archive_review_guard$
 BEGIN
     -- Lifecycle status is no longer the archive command. Reject legacy clients
     -- that try to archive by changing status, including direct SQL and dual-field
@@ -141,7 +141,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$;
+$archive_review_guard$;
 
 CREATE TRIGGER trg_contracts_archive_signature_gate
 BEFORE UPDATE OF archive_status,status ON contracts
