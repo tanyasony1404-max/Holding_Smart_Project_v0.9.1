@@ -83,7 +83,7 @@ def initialize_contract_signatures() -> None:
             authority_reference TEXT NOT NULL CHECK(length(trim(authority_reference)) > 0),
             signing_method TEXT NOT NULL CHECK(signing_method IN ('manual','electronic')),
             signed_at TEXT NOT NULL,
-            evidence_document_id TEXT NOT NULL UNIQUE,
+            evidence_document_id TEXT NOT NULL,
             evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64),
             verification_status TEXT NOT NULL DEFAULT 'recorded_unverified'
                 CHECK(verification_status='recorded_unverified'),
@@ -94,7 +94,8 @@ def initialize_contract_signatures() -> None:
             FOREIGN KEY(contract_id,version_number)
                 REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT,
             FOREIGN KEY(evidence_document_id)
-                REFERENCES contract_documents(id) ON DELETE RESTRICT
+                REFERENCES contract_documents(id) ON DELETE RESTRICT,
+            UNIQUE(company_id,contract_id,version_number,evidence_document_id,signer_name,authority_reference)
         );
         CREATE INDEX IF NOT EXISTS ix_contract_signatures_company_contract
             ON contract_signatures(company_id,contract_id,version_number,signed_at,id);
