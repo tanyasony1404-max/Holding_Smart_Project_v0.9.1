@@ -146,6 +146,17 @@
           <button class="primary wide">ثبت تصمیم بررسی اولیه</button>
         </form>
         <div id="contract-request-decision-result" class="result" aria-live="polite"></div>
+        <form id="contract-request-convert-form" class="panel form-grid hidden">
+          <h2 class="wide">تهیه پیش‌نویس از درخواست تأییدشده</h2>
+          <input name="company_id" type="hidden">
+          <input name="request_id" type="hidden">
+          <label>الگوی قرارداد<select name="template_id" id="request-conversion-template" required><option value="">در حال دریافت الگوها...</option></select></label>
+          <label>شماره قرارداد<input name="contract_number" maxlength="100" required></label>
+          <label class="wide">عنوان قرارداد<input name="title" maxlength="300" required></label>
+          <p class="muted wide">نوع قرارداد، طرف پیشنهادی، درخواست‌کننده و مبلغ برآوردی از درخواست منتقل می‌شوند. متن الگوی انتخابی به‌عنوان نسخه اول پیش‌نویس ذخیره می‌شود؛ شرح کامل درخواست نیز در پرونده درخواست باقی می‌ماند.</p>
+          <button class="primary wide">ایجاد پیش‌نویس و اتصال به درخواست</button>
+        </form>
+        <div id="contract-request-convert-result" class="result" aria-live="polite"></div>
       </section>
       <section id="view-templates" class="view hidden">
         <div class="page-heading"><div><p class="eyebrow">مدیریت الگو</p><h1>الگوهای قرارداد</h1><p class="muted">الگوهای رسمی و شخصی شرکت را ثبت و از آن‌ها قرارداد ایجاد کنید.</p></div></div>

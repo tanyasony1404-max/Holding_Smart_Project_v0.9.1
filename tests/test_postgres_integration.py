@@ -71,6 +71,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
                 "015_contract_requests.sql",
+                "016_contract_request_contract_link.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -195,6 +196,40 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             headers=headers,
         )
         assert [item["id"] for item in filtered_requests.json()] == [request_row["id"]]
+
+        template = client.post("/api/templates", headers=headers, json={
+            "company_id": company,
+            "code": "PG-REQUEST-TEMPLATE",
+            "name": "الگوی درخواست PostgreSQL",
+            "category": "خدمات",
+            "body": "متن الگوی قرارداد ایجادشده از درخواست",
+            "is_official": True,
+        })
+        assert template.status_code == 201
+        request_conversion = client.post(
+            f"/api/contract-requests/{request_row['id']}/create-contract?company_id={company}",
+            headers=headers,
+            json={
+                "template_id": template.json()["id"],
+                "contract_number": "PG-REQUEST-CONTRACT-001",
+                "title": "قرارداد حاصل از درخواست PostgreSQL",
+            },
+        )
+        assert request_conversion.status_code == 201
+        converted_contract = request_conversion.json()["contract"]
+        assert converted_contract["contract_type"] == "service"
+        assert converted_contract["counterparty_name"] == "شرکت پیشنهادی"
+        assert converted_contract["amount_minor"] == 950000
+        assert request_conversion.json()["request"]["contract_id"] == converted_contract["id"]
+        assert client.post(
+            f"/api/contract-requests/{request_row['id']}/create-contract?company_id={company}",
+            headers=headers,
+            json={
+                "template_id": template.json()["id"],
+                "contract_number": "PG-REQUEST-CONTRACT-DUP",
+                "title": "قرارداد تکراری",
+            },
+        ).status_code == 409
 
         contract = client.post("/api/contracts", headers=headers, json={
             "company_id": company,
@@ -845,11 +880,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 15
-            assert [row["version"] for row in versions][-3:] == [
+            assert len(versions) == 16
+            assert [row["version"] for row in versions][-4:] == [
                 "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
                 "015_contract_requests.sql",
+                "016_contract_request_contract_link.sql",
             ]
 
             function_owner = restored.execute(
@@ -990,11 +1026,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 15
-            assert [row["version"] for row in versions][-3:] == [
+            assert len(versions) == 16
+            assert [row["version"] for row in versions][-4:] == [
                 "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
                 "015_contract_requests.sql",
+                "016_contract_request_contract_link.sql",
             ]
 
             function_owner = restored.execute(
