@@ -271,12 +271,6 @@ $("#close-contract-obligation-selected").addEventListener("click",()=>{
   selectedObligationContract=null;
   $("#contract-obligation-selected-panel").classList.add("hidden");
 });
-$("#contracts-table").addEventListener("click",async e=>{
-  const button=e.target.closest("[data-contract-obligations]");
-  if(!button)return;
-  try{await selectObligationContract(Number(button.dataset.contractObligations))}
-  catch(err){toast(err.message)}
-});
 $("#contract-obligation-form").addEventListener("submit",async e=>{
   e.preventDefault();
   if(!selectedObligationContract)return;
