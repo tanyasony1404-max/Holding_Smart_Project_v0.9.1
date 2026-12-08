@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
+from app.auth import create_user_membership
 from app.main import app
 
 
@@ -116,6 +117,31 @@ def test_signature_evidence_is_bound_to_approved_version_and_document_hash(monke
             evidence["id"], second_response.json()["id"]
         }
 
+        reviewer_email = "signature-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Signature Reviewer", "Signature-Reviewer-Password-2026",
+            company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Signature-Reviewer-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        reviewer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        for evidence_id in (evidence["id"], second_response.json()["id"]):
+            reviewed = client.post(
+                f"/api/contracts/{contract['id']}/signatures/{evidence_id}/review?company_id={company}",
+                headers=reviewer_headers,
+                json={"decision": "accepted", "review_note": "مدرک با نسخه تأییدشده مطابقت دارد"},
+            )
+            assert reviewed.status_code == 200, reviewed.text
+            assert reviewed.json()["review_status"] == "accepted"
+
+        reviewed_rows = client.get(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+        )
+        assert reviewed_rows.status_code == 200
+        assert all(row["review_status"] == "accepted" for row in reviewed_rows.json())
+
         wrong_company = client.get(
             f"/api/contracts/{contract['id']}/signatures?company_id=other-company"
         )
@@ -192,13 +218,39 @@ def test_signature_evidence_rejects_unapproved_wrong_contract_and_archived_case(
         )
         assert wrong_contract_document.status_code == 404
 
+        approved_copy = upload_signed_copy(client, approved["id"], company)
+        evidence = client.post(
+            f"/api/contracts/{approved['id']}/signatures?company_id={company}",
+            json=signature_payload(approved_copy["id"]),
+        )
+        assert evidence.status_code == 201, evidence.text
+        blocked_without_review = client.post(
+            f"/api/contracts/{approved['id']}/transition?target=archived&company_id={company}"
+        )
+        assert blocked_without_review.status_code == 409
+
+        reviewer_email = "signature-archive-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Archive Reviewer", "Signature-Archive-Password-2026",
+            company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Signature-Archive-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        reviewed = client.post(
+            f"/api/contracts/{approved['id']}/signatures/{evidence.json()['id']}/review?company_id={company}",
+            headers={"Authorization": "Bearer " + login.json()["access_token"]},
+            json={"decision": "accepted", "review_note": "مدرک امضا تأیید شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
         archived = client.post(
             f"/api/contracts/{approved['id']}/transition?target=archived&company_id={company}"
         )
-        assert archived.status_code == 200
+        assert archived.status_code == 200, archived.text
         cannot_register_after_archive = client.post(
             f"/api/contracts/{approved['id']}/signatures?company_id={company}",
-            json=signature_payload(draft_copy["id"]),
+            json=signature_payload(approved_copy["id"]),
         )
         assert cannot_register_after_archive.status_code == 409
 
