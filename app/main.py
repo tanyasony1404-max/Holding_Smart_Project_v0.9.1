@@ -194,7 +194,15 @@ def change_contract_status(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
-        contract = Contract(**dict(row))
+        contract = Contract(
+            id=row["id"],
+            company_id=row["company_id"],
+            contract_number=row["contract_number"],
+            title=row["title"],
+            status=row["status"],
+            current_version=row["current_version"],
+            approved_version=row["approved_version"],
+        )
         try:
             status, approved_version = transition(contract, target)
         except DomainError as exc:
