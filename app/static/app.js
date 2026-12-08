@@ -59,8 +59,17 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
   const company=($("#template-contract-form [name=company_id]")?.value||$("#template-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const rows=await request("/api/templates?company_id="+encodeURIComponent(company));
-    $("#templates-list").innerHTML=rows.length?rows.map(x=>`<div class="list-item"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.code)} · ${x.is_official?"رسمی":"شخصی"} · #${x.id}</span></div>`).join(""):"<p class='muted'>برای این شرکت الگویی ثبت نشده است.</p>";
-    $("#template-choice").innerHTML=rows.length?'<option value="">انتخاب الگو</option>'+rows.map(x=>`<option value="${x.id}">${escapeHtml(x.name)} — ${escapeHtml(x.code)}</option>`).join(""):'<option value="">الگویی موجود نیست</option>';
+    const filter=$("#template-category-filter");
+    const previous=filter?.value||"";
+    const categories=[...new Set(rows.map(x=>x.category||"عمومی"))].sort((a,b)=>a.localeCompare(b,"fa"));
+    if(filter){
+      filter.innerHTML='<option value="">همه دسته‌ها</option>'+categories.map(category=>"<option value='"+escapeHtml(category)+"'>"+escapeHtml(category)+"</option>").join("");
+      if(categories.includes(previous))filter.value=previous;
+    }
+    const selected=filter?.value||"";
+    const visibleRows=selected?rows.filter(x=>(x.category||"عمومی")===selected):rows;
+    $("#templates-list").innerHTML=visibleRows.length?visibleRows.map(x=>"<div class='list-item'><strong>"+escapeHtml(x.name)+"</strong><span>"+escapeHtml(x.category||"عمومی")+" · "+escapeHtml(x.code)+" · "+(x.is_official?"رسمی":"شخصی")+" · #"+x.id+"</span></div>").join(""):"<p class='muted'>در این دسته‌بندی الگویی ثبت نشده است.</p>";
+    $("#template-choice").innerHTML=rows.length?'<option value="">انتخاب الگو</option>'+rows.map(x=>"<option value='"+x.id+"'>"+escapeHtml(x.category||"عمومی")+" — "+escapeHtml(x.name)+" — "+escapeHtml(x.code)+"</option>").join(""):'<option value="">الگویی موجود نیست</option>';
   }catch(err){toast(err.message)}
 }
 $("#template-form").addEventListener("submit",async e=>{
@@ -74,6 +83,7 @@ $("#template-form").addEventListener("submit",async e=>{
   }catch(err){toast(err.message)}
 });
 $("#refresh-templates").addEventListener("click",loadTemplates);
+$("#template-category-filter").addEventListener("change",loadTemplates);
 $("#template-contract-form [name=company_id]").addEventListener("change",loadTemplates);
 $("#template-contract-form").addEventListener("submit",async e=>{
   e.preventDefault();const data=formData(e.currentTarget);const templateId=Number(data.template_id);
