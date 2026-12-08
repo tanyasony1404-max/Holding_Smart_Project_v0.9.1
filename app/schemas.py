@@ -72,3 +72,6 @@ class ContractResponse(ContractCreate):
     status: str
     current_version: int
     approved_version: int | None
+    archive_status: Literal["active", "archived"] = "active"
+    archived_at: str | None = None
+    archived_by: str | None = None
