@@ -76,6 +76,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
+            ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
                     """SELECT column_name FROM information_schema.columns
