@@ -263,6 +263,56 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert template_contract.json()["source_template_id"] == template_id
         assert template_contract.json()["source_template_version"] == 1
 
+        # Personal templates and their version snapshots must be isolated by
+        # the signed user identity in PostgreSQL RLS, even inside one company.
+        personal_template = client.post("/api/templates", headers=headers, json={
+            "company_id": company, "code": "PG-TPL-PRIVATE",
+            "name": "قالب شخصی مدیر", "body": "متن شخصی",
+            "category": "شخصی", "scope": "personal"
+        })
+        assert personal_template.status_code == 201
+        personal_template_id = personal_template.json()["id"]
+        assert personal_template.json()["scope"] == "personal"
+        personal_owner_versions = client.get(
+            f"/api/templates/{personal_template_id}/versions?company_id={company}",
+            headers=headers,
+        )
+        assert personal_owner_versions.status_code == 200
+        assert len(personal_owner_versions.json()) == 1
+
+        private_list_for_approver = client.get(
+            f"/api/templates?company_id={company}", headers=approver_headers
+        )
+        assert private_list_for_approver.status_code == 200
+        assert all(row["id"] != personal_template_id for row in private_list_for_approver.json())
+
+        private_history_for_approver = client.get(
+            f"/api/templates/{personal_template_id}/versions?company_id={company}",
+            headers=approver_headers,
+        )
+        assert private_history_for_approver.status_code == 404
+
+        private_publish_for_approver = client.post(
+            f"/api/templates/{personal_template_id}/publish?company_id={company}",
+            headers=approver_headers,
+        )
+        assert private_publish_for_approver.status_code == 404
+
+        private_contract_for_approver = client.post(
+            f"/api/templates/{personal_template_id}/contracts",
+            headers=approver_headers,
+            json={"company_id":company,"contract_number":"PG-PRIVATE-BLOCKED",
+                  "title":"نباید ساخته شود","created_by":"approver"}
+        )
+        assert private_contract_for_approver.status_code == 404
+
+        published_personal = client.post(
+            f"/api/templates/{personal_template_id}/publish?company_id={company}",
+            headers=headers,
+        )
+        assert published_personal.status_code == 200
+        assert published_personal.json()["is_official"] == 0
+
         contract = client.post("/api/contracts", headers=headers, json={
             "company_id": company,
             "contract_number": "PG-CONTRACT-001",

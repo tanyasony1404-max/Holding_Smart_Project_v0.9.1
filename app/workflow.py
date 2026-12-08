@@ -536,9 +536,16 @@ def publish_template_version(
             official = 1
         db.execute(
             """UPDATE contract_template_versions
+               SET status='RETIRED'
+               WHERE template_id=? AND company_id=? AND status='PUBLISHED'
+                 AND version_number<>?""",
+            (template_id,company_id,template["current_version"]),
+        )
+        db.execute(
+            """UPDATE contract_template_versions
                SET status=?,published_by=?,published_at=CURRENT_TIMESTAMP
-               WHERE template_id=? AND version_number=?""",
-            (new_status,publisher,template_id,template["current_version"]),
+               WHERE template_id=? AND company_id=? AND version_number=?""",
+            (new_status,publisher,template_id,company_id,template["current_version"]),
         )
         db.execute(
             """UPDATE contract_templates
@@ -570,6 +577,13 @@ def retire_template(
             raise HTTPException(404, "الگو یافت نشد")
         if template["active"] != 1:
             raise HTTPException(409, "الگو قبلاً از چرخه فعال خارج شده است")
+        db.execute(
+            """UPDATE contract_template_versions
+               SET status='RETIRED'
+               WHERE template_id=? AND company_id=?
+                 AND status IN ('DRAFT','REVIEW','APPROVED','PUBLISHED')""",
+            (template_id,company_id),
+        )
         db.execute(
             """UPDATE contract_templates
                SET active=0,is_official=0,published_version=NULL

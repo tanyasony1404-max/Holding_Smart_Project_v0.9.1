@@ -60,9 +60,63 @@ FROM contract_templates;
 
 ALTER TABLE contract_template_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE contract_template_versions FORCE ROW LEVEL SECURITY;
+-- Personal templates must be private at the database layer, not only in API filters.
+DROP POLICY tenant_scope_contract_templates ON contract_templates;
+CREATE POLICY tenant_scope_contract_templates ON contract_templates
+USING (
+    company_id = holding_private.current_company_id()
+    AND (
+        scope = 'company'
+        OR (
+            scope = 'personal'
+            AND owner_user_id = holding_private.current_authenticated_user_id()
+        )
+    )
+)
+WITH CHECK (
+    company_id = holding_private.current_company_id()
+    AND (
+        scope = 'company'
+        OR (
+            scope = 'personal'
+            AND owner_user_id = holding_private.current_authenticated_user_id()
+        )
+    )
+);
+
 CREATE POLICY tenant_scope_contract_template_versions ON contract_template_versions
-USING (company_id = holding_private.current_company_id())
-WITH CHECK (company_id = holding_private.current_company_id());
+USING (
+    company_id = holding_private.current_company_id()
+    AND EXISTS (
+        SELECT 1
+        FROM contract_templates t
+        WHERE t.id = contract_template_versions.template_id
+          AND t.company_id = contract_template_versions.company_id
+          AND (
+              t.scope = 'company'
+              OR (
+                  t.scope = 'personal'
+                  AND t.owner_user_id = holding_private.current_authenticated_user_id()
+              )
+          )
+    )
+)
+WITH CHECK (
+    company_id = holding_private.current_company_id()
+    AND EXISTS (
+        SELECT 1
+        FROM contract_templates t
+        WHERE t.id = contract_template_versions.template_id
+          AND t.company_id = contract_template_versions.company_id
+          AND (
+              t.scope = 'company'
+              OR (
+                  t.scope = 'personal'
+                  AND t.owner_user_id = holding_private.current_authenticated_user_id()
+              )
+          )
+    )
+);
 
 CREATE FUNCTION public.prevent_template_snapshot_mutation_after_review()
 RETURNS trigger
