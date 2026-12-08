@@ -60,6 +60,7 @@ DECLARE
     child_status TEXT;
     child_archive_status TEXT;
     child_current_version INTEGER;
+    parent_body TEXT;
     child_body TEXT;
 BEGIN
     SELECT company_id,status,archive_status,current_version,approved_version
