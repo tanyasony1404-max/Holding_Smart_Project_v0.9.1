@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -73,5 +73,5 @@ class ContractResponse(ContractCreate):
     current_version: int
     approved_version: int | None
     archive_status: Literal["active", "archived"] = "active"
-    archived_at: str | None = None
+    archived_at: datetime | None = None
     archived_by: str | None = None
