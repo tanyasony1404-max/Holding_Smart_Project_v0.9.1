@@ -7,7 +7,7 @@ import hmac
 import os
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -76,6 +76,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
+                "020_contract_signature_evidence.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -101,11 +102,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_items','purchase_order_receipt_items',
                      'purchase_order_return_items','auth_users',
                      'company_memberships','auth_sessions','contract_documents','warehouses',
-                     'contract_requests','contract_template_versions','contract_obligations'
+                     'contract_requests','contract_template_versions','contract_obligations',
+                     'contract_signatures'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 23
+            assert len(protected_tables) == 24
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
                 """SELECT
@@ -923,13 +925,14 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 19
-            assert [row["version"] for row in versions][-4:] == [
+            assert len(versions) == 20
+            assert [row["version"] for row in versions][-6:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
+                "020_contract_signature_evidence.sql",
             ]
 
             function_owner = restored.execute(
@@ -1070,13 +1073,14 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 19
-            assert [row["version"] for row in versions][-5:] == [
+            assert len(versions) == 20
+            assert [row["version"] for row in versions][-6:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
+                "020_contract_signature_evidence.sql",
             ]
 
             function_owner = restored.execute(
@@ -1327,3 +1331,109 @@ def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatc
             json={},
         )
         assert terminal.status_code == 409
+
+
+def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "signed-evidence"))
+    company = "pg-signature-" + uuid.uuid4().hex[:12]
+    other_company = "pg-signature-other-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    accounts = {
+        "author": ("sig-author-" + suffix + "@example.com", "Author-Password-Strong-2026", "manager"),
+        "legal": ("sig-legal-" + suffix + "@example.com", "Legal-Password-Strong-2026", "manager"),
+        "finance": ("sig-finance-" + suffix + "@example.com", "Finance-Password-Strong-2026", "manager"),
+        "executive": ("sig-exec-" + suffix + "@example.com", "Executive-Password-Strong-2026", "senior_manager"),
+        "outsider": ("sig-outsider-" + suffix + "@example.com", "Outsider-Password-Strong-2026", "manager"),
+    }
+
+    with TestClient(app) as client:
+        tokens = {}
+        for role, (email, password, membership_role) in accounts.items():
+            membership_company = other_company if role == "outsider" else company
+            create_user_membership(email, role.title(), password, membership_company, membership_role)
+            login = client.post("/api/auth/login", json={"email": email, "password": password})
+            assert login.status_code == 200, login.text
+            tokens[role] = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        contract = client.post("/api/contracts", headers=tokens["author"], json={
+            "company_id": company,
+            "contract_number": "PG-SIGNATURE-001",
+            "title": "قرارداد برای ثبت شاهد امضا",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        for role, stage in (("legal", "legal"), ("finance", "finance"), ("executive", "executive")):
+            decision = client.post(
+                f"/api/contracts/{contract_id}/approvals?company_id={company}",
+                headers=tokens[role],
+                json={"stage": stage, "approver_id": "forged-caller-value", "decision": "approved"},
+            )
+            assert decision.status_code == 200, decision.text
+
+        signed_bytes = b"%PDF-1.7\\nPostgreSQL signed copy evidence\\n"
+        uploaded = client.post(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=tokens["author"],
+            files={"file": ("signed-copy.pdf", signed_bytes, "application/pdf")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+
+        evidence_response = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            headers=tokens["author"],
+            json={
+                "signer_name": "Authorized Representative",
+                "signer_capacity": "Chief Executive Officer",
+                "authority_reference": "board-resolution-test-001",
+                "signing_method": "manual",
+                "signed_at": datetime.now(timezone.utc).isoformat(),
+                "evidence_document_id": uploaded.json()["id"],
+            },
+        )
+        assert evidence_response.status_code == 201, evidence_response.text
+        evidence = evidence_response.json()
+        assert evidence["verification_status"] == "recorded_unverified"
+        assert evidence["evidence_sha256"] == uploaded.json()["sha256"]
+        assert evidence["version_number"] == contract.json()["current_version"]
+
+        listed = client.get(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert listed.status_code == 200
+        assert [row["id"] for row in listed.json()] == [evidence["id"]]
+
+        cross_tenant = client.get(
+            f"/api/contracts/{contract_id}/signatures?company_id={other_company}",
+            headers=tokens["outsider"],
+        )
+        assert cross_tenant.status_code == 404
+
+        duplicate = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            headers=tokens["author"],
+            json={
+                "signer_name": "Authorized Representative",
+                "signer_capacity": "Chief Executive Officer",
+                "authority_reference": "board-resolution-test-001",
+                "signing_method": "manual",
+                "signed_at": datetime.now(timezone.utc).isoformat(),
+                "evidence_document_id": uploaded.json()["id"],
+            },
+        )
+        assert duplicate.status_code == 409
+
+        with pytest.raises(psycopg.errors.IntegrityConstraintViolation):
+            with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+                admin.execute(
+                    "UPDATE contract_signatures SET signer_name='tampered' WHERE id=%s",
+                    (evidence["id"],),
+                )
