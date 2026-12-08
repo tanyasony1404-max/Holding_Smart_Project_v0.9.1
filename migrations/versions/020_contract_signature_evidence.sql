@@ -11,7 +11,7 @@ CREATE TABLE contract_signatures (
     signing_method TEXT NOT NULL CHECK(signing_method IN ('manual','electronic')),
     signed_at TIMESTAMPTZ NOT NULL,
     evidence_document_id TEXT NOT NULL,
-    evidence_sha256 TEXT NOT NULL CHECK(evidence_sha256 ~ '^[0-9a-f]{64}
+    evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256)=64 AND evidence_sha256 !~ '[^0-9a-f]'),
     verification_status TEXT NOT NULL DEFAULT 'recorded_unverified'
         CHECK(verification_status='recorded_unverified'),
     recorded_by TEXT NOT NULL,
