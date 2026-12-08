@@ -76,7 +76,7 @@ ALTER TABLE contract_templates
 CREATE FUNCTION public.validate_contract_template_published_pointer()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 BEGIN
     IF NEW.published_version IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM contract_template_versions v
@@ -89,7 +89,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$$;
 
 CREATE TRIGGER trg_contract_template_published_pointer
 BEFORE INSERT OR UPDATE OF published_version
@@ -182,7 +182,7 @@ EXECUTE FUNCTION public.prevent_template_snapshot_mutation_after_review();
 CREATE FUNCTION public.validate_contract_template_version_transition()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 DECLARE
     v_scope TEXT;
 BEGIN
@@ -211,7 +211,7 @@ BEGIN
     RAISE EXCEPTION 'invalid contract template version status transition: % -> %',
         OLD.status, NEW.status;
 END;
-$;
+$$;
 
 CREATE TRIGGER trg_contract_template_version_transition
 BEFORE UPDATE OF status
@@ -222,11 +222,11 @@ EXECUTE FUNCTION public.validate_contract_template_version_transition();
 CREATE FUNCTION public.prevent_contract_template_version_delete()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 BEGIN
     RAISE EXCEPTION 'contract template version history cannot be deleted';
 END;
-$;
+$$;
 
 CREATE TRIGGER trg_contract_template_version_no_delete
 BEFORE DELETE ON contract_template_versions
