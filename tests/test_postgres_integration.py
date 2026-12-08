@@ -798,11 +798,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 13
+            assert len(versions) == 14
             assert [row["version"] for row in versions][-3:] == [
-                "011_revoke_own_sessions.sql",
                 "012_audit_hash_chain.sql",
                 "013_contract_template_categories.sql",
+                "014_contract_master_data.sql",
             ]
 
             function_owner = restored.execute(
@@ -943,11 +943,11 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 13
+            assert len(versions) == 14
             assert [row["version"] for row in versions][-3:] == [
-                "011_revoke_own_sessions.sql",
                 "012_audit_hash_chain.sql",
                 "013_contract_template_categories.sql",
+                "014_contract_master_data.sql",
             ]
 
             function_owner = restored.execute(
