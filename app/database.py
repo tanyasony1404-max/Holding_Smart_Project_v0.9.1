@@ -174,6 +174,10 @@ def initialize() -> None:
             title TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'draft'
                 CHECK(status IN ('draft','review','approved','archived')),
+            archive_status TEXT NOT NULL DEFAULT 'active'
+                CHECK(archive_status IN ('active','archived')),
+            archived_at TEXT,
+            archived_by TEXT,
             current_version INTEGER NOT NULL DEFAULT 1 CHECK(current_version > 0),
             approved_version INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -190,6 +194,9 @@ def initialize() -> None:
             "start_date": "TEXT",
             "end_date": "TEXT",
             "notes": "TEXT NOT NULL DEFAULT ''",
+            "archive_status": "TEXT NOT NULL DEFAULT 'active' CHECK(archive_status IN ('active','archived'))",
+            "archived_at": "TEXT",
+            "archived_by": "TEXT",
         }
         existing_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(contracts)")
@@ -197,6 +204,13 @@ def initialize() -> None:
         for column, definition in contract_columns.items():
             if column not in existing_columns:
                 db.execute(f"ALTER TABLE contracts ADD COLUMN {column} {definition}")
+        # Preserve legacy archive records while moving their archive state out of lifecycle status.
+        db.execute(
+            """UPDATE contracts
+               SET archive_status='archived',
+                   status=CASE WHEN approved_version=current_version THEN 'approved' ELSE status END
+               WHERE status='archived'"""
+        )
         db.execute(
             "CREATE INDEX IF NOT EXISTS ix_contracts_company_type_status "
             "ON contracts(company_id, contract_type, status, id DESC)"
