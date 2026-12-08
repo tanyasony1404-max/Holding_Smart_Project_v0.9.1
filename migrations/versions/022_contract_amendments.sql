@@ -11,8 +11,8 @@ CREATE TABLE contract_amendments (
         CHECK(amendment_type IN ('supplemental','modifying','replacement','termination','other')),
     reason TEXT NOT NULL CHECK(length(btrim(reason)) BETWEEN 1 AND 2000),
     change_summary TEXT NOT NULL CHECK(length(btrim(change_summary)) BETWEEN 1 AND 2000),
-    before_text TEXT NOT NULL CHECK(length(btrim(before_text)) BETWEEN 1 AND 50000),
-    after_text TEXT NOT NULL CHECK(length(btrim(after_text)) BETWEEN 1 AND 50000),
+    before_text TEXT NOT NULL CHECK(length(btrim(before_text)) > 0),
+    after_text TEXT NOT NULL CHECK(length(btrim(after_text)) > 0),
     parent_version_sha256 CHAR(64) NOT NULL
         CHECK(parent_version_sha256 ~ '^[0-9a-f]{64}$'),
     created_by TEXT NOT NULL CHECK(length(btrim(created_by)) > 0),
