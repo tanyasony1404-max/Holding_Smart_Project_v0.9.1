@@ -34,7 +34,7 @@ class ContractAmendmentCreate(BaseModel):
     change_summary: str = Field(min_length=1, max_length=2000)
     before_text: str = Field(min_length=1)
     after_text: str = Field(min_length=1)
-    amount_minor: int | None = Field(default=None, ge=0)
+    amount_minor: int | None = Field(default=None, ge=0, le=9_223_372_036_854_775_807)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     start_date: date | None = None
     end_date: date | None = None

@@ -98,14 +98,14 @@
                 <option value="other">سایر</option>
               </select>
             </label>
-            <label>مبلغ جدید (در صورت تغییر)<input name="amount_minor" type="number" min="0" step="1"></label>
+            <label>مبلغ جدید (در صورت تغییر)<input name="amount_minor" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"></label>
             <label>واحد پول جدید (در صورت تغییر)<input name="currency" maxlength="3" pattern="[A-Za-z]{3}" placeholder="ارث‌بری از قرارداد مادر"></label>
             <label>تاریخ شروع جدید (در صورت تغییر)<input name="start_date" type="date"></label>
             <label>تاریخ پایان جدید (در صورت تغییر)<input name="end_date" type="date"></label>
             <label class="wide">دلیل حقوقی / تجاری تغییر<textarea name="reason" rows="2" maxlength="2000" required></textarea></label>
             <label class="wide">خلاصه تغییرات<textarea name="change_summary" rows="2" maxlength="2000" required></textarea></label>
-            <label class="wide">متن مبنا / بخش قبل از تغییر<textarea name="before_text" rows="5" maxlength="50000" required></textarea></label>
-            <label class="wide">متن پیشنهادی / بخش پس از تغییر<textarea name="after_text" rows="7" maxlength="50000" required></textarea></label>
+            <label class="wide">متن مبنا / بخش قبل از تغییر<textarea name="before_text" rows="5" required></textarea></label>
+            <label class="wide">متن پیشنهادی / بخش پس از تغییر<textarea name="after_text" rows="7" required></textarea></label>
             <p class="muted wide">این عملیات یک پرونده قرارداد مستقل با نوع «الحاقیه / اصلاحیه» می‌سازد و آن را به نسخه تأییدشده قرارداد مادر متصل می‌کند. هیچ متن، نسخه، سند یا وضعیت قرارداد مادر بازنویسی نمی‌شود. متن نهایی در نسخه اول پرونده فرزند ذخیره و برای تأیید و امضای مستقل آماده می‌شود.</p>
             <button class="primary wide">ایجاد پرونده مرتبط الحاقیه</button>
           </form>

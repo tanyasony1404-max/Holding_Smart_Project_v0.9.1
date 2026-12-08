@@ -475,6 +475,11 @@ $("#contract-amendment-form").addEventListener("submit",async e=>{
   const data=formData(e.currentTarget);
   const companyId=String(data.company_id||"").trim();
   const parentId=Number(data.parent_contract_id);
+  const amountText=String(data.amount_minor??"").trim();
+  if(amountText&&!/^\d+$/.test(amountText))throw new Error("مبلغ اصلاحیه باید عدد صحیح و نامنفی باشد.");
+  const normalizedAmount=amountText.replace(/^0+(?=\d)/,"");
+  const maxAmountMinor="9223372036854775807";
+  if(normalizedAmount.length>maxAmountMinor.length||(normalizedAmount.length===maxAmountMinor.length&&normalizedAmount>maxAmountMinor))throw new Error("مبلغ اصلاحیه از سقف قابل ذخیره‌سازی بیشتر است.");
   const payload={
     template_id:Number(data.template_id),
     contract_number:data.contract_number,
@@ -484,7 +489,7 @@ $("#contract-amendment-form").addEventListener("submit",async e=>{
     change_summary:data.change_summary,
     before_text:data.before_text,
     after_text:data.after_text,
-    amount_minor:data.amount_minor?Number(data.amount_minor):null,
+    amount_minor:normalizedAmount===""?null:normalizedAmount,
     currency:data.currency?.trim()?data.currency.trim().toUpperCase():null,
     start_date:data.start_date||null,
     end_date:data.end_date||null

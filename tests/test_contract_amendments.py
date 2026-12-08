@@ -1,5 +1,8 @@
 import base64
 import sqlite3
+from pathlib import Path
+
+from pydantic import ValidationError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -409,3 +412,40 @@ def test_amendment_accepts_snapshots_larger_than_50000_characters(monkeypatch):
         assert detail.status_code == 200, detail.text
         assert detail.json()["before_text"] == base_text
         assert detail.json()["after_text"] == after_text
+
+
+def test_amount_minor_preserves_exact_signed_bigint_and_rejects_overflow():
+    from app.contract_amendments import ContractAmendmentCreate
+
+    payload = {
+        "template_id": 1,
+        "contract_number": "AMENDMENT-INT64",
+        "title": "آزمون دقت مبلغ",
+        "reason": "آزمون مرز عدد صحیح",
+        "change_summary": "کنترل دقت مبلغ",
+        "before_text": "متن مبنا",
+        "after_text": "متن اصلاح‌شده",
+    }
+    maximum = "9223372036854775807"
+    accepted = ContractAmendmentCreate(**payload, amount_minor=maximum)
+    assert accepted.amount_minor == 9223372036854775807
+
+    with pytest.raises(ValidationError):
+        ContractAmendmentCreate(**payload, amount_minor="9223372036854775808")
+
+
+def test_amendment_workbench_keeps_long_snapshots_and_exact_amount_strings():
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    markup = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    start = script.index('$("#{0}").addEventListener'.format("contract-amendment-form"))
+    end = script.index('$("#{0}").addEventListener'.format("contracts-table"), start)
+    handler = script[start:end]
+
+    assert 'amount_minor:normalizedAmount===""?null:normalizedAmount' in handler
+    assert "Number(data.amount_minor)" not in handler
+    assert 'name="amount_minor" type="text" inputmode="numeric"' in markup
+    assert 'name="before_text" rows="5" required' in markup
+    assert 'name="after_text" rows="7" required' in markup
+    assert 'name="before_text" rows="5" maxlength="50000"' not in markup
+    assert 'name="after_text" rows="7" maxlength="50000"' not in markup
