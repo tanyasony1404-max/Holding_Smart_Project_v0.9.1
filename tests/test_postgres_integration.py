@@ -930,6 +930,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
                 "019_contract_archive_state.sql",
+            ]
 
             function_owner = restored.execute(
                 """SELECT pg_get_userbyid(p.proowner) AS owner
@@ -1069,12 +1070,13 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 18
-            assert [row["version"] for row in versions][-4:] == [
+            assert len(versions) == 19
+            assert [row["version"] for row in versions][-5:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
+                "019_contract_archive_state.sql",
             ]
 
             function_owner = restored.execute(
