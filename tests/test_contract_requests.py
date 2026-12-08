@@ -131,7 +131,7 @@ def test_request_validation_rejects_invalid_amount_currency_and_conflict_declara
 
 def test_request_review_requires_manager_role(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
-    email = "request-specialist@example.test"
+    email = "request-specialist@example.com"
     password = "Request-Role-Test-Password-2026"
     with TestClient(app) as client:
         create_user_membership(
