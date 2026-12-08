@@ -311,3 +311,51 @@ def test_amendment_rejects_before_text_that_does_not_match_approved_parent_snaps
                 (parent["id"],),
             ).fetchone()["total"]
         assert count == 0
+
+
+def test_amendment_rejects_effective_date_range_inherited_from_parent(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-date-range"
+        template_id = publish_template(client, company)
+        parent = create_approved_parent(client, company, "PARENT-DATE-001")
+        with connect() as db:
+            db.execute(
+                "UPDATE contracts SET start_date='2026-03-01',end_date='2026-06-30' WHERE id=?",
+                (parent["id"],),
+            )
+
+        payload = {
+            "template_id": template_id,
+            "contract_number": "PARENT-DATE-AMD-01",
+            "title": "الحاقیه با بازه نامعتبر",
+            "amendment_type": "modifying",
+            "reason": "تغییر تاریخ شروع",
+            "change_summary": "شروع جدید پس از تاریخ پایان فعلی",
+            "before_text": PARENT_BASE_TEXT,
+            "after_text": "متن جدید الحاقیه",
+            "start_date": "2026-07-01",
+        }
+        response = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json=payload,
+        )
+        assert response.status_code == 422
+        with connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_amendments WHERE parent_contract_id=?",
+                (parent["id"],),
+            ).fetchone()["total"]
+        assert count == 0
+
+
+def test_template_registry_exposes_published_snapshot_for_amendment_prefill(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-template-prefill"
+        template_id = publish_template(client, company)
+        rows = client.get(f"/api/templates?company_id={company}")
+        assert rows.status_code == 200, rows.text
+        selected = next(row for row in rows.json() if int(row["id"]) == int(template_id))
+        assert selected["published_version"] == 1
+        assert selected["published_body"] == "متن الگوی الحاقیه"
