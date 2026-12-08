@@ -191,8 +191,21 @@ def _parent_version_fingerprint(parent_id: int, version: Any) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
-def _amendment_select() -> str:
-    return """SELECT a.*,
+def _amendment_select(*, include_snapshots: bool = True) -> str:
+    # Register views must not fetch large legal text blobs for every amendment.
+    # The detail endpoint and create response keep the full snapshot projection.
+    amendment_columns = "a.*" if include_snapshots else """a.amendment_contract_id,
+                     a.company_id,
+                     a.parent_contract_id,
+                     a.parent_version_number,
+                     a.amendment_number,
+                     a.amendment_type,
+                     a.reason,
+                     a.change_summary,
+                     a.parent_version_sha256,
+                     a.created_by,
+                     a.created_at"""
+    return f"""SELECT {amendment_columns},
                      p.contract_number AS parent_contract_number,
                      p.title AS parent_contract_title,
                      p.status AS parent_status,
@@ -396,7 +409,7 @@ def list_contract_amendments(
         if parent is None:
             raise HTTPException(404, "قرارداد مادر در شرکت انتخاب‌شده یافت نشد")
         rows = db.execute(
-            _amendment_select()
+            _amendment_select(include_snapshots=False)
             + " WHERE a.company_id=? AND a.parent_contract_id=? ORDER BY a.amendment_number DESC",
             (company_id, parent_contract_id),
         ).fetchall()
