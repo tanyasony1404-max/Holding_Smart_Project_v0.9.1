@@ -184,7 +184,7 @@ $("#contract-request-convert-form").addEventListener("submit",async e=>{
     $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(err){$("#contract-request-convert-result").textContent=err.message;toast(err.message)}
 });
-function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   const params=new URLSearchParams({company_id:company});
   const search=$("#contracts-search")?.value?.trim()||"";
@@ -954,7 +954,7 @@ async function loadContractDocuments(){
   const contractId=Number(form.elements.contract_id.value||0);
   const table=$("#contract-documents-table");
   if(!company||!contractId){
-    table.innerHTML='<tr><td colspan="7">ابتدا شناسه شرکت و قرارداد را وارد کنید.</td></tr>';
+    table.innerHTML='<tr><td colspan="8">ابتدا شناسه شرکت و قرارداد را وارد کنید.</td></tr>';
     return;
   }
   try{
@@ -967,9 +967,10 @@ async function loadContractDocuments(){
       <td><span title="${escapeHtml(row.sha256)}">${escapeHtml(row.sha256.slice(0,16))}…</span></td>
       <td>${escapeHtml(row.created_at)}</td>
       <td><button type="button" data-document-download="${escapeHtml(row.id)}" data-document-filename="${escapeHtml(row.original_filename)}">دریافت</button></td>
-    </tr>`).join(""):'<tr><td colspan="7">برای این قرارداد پیوستی ثبت نشده است.</td></tr>';
+      <td><button type="button" data-signature-document="${escapeHtml(row.id)}" data-signature-company="${escapeHtml(row.company_id)}" data-signature-contract="${Number(row.contract_id)}" data-signature-filename="${escapeHtml(row.original_filename)}" data-signature-version="${Number(row.version_number)}">انتخاب</button></td>
+    </tr>`).join(""):'<tr><td colspan="8">برای این قرارداد پیوستی ثبت نشده است.</td></tr>';
   }catch(err){
-    table.innerHTML=`<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;
+    table.innerHTML=`<tr><td colspan="8">${escapeHtml(err.message)}</td></tr>`;
     toast(err.message);
   }
 }
@@ -1017,10 +1018,94 @@ $("#contract-document-form").addEventListener("submit",async e=>{
     toast(err.message);
   }
 });
+
+async function loadContractSignatures(){
+  const form=$("#contract-signature-form");
+  if(!form)return;
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  const table=$("#contract-signatures-table");
+  if(!company||!contractId){
+    table.innerHTML='<tr><td colspan="7">شناسه شرکت و قرارداد را وارد کنید یا از جدول اسناد انتخاب کنید.</td></tr>';
+    return;
+  }
+  try{
+    const rows=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`);
+    table.innerHTML=rows.length?rows.map(row=>`<tr>
+      <td>${escapeHtml(row.signer_name)}</td>
+      <td>${escapeHtml(row.signer_capacity)}</td>
+      <td>${row.signing_method==="manual"?"دستی":"الکترونیکی"}</td>
+      <td>${escapeHtml(row.signed_at)}</td>
+      <td>${escapeHtml(row.authority_reference)}</td>
+      <td><span title="${escapeHtml(row.evidence_sha256)}">${escapeHtml(row.evidence_sha256.slice(0,16))}…</span></td>
+      <td>ثبت‌شده؛ اعتبارسنجی نشده</td>
+    </tr>`).join(""):'<tr><td colspan="7">برای نسخه جاری مدرک امضایی ثبت نشده است.</td></tr>';
+  }catch(err){
+    table.innerHTML=`<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;
+    toast(err.message);
+  }
+}
+$("#contract-signature-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  const signedInput=form.elements.signed_at.value;
+  const signedAt=new Date(signedInput);
+  const result=$("#contract-signature-result");
+  if(!company||!contractId||!form.elements.evidence_document_id.value){
+    result.textContent="شرکت، قرارداد و سند امضاشده را از جدول اسناد انتخاب کنید.";
+    return;
+  }
+  if(!signedInput||Number.isNaN(signedAt.getTime())){
+    result.textContent="تاریخ و زمان امضا معتبر نیست.";
+    return;
+  }
+  const payload={
+    signer_name:form.elements.signer_name.value,
+    signer_capacity:form.elements.signer_capacity.value,
+    authority_reference:form.elements.authority_reference.value,
+    signing_method:form.elements.signing_method.value,
+    signed_at:signedAt.toISOString(),
+    evidence_document_id:form.elements.evidence_document_id.value
+  };
+  try{
+    const row=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`,{
+      method:"POST",body:JSON.stringify(payload)
+    });
+    result.textContent="شاهد امضا برای نسخه "+row.version_number+
+      " ثبت شد. وضعیت اعتبارسنجی: انجام نشده. SHA-256: "+row.evidence_sha256;
+    form.elements.signer_name.value="";
+    form.elements.signer_capacity.value="";
+    form.elements.authority_reference.value="";
+    form.elements.signed_at.value="";
+    await loadContractSignatures();
+    toast("شاهد امضا ثبت شد؛ اعتبار حقوقی یا رمزنگاری آن جداگانه باید بررسی شود.");
+  }catch(err){
+    result.textContent=err.message;
+    toast(err.message);
+  }
+});
+$("#refresh-contract-signatures").addEventListener("click",loadContractSignatures);
+$("#contract-signature-form [name=company_id]").addEventListener("change",loadContractSignatures);
+$("#contract-signature-form [name=contract_id]").addEventListener("change",loadContractSignatures);
+
 $("#refresh-contract-documents").addEventListener("click",loadContractDocuments);
 $("#contract-document-form [name=company_id]").addEventListener("change",loadContractDocuments);
 $("#contract-document-form [name=contract_id]").addEventListener("change",loadContractDocuments);
 $("#contract-documents-table").addEventListener("click",async e=>{
+  const signatureButton=e.target.closest("[data-signature-document]");
+  if(signatureButton){
+    const form=$("#contract-signature-form");
+    form.elements.company_id.value=signatureButton.dataset.signatureCompany;
+    form.elements.contract_id.value=signatureButton.dataset.signatureContract;
+    form.elements.evidence_document_id.value=signatureButton.dataset.signatureDocument;
+    $("#contract-signature-selected-document").textContent=
+      "مدرک انتخاب‌شده: "+signatureButton.dataset.signatureFilename+
+      " — نسخه "+signatureButton.dataset.signatureVersion;
+    await loadContractSignatures();
+    return;
+  }
   const button=e.target.closest("[data-document-download]");
   if(!button)return;
   try{
