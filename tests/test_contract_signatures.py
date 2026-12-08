@@ -54,7 +54,7 @@ def create_approved_contract(client, company_id: str, contract_number: str):
 def upload_signed_copy(client, contract_id: int, company_id: str):
     document = client.post(
         f"/api/contracts/{contract_id}/documents?company_id={company_id}",
-        files={"file": ("signed-copy.pdf", b"%PDF-1.7\\nSigned agreement evidence\\n", "application/pdf")},
+        files={"file": ("signed-copy.pdf", b"%PDF-1.7\nSigned agreement evidence\n", "application/pdf")},
     )
     assert document.status_code == 201, document.text
     return document.json()
@@ -183,7 +183,7 @@ def test_signature_evidence_requires_timezone_and_rejects_non_pdf_or_image(monke
 
         png_copy = client.post(
             f"/api/contracts/{contract['id']}/documents?company_id={company}",
-            files={"file": ("signed-copy.png", b"\\x89PNG\\r\\n\\x1a\\nEvidence", "image/png")},
+            files={"file": ("signed-copy.png", b"\x89PNG\r\n\x1a\nEvidence", "image/png")},
         )
         assert png_copy.status_code == 201
         valid = client.post(
