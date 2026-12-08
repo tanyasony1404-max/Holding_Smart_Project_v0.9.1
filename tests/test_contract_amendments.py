@@ -138,3 +138,82 @@ def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypa
             f"/api/contracts/{child_id}/transition?target=archived&company_id={company}"
         )
         assert blocked_archive.status_code == 409
+
+
+def test_amendment_rejects_unapproved_or_stale_parent_and_cross_company_access(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-gates"
+        template_id = publish_template(client, company)
+        parent = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "DRAFT-PARENT-001",
+            "title": "قرارداد تأییدنشده",
+        }).json()
+        payload = {
+            "template_id": template_id,
+            "contract_number": "DRAFT-PARENT-AMD-01",
+            "title": "الحاقیه مسدود",
+            "amendment_type": "supplemental",
+            "reason": "دلیل تغییر",
+            "change_summary": "خلاصه تغییر",
+            "before_text": "متن مبنا",
+            "after_text": "متن پیشنهادی",
+        }
+
+        unapproved = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json=payload,
+        )
+        assert unapproved.status_code == 409
+
+        with connect() as db:
+            db.execute(
+                "UPDATE contracts SET status='approved',approved_version=1,current_version=2 WHERE id=?",
+                (parent["id"],),
+            )
+        stale = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json={**payload, "contract_number": "DRAFT-PARENT-AMD-02"},
+        )
+        assert stale.status_code == 409
+
+        hidden = client.get(
+            f"/api/contracts/{parent['id']}/amendments?company_id=company-not-the-owner"
+        )
+        assert hidden.status_code == 404
+
+
+def test_amendment_numbers_are_sequential_and_duplicate_contract_numbers_conflict(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-numbering"
+        template_id = publish_template(client, company)
+        parent = create_approved_parent(client, company, "PARENT-NUM-001")
+        payload = {
+            "template_id": template_id,
+            "title": "الحاقیه تکمیلی",
+            "amendment_type": "supplemental",
+            "reason": "تکمیل مفاد قرارداد",
+            "change_summary": "افزودن پیوست",
+            "before_text": "بدون پیوست",
+            "after_text": "پیوست شماره یک",
+        }
+        first = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json={**payload, "contract_number": "PARENT-NUM-AMD-01"},
+        )
+        second = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json={**payload, "contract_number": "PARENT-NUM-AMD-02", "title": "الحاقیه دوم"},
+        )
+        assert first.status_code == 201, first.text
+        assert second.status_code == 201, second.text
+        assert first.json()["amendment_number"] == 1
+        assert second.json()["amendment_number"] == 2
+
+        duplicate = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            json={**payload, "contract_number": "PARENT-NUM-AMD-01", "title": "شماره تکراری"},
+        )
+        assert duplicate.status_code == 409
