@@ -25,6 +25,9 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="refresh-contract-obligations"' in page.text
         assert 'id="refresh-contract-documents"' in page.text
         assert 'id="contract-documents-table"' in page.text
+        assert 'id="contract-signature-form"' in page.text
+        assert 'id="contract-signatures-table"' in page.text
+        assert 'id="refresh-contract-signatures"' in page.text
         assert 'id="template-choice"' in page.text
         assert 'id="view-inventory"' in page.text
         assert 'data-view="inventory"' in page.text
@@ -79,6 +82,8 @@ def test_dashboard_and_static_assets_are_served():
         assert "$Array" not in js.text
         assert 'options.body instanceof FormData' in js.text
         assert 'async function loadContractDocuments()' in js.text
+        assert 'async function loadContractSignatures()' in js.text
+        assert '/signatures?company_id=' in js.text
         assert 'async function downloadContractDocument' in js.text
         assert '$("#contract-document-form").addEventListener("submit"' in js.text
         assert '/documents?company_id=' in js.text
@@ -150,6 +155,7 @@ const context = {
   document,
   loadContracts: () => calls.push("contracts"),
   loadContractObligationRegister: () => calls.push("obligations"),
+  loadContractSignatures: () => calls.push("signatures"),
   loadTemplates: () => calls.push("templates"),
   loadSuppliers: () => calls.push("suppliers"),
   loadMetrics: () => calls.push("metrics"),
@@ -166,6 +172,7 @@ assert.equal(views.filter(view => view.classList.contains("hidden")).length, vie
 assert.equal(navItems.find(item => item.dataset.view === "contracts").classList.contains("active"), true);
 assert.equal(calls.includes("contracts"), true);
 assert.equal(calls.includes("obligations"), true);
+assert.equal(calls.includes("signatures"), true);
 navigate("overview");
 assert.equal(views.find(view => view.id === "view-overview").classList.contains("hidden"), false);
 assert.equal(navItems.find(item => item.dataset.view === "overview").classList.contains("active"), true);
