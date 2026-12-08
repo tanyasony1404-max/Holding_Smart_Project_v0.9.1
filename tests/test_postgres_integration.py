@@ -1421,6 +1421,14 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         )
         assert second_signer.status_code == 201, second_signer.text
 
+        # A legacy direct SQL lifecycle update must not bypass the archive_state gate.
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+                admin.execute(
+                    "UPDATE contracts SET status='archived' WHERE company_id=%s AND id=%s",
+                    (company, contract_id),
+                )
+
         # The recorder cannot review their own evidence; a different manager must review it.
         self_review = client.post(
             f"/api/contracts/{contract_id}/signatures/{evidence['id']}/review?company_id={company}",
