@@ -6,7 +6,7 @@ from pathlib import Path
 from .schemas import ContractCreate, ContractResponse
 
 from .database import connect, initialize
-from .domain import Contract, DomainError, transition
+from .domain import Contract, DomainError, transition, archive_contract
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
 from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company, auth_required
@@ -153,6 +153,7 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
 def list_contracts(
     company_id: str = Query(min_length=1, max_length=80),
     status: str | None = Query(default=None, pattern="^(draft|review|approved|archived)$"),
+    archive_status: str | None = Query(default=None, pattern="^(active|archived)$"),
     contract_type: str | None = Query(
         default=None,
         pattern="^(service|goods_purchase|construction|nda|amendment|other)$",
@@ -164,9 +165,15 @@ def list_contracts(
         authorize_company(db, actor, company_id, "user")
         filters = ["company_id=?"]
         parameters: list[str] = [company_id]
-        if status:
+        if status == "archived":
+            # Backward-compatible filter: archive state is no longer lifecycle status.
+            filters.append("(archive_status='archived' OR status='archived')")
+        elif status:
             filters.append("status=?")
             parameters.append(status)
+        if archive_status:
+            filters.append("archive_status=?")
+            parameters.append(archive_status)
         if contract_type:
             filters.append("contract_type=?")
             parameters.append(contract_type)
@@ -195,7 +202,8 @@ def change_contract_status(
         required_role = "manager" if target in ("approved", "archived") else "specialist"
         authorize_company(db, actor, company_id, required_role)
         row = db.execute(
-            "SELECT * FROM contracts WHERE id=? AND company_id=?",
+            "SELECT * FROM contracts WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
             (contract_id, company_id),
         ).fetchone()
         if row is None:
@@ -208,19 +216,55 @@ def change_contract_status(
             status=row["status"],
             current_version=row["current_version"],
             approved_version=row["approved_version"],
+            archive_status=row["archive_status"],
         )
+
+        if target == "archived":
+            try:
+                archive_contract(contract)
+            except DomainError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            archived_by = actor["email"] if actor else "development-archive"
+            changed = db.execute(
+                """UPDATE contracts
+                   SET archive_status='archived',archived_at=CURRENT_TIMESTAMP,archived_by=?
+                   WHERE id=? AND company_id=? AND archive_status='active'""",
+                (archived_by, contract_id, company_id),
+            )
+            if changed.rowcount != 1:
+                raise HTTPException(409, "وضعیت بایگانی قرارداد هم‌زمان تغییر کرده است")
+            updated = db.execute(
+                "SELECT * FROM contracts WHERE id=? AND company_id=?",
+                (contract_id, company_id),
+            ).fetchone()
+            from .audit import write_audit
+            write_audit(
+                db, company_id=company_id, actor=actor,
+                entity_type="contract", entity_id=contract_id,
+                action="contract.archived", version_number=updated["current_version"],
+                details={
+                    "lifecycle_status": updated["status"],
+                    "archive_status": updated["archive_status"],
+                    "approved_version": updated["approved_version"],
+                },
+            )
+            return dict(updated)
+
         try:
             status, approved_version = transition(contract, target)
         except DomainError as exc:
             raise HTTPException(409, str(exc)) from exc
         db.execute(
-            "UPDATE contracts SET status=?, approved_version=? WHERE id=?",
-            (status, approved_version, contract_id),
+            "UPDATE contracts SET status=?, approved_version=? WHERE id=? AND company_id=?",
+            (status, approved_version, contract_id, company_id),
         )
-        updated = db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        updated = db.execute(
+            "SELECT * FROM contracts WHERE id=? AND company_id=?",
+            (contract_id, company_id),
+        ).fetchone()
         from .audit import write_audit
         write_audit(
-            db, company_id=row["company_id"], actor=actor,
+            db, company_id=company_id, actor=actor,
             entity_type="contract", entity_id=contract_id,
             action="contract.status_changed", version_number=updated["current_version"],
             details={"from": row["status"], "to": status},
