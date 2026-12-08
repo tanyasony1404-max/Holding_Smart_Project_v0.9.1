@@ -74,6 +74,27 @@ def initialize_workflow() -> None:
         BEGIN
             SELECT RAISE(ABORT, 'submitted contract template versions are immutable');
         END;
+
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_version_transition
+        BEFORE UPDATE OF status ON contract_template_versions
+        WHEN OLD.status <> NEW.status
+         AND NOT (
+            (OLD.status='DRAFT' AND NEW.status='REVIEW')
+            OR (OLD.status='REVIEW' AND NEW.status='APPROVED')
+            OR (OLD.status='APPROVED' AND NEW.status='PUBLISHED')
+            OR (OLD.status='DRAFT' AND NEW.status='PUBLISHED'
+                AND (SELECT scope FROM contract_templates WHERE id=OLD.template_id)='personal')
+            OR (OLD.status IN ('DRAFT','REVIEW','APPROVED','PUBLISHED') AND NEW.status='RETIRED')
+         )
+        BEGIN
+            SELECT RAISE(ABORT, 'invalid contract template version status transition');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_template_version_delete
+        BEFORE DELETE ON contract_template_versions
+        BEGIN
+            SELECT RAISE(ABORT, 'contract template version history cannot be deleted');
+        END;
         CREATE TABLE IF NOT EXISTS contract_versions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             contract_id INTEGER NOT NULL REFERENCES contracts(id),
