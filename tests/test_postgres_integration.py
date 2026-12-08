@@ -71,6 +71,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "013_contract_template_categories.sql",
                 "014_contract_master_data.sql",
                 "015_contract_requests.sql",
+                "016_template_publication_governance.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -81,7 +82,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert {
                 "contract_type", "counterparty_name", "counterparty_registration_no",
                 "responsible_person", "amount_minor", "currency", "start_date",
-                "end_date", "notes",
+                "end_date", "notes", "source_template_id", "source_template_version",
             }.issubset(contract_columns)
 
             protected_tables = db.execute(
@@ -95,11 +96,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_items','purchase_order_receipt_items',
                      'purchase_order_return_items','auth_users',
                      'company_memberships','auth_sessions','contract_documents','warehouses',
-                     'contract_requests'
+                     'contract_requests','contract_template_versions'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 21
+            assert len(protected_tables) == 22
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
                 """SELECT
@@ -195,6 +196,72 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             headers=headers,
         )
         assert [item["id"] for item in filtered_requests.json()] == [request_row["id"]]
+
+        # Company templates must pass an independent manager approval and
+        # senior-manager publication before they can generate contract drafts.
+        template = client.post("/api/templates", headers=headers, json={
+            "company_id": company, "code": "PG-TPL-001",
+            "name": "قالب شرکت PostgreSQL", "body": "متن نسخه منتشرشده",
+            "category": "خدمات", "scope": "company"
+        })
+        assert template.status_code == 201
+        template_id = template.json()["id"]
+        assert template.json()["is_official"] == 0
+        assert client.post(
+            f"/api/templates/{template_id}/contracts", headers=headers,
+            json={"company_id":company,"contract_number":"PG-TPL-BLOCKED",
+                  "title":"پیش از انتشار","created_by":"pg-user"}
+        ).status_code == 409
+        assert client.post(
+            f"/api/templates/{template_id}/submit?company_id={company}",
+            headers=headers,
+        ).status_code == 200
+
+        approver_email = "approver-" + uuid.uuid4().hex[:10] + "@example.com"
+        approver_password = "PostgreSQL-Template-Approver-2026"
+        create_user_membership(
+            approver_email, "PostgreSQL Template Approver", approver_password,
+            company, "manager"
+        )
+        approver_login = client.post("/api/auth/login", json={
+            "email": approver_email, "password": approver_password
+        })
+        assert approver_login.status_code == 200
+        approver_headers = {"Authorization":"Bearer "+approver_login.json()["access_token"]}
+        approved_template = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company}",
+            headers=approver_headers,
+        )
+        assert approved_template.status_code == 200
+
+        publisher_email = "publisher-" + uuid.uuid4().hex[:10] + "@example.com"
+        publisher_password = "PostgreSQL-Template-Publisher-2026"
+        create_user_membership(
+            publisher_email, "PostgreSQL Template Publisher", publisher_password,
+            company, "senior_manager"
+        )
+        publisher_login = client.post("/api/auth/login", json={
+            "email": publisher_email, "password": publisher_password
+        })
+        assert publisher_login.status_code == 200
+        publisher_headers = {"Authorization":"Bearer "+publisher_login.json()["access_token"]}
+        published_template = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company}",
+            headers=publisher_headers,
+        )
+        assert published_template.status_code == 200
+        assert published_template.json()["is_official"] == 1
+        assert published_template.json()["published_version"] == 1
+
+        template_contract = client.post(
+            f"/api/templates/{template_id}/contracts",
+            headers=headers,
+            json={"company_id":company,"contract_number":"PG-TPL-001",
+                  "title":"قرارداد مبتنی بر قالب منتشرشده","created_by":"pg-user"}
+        )
+        assert template_contract.status_code == 201
+        assert template_contract.json()["source_template_id"] == template_id
+        assert template_contract.json()["source_template_version"] == 1
 
         contract = client.post("/api/contracts", headers=headers, json={
             "company_id": company,

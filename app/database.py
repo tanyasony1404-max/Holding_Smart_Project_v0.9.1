@@ -190,6 +190,8 @@ def initialize() -> None:
             "start_date": "TEXT",
             "end_date": "TEXT",
             "notes": "TEXT NOT NULL DEFAULT ''",
+            "source_template_id": "INTEGER",
+            "source_template_version": "INTEGER",
         }
         existing_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(contracts)")
@@ -201,6 +203,10 @@ def initialize() -> None:
             "CREATE INDEX IF NOT EXISTS ix_contracts_company_type_status "
             "ON contracts(company_id, contract_type, status, id DESC)"
         )
+        if "source_template_id" not in existing_columns:
+            db.execute("ALTER TABLE contracts ADD COLUMN source_template_id INTEGER")
+        if "source_template_version" not in existing_columns:
+            db.execute("ALTER TABLE contracts ADD COLUMN source_template_version INTEGER")
         db.execute(
             "CREATE INDEX IF NOT EXISTS ix_contracts_company_end_date "
             "ON contracts(company_id, end_date)"

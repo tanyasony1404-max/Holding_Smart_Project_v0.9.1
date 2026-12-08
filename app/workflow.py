@@ -4,8 +4,10 @@ When authentication is enabled, company membership and role checks are applied
 server-side and the approver identity is derived from the authenticated session.
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
@@ -30,9 +32,48 @@ def initialize_workflow() -> None:
             category TEXT NOT NULL DEFAULT 'عمومی',
             is_official INTEGER NOT NULL DEFAULT 0 CHECK(is_official IN (0,1)),
             active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+            scope TEXT NOT NULL DEFAULT 'company' CHECK(scope IN ('company','personal')),
+            owner_user_id INTEGER,
+            current_version INTEGER NOT NULL DEFAULT 1 CHECK(current_version > 0),
+            published_version INTEGER,
+            created_by TEXT NOT NULL DEFAULT 'migration:015',
+            approved_by TEXT,
+            published_by TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(company_id, code)
         );
+        CREATE TABLE IF NOT EXISTS contract_template_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            template_id INTEGER NOT NULL REFERENCES contract_templates(id) ON DELETE RESTRICT,
+            version_number INTEGER NOT NULL CHECK(version_number > 0),
+            name_snapshot TEXT NOT NULL,
+            body_snapshot TEXT NOT NULL,
+            category_snapshot TEXT NOT NULL DEFAULT 'عمومی',
+            status TEXT NOT NULL DEFAULT 'DRAFT'
+                CHECK(status IN ('DRAFT','REVIEW','APPROVED','PUBLISHED','RETIRED')),
+            created_by TEXT NOT NULL,
+            submitted_by TEXT,
+            approved_by TEXT,
+            published_by TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            submitted_at TEXT,
+            approved_at TEXT,
+            published_at TEXT,
+            UNIQUE(template_id, version_number),
+            UNIQUE(company_id, template_id, version_number)
+        );
+        CREATE INDEX IF NOT EXISTS ix_contract_template_versions_company_status
+            ON contract_template_versions(company_id, status, template_id, version_number DESC);
+        CREATE INDEX IF NOT EXISTS ix_contract_template_versions_template
+            ON contract_template_versions(template_id, version_number DESC);
+        CREATE TRIGGER IF NOT EXISTS prevent_template_snapshot_update_after_review
+        BEFORE UPDATE OF name_snapshot, body_snapshot, category_snapshot
+        ON contract_template_versions
+        WHEN OLD.status <> 'DRAFT'
+        BEGIN
+            SELECT RAISE(ABORT, 'submitted contract template versions are immutable');
+        END;
         CREATE TABLE IF NOT EXISTS contract_versions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             contract_id INTEGER NOT NULL REFERENCES contracts(id),
@@ -61,34 +102,109 @@ def initialize_workflow() -> None:
             SELECT RAISE(ABORT, 'archived contracts cannot receive new versions');
         END;
         """)
-        template_columns = {
+
+        existing_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(contract_templates)")
         }
-        if "category" not in template_columns:
-            db.execute(
-                "ALTER TABLE contract_templates ADD COLUMN category TEXT NOT NULL DEFAULT 'عمومی'"
-            )
+        legacy_scope_upgrade = "scope" not in existing_columns
+        upgrades = {
+            "category": "TEXT NOT NULL DEFAULT 'عمومی'",
+            "scope": "TEXT NOT NULL DEFAULT 'company'",
+            "owner_user_id": "INTEGER",
+            "current_version": "INTEGER NOT NULL DEFAULT 1",
+            "published_version": "INTEGER",
+            "created_by": "TEXT NOT NULL DEFAULT 'migration:015'",
+            "approved_by": "TEXT",
+            "published_by": "TEXT",
+        }
+        for column, definition in upgrades.items():
+            if column not in existing_columns:
+                db.execute(f"ALTER TABLE contract_templates ADD COLUMN {column} {definition}")
+        if legacy_scope_upgrade:
+            # Previous is_official was a user-provided checkbox, not proof of governance.
+            db.execute("UPDATE contract_templates SET is_official=0, scope='company'")
         db.execute(
             "CREATE INDEX IF NOT EXISTS ix_contract_templates_company_category_active "
             "ON contract_templates(company_id, category, active, name)"
         )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS ix_contract_templates_company_scope_owner "
+            "ON contract_templates(company_id, scope, owner_user_id, active)"
+        )
+
+        contract_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(contracts)")
+        }
+        if "source_template_id" not in contract_columns:
+            db.execute("ALTER TABLE contracts ADD COLUMN source_template_id INTEGER")
+        if "source_template_version" not in contract_columns:
+            db.execute("ALTER TABLE contracts ADD COLUMN source_template_version INTEGER")
+
+        # Preserve every legacy template as an unpublished first version.
+        db.execute(
+            """INSERT INTO contract_template_versions(
+                   company_id,template_id,version_number,name_snapshot,body_snapshot,
+                   category_snapshot,status,created_by
+               )
+               SELECT t.company_id,t.id,t.current_version,t.name,t.body,t.category,
+                      'DRAFT',t.created_by
+               FROM contract_templates t
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM contract_template_versions v
+                   WHERE v.template_id=t.id AND v.version_number=t.current_version
+               )"""
+        )
+        # Never promote a legacy checkbox to an official publication.
+        db.execute(
+            """UPDATE contract_templates
+               SET published_version=NULL,is_official=0,scope='company'
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM contract_template_versions v
+                   WHERE v.template_id=contract_templates.id
+                     AND v.version_number=contract_templates.current_version
+                     AND v.status='PUBLISHED'
+               )"""
+        )
 
 
 class TemplateCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     company_id: str = Field(min_length=1, max_length=80)
     code: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1)
     category: str = Field(default="عمومی", min_length=1, max_length=80)
-    is_official: bool = False
+    scope: Literal["company", "personal"] = "company"
+
+    @field_validator("code", "name", "body", "category")
+    @classmethod
+    def normalize_required_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("این فیلد نمی‌تواند خالی باشد")
+        return normalized
 
     @field_validator("category")
     @classmethod
     def normalize_category(cls, value: str) -> str:
-        normalized = " ".join(value.split())
+        return " ".join(value.split())
+
+
+class TemplateRevisionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1)
+    category: str = Field(default="عمومی", min_length=1, max_length=80)
+
+    @field_validator("name", "body", "category")
+    @classmethod
+    def normalize_revision_text(cls, value: str) -> str:
+        normalized = value.strip()
         if not normalized:
-            raise ValueError("دسته‌بندی الگو نمی‌تواند خالی باشد")
+            raise ValueError("این فیلد نمی‌تواند خالی باشد")
         return normalized
+
+
 
 
 class ContractFromTemplate(ContractMetadata):
@@ -111,26 +227,83 @@ class ApprovalDecision(BaseModel):
     comment: str = Field(default="", max_length=4000)
 
 
+def _template_actor_identity(actor: dict | None, fallback: str = "anonymous-development") -> str:
+    return str(actor["email"]) if actor and actor.get("email") else fallback
+
+
+def _template_for_company(db, template_id: int, company_id: str, *, lock: bool = False):
+    return db.execute(
+        "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1" +
+        (" FOR UPDATE" if lock and is_postgres() else ""),
+        (template_id, company_id),
+    ).fetchone()
+
+
+def _template_owner_required(template, actor: dict | None) -> None:
+    if template["scope"] == "personal":
+        if actor is None or template["owner_user_id"] is None:
+            raise HTTPException(404, "الگوی شخصی یافت نشد")
+        if int(actor["user_id"]) != int(template["owner_user_id"]):
+            raise HTTPException(404, "الگوی شخصی یافت نشد")
+
+
+def _template_with_status(db, template_id: int):
+    return db.execute(
+        """SELECT t.*,v.status AS current_version_status,
+                  v.created_by AS current_version_created_by,
+                  p.name_snapshot AS published_name,
+                  p.category_snapshot AS published_category
+           FROM contract_templates t
+           LEFT JOIN contract_template_versions v
+             ON v.template_id=t.id AND v.version_number=t.current_version
+           LEFT JOIN contract_template_versions p
+             ON p.template_id=t.id AND p.version_number=t.published_version
+                AND p.status='PUBLISHED'
+           WHERE t.id=?""",
+        (template_id,),
+    ).fetchone()
+
+
 @router.post("/templates", status_code=201)
 def create_template(payload: TemplateCreate, actor: dict | None = Depends(current_actor_optional)):
+    if payload.scope == "personal" and actor is None:
+        raise HTTPException(401, "برای ایجاد الگوی شخصی ابتدا وارد شوید")
     try:
         with connect() as db:
             authorize_company(db, actor, payload.company_id, "specialist")
+            created_by = _template_actor_identity(actor)
+            owner_user_id = int(actor["user_id"]) if actor and payload.scope == "personal" else None
             cur = db.execute(
-                """INSERT INTO contract_templates(company_id,code,name,body,category,is_official)
-                   VALUES(?,?,?,?,?,?)""",
-                (payload.company_id, payload.code, payload.name, payload.body,
-                 payload.category, int(payload.is_official)),
+                """INSERT INTO contract_templates(
+                       company_id,code,name,body,category,is_official,scope,
+                       owner_user_id,current_version,published_version,created_by
+                   ) VALUES(?,?,?,?,?,0,?,?,1,NULL,?)""",
+                (
+                    payload.company_id,payload.code,payload.name,payload.body,
+                    payload.category,payload.scope,owner_user_id,created_by,
+                ),
             )
-            row = db.execute("SELECT * FROM contract_templates WHERE id=?", (cur.lastrowid,)).fetchone()
-            write_audit(db, company_id=payload.company_id, actor=actor,
-                        entity_type="contract_template", entity_id=cur.lastrowid,
-                        action="template.created",
-                        details={"code": payload.code, "category": payload.category,
-                                 "is_official": payload.is_official})
-            return dict(row)
+            template_id = int(cur.lastrowid)
+            db.execute(
+                """INSERT INTO contract_template_versions(
+                       company_id,template_id,version_number,name_snapshot,
+                       body_snapshot,category_snapshot,status,created_by
+                   ) VALUES(?,?,1,?,?,?,'DRAFT',?)""",
+                (
+                    payload.company_id,template_id,payload.name,payload.body,
+                    payload.category,created_by,
+                ),
+            )
+            write_audit(
+                db, company_id=payload.company_id, actor=actor,
+                entity_type="contract_template", entity_id=template_id,
+                action="template.created",
+                details={"code":payload.code,"category":payload.category,
+                         "scope":payload.scope,"version":1,"status":"DRAFT"},
+            )
+            return dict(_template_with_status(db, template_id))
     except Exception as exc:
-        if "UNIQUE constraint failed" in str(exc):
+        if "UNIQUE constraint failed" in str(exc) or "duplicate key value" in str(exc):
             raise HTTPException(409, "کد الگو در این شرکت تکراری است") from exc
         raise
 
@@ -143,58 +316,275 @@ def list_templates(
 ):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
-        if category is None:
-            rows = db.execute(
-                "SELECT * FROM contract_templates WHERE company_id=? AND active=1 "
-                "ORDER BY category, name",
-                (company_id,),
-            ).fetchall()
+        filters = ["t.company_id=?", "t.active=1"]
+        parameters: list[object] = [company_id]
+        if actor is None:
+            filters.append("t.scope='company'")
         else:
-            rows = db.execute(
-                "SELECT * FROM contract_templates WHERE company_id=? AND category=? AND active=1 "
-                "ORDER BY name",
-                (company_id, category.strip()),
-            ).fetchall()
+            filters.append("(t.scope='company' OR (t.scope='personal' AND t.owner_user_id=?))")
+            parameters.append(int(actor["user_id"]))
+        if category is not None:
+            filters.append("t.category=?")
+            parameters.append(category.strip())
+        rows = db.execute(
+            """SELECT t.*,v.status AS current_version_status,
+                      v.created_by AS current_version_created_by,
+                      p.name_snapshot AS published_name,
+                      p.category_snapshot AS published_category
+               FROM contract_templates t
+               LEFT JOIN contract_template_versions v
+                 ON v.template_id=t.id AND v.version_number=t.current_version
+               LEFT JOIN contract_template_versions p
+                 ON p.template_id=t.id AND p.version_number=t.published_version
+                    AND p.status='PUBLISHED'
+               WHERE """ + " AND ".join(filters) + " ORDER BY t.category,t.name",
+            parameters,
+        ).fetchall()
         return [dict(row) for row in rows]
 
 
+@router.post("/templates/{template_id}/revisions", status_code=201)
+def create_template_revision(
+    template_id: int,
+    payload: TemplateRevisionCreate,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        template = _template_for_company(db, template_id, company_id, lock=True)
+        if template is None:
+            raise HTTPException(404, "الگو یافت نشد")
+        _template_owner_required(template, actor)
+        current = db.execute(
+            "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
+            (template_id,template["current_version"]),
+        ).fetchone()
+        if current is None or current["status"] != "PUBLISHED":
+            raise HTTPException(409, "تا زمانی که نسخه جاری منتشر نشده، نسخه جدید دیگری ایجاد نمی‌شود")
+        number = int(template["current_version"]) + 1
+        created_by = _template_actor_identity(actor)
+        db.execute(
+            """INSERT INTO contract_template_versions(
+                   company_id,template_id,version_number,name_snapshot,body_snapshot,
+                   category_snapshot,status,created_by
+               ) VALUES(?,?,?,?,?,?,'DRAFT',?)""",
+            (
+                company_id,template_id,number,payload.name,payload.body,
+                payload.category,created_by,
+            ),
+        )
+        db.execute(
+            """UPDATE contract_templates
+               SET name=?,body=?,category=?,current_version=?,approved_by=NULL,published_by=NULL
+               WHERE id=? AND company_id=?""",
+            (payload.name,payload.body,payload.category,number,template_id,company_id),
+        )
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_template", entity_id=template_id,
+            action="template.revision_created", version_number=number,
+            details={"status":"DRAFT"},
+        )
+        return dict(db.execute(
+            "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
+            (template_id,number),
+        ).fetchone())
+
+
+@router.post("/templates/{template_id}/submit")
+def submit_template_for_review(
+    template_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        template = _template_for_company(db, template_id, company_id, lock=True)
+        if template is None:
+            raise HTTPException(404, "الگو یافت نشد")
+        _template_owner_required(template, actor)
+        if template["scope"] != "company":
+            raise HTTPException(409, "الگوی شخصی برای استفاده مالک منتشر می‌شود و مسیر تأیید شرکتی ندارد")
+        version = db.execute(
+            "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
+            (template_id,template["current_version"]),
+        ).fetchone()
+        if version is None or version["status"] != "DRAFT":
+            raise HTTPException(409, "فقط نسخه پیش‌نویس قابل ارسال برای بررسی است")
+        submitted_by = _template_actor_identity(actor, "development-specialist")
+        db.execute(
+            """UPDATE contract_template_versions
+               SET status='REVIEW',submitted_by=?,submitted_at=CURRENT_TIMESTAMP
+               WHERE template_id=? AND version_number=?""",
+            (submitted_by,template_id,template["current_version"]),
+        )
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_template", entity_id=template_id,
+            action="template.submitted", version_number=template["current_version"],
+            details={"scope":template["scope"],"status":"REVIEW"},
+        )
+        return dict(_template_with_status(db,template_id))
+
+
+@router.post("/templates/{template_id}/approve")
+def approve_template_version(
+    template_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "manager")
+        template = _template_for_company(db, template_id, company_id, lock=True)
+        if template is None:
+            raise HTTPException(404, "الگو یافت نشد")
+        if template["scope"] != "company":
+            raise HTTPException(409, "نسخه شخصی نیازمند تأیید مدیر شرکت نیست")
+        version = db.execute(
+            "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
+            (template_id,template["current_version"]),
+        ).fetchone()
+        if version is None or version["status"] != "REVIEW":
+            raise HTTPException(409, "فقط نسخه در حال بررسی قابل تأیید است")
+        approved_by = _template_actor_identity(actor, "development-manager")
+        if actor is not None and approved_by == version["created_by"]:
+            raise HTTPException(403, "ایجادکننده نسخه مجاز به تأیید همان نسخه نیست")
+        db.execute(
+            """UPDATE contract_template_versions
+               SET status='APPROVED',approved_by=?,approved_at=CURRENT_TIMESTAMP
+               WHERE template_id=? AND version_number=?""",
+            (approved_by,template_id,template["current_version"]),
+        )
+        db.execute(
+            "UPDATE contract_templates SET approved_by=? WHERE id=? AND company_id=?",
+            (approved_by,template_id,company_id),
+        )
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_template", entity_id=template_id,
+            action="template.approved", version_number=template["current_version"],
+            details={"status":"APPROVED"},
+        )
+        return dict(_template_with_status(db,template_id))
+
+
+@router.post("/templates/{template_id}/publish")
+def publish_template_version(
+    template_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        template = _template_for_company(db, template_id, company_id, lock=True)
+        if template is None:
+            raise HTTPException(404, "الگو یافت نشد")
+        if template["scope"] == "personal":
+            authorize_company(db, actor, company_id, "specialist")
+            _template_owner_required(template, actor)
+            version = db.execute(
+                "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
+                (template_id,template["current_version"]),
+            ).fetchone()
+            if version is None or version["status"] != "DRAFT":
+                raise HTTPException(409, "فقط پیش‌نویس شخصی قابل انتشار است")
+            publisher = _template_actor_identity(actor, "development-personal-owner")
+            new_status = "PUBLISHED"
+            official = 0
+        else:
+            authorize_company(db, actor, company_id, "senior_manager")
+            version = db.execute(
+                "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
+                (template_id,template["current_version"]),
+            ).fetchone()
+            if version is None or version["status"] != "APPROVED":
+                raise HTTPException(409, "انتشار قالب شرکتی فقط پس از تأیید مدیر مجاز است")
+            publisher = _template_actor_identity(actor, "development-senior-manager")
+            if publisher == version["created_by"] or publisher == version["approved_by"]:
+                raise HTTPException(403, "انتشار باید توسط مدیر ارشد مستقل از ایجادکننده و تأییدکننده انجام شود")
+            new_status = "PUBLISHED"
+            official = 1
+        db.execute(
+            """UPDATE contract_template_versions
+               SET status=?,published_by=?,published_at=CURRENT_TIMESTAMP
+               WHERE template_id=? AND version_number=?""",
+            (new_status,publisher,template_id,template["current_version"]),
+        )
+        db.execute(
+            """UPDATE contract_templates
+               SET published_version=current_version,is_official=?,published_by=?
+               WHERE id=? AND company_id=?""",
+            (official,publisher,template_id,company_id),
+        )
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_template", entity_id=template_id,
+            action="template.published", version_number=template["current_version"],
+            details={"scope":template["scope"],"official":bool(official)},
+        )
+        return dict(_template_with_status(db,template_id))
+
+
 @router.post("/templates/{template_id}/contracts", status_code=201)
-def create_from_template(template_id: int, payload: ContractFromTemplate, actor: dict | None = Depends(current_actor_optional)):
+def create_from_template(
+    template_id: int,
+    payload: ContractFromTemplate,
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, payload.company_id, "specialist")
-        template = db.execute(
-            "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1",
-            (template_id, payload.company_id),
-        ).fetchone()
+        template = _template_for_company(db, template_id, payload.company_id)
         if template is None:
             raise HTTPException(404, "الگوی فعال در شرکت موردنظر یافت نشد")
+        _template_owner_required(template, actor)
+        if template["published_version"] is None:
+            raise HTTPException(409, "ابتدا باید نسخه تأیید و منتشرشده الگو انتخاب شود")
+        version = db.execute(
+            """SELECT * FROM contract_template_versions
+               WHERE company_id=? AND template_id=? AND version_number=? AND status='PUBLISHED'""",
+            (payload.company_id,template_id,template["published_version"]),
+        ).fetchone()
+        if version is None:
+            raise HTTPException(409, "نسخه منتشرشده الگو در دسترس نیست")
         try:
             cur = db.execute(
                 """INSERT INTO contracts(
                        company_id, contract_number, title, contract_type,
                        counterparty_name, counterparty_registration_no,
                        responsible_person, amount_minor, currency,
-                       start_date, end_date, notes
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       start_date, end_date, notes,source_template_id,source_template_version
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     payload.company_id, payload.contract_number, payload.title,
-                    *payload.sql_values(),
+                    *payload.sql_values(),template_id,template["published_version"],
                 ),
             )
-            contract_id = cur.lastrowid
+            contract_id = int(cur.lastrowid)
+            created_by = _template_actor_identity(actor, payload.created_by)
             db.execute(
-                """INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by)
-                   VALUES(?,?,?,?,?)""",
-                (contract_id, 1, payload.title, template["body"], actor["email"] if actor else payload.created_by),
+                """INSERT INTO contract_versions(
+                       contract_id,version_number,title_snapshot,body_snapshot,created_by
+                   ) VALUES(?,?,?,?,?)""",
+                (contract_id,1,payload.title,version["body_snapshot"],created_by),
             )
         except Exception as exc:
-            if "UNIQUE constraint failed" in str(exc):
+            if "UNIQUE constraint failed" in str(exc) or "duplicate key value" in str(exc):
                 raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
             raise
-        write_audit(db, company_id=payload.company_id, actor=actor,
-                    entity_type="contract", entity_id=contract_id,
-                    action="contract.created_from_template", version_number=1,
-                    details={"contract_number": payload.contract_number, "template_id": template_id})
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="contract", entity_id=contract_id,
+            action="contract.created_from_template", version_number=1,
+            details={
+                "contract_number":payload.contract_number,
+                "template_id":template_id,
+                "template_version":template["published_version"],
+            },
+        )
         return dict(db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone())
 
 
