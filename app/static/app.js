@@ -184,6 +184,37 @@ $("#contract-request-convert-form").addEventListener("submit",async e=>{
     $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(err){$("#contract-request-convert-result").textContent=err.message;toast(err.message)}
 });
+async function downloadCsvReport(path, filename){
+  const company=String(activeCompanyId||$("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  if(!company)throw new Error("شرکت فعال مشخص نیست.");
+  const headers=sessionToken?{Authorization:"Bearer "+sessionToken}:{};
+  const url=path+"?company_id="+encodeURIComponent(company);
+  const response=await fetch(url,{headers,cache:"no-store"});
+  if(!response.ok){
+    let message="دریافت گزارش ناموفق بود.";
+    try{const body=await response.json();message=body.detail?.message||body.detail||message;}catch{}
+    throw new Error(typeof message==="string"?message:JSON.stringify(message));
+  }
+  const blob=await response.blob();
+  const objectUrl=URL.createObjectURL(blob);
+  const anchor=document.createElement("a");
+  anchor.href=objectUrl;anchor.download=filename;document.body.appendChild(anchor);anchor.click();anchor.remove();
+  setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+}
+function bindCsvExport(buttonId,path,filename){
+  const button=$("#"+buttonId);
+  if(!button)return;
+  button.addEventListener("click",async()=>{
+    button.disabled=true;
+    try{await downloadCsvReport(path,filename);toast("گزارش با موفقیت دریافت شد.");}
+    catch(error){toast(error.message);}
+    finally{button.disabled=false;}
+  });
+}
+bindCsvExport("export-contracts-csv","/api/reports/contracts.csv","contracts.csv");
+bindCsvExport("export-contract-obligations-csv","/api/reports/contract-obligations.csv","contract-obligations.csv");
+bindCsvExport("export-orders-csv","/api/reports/purchase-orders.csv","purchase-orders.csv");
+
 function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
 const amendmentTypeLabels={
   supplemental:"تکمیلی",modifying:"اصلاح مفاد",replacement:"جایگزینی مفاد",
