@@ -8,6 +8,8 @@ function contractPayload(data){
 const contractTypeLabels={service:"خدمات",goods_purchase:"خرید کالا و تجهیزات",construction:"پیمانکاری / اجرایی",nda:"محرمانگی",amendment:"الحاقیه / اصلاحیه",other:"سایر"};
 const contractStatusLabels={draft:"پیش‌نویس",review:"در بررسی",approved:"تأییدشده",archived:"بایگانی‌شده"};const contractRequestStatusLabels={submitted:"ثبت‌شده",under_review:"در بررسی اولیه",approved:"تأیید اولیه",rejected:"ردشده"};
 const contractRequestPriorityLabels={normal:"عادی",high:"زیاد",urgent:"فوری"};
+const contractRequestConflictLabels={not_declared:"هنوز اعلام نشده",none:"تعارضی اعلام نمی‌شود",declared:"تعارض اعلام شده"};
+let contractRequestRows=[];
 async function loadContractRequests(){
   const company=($("#contract-request-form [name=company_id]")?.value||activeCompanyId||"company-demo").trim();
   const params=new URLSearchParams({company_id:company});
@@ -19,12 +21,14 @@ async function loadContractRequests(){
   if(type)params.set("contract_type",type);
   try{
     const rows=await request("/api/contract-requests?"+params.toString());
+    contractRequestRows=rows;
+    $("#contract-request-detail-panel").classList.add("hidden");
     $("#contract-requests-table").innerHTML=rows.length?rows.map(x=>{
       const amount=x.amount_minor===null||x.amount_minor===undefined?"—":Number(x.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(x.currency||"IRR");
-      let action="";
-      if(x.status==="submitted")action="<button type='button' data-request-start-review='"+x.id+"'>شروع بررسی</button>";
-      else if(x.status==="under_review")action="<button type='button' data-request-select-decision='"+x.id+"'>ثبت تصمیم</button>";
-      else action="—";
+      const details="<button type='button' data-request-details='"+x.id+"'>جزئیات</button>";
+      let action=details;
+      if(x.status==="submitted")action="<button type='button' data-request-start-review='"+x.id+"'>شروع بررسی</button> "+details;
+      else if(x.status==="under_review")action="<button type='button' data-request-select-decision='"+x.id+"'>ثبت تصمیم</button> "+details;
       return "<tr><td>"+escapeHtml(x.request_number)+"</td><td>"+escapeHtml(x.subject)+"</td><td>"+escapeHtml(x.requester_name)+"</td><td>"+escapeHtml(x.proposed_counterparty_name||"—")+"</td><td>"+escapeHtml(contractTypeLabels[x.contract_type]||"سایر")+"</td><td>"+amount+"</td><td>"+escapeHtml(contractRequestPriorityLabels[x.priority]||x.priority)+"</td><td>"+escapeHtml(contractRequestStatusLabels[x.status]||x.status)+"</td><td>"+action+"</td></tr>";
     }).join(""):"<tr><td colspan='9'>درخواستی با این مشخصات یافت نشد.</td></tr>";
   }catch(e){toast(e.message)}
@@ -51,13 +55,42 @@ $("#contract-request-form").addEventListener("submit",async e=>{
   }catch(err){$("#contract-request-result").textContent=err.message;toast(err.message)}
 });
 $("#refresh-contract-requests").addEventListener("click",loadContractRequests);
+$("#close-contract-request-detail").addEventListener("click",()=>$("#contract-request-detail-panel").classList.add("hidden"));
 $("#contract-requests-search").addEventListener("change",loadContractRequests);
 $("#contract-requests-status").addEventListener("change",loadContractRequests);
 $("#contract-requests-type").addEventListener("change",loadContractRequests);
 $("#contract-requests-table").addEventListener("click",async e=>{
+  const details=e.target.closest("[data-request-details]");
   const start=e.target.closest("[data-request-start-review]");
   const select=e.target.closest("[data-request-select-decision]");
   const company=($("#contract-request-form [name=company_id]")?.value||activeCompanyId||"company-demo").trim();
+  if(details){
+    const row=contractRequestRows.find(item=>item.id===Number(details.dataset.requestDetails));
+    if(!row)return;
+    const amount=row.amount_minor===null||row.amount_minor===undefined?"اعلام نشده":Number(row.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(row.currency||"IRR");
+    const fields=[
+      ["شماره پیگیری",row.request_number],
+      ["وضعیت",contractRequestStatusLabels[row.status]||row.status],
+      ["واحد درخواست‌کننده",row.department||"اعلام نشده"],
+      ["نام درخواست‌کننده",row.requester_name],
+      ["نوع قرارداد",contractTypeLabels[row.contract_type]||"سایر"],
+      ["موضوع",row.subject],
+      ["ضرورت و محدوده کار",row.justification],
+      ["طرف قرارداد پیشنهادی",row.proposed_counterparty_name||"اعلام نشده"],
+      ["مرجع بودجه",row.budget_reference||"اعلام نشده"],
+      ["مبلغ برآوردی",amount],
+      ["تاریخ موردنیاز",row.needed_by||"اعلام نشده"],
+      ["اولویت",contractRequestPriorityLabels[row.priority]||row.priority],
+      ["اعلام تعارض منافع",contractRequestConflictLabels[row.conflict_of_interest]||row.conflict_of_interest],
+      ["توضیح تعارض منافع",row.conflict_details||"—"],
+      ["ثبت‌کننده سامانه",row.created_by],
+      ["توضیح تصمیم",row.decision_comment||"—"]
+    ];
+    $("#contract-request-detail").innerHTML=fields.map(([label,value])=>"<div class='panel'><strong>"+escapeHtml(label)+"</strong><p>"+escapeHtml(value)+"</p></div>").join("");
+    $("#contract-request-detail-panel").classList.remove("hidden");
+    $("#contract-request-detail-panel").scrollIntoView({behavior:"smooth",block:"start"});
+    return;
+  }
   if(start){
     try{
       const row=await request("/api/contract-requests/"+start.dataset.requestStartReview+"/start-review?company_id="+encodeURIComponent(company),{method:"POST"});

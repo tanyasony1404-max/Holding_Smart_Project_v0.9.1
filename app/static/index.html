@@ -132,6 +132,10 @@
           </div>
           <div class="table-wrap"><table><thead><tr><th>شماره پیگیری</th><th>موضوع</th><th>درخواست‌کننده</th><th>طرف پیشنهادی</th><th>نوع</th><th>مبلغ برآوردی</th><th>اولویت</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="contract-requests-table"><tr><td colspan="9">برای مشاهده، شرکت را انتخاب و بروزرسانی کنید.</td></tr></tbody></table></div>
         </div>
+        <div id="contract-request-detail-panel" class="panel hidden">
+          <div class="panel-heading"><h2>جزئیات درخواست انتخاب‌شده</h2><button id="close-contract-request-detail" type="button">بستن جزئیات</button></div>
+          <div id="contract-request-detail" class="form-grid" aria-live="polite"></div>
+        </div>
         <form id="contract-request-decision-form" class="panel form-grid">
           <h2 class="wide">تصمیم بررسی اولیه مدیر</h2>
           <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
