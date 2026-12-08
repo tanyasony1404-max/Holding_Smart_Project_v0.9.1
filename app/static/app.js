@@ -1,8 +1,26 @@
-const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const multipart=typeof FormData!=="undefined"&&options.body instanceof FormData;const headers=multipart?{}:{"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const multipart=typeof FormData!=="undefined"&&options.body instanceof FormData;const headers=multipart?{}:{"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}
+function contractPayload(data){
+  const amountText=String(data.amount_minor??"").trim();
+  const amount=amountText===""?null:Number(amountText);
+  if(amount!==null&&(!Number.isSafeInteger(amount)||amount<0))throw new Error("مبلغ قرارداد باید عدد صحیح و نامنفی باشد.");
+  return {...data,amount_minor:amount,currency:String(data.currency||"IRR").trim().toUpperCase(),start_date:data.start_date||null,end_date:data.end_date||null};
+}
+const contractTypeLabels={service:"خدمات",goods_purchase:"خرید کالا و تجهیزات",construction:"پیمانکاری / اجرایی",nda:"محرمانگی",amendment:"الحاقیه / اصلاحیه",other:"سایر"};
+const contractStatusLabels={draft:"پیش‌نویس",review:"در بررسی",approved:"تأییدشده",archived:"بایگانی‌شده"};function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts")loadContracts();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  const params=new URLSearchParams({company_id:company});
+  const search=$("#contracts-search")?.value?.trim()||"";
+  const status=$("#contracts-status-filter")?.value||"";
+  const contractType=$("#contracts-type-filter")?.value||"";
+  if(search)params.set("q",search);
+  if(status)params.set("status",status);
+  if(contractType)params.set("contract_type",contractType);
   try{
-    const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));
-    $("#contracts-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / نسخه جدید</button></td></tr>`).join(""):'<tr><td colspan="6">قراردادی ثبت نشده است.</td></tr>';
+    const rows=await request("/api/contracts?"+params.toString());
+    $("#contracts-table").innerHTML=rows.length?rows.map(x=>{
+      const amount=x.amount_minor===null||x.amount_minor===undefined?"—":Number(x.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(x.currency||"IRR");
+      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button></td></tr>`;
+    }).join(""):'<tr><td colspan="10">قراردادی با این مشخصات یافت نشد.</td></tr>';
   }catch(e){toast(e.message)}
 }
 async function loadContractVersions(){
@@ -15,6 +33,9 @@ async function loadContractVersions(){
   }catch(e){$("#contract-versions-table").innerHTML=`<tr><td colspan="4">${escapeHtml(e.message)}</td></tr>`;toast(e.message)}
 }
 $("#refresh-contract-versions").addEventListener("click",loadContractVersions);
+$("#contracts-search").addEventListener("change",loadContracts);
+$("#contracts-status-filter").addEventListener("change",loadContracts);
+$("#contracts-type-filter").addEventListener("change",loadContracts);
 $("#contracts-table").addEventListener("click",async e=>{
   const button=e.target.closest("[data-contract-versions]");
   if(!button)return;
@@ -55,7 +76,15 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
     $("#metric-rfqs").textContent=rfqs.filter(r=>r.status==="open").length.toLocaleString("fa-IR");
     $("#metric-orders").textContent=orders.filter(o=>["draft","issued"].includes(o.status)).length.toLocaleString("fa-IR");
   }catch(e){toast(e.message)}
-}function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}$("#contract-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/contracts",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("قرارداد ثبت شد");e.currentTarget.reset();e.currentTarget.company_id.value="company-demo";loadContracts()}catch(err){toast(err.message)}});$("#refresh-contracts").addEventListener("click",loadContracts);async function loadTemplates(){
+}function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}$("#contract-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  try{
+    await request("/api/contracts",{method:"POST",body:JSON.stringify(contractPayload(formData(e.currentTarget)))});
+    toast("پرونده قرارداد ثبت شد");
+    e.currentTarget.reset();e.currentTarget.company_id.value="company-demo";
+    await loadContracts();
+  }catch(err){toast(err.message)}
+});$("#refresh-contracts").addEventListener("click",loadContracts);async function loadTemplates(){
   const company=($("#template-contract-form [name=company_id]")?.value||$("#template-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const rows=await request("/api/templates?company_id="+encodeURIComponent(company));
@@ -88,8 +117,8 @@ $("#template-contract-form [name=company_id]").addEventListener("change",loadTem
 $("#template-contract-form").addEventListener("submit",async e=>{
   e.preventDefault();const data=formData(e.currentTarget);const templateId=Number(data.template_id);
   try{
-    const result=await request(`/api/templates/${templateId}/contracts`,{method:"POST",body:JSON.stringify({company_id:data.company_id,contract_number:data.contract_number,title:data.title,created_by:data.created_by})});
-    $("#template-result").textContent="قرارداد از الگو ایجاد شد؛ شناسه قرارداد: "+result.id;
+    const result=await request(`/api/templates/${templateId}/contracts`,{method:"POST",body:JSON.stringify(contractPayload(data))});
+    $("#template-result").textContent="پرونده قرارداد از الگو ایجاد شد؛ شناسه: "+result.id;
     toast("قرارداد از الگو ثبت شد");navigate("contracts");$("#contract-form [name=company_id]").value=data.company_id;loadContracts();
   }catch(err){toast(err.message)}
 });

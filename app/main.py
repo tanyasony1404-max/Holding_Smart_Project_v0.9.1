@@ -3,7 +3,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
-from pydantic import BaseModel, Field
+from .schemas import ContractCreate, ContractResponse
 
 from .database import connect, initialize
 from .domain import Contract, DomainError, transition
@@ -101,35 +101,27 @@ def dashboard():
     return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 
-class ContractCreate(BaseModel):
-    company_id: str = Field(min_length=1, max_length=80)
-    contract_number: str = Field(min_length=1, max_length=100)
-    title: str = Field(min_length=1, max_length=300)
-
-
-class ContractOut(BaseModel):
-    id: int
-    company_id: str
-    contract_number: str
-    title: str
-    status: str
-    current_version: int
-    approved_version: int | None
-
-
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "holding-smart-api", "auth_required": auth_required()}
 
 
-@app.post("/api/contracts", response_model=ContractOut, status_code=201)
+@app.post("/api/contracts", response_model=ContractResponse, status_code=201)
 def create_contract(payload: ContractCreate, actor: dict | None = Depends(current_actor_optional)):
     try:
         with connect() as db:
             authorize_company(db, actor, payload.company_id, "specialist")
             cursor = db.execute(
-                "INSERT INTO contracts(company_id, contract_number, title) VALUES(?,?,?)",
-                (payload.company_id, payload.contract_number, payload.title),
+                """INSERT INTO contracts(
+                       company_id, contract_number, title, contract_type,
+                       counterparty_name, counterparty_registration_no,
+                       responsible_person, amount_minor, currency,
+                       start_date, end_date, notes
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    payload.company_id, payload.contract_number, payload.title,
+                    *payload.sql_values(),
+                ),
             )
             db.execute(
                 """INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by)
@@ -151,12 +143,37 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
         raise
 
 
-@app.get("/api/contracts", response_model=list[ContractOut])
-def list_contracts(company_id: str = Query(min_length=1, max_length=80), actor: dict | None = Depends(current_actor_optional)):
+@app.get("/api/contracts", response_model=list[ContractResponse])
+def list_contracts(
+    company_id: str = Query(min_length=1, max_length=80),
+    status: str | None = Query(default=None, pattern="^(draft|review|approved|archived)$"),
+    contract_type: str | None = Query(
+        default=None,
+        pattern="^(service|goods_purchase|construction|nda|amendment|other)$",
+    ),
+    q: str | None = Query(default=None, max_length=120),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
+        filters = ["company_id=?"]
+        parameters: list[str] = [company_id]
+        if status:
+            filters.append("status=?")
+            parameters.append(status)
+        if contract_type:
+            filters.append("contract_type=?")
+            parameters.append(contract_type)
+        if q and q.strip():
+            pattern = "%" + q.strip().lower() + "%"
+            filters.append(
+                "(LOWER(contract_number) LIKE ? OR LOWER(title) LIKE ? "
+                "OR LOWER(counterparty_name) LIKE ? OR LOWER(counterparty_registration_no) LIKE ?)"
+            )
+            parameters.extend([pattern, pattern, pattern, pattern])
         rows = db.execute(
-            "SELECT * FROM contracts WHERE company_id=? ORDER BY id DESC", (company_id,)
+            "SELECT * FROM contracts WHERE " + " AND ".join(filters) + " ORDER BY id DESC",
+            parameters,
         ).fetchall()
         return [dict(row) for row in rows]
 

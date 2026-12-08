@@ -69,7 +69,20 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "011_revoke_own_sessions.sql",
                 "012_audit_hash_chain.sql",
                 "013_contract_template_categories.sql",
+                "014_contract_master_data.sql",
             ]
+            contract_columns = {
+                row["column_name"] for row in db.execute(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='contracts'"""
+                ).fetchall()
+            }
+            assert {
+                "contract_type", "counterparty_name", "counterparty_registration_no",
+                "responsible_person", "amount_minor", "currency", "start_date",
+                "end_date", "notes",
+            }.issubset(contract_columns)
+
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
                    FROM pg_class c
