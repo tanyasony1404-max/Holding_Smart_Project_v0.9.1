@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import io
 import os
 import time
 import uuid
@@ -12,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import pytest
+from docx import Document
 import psycopg
 from fastapi.testclient import TestClient
 
@@ -264,6 +266,29 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert request_conversion.json()["request"]["contract_id"] == converted_contract["id"]
         assert converted_contract["source_template_id"] == template_id
         assert converted_contract["source_template_version"] == 1
+
+        # Generate a Word draft from the exact published template snapshot and
+        # exercise the PostgreSQL tenant context plus encrypted document store.
+        generated_docx = client.post(
+            f"/api/contracts/{converted_contract['id']}/documents/generate-docx?company_id={company}",
+            headers=headers,
+        )
+        assert generated_docx.status_code == 201, generated_docx.text
+        generated_metadata = generated_docx.json()
+        assert generated_metadata["media_type"] == (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        assert generated_metadata["version_number"] == 1
+        generated_download = client.get(
+            f"/api/contracts/{converted_contract['id']}/documents/{generated_metadata['id']}/download?company_id={company}",
+            headers=headers,
+        )
+        assert generated_download.status_code == 200
+        generated_word = Document(io.BytesIO(generated_download.content))
+        generated_text = "\n".join(paragraph.text for paragraph in generated_word.paragraphs)
+        assert "PG-REQUEST-CONTRACT-001" in generated_text
+        assert "متن الگوی قرارداد ایجادشده از درخواست" in generated_text
+        assert "پیش‌نویس" in generated_word.sections[0].footer.paragraphs[0].text
         assert client.post(
             f"/api/contract-requests/{request_row['id']}/create-contract?company_id={company}",
             headers=headers,

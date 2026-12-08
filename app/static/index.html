@@ -170,6 +170,8 @@
           <label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label>
           <label class="wide">انتخاب فایل قرارداد<input name="file" type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" required></label>
           <p class="muted wide">فرمت‌های مجاز PDF، Word، Excel، PNG و JPEG؛ حداکثر ۱۰ مگابایت. فایل در مخزن با AES-256-GCM رمزنگاری می‌شود و به نسخه جاری قرارداد متصل خواهد شد.</p>
+          <button id="generate-contract-docx" type="button" class="wide">تولید DOCX از نسخه منتشرشده الگو</button>
+          <p class="muted wide">تولید سند فقط برای پیش‌نویس ارسال‌نشده‌ای انجام می‌شود که به نسخه منتشرشده مشخصی از الگو متصل باشد. خروجی به‌صورت رمزنگاری‌شده ذخیره می‌شود و وضعیت تأیید قرارداد را تغییر نمی‌دهد.</p>
           <button class="primary wide">بارگذاری رمزنگاری‌شده</button>
         </form>
         <div id="contract-document-result" class="result" aria-live="polite"></div>
