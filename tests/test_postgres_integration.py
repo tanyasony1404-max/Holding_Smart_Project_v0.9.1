@@ -1641,7 +1641,7 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
             assert rls[0] is True
             assert rls[1] is True
             after_version = admin.execute(
-                "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=1",
+                "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=2",
                 (parent_id,),
             ).fetchone()
             assert after_version == base_version
