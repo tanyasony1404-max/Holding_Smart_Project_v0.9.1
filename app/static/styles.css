@@ -14,3 +14,5 @@
 .context-bar label{font-size:12px;color:#536671}
 .context-bar select{min-width:min(100%,260px);border:1px solid #cbd6dc;border-radius:8px;padding:10px 12px;background:#fbfcfc;color:var(--ink);font:inherit;font-size:13px}
 .nav-item:disabled{opacity:.55;cursor:not-allowed}
+
+.diff-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;margin:8px 0 16px;padding:12px;border:1px solid var(--line);border-radius:8px;background:#f8fafb;color:var(--ink);font:inherit;font-size:12px;line-height:1.8}

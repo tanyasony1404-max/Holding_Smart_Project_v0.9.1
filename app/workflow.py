@@ -396,6 +396,7 @@ def list_templates(
             """SELECT t.*,v.status AS current_version_status,
                       v.created_by AS current_version_created_by,
                       p.name_snapshot AS published_name,
+                      p.body_snapshot AS published_body,
                       p.category_snapshot AS published_category
                FROM contract_templates t
                LEFT JOIN contract_template_versions v

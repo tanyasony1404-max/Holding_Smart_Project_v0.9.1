@@ -184,7 +184,103 @@ $("#contract-request-convert-form").addEventListener("submit",async e=>{
     $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(err){$("#contract-request-convert-result").textContent=err.message;toast(err.message)}
 });
-function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));async function loadContracts(){
+function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
+const amendmentTypeLabels={
+  supplemental:"تکمیلی",modifying:"اصلاح مفاد",replacement:"جایگزینی مفاد",
+  termination:"خاتمه / فسخ توافقی",other:"سایر"
+};
+let amendmentTemplateRows=[];
+async function loadAmendmentTemplateOptions(companyId){
+  const select=$("#contract-amendment-template");
+  select.innerHTML="<option value=''>در حال بارگذاری…</option>";
+  amendmentTemplateRows=[];
+  try{
+    const rows=await request("/api/templates?company_id="+encodeURIComponent(companyId));
+    amendmentTemplateRows=rows.filter(row=>row.active!==0&&row.published_version!==null&&row.published_version!==undefined);
+    select.innerHTML=amendmentTemplateRows.length
+      ?"<option value=''>انتخاب الگوی منتشرشده</option>"+amendmentTemplateRows.map(row=>"<option value='"+escapeHtml(row.id)+"'>"+escapeHtml(row.published_name||row.name)+" · نسخه "+escapeHtml(row.published_version)+" · "+escapeHtml(row.published_category||row.category||"عمومی")+"</option>").join("")
+      :"<option value=''>الگوی منتشرشده‌ای برای این شرکت در دسترس نیست</option>";
+    select.disabled=!amendmentTemplateRows.length;
+  }catch(err){
+    select.innerHTML="<option value=''>خطا در بارگذاری الگوها</option>";
+    select.disabled=true;
+    toast(err.message);
+  }
+}
+async function loadContractAmendments(parentContractId,companyId){
+  const body=$("#contract-amendments-table");
+  try{
+    const rows=await request("/api/contracts/"+Number(parentContractId)+"/amendments?company_id="+encodeURIComponent(companyId));
+    body.innerHTML=rows.length?rows.map(row=>{
+      const state=row.amendment_archive_status==="archived"?"بایگانی‌شده":
+        ({draft:"پیش‌نویس",review:"در بررسی",approved:"تأییدشده",archived:"بایگانی‌شده"}[row.amendment_status]||row.amendment_status);
+      return "<tr><td>"+escapeHtml(row.amendment_number)+"</td><td>"+escapeHtml(row.amendment_contract_number)+"</td>"+
+        "<td>"+escapeHtml(row.amendment_title)+"</td><td>"+escapeHtml(amendmentTypeLabels[row.amendment_type]||row.amendment_type)+"</td>"+
+        "<td>"+escapeHtml(row.parent_version_number)+"</td><td>"+escapeHtml(state)+"</td>"+
+        "<td>"+escapeHtml(row.reason)+"<div class='muted'>"+escapeHtml(row.change_summary)+"</div></td>"+
+        "<td><button type='button' data-amendment-view='"+escapeHtml(row.amendment_contract_id)+"'>متن قبل / بعد</button> "+
+        "<button type='button' data-amendment-open-child='"+escapeHtml(row.amendment_contract_id)+"'>باز کردن پرونده</button></td></tr>";
+    }).join(""):"<tr><td colspan='8'>برای این قرارداد الحاقیه‌ای ثبت نشده است.</td></tr>";
+  }catch(err){
+    body.innerHTML="<tr><td colspan='8'>"+escapeHtml(err.message)+"</td></tr>";
+    toast(err.message);
+  }
+}
+async function openContractAmendmentWorkbench(parent){
+  const panel=$("#contract-amendment-panel");
+  $("#contract-amendment-child-lineage").classList.add("hidden");
+  $("#contract-amendment-diff").classList.add("hidden");
+  const form=$("#contract-amendment-form");
+  form.reset();
+  const companyId=String($("#contract-form [name=company_id]")?.value||activeCompanyId||"").trim();
+  form.elements.company_id.value=companyId;
+  form.elements.parent_contract_id.value=String(parent.id);
+  $("#contract-amendment-parent-context").textContent=
+    "قرارداد مادر: "+parent.contract_number+" — "+parent.title+
+    " | نسخه مبنا: "+parent.approved_version+
+    " | وضعیت بایگانی: "+(parent.archive_status==="archived"?"بایگانی‌شده":"فعال");
+  panel.classList.remove("hidden");
+  $("#contract-amendment-result").textContent="";
+  await loadAmendmentTemplateOptions(companyId);
+  try{
+    const versions=await request("/api/contracts/"+Number(parent.id)+"/versions?company_id="+encodeURIComponent(companyId));
+    const base=versions.find(row=>Number(row.version_number)===Number(parent.approved_version));
+    form.elements.before_text.value=base?.body_snapshot||"";
+    if(base?.body_snapshot){
+      $("#contract-amendment-result").textContent="متن نسخه تأییدشده "+parent.approved_version+" در بخش «متن مبنا» بارگذاری شد؛ بخش مرتبط را برای ثبت تغییر انتخاب کنید.";
+    }
+  }catch(err){toast(err.message)}
+  await loadContractAmendments(parent.id,companyId);
+  panel.scrollIntoView({behavior:"smooth",block:"start"});
+}
+async function openAmendmentChildContract(contractId){
+  const companyId=String($("#contract-form [name=company_id]")?.value||activeCompanyId||"").trim();
+  const lineagePanel=$("#contract-amendment-child-lineage");
+  lineagePanel.classList.add("hidden");
+  try{
+    const lineage=await request("/api/contracts/"+Number(contractId)+"/amendment?company_id="+encodeURIComponent(companyId));
+    $("#contract-amendment-child-lineage-text").textContent=
+      "این پرونده الحاقیه شماره "+lineage.amendment_number+" برای قرارداد مادر "+
+      lineage.parent_contract_number+" («"+lineage.parent_contract_title+"») و مبتنی بر نسخه "+
+      lineage.parent_version_number+" است. اثر انگشت نسخه مبنا: "+lineage.parent_version_sha256;
+    lineagePanel.classList.remove("hidden");
+  }catch(err){
+    // A regular contract has no amendment lineage; keep the optional panel hidden.
+  }
+  $("#contract-version-form [name=company_id]").value=companyId;
+  $("#contract-version-form [name=contract_id]").value=String(contractId);
+  $("#contract-document-form [name=company_id]").value=companyId;
+  $("#contract-document-form [name=contract_id]").value=String(contractId);
+  $("#contract-signature-form [name=company_id]").value=companyId;
+  $("#contract-signature-form [name=contract_id]").value=String(contractId);
+  $("#contract-workflow-form [name=contract_id]").value=String(contractId);
+  navigate("contracts");
+  await loadContractVersions();
+  await loadContractDocuments();
+  await loadContractSignatures();
+  $("#contract-document-form").scrollIntoView({behavior:"smooth",block:"start"});
+}
+async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   const params=new URLSearchParams({company_id:company});
   const search=$("#contracts-search")?.value?.trim()||"";
@@ -195,9 +291,12 @@ function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(e
   if(contractType)params.set("contract_type",contractType);
   try{
     const rows=await request("/api/contracts?"+params.toString());
+    contractRows=rows;
     $("#contracts-table").innerHTML=rows.length?rows.map(x=>{
       const amount=x.amount_minor===null||x.amount_minor===undefined?"—":Number(x.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(x.currency||"IRR");
-      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button></td></tr>`;
+      const hasApprovedBase=x.status==="approved"&&x.approved_version!==null&&Number(x.approved_version)===Number(x.current_version);
+      const amendmentAction=hasApprovedBase?" <button type='button' data-contract-amendments='"+escapeHtml(x.id)+"'>ایجاد الحاقیه</button>":"";
+      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button>${amendmentAction}</td></tr>`;
     }).join(""):'<tr><td colspan="10">قراردادی با این مشخصات یافت نشد.</td></tr>';
   }catch(e){toast(e.message)}
 }
@@ -332,7 +431,101 @@ $("#refresh-contract-versions").addEventListener("click",loadContractVersions);
 $("#contracts-search").addEventListener("change",loadContracts);
 $("#contracts-status-filter").addEventListener("change",loadContracts);
 $("#contracts-type-filter").addEventListener("change",loadContracts);
+$("#close-contract-amendment-panel").addEventListener("click",()=>$("#contract-amendment-panel").classList.add("hidden"));
+$("#refresh-contract-amendments").addEventListener("click",()=>{
+  const form=$("#contract-amendment-form");
+  if(form.elements.parent_contract_id.value)loadContractAmendments(
+    Number(form.elements.parent_contract_id.value),form.elements.company_id.value
+  );
+});
+$("#contract-amendments-table").addEventListener("click",async e=>{
+  const viewButton=e.target.closest("[data-amendment-view]");
+  if(viewButton){
+    const form=$("#contract-amendment-form");
+    const companyId=form.elements.company_id.value;
+    const childId=Number(viewButton.dataset.amendmentView);
+    try{
+      const item=await request("/api/contracts/"+childId+"/amendment?company_id="+encodeURIComponent(companyId));
+      $("#contract-amendment-diff").innerHTML=
+        "<h3>"+escapeHtml(item.amendment_contract_number)+" — "+escapeHtml(item.amendment_title)+"</h3>"+
+        "<p><strong>نسخه مبنا:</strong> "+escapeHtml(item.parent_version_number)+
+        " | <strong>اثر انگشت نسخه مادر:</strong> <code>"+escapeHtml(item.parent_version_sha256)+"</code></p>"+
+        "<h4>متن قبل از تغییر</h4><pre class='diff-text'>"+escapeHtml(item.before_text)+"</pre>"+
+        "<h4>متن پیشنهادی / بعد از تغییر</h4><pre class='diff-text'>"+escapeHtml(item.after_text)+"</pre>";
+      $("#contract-amendment-diff").classList.remove("hidden");
+      $("#contract-amendment-diff").scrollIntoView({behavior:"smooth",block:"nearest"});
+    }catch(err){toast(err.message)}
+    return;
+  }
+  const button=e.target.closest("[data-amendment-open-child]");
+  if(!button)return;
+  try{await openAmendmentChildContract(Number(button.dataset.amendmentOpenChild))}
+  catch(err){toast(err.message)}
+});
+$("#contract-amendment-template").addEventListener("change",()=>{
+  const template=amendmentTemplateRows.find(row=>Number(row.id)===Number($("#contract-amendment-template").value));
+  if(template&&typeof template.published_body==="string"&&template.published_body.trim()){
+    $("#contract-amendment-form [name=after_text]").value=template.published_body;
+    $("#contract-amendment-result").textContent=
+      "متن نسخه منتشرشده "+template.published_version+" الگو در متن پیشنهادی بارگذاری شد؛ تغییرات نهایی را اعمال و بازبینی کنید.";
+  }
+});
+$("#contract-amendment-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const data=formData(e.currentTarget);
+  const companyId=String(data.company_id||"").trim();
+  const parentId=Number(data.parent_contract_id);
+  const amountText=String(data.amount_minor??"").trim();
+  if(amountText&&!/^\d+$/.test(amountText))throw new Error("مبلغ اصلاحیه باید عدد صحیح و نامنفی باشد.");
+  const normalizedAmount=amountText.replace(/^0+(?=\d)/,"");
+  const maxAmountMinor="9223372036854775807";
+  if(normalizedAmount.length>maxAmountMinor.length||(normalizedAmount.length===maxAmountMinor.length&&normalizedAmount>maxAmountMinor))throw new Error("مبلغ اصلاحیه از سقف قابل ذخیره‌سازی بیشتر است.");
+  const payload={
+    template_id:Number(data.template_id),
+    contract_number:data.contract_number,
+    title:data.title,
+    amendment_type:data.amendment_type,
+    reason:data.reason,
+    change_summary:data.change_summary,
+    before_text:data.before_text,
+    after_text:data.after_text,
+    amount_minor:normalizedAmount===""?null:normalizedAmount,
+    currency:data.currency?.trim()?data.currency.trim().toUpperCase():null,
+    start_date:data.start_date||null,
+    end_date:data.end_date||null
+  };
+  try{
+    const result=await request("/api/contracts/"+parentId+"/amendments?company_id="+encodeURIComponent(companyId),{
+      method:"POST",body:JSON.stringify(payload)
+    });
+    $("#contract-amendment-result").textContent=
+      "پرونده الحاقیه شماره "+result.amendment_number+" با شماره قرارداد "+result.amendment_contract_number+
+      " ایجاد شد و به نسخه "+result.parent_version_number+" قرارداد مادر متصل است.";
+    const childId=Number(result.amendment_contract_id);
+    $("#contract-version-form [name=company_id]").value=companyId;
+    $("#contract-version-form [name=contract_id]").value=String(childId);
+    $("#contract-document-form [name=company_id]").value=companyId;
+    $("#contract-document-form [name=contract_id]").value=String(childId);
+    $("#contract-signature-form [name=company_id]").value=companyId;
+    $("#contract-signature-form [name=contract_id]").value=String(childId);
+    $("#contract-workflow-form [name=contract_id]").value=String(childId);
+    await loadContractAmendments(parentId,companyId);
+    await loadContracts();
+    toast("پرونده الحاقیه ایجاد شد؛ گردش تأیید، اسناد و شواهد امضای آن مستقل است.");
+    await openAmendmentChildContract(childId);
+  }catch(err){
+    $("#contract-amendment-result").textContent=err.message;
+    toast(err.message);
+  }
+});
 $("#contracts-table").addEventListener("click",async e=>{
+  const amendmentButton=e.target.closest("[data-contract-amendments]");
+  if(amendmentButton){
+    const parent=contractRows.find(row=>Number(row.id)===Number(amendmentButton.dataset.contractAmendments));
+    if(!parent){toast("قرارداد مادر در فهرست فعلی موجود نیست");return}
+    try{await openContractAmendmentWorkbench(parent)}catch(err){toast(err.message)}
+    return;
+  }
   const obligationButton=e.target.closest("[data-contract-obligations]");
   if(obligationButton){
     try{await selectObligationContract(Number(obligationButton.dataset.contractObligations))}

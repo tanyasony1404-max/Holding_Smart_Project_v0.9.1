@@ -257,3 +257,25 @@ assert.equal(api.canReviewSignatureEvidence("co-user"), false);
         capture_output=True,
         text=True,
     )
+
+
+def test_contract_amendment_workbench_is_present_and_calls_parent_linked_api():
+    root = Path(__file__).parents[1]
+    html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="contract-amendment-panel"' in html
+    assert 'id="contract-amendment-form"' in html
+    assert 'name="parent_contract_id"' in html
+    assert 'name="before_text"' in html
+    assert 'name="after_text"' in html
+    assert 'name="amendment_type"' in html
+    assert 'id="contract-amendment-diff"' in html
+    assert 'id="contract-amendment-child-lineage"' in html
+    assert 'data-contract-amendments' in script
+    assert 'data-amendment-view' in script
+    assert 'parent_version_sha256' in script
+    assert 'template.published_body' in script
+    assert '"/api/contracts/"+parentId+"/amendments?company_id="' in script
+    assert 'data-amendment-open-child' in script
+    assert 'amendment_contract_id' in script
