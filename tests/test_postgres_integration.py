@@ -236,7 +236,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
 
         publisher_email = "publisher-" + uuid.uuid4().hex[:10] + "@example.com"
         publisher_password = "PostgreSQL-Template-Publisher-2026"
-        create_user_membership(
+        publisher_user_id = create_user_membership(
             publisher_email, "PostgreSQL Template Publisher", publisher_password,
             company, "senior_manager"
         )
@@ -263,6 +263,25 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert template_contract.json()["source_template_id"] == template_id
         assert template_contract.json()["source_template_version"] == 1
 
+        retired_company_template = client.post(
+            f"/api/templates/{template_id}/retire?company_id={company}",
+            headers=publisher_headers,
+        )
+        assert retired_company_template.status_code == 200
+        company_template_history = client.get(
+            f"/api/templates/{template_id}/versions?company_id={company}",
+            headers=headers,
+        )
+        assert company_template_history.status_code == 200
+        assert company_template_history.json()[0]["status"] == "RETIRED"
+        retired_contract_creation = client.post(
+            f"/api/templates/{template_id}/contracts",
+            headers=headers,
+            json={"company_id":company,"contract_number":"PG-TPL-RETIRED",
+                  "title":"نباید ایجاد شود","created_by":"pg-user"}
+        )
+        assert retired_contract_creation.status_code == 404
+
         # Personal templates and their version snapshots must be isolated by
         # the signed user identity in PostgreSQL RLS, even inside one company.
         personal_template = client.post("/api/templates", headers=headers, json={
@@ -273,6 +292,22 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert personal_template.status_code == 201
         personal_template_id = personal_template.json()["id"]
         assert personal_template.json()["scope"] == "personal"
+
+        # Check raw PostgreSQL RLS, not only the API's personal-template filter.
+        with connect() as db:
+            set_authenticated_user_context(db, publisher_user_id)
+            _set_signed_business_context(db, company, publisher_user_id)
+            raw_private_family = db.execute(
+                "SELECT id FROM contract_templates WHERE id=?",
+                (personal_template_id,),
+            ).fetchall()
+            raw_private_versions = db.execute(
+                "SELECT id FROM contract_template_versions WHERE template_id=?",
+                (personal_template_id,),
+            ).fetchall()
+            assert raw_private_family == []
+            assert raw_private_versions == []
+
         personal_owner_versions = client.get(
             f"/api/templates/{personal_template_id}/versions?company_id={company}",
             headers=headers,

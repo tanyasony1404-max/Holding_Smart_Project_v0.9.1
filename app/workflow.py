@@ -35,6 +35,8 @@ def initialize_workflow() -> None:
             scope TEXT NOT NULL DEFAULT 'company' CHECK(scope IN ('company','personal')),
             owner_user_id INTEGER,
             current_version INTEGER NOT NULL DEFAULT 1 CHECK(current_version > 0),
+            CHECK ((scope='company' AND owner_user_id IS NULL) OR
+                   (scope='personal' AND owner_user_id IS NOT NULL)),
             published_version INTEGER,
             created_by TEXT NOT NULL DEFAULT 'migration:015',
             approved_by TEXT,
@@ -73,6 +75,25 @@ def initialize_workflow() -> None:
         WHEN OLD.status <> 'DRAFT'
         BEGIN
             SELECT RAISE(ABORT, 'submitted contract template versions are immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_template_version_delete
+        BEFORE DELETE ON contract_template_versions
+        BEGIN
+            SELECT RAISE(ABORT, 'contract template version history cannot be deleted');
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_version_transition
+        BEFORE UPDATE OF status ON contract_template_versions
+        WHEN NOT (
+            OLD.status=NEW.status
+            OR (OLD.status IN ('DRAFT','REVIEW','APPROVED','PUBLISHED') AND NEW.status='RETIRED')
+            OR (OLD.status='DRAFT' AND NEW.status='REVIEW')
+            OR (OLD.status='REVIEW' AND NEW.status='APPROVED')
+            OR (OLD.status='APPROVED' AND NEW.status='PUBLISHED')
+            OR (OLD.status='DRAFT' AND NEW.status='PUBLISHED'
+                AND (SELECT scope FROM contract_templates WHERE id=OLD.template_id)='personal')
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'invalid contract template version status transition');
         END;
         CREATE TABLE IF NOT EXISTS contract_versions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,6 +152,50 @@ def initialize_workflow() -> None:
             "CREATE INDEX IF NOT EXISTS ix_contract_templates_company_scope_owner "
             "ON contract_templates(company_id, scope, owner_user_id, active)"
         )
+        db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_scope_owner_insert
+        BEFORE INSERT ON contract_templates
+        WHEN NOT (
+            (NEW.scope='company' AND NEW.owner_user_id IS NULL)
+            OR (NEW.scope='personal' AND NEW.owner_user_id IS NOT NULL)
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'contract template scope/owner mismatch');
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_scope_owner_update
+        BEFORE UPDATE OF scope,owner_user_id ON contract_templates
+        WHEN NOT (
+            (NEW.scope='company' AND NEW.owner_user_id IS NULL)
+            OR (NEW.scope='personal' AND NEW.owner_user_id IS NOT NULL)
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'contract template scope/owner mismatch');
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_published_pointer_insert
+        BEFORE INSERT ON contract_templates
+        WHEN NEW.published_version IS NOT NULL AND (
+            NEW.published_version > NEW.current_version OR NOT EXISTS (
+                SELECT 1 FROM contract_template_versions v
+                WHERE v.company_id=NEW.company_id AND v.template_id=NEW.id
+                  AND v.version_number=NEW.published_version AND v.status='PUBLISHED'
+            )
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'published template pointer must reference a published version');
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_contract_template_published_pointer_update
+        BEFORE UPDATE OF published_version ON contract_templates
+        WHEN NEW.published_version IS NOT NULL AND (
+            NEW.published_version > NEW.current_version OR NOT EXISTS (
+                SELECT 1 FROM contract_template_versions v
+                WHERE v.company_id=NEW.company_id AND v.template_id=NEW.id
+                  AND v.version_number=NEW.published_version AND v.status='PUBLISHED'
+            )
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'published template pointer must reference a published version');
+        END;
+        """)
 
         contract_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(contracts)")
@@ -401,7 +466,10 @@ def list_template_versions(
 ):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
-        template = _template_for_company(db, template_id, company_id)
+        template = db.execute(
+            "SELECT * FROM contract_templates WHERE id=? AND company_id=?",
+            (template_id,company_id),
+        ).fetchone()
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
         _template_owner_required(template, actor)

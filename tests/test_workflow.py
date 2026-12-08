@@ -435,3 +435,105 @@ def test_republishing_retires_previous_published_version_in_history():
             (2,"PUBLISHED"),(1,"RETIRED")
         ]
         assert client.get("/api/templates?company_id=co-republish").json()[0]["published_version"] == 2
+
+
+
+def test_template_version_state_and_family_constraints_are_database_enforced():
+    with TestClient(app) as client:
+        template = client.post("/api/templates", json={
+            "company_id": "co-db-guards", "code": "DB-GUARD",
+            "name": "قالب کنترل پایگاه", "body": "متن کنترل"
+        })
+        assert template.status_code == 201
+        template_id = template.json()["id"]
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contract_templates SET scope='personal' WHERE id=?",
+                    (template_id,),
+                )
+            with pytest.raises(Exception):
+                db.execute(
+                    "UPDATE contract_templates SET published_version=1 WHERE id=?",
+                    (template_id,),
+                )
+
+        assert client.post(
+            f"/api/templates/{template_id}/submit?company_id=co-db-guards"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/approve?company_id=co-db-guards"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/publish?company_id=co-db-guards"
+        ).status_code == 200
+
+        with connect() as db:
+            with pytest.raises(Exception):
+                db.execute(
+                    """UPDATE contract_template_versions SET status='DRAFT'
+                       WHERE template_id=? AND version_number=1""",
+                    (template_id,),
+                )
+            with pytest.raises(Exception):
+                db.execute(
+                    "DELETE FROM contract_template_versions WHERE template_id=?",
+                    (template_id,),
+                )
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id=co-db-guards",
+            json={"name":"نسخه بعدی","body":"متن جدید","category":"عمومی"},
+        )
+        assert revision.status_code == 201
+
+
+def test_republishing_retires_previous_version_and_family_retirement_preserves_history():
+    with TestClient(app) as client:
+        template = client.post("/api/templates", json={
+            "company_id":"co-republish","code":"REP-1",
+            "name":"قالب نسخه یک","body":"متن نسخه یک"
+        }).json()
+        template_id = template["id"]
+        for action in ("submit","approve","publish"):
+            assert client.post(
+                f"/api/templates/{template_id}/{action}?company_id=co-republish"
+            ).status_code == 200
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id=co-republish",
+            json={"name":"قالب نسخه دو","body":"متن نسخه دو","category":"خدمات"}
+        )
+        assert revision.status_code == 201
+        for action in ("submit","approve","publish"):
+            assert client.post(
+                f"/api/templates/{template_id}/{action}?company_id=co-republish"
+            ).status_code == 200
+
+        history = client.get(
+            f"/api/templates/{template_id}/versions?company_id=co-republish"
+        ).json()
+        assert [(v["version_number"],v["status"]) for v in history] == [
+            (2,"PUBLISHED"),(1,"RETIRED")
+        ]
+        assert client.get("/api/templates?company_id=co-republish").json()[0]["published_version"] == 2
+
+        retired = client.post(
+            f"/api/templates/{template_id}/retire?company_id=co-republish"
+        )
+        assert retired.status_code == 200
+        assert retired.json()["retired"] is True
+        assert client.get("/api/templates?company_id=co-republish").json() == []
+        retired_history = client.get(
+            f"/api/templates/{template_id}/versions?company_id=co-republish"
+        )
+        assert retired_history.status_code == 200
+        assert [(v["version_number"],v["status"]) for v in retired_history.json()] == [
+            (2,"RETIRED"),(1,"RETIRED")
+        ]
+        retired_create = client.post(
+            f"/api/templates/{template_id}/contracts",
+            json={"company_id":"co-republish","contract_number":"REP-RETIRED",
+                  "title":"نباید ایجاد شود","created_by":"operator"}
+        )
+        assert retired_create.status_code == 404
