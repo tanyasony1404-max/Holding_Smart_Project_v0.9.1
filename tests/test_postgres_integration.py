@@ -7,6 +7,7 @@ import hmac
 import os
 import time
 import uuid
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -73,6 +74,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
+                "018_contract_obligations.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -97,11 +99,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_items','purchase_order_receipt_items',
                      'purchase_order_return_items','auth_users',
                      'company_memberships','auth_sessions','contract_documents','warehouses',
-                     'contract_requests','contract_template_versions'
+                     'contract_requests','contract_template_versions','contract_obligations'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 22
+            assert len(protected_tables) == 23
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
                 """SELECT
@@ -919,12 +921,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 17
+            assert len(versions) == 18
             assert [row["version"] for row in versions][-4:] == [
-                "014_contract_master_data.sql",
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
+                "018_contract_obligations.sql",
             ]
 
             function_owner = restored.execute(
@@ -1065,12 +1067,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 17
+            assert len(versions) == 18
             assert [row["version"] for row in versions][-4:] == [
-                "014_contract_master_data.sql",
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
+                "018_contract_obligations.sql",
             ]
 
             function_owner = restored.execute(
@@ -1222,3 +1224,102 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
 
 
 
+
+
+
+def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-obligation-" + uuid.uuid4().hex[:12]
+    other_company = "pg-obligation-other-" + uuid.uuid4().hex[:10]
+    email = "obligation-owner-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Obligation-Owner-Password-2026"
+
+    create_user_membership(email, "Obligation Owner", password, company, "specialist")
+    create_user_membership(email, "Obligation Owner", password, other_company, "specialist")
+
+    with TestClient(app) as client:
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "OBL-POSTGRES-001",
+            "title": "قرارداد دارای تعهد",
+        })
+        assert contract.status_code == 201
+        contract_id = contract.json()["id"]
+
+        due_date = date.today() + timedelta(days=10)
+        reminder_date = date.today() + timedelta(days=5)
+        created = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            headers=headers,
+            json={
+                "title": "تحویل گزارش دوره‌ای",
+                "obligation_type": "report",
+                "description": "ارسال گزارش عملکرد دوره اول",
+                "responsible_person": "مسئول قرارداد",
+                "due_date": due_date.isoformat(),
+                "reminder_date": reminder_date.isoformat(),
+            },
+        )
+        assert created.status_code == 201, created.text
+        obligation = created.json()
+        assert obligation["contract_id"] == contract_id
+        assert obligation["company_id"] == company
+        assert obligation["status"] == "open"
+        assert obligation["due_state"] == "upcoming"
+        assert obligation["days_to_due"] == 10
+
+        company_register = client.get(
+            f"/api/contract-obligations?company_id={company}&q=OBL-POSTGRES-001",
+            headers=headers,
+        )
+        assert company_register.status_code == 200
+        assert [row["id"] for row in company_register.json()] == [obligation["id"]]
+
+        other_register = client.get(
+            f"/api/contract-obligations?company_id={other_company}",
+            headers=headers,
+        )
+        assert other_register.status_code == 200
+        assert other_register.json() == []
+
+        wrong_company = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={other_company}",
+            headers=headers,
+            json={
+                "title": "تعهد غیرمجاز بین‌شرکتی",
+                "due_date": due_date.isoformat(),
+            },
+        )
+        assert wrong_company.status_code == 404
+
+        in_progress = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation['id']}/transition"
+            f"?company_id={company}&target=in_progress",
+            headers=headers,
+            json={},
+        )
+        assert in_progress.status_code == 200
+        assert in_progress.json()["status"] == "in_progress"
+
+        completed = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation['id']}/transition"
+            f"?company_id={company}&target=completed",
+            headers=headers,
+            json={"resolution_note": "گزارش دریافت و بررسی شد"},
+        )
+        assert completed.status_code == 200
+        assert completed.json()["status"] == "completed"
+        assert completed.json()["due_state"] == "resolved"
+        assert completed.json()["resolution_note"] == "گزارش دریافت و بررسی شد"
+
+        terminal = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation['id']}/transition"
+            f"?company_id={company}&target=in_progress",
+            headers=headers,
+            json={},
+        )
+        assert terminal.status_code == 409

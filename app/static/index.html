@@ -71,6 +71,36 @@
           </div>
           <div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شماره</th><th>عنوان</th><th>طرف قرارداد</th><th>نوع</th><th>مبلغ</th><th>پایان</th><th>وضعیت</th><th>نسخه</th><th>اقدام</th></tr></thead><tbody id="contracts-table"><tr><td colspan="10">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div>
         </div>
+        <div class="panel" id="contract-obligation-register">
+          <div class="panel-heading">
+            <div><h2>دفتر تعهدات و سررسیدهای شرکت</h2><p class="muted">تعهدهای باز، معوق، موعد امروز و تعهدهای انجام‌شده</p></div>
+            <button id="refresh-contract-obligations" type="button">بروزرسانی</button>
+          </div>
+          <div class="form-grid">
+            <label>جست‌وجو<input id="contract-obligation-search" placeholder="شماره قرارداد، عنوان تعهد یا مسئول"></label>
+            <label>وضعیت<select id="contract-obligation-status"><option value="">همه وضعیت‌ها</option><option value="open">باز</option><option value="in_progress">در حال انجام</option><option value="completed">انجام‌شده</option><option value="waived">صرف‌نظرشده</option></select></label>
+            <label class="check"><input id="contract-obligation-overdue-only" type="checkbox"> فقط تعهدهای معوق</label>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>شماره قرارداد</th><th>تعهد</th><th>نوع</th><th>مسئول</th><th>سررسید</th><th>یادآوری</th><th>وضعیت زمانی</th><th>وضعیت اجرا</th><th>اقدام</th></tr></thead><tbody id="contract-obligations-table"><tr><td colspan="9">برای مشاهده، شرکت را انتخاب و بروزرسانی کنید.</td></tr></tbody></table></div>
+          <p class="muted">تاریخ یادآوری در این دفتر به‌صورت هشدار داخل سامانه نمایش داده می‌شود؛ ارسال خودکار پیامک یا ایمیل در این نسخه فعال نیست.</p>
+        </div>
+        <div id="contract-obligation-selected-panel" class="panel hidden">
+          <div class="panel-heading"><div><h2>تعهدهای قرارداد انتخاب‌شده</h2><p class="muted" id="contract-obligation-selected-label"></p></div><button type="button" id="close-contract-obligation-selected">بستن</button></div>
+          <form id="contract-obligation-form" class="form-grid">
+            <input name="company_id" type="hidden">
+            <input name="contract_id" type="hidden">
+            <h3 class="wide">ثبت تعهد جدید</h3>
+            <label class="wide">عنوان تعهد<input name="title" maxlength="240" required></label>
+            <label>نوع تعهد<select name="obligation_type"><option value="other">سایر</option><option value="delivery">تحویل کالا / خدمت</option><option value="payment">پرداخت</option><option value="report">گزارش و مستندات</option><option value="insurance">بیمه و ضمانت</option><option value="renewal">تمدید و تجدید</option></select></label>
+            <label>مسئول پیگیری<input name="responsible_person" maxlength="160"></label>
+            <label>تاریخ سررسید<input name="due_date" type="date" required></label>
+            <label>تاریخ یادآوری<input name="reminder_date" type="date"></label>
+            <label class="wide">شرح تعهد<textarea name="description" rows="3" maxlength="4000"></textarea></label>
+            <button class="primary wide">ثبت تعهد و سررسید</button>
+          </form>
+          <div id="contract-obligation-result" class="result" aria-live="polite"></div>
+          <div class="table-wrap"><table><thead><tr><th>عنوان</th><th>نوع</th><th>مسئول</th><th>سررسید</th><th>یادآوری</th><th>وضعیت</th><th>نتیجه / توضیح</th></tr></thead><tbody id="contract-obligation-selected-table"><tr><td colspan="7">برای این قرارداد تعهدی ثبت نشده است.</td></tr></tbody></table></div>
+        </div>
         <form id="contract-version-form" class="panel form-grid">
           <h2 class="wide">ایجاد نسخه جدید قرارداد</h2>
           <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
