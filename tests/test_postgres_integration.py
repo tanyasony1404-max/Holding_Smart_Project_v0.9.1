@@ -1571,7 +1571,7 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         })
         assert parent.status_code == 201, parent.text
         parent_id = int(parent.json()["id"])
-        parent_base_text = "متن کامل و دقیق نسخه مبنای قرارداد مادر PostgreSQL"
+        parent_base_text = "متن مبنای PostgreSQL:" + ("پ" * 50001)
         parent_version_response = client.post(
             f"/api/contracts/{parent_id}/versions?company_id={company}",
             headers=headers["author"],
@@ -1609,7 +1609,7 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
             "reason": "تکمیل توافق",
             "change_summary": "افزودن پیوست فنی",
             "before_text": parent_base_text,
-            "after_text": "متن الحاقیه و پیوست فنی",
+            "after_text": "متن الحاقیه بلند PostgreSQL:" + ("ت" * 50001),
         }
         created = client.post(
             f"/api/contracts/{parent_id}/amendments?company_id={company}",
