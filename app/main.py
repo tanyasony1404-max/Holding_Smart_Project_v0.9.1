@@ -178,7 +178,7 @@ def list_contracts(
         return [dict(row) for row in rows]
 
 
-@app.post("/api/contracts/{contract_id}/transition", response_model=ContractOut)
+@app.post("/api/contracts/{contract_id}/transition", response_model=ContractResponse)
 def change_contract_status(
     contract_id: int,
     company_id: str = Query(min_length=1, max_length=80),
