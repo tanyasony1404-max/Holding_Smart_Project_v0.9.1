@@ -98,8 +98,16 @@ CREATE OR REPLACE FUNCTION guard_contract_archive_signature_review()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, holding_private
-AS $$
+AS $
 BEGIN
+    -- Lifecycle status is no longer the archive command. Reject legacy clients
+    -- that try to archive by changing status, including direct SQL and dual-field
+    -- updates. Existing historical rows are left untouched by this transition guard.
+    IF NEW.status='archived' AND OLD.status IS DISTINCT FROM 'archived' THEN
+        RAISE EXCEPTION 'legacy status-based archive is disabled; use archive_status'
+            USING ERRCODE='check_violation';
+    END IF;
+
     IF NEW.archive_status='archived' AND OLD.archive_status IS DISTINCT FROM 'archived' THEN
         IF NOT EXISTS (
             SELECT 1 FROM public.contract_signatures s
@@ -136,8 +144,26 @@ END;
 $$;
 
 CREATE TRIGGER trg_contracts_archive_signature_gate
-BEFORE UPDATE OF archive_status ON contracts
+BEFORE UPDATE OF archive_status,status ON contracts
 FOR EACH ROW EXECUTE FUNCTION guard_contract_archive_signature_review();
+
+CREATE OR REPLACE FUNCTION reject_new_contract_with_legacy_archive_status()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, holding_private
+AS $
+BEGIN
+    IF NEW.status='archived' THEN
+        RAISE EXCEPTION 'new contracts cannot use the legacy archived lifecycle status; use archive_status after approval'
+            USING ERRCODE='check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$;
+
+CREATE TRIGGER trg_contracts_reject_legacy_archive_insert
+BEFORE INSERT ON contracts
+FOR EACH ROW EXECUTE FUNCTION reject_new_contract_with_legacy_archive_status();
 
 REVOKE UPDATE, DELETE ON contract_signature_reviews FROM PUBLIC;
 REVOKE UPDATE, DELETE ON contract_signature_reviews FROM holding_app;
