@@ -236,6 +236,11 @@ def create_contract_amendment(
         ).fetchone()
         if parent_version is None:
             raise HTTPException(409, "Snapshot نسخه تأییدشده قرارداد مادر در دسترس نیست")
+        if payload.before_text != str(parent_version["body_snapshot"]):
+            raise HTTPException(
+                409,
+                "متن قبل از تغییر باید دقیقاً با متن نسخه مبنای تأییدشده قرارداد مادر یکسان باشد",
+            )
 
         template = db.execute(
             "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1",
