@@ -51,7 +51,7 @@ def create_approved_parent(client, company_id, number="PARENT-001"):
     return parent
 
 
-def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypatch):
+def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
     with TestClient(app) as client:
         company = "company-amendment-test"
