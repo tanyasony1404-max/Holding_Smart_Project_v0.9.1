@@ -1522,6 +1522,9 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         "author": ("amd-author-" + suffix + "@example.com", uuid.uuid4().hex + "A!", "specialist"),
         "reviewer": ("amd-reviewer-" + suffix + "@example.com", uuid.uuid4().hex + "B!", "manager"),
         "publisher": ("amd-publisher-" + suffix + "@example.com", uuid.uuid4().hex + "C!", "senior_manager"),
+        "legal": ("amd-legal-" + suffix + "@example.com", uuid.uuid4().hex + "E!", "manager"),
+        "finance": ("amd-finance-" + suffix + "@example.com", uuid.uuid4().hex + "F!", "manager"),
+        "executive": ("amd-executive-" + suffix + "@example.com", uuid.uuid4().hex + "G!", "senior_manager"),
         "outsider": ("amd-outsider-" + suffix + "@example.com", uuid.uuid4().hex + "D!", "manager"),
     }
 
@@ -1568,11 +1571,20 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         })
         assert parent.status_code == 201, parent.text
         parent_id = int(parent.json()["id"])
-        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
-            admin.execute(
-                "UPDATE contracts SET status='approved',approved_version=current_version WHERE id=%s",
-                (parent_id,),
+        parent_submit = client.post(
+            f"/api/contracts/{parent_id}/submit?company_id={company}",
+            headers=headers["author"],
+        )
+        assert parent_submit.status_code == 200, parent_submit.text
+        for stage in ("legal", "finance", "executive"):
+            decision = client.post(
+                f"/api/contracts/{parent_id}/approvals?company_id={company}",
+                headers=headers[stage],
+                json={"stage": stage, "approver_id": "untrusted-client-value", "decision": "approved"},
             )
+            assert decision.status_code == 200, decision.text
+
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
             base_version = admin.execute(
                 "SELECT title_snapshot,body_snapshot FROM contract_versions WHERE contract_id=%s AND version_number=1",
                 (parent_id,),
