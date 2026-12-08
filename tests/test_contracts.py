@@ -41,7 +41,17 @@ def test_archive_is_blocked_until_current_version_approved():
             assert decision.status_code == 200
         archived = client.post(f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a")
         assert archived.status_code == 200
-        assert archived.json()["status"] == "archived"
+        assert archived.json()["status"] == "approved"
+        assert archived.json()["archive_status"] == "archived"
+        assert archived.json()["archived_at"]
+        assert archived.json()["archived_by"] == "development-archive"
+        assert client.get("/api/contracts?company_id=company-a&status=archived").json()[0]["id"] == item["id"]
+        assert client.get("/api/contracts?company_id=company-a&archive_status=archived").json()[0]["id"] == item["id"]
+        assert client.get("/api/contracts?company_id=company-a&archive_status=active").json() == []
+        duplicate_archive = client.post(f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a")
+        assert duplicate_archive.status_code == 409
+        post_archive_transition = client.post(f"/api/contracts/{item['id']}/transition?target=review&company_id=company-a")
+        assert post_archive_transition.status_code == 409
 
 
 def test_duplicate_contract_number_within_company_is_rejected():
