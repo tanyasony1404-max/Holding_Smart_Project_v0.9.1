@@ -14,7 +14,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .auth import authorize_company, current_actor_optional
+from .auth import authorize_company, current_actor_optional, require_actor
 from .audit import write_audit
 from .database import connect, is_postgres
 from .documents import EncryptedDocumentStore
@@ -46,6 +46,19 @@ class SignatureEvidenceCreate(BaseModel):
         return self
 
 
+class SignatureEvidenceReview(BaseModel):
+    decision: Literal["accepted", "rejected"]
+    review_note: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("review_note")
+    @classmethod
+    def trim_review_note(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("شرح بررسی الزامی است")
+        return value
+
+
 class SignatureEvidenceResponse(BaseModel):
     id: str
     company_id: str
@@ -61,6 +74,10 @@ class SignatureEvidenceResponse(BaseModel):
     verification_status: Literal["recorded_unverified"]
     recorded_by: str
     created_at: datetime
+    review_status: Literal["pending_review", "accepted", "rejected"] = "pending_review"
+    last_reviewed_by: str | None = None
+    last_reviewed_at: datetime | None = None
+    review_note: str | None = None
 
 
 def initialize_contract_signatures() -> None:
@@ -133,6 +150,89 @@ def initialize_contract_signatures() -> None:
         BEFORE DELETE ON contract_signatures
         BEGIN
             SELECT RAISE(ABORT, 'contract signature evidence cannot be deleted');
+        END;
+
+        CREATE TABLE IF NOT EXISTS contract_signature_reviews (
+            id TEXT PRIMARY KEY,
+            company_id TEXT NOT NULL,
+            contract_id INTEGER NOT NULL,
+            signature_id TEXT NOT NULL REFERENCES contract_signatures(id) ON DELETE RESTRICT,
+            version_number INTEGER NOT NULL CHECK(version_number > 0),
+            decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected')),
+            review_note TEXT NOT NULL CHECK(length(trim(review_note)) > 0),
+            reviewed_by TEXT NOT NULL CHECK(length(trim(reviewed_by)) > 0),
+            reviewed_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(company_id,contract_id)
+                REFERENCES contracts(company_id,id) ON DELETE RESTRICT,
+            FOREIGN KEY(contract_id,version_number)
+                REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT,
+            UNIQUE(signature_id,reviewed_by)
+        );
+        CREATE INDEX IF NOT EXISTS ix_contract_signature_reviews_latest
+            ON contract_signature_reviews(signature_id,reviewed_at,id);
+
+        CREATE TRIGGER IF NOT EXISTS trg_contract_signature_reviews_insert_guard
+        BEFORE INSERT ON contract_signature_reviews
+        WHEN NOT EXISTS (
+            SELECT 1
+            FROM contract_signatures s
+            JOIN contracts c ON c.id=s.contract_id AND c.company_id=s.company_id
+            WHERE s.id=NEW.signature_id
+              AND s.company_id=NEW.company_id
+              AND s.contract_id=NEW.contract_id
+              AND s.version_number=NEW.version_number
+              AND s.recorded_by <> NEW.reviewed_by
+              AND c.status='approved'
+              AND c.approved_version=c.current_version
+              AND c.current_version=NEW.version_number
+              AND c.archive_status='active'
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'signature review requires a different reviewer and the exact approved active version');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_contract_signature_reviews_no_update
+        BEFORE UPDATE ON contract_signature_reviews
+        BEGIN
+            SELECT RAISE(ABORT, 'contract signature reviews are immutable');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_contract_signature_reviews_no_delete
+        BEFORE DELETE ON contract_signature_reviews
+        BEGIN
+            SELECT RAISE(ABORT, 'contract signature reviews cannot be deleted');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_contracts_archive_signature_gate
+        BEFORE UPDATE OF archive_status ON contracts
+        WHEN NEW.archive_status='archived' AND OLD.archive_status<>'archived'
+         AND (
+            NOT EXISTS (
+                SELECT 1 FROM contract_signatures s
+                WHERE s.company_id=NEW.company_id
+                  AND s.contract_id=NEW.id
+                  AND s.version_number=NEW.current_version
+            )
+            OR EXISTS (
+                SELECT 1 FROM contract_signatures s
+                WHERE s.company_id=NEW.company_id
+                  AND s.contract_id=NEW.id
+                  AND s.version_number=NEW.current_version
+                  AND NOT EXISTS (
+                    SELECT 1 FROM contract_signature_reviews r
+                    WHERE r.signature_id=s.id
+                      AND r.id=(
+                        SELECT r2.id FROM contract_signature_reviews r2
+                        WHERE r2.signature_id=s.id
+                        ORDER BY r2.reviewed_at DESC,r2.id DESC LIMIT 1
+                      )
+                      AND r.decision='accepted'
+                  )
+            )
+         )
+        BEGIN
+            SELECT RAISE(ABORT, 'contract cannot be archived until every current-version signature evidence item is accepted by an independent reviewer');
         END;
         """)
 
@@ -267,9 +367,142 @@ def list_contract_signature_evidence(
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
         rows = db.execute(
-            """SELECT * FROM contract_signatures
-               WHERE company_id=? AND contract_id=?
-               ORDER BY signed_at ASC,created_at ASC,id ASC""",
+            """SELECT s.*,
+                      COALESCE((
+                          SELECT r.decision FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ),'pending_review') AS review_status,
+                      (
+                          SELECT r.reviewed_by FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ) AS last_reviewed_by,
+                      (
+                          SELECT r.reviewed_at FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ) AS last_reviewed_at,
+                      (
+                          SELECT r.review_note FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ) AS review_note
+               FROM contract_signatures s
+               WHERE s.company_id=? AND s.contract_id=?
+               ORDER BY s.signed_at ASC,s.created_at ASC,s.id ASC""",
             (company_id, contract_id),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+
+def require_contract_signature_approval(
+    db, company_id: str, contract_id: int, version_number: int
+) -> None:
+    """Fail closed unless every current-version evidence item has a latest accepted review."""
+    rows = db.execute(
+        """SELECT s.id,
+                  COALESCE((
+                      SELECT r.decision FROM contract_signature_reviews r
+                      WHERE r.signature_id=s.id
+                      ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                  ),'pending_review') AS review_status
+           FROM contract_signatures s
+           WHERE s.company_id=? AND s.contract_id=? AND s.version_number=?
+           ORDER BY s.id""",
+        (company_id, contract_id, version_number),
+    ).fetchall()
+    if not rows or any(row["review_status"] != "accepted" for row in rows):
+        raise HTTPException(
+            409,
+            "بایگانی مجاز نیست؛ برای نسخه جاری باید شواهد امضا ثبت و آخرین بررسی مستقل همه آن‌ها پذیرفته شده باشد",
+        )
+
+
+@router.post(
+    "/contracts/{contract_id}/signatures/{evidence_id}/review",
+    response_model=SignatureEvidenceResponse,
+)
+def review_contract_signature_evidence(
+    contract_id: int,
+    evidence_id: str,
+    payload: SignatureEvidenceReview,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] = Depends(require_actor),
+):
+    with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "manager")
+        contract = _signature_for_contract(db, company_id, contract_id, lock=True)
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        if contract["archive_status"] == "archived" or contract["status"] == "archived":
+            raise HTTPException(409, "برای قرارداد بایگانی‌شده بررسی مدرک امضا مجاز نیست")
+        if (
+            contract["status"] != "approved"
+            or contract["approved_version"] != contract["current_version"]
+        ):
+            raise HTTPException(409, "بررسی مدرک فقط برای نسخه جاریِ تأییدشده مجاز است")
+
+        evidence = db.execute(
+            """SELECT * FROM contract_signatures
+               WHERE id=? AND company_id=? AND contract_id=? AND version_number=?""",
+            (evidence_id, company_id, contract_id, contract["current_version"]),
+        ).fetchone()
+        if evidence is None:
+            raise HTTPException(404, "مدرک امضا برای نسخه جاری یافت نشد")
+        reviewer = str(actor["email"]).strip().lower()
+        if reviewer == str(evidence["recorded_by"]).strip().lower():
+            raise HTTPException(409, "ثبت‌کننده مدرک نمی‌تواند بررسی‌کننده همان مدرک باشد")
+        review_id = uuid.uuid4().hex
+        reviewed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        try:
+            db.execute(
+                """INSERT INTO contract_signature_reviews(
+                       id,company_id,contract_id,signature_id,version_number,
+                       decision,review_note,reviewed_by,reviewed_at
+                   ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    review_id, company_id, contract_id, evidence_id,
+                    contract["current_version"], payload.decision,
+                    payload.review_note, reviewer, reviewed_at,
+                ),
+            )
+        except Exception as exc:
+            message = str(exc).lower()
+            if "unique" in message or "duplicate key" in message:
+                raise HTTPException(409, "این کاربر قبلاً مدرک امضا را بررسی کرده است") from exc
+            if "signature review" in message:
+                raise HTTPException(409, "شرایط بررسی مستقل یا اتصال مدرک به نسخه جاری برقرار نیست") from exc
+            raise
+
+        write_audit(
+            db,
+            company_id=company_id,
+            actor=actor,
+            entity_type="contract_signature",
+            entity_id=evidence_id,
+            action="contract.signature_evidence_reviewed",
+            version_number=contract["current_version"],
+            details={
+                "contract_id": contract_id,
+                "review_id": review_id,
+                "decision": payload.decision,
+                "review_note": payload.review_note,
+                "reviewed_by": reviewer,
+            },
+        )
+        row = db.execute(
+            """SELECT s.*,
+                      r.decision AS review_status,
+                      r.reviewed_by AS last_reviewed_by,
+                      r.reviewed_at AS last_reviewed_at,
+                      r.review_note AS review_note
+               FROM contract_signatures s
+               JOIN contract_signature_reviews r ON r.id=?
+               WHERE s.id=? AND s.company_id=? AND s.contract_id=?""",
+            (review_id, evidence_id, company_id, contract_id),
+        ).fetchone()
+        return dict(row)
