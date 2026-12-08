@@ -189,7 +189,7 @@ assert.equal(calls.filter(call => call === "metrics").length, 1);
         text=True,
     )
 
-def test_signature_register_ui_access_matches_company_roles():
+def test_signature_register_ui_access_matches_company_roles_and_versions():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is required for the signature register access test.")
@@ -200,25 +200,55 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
-const start = source.indexOf("function canManageSignatureEvidence(companyId=activeCompanyId)");
-const end = source.indexOf("function updateSignatureEvidenceAccess()", start);
-assert.ok(start >= 0 && end > start, "signature evidence role guard was not found");
-const guardSource = source.slice(start, end) + ";canManageSignatureEvidence";
+const guardStart = source.indexOf("function canManageSignatureEvidence(companyId=activeCompanyId)");
+const guardEnd = source.indexOf("function updateSignatureEvidenceAccess()", guardStart);
+const actionsStart = source.indexOf("function signatureEvidenceReviewActions(row,companyId=activeCompanyId)");
+const actionsEnd = source.indexOf("async function loadContractSignatures()", actionsStart);
+assert.ok(guardStart >= 0 && guardEnd > guardStart, "signature evidence role guards were not found");
+assert.ok(actionsStart >= 0 && actionsEnd > actionsStart, "version-aware review renderer was not found");
+
 const roleOrder = {user:0,specialist:1,manager:2,senior_manager:3};
-const activeCompanyRoles = new Map([["co-user","user"],["co-specialist","specialist"],["co-manager","manager"],["co-senior","senior_manager"]]);
+const activeCompanyRoles = new Map([
+  ["co-user","user"],["co-specialist","specialist"],
+  ["co-manager","manager"],["co-senior","senior_manager"]
+]);
 const context = {
-  roleOrder,
-  activeCompanyRoles,
-  authRequired: true,
-  activeCompanyId: "co-user"
+  roleOrder, activeCompanyRoles, authRequired:true,
+  activeCompanyId:"co-user", sessionToken:null,
+  escapeHtml:value=>String(value)
 };
-const canManage = vm.runInNewContext(guardSource, context);
-assert.equal(canManage("co-user"), false);
-assert.equal(canManage("co-specialist"), false);
-assert.equal(canManage("co-manager"), true);
-assert.equal(canManage("co-senior"), true);
+const sourceToEvaluate =
+  source.slice(guardStart, guardEnd) + "\\n" +
+  source.slice(actionsStart, actionsEnd) +
+  "\\n({canManageSignatureEvidence,canReviewSignatureEvidence,signatureEvidenceReviewActions})";
+const api = vm.runInNewContext(sourceToEvaluate, context);
+
+assert.equal(api.canManageSignatureEvidence("co-user"), false);
+assert.equal(api.canManageSignatureEvidence("co-specialist"), false);
+assert.equal(api.canManageSignatureEvidence("co-manager"), true);
+assert.equal(api.canReviewSignatureEvidence("co-manager"), false, "review requires an authenticated session");
+assert.equal(api.signatureEvidenceReviewActions(
+  {id:"old",version_number:1,current_version_number:2,review_status:"pending_review"},"co-manager"
+).includes("data-signature-review"), false, "historical evidence must never expose review actions");
+
+context.sessionToken = "authenticated-manager-session";
+assert.equal(api.canReviewSignatureEvidence("co-manager"), true);
+assert.equal(api.canReviewSignatureEvidence("co-user"), false);
+assert.equal(api.signatureEvidenceReviewActions(
+  {id:"current",version_number:2,current_version_number:2,review_status:"pending_review"},"co-manager"
+).includes("data-signature-review='accepted'"), true);
+
 context.authRequired = false;
-assert.equal(canManage("co-user"), true, "local development mode should not require an authenticated role");
+context.sessionToken = null;
+assert.equal(api.canManageSignatureEvidence("co-user"), true, "local development may register evidence");
+assert.equal(api.canReviewSignatureEvidence("co-user"), false, "local development must still require a signed-in reviewer");
+assert.equal(api.signatureEvidenceReviewActions(
+  {id:"current",version_number:2,current_version_number:2,review_status:"pending_review"},"co-user"
+).includes("data-signature-login"), true, "unauthenticated development users need a visible login path");
+
+context.sessionToken = "authenticated-user-session";
+assert.equal(api.canManageSignatureEvidence("co-user"), false, "an authenticated lower role must not inherit development manager access");
+assert.equal(api.canReviewSignatureEvidence("co-user"), false);
 """
     subprocess.run(
         [node, "-e", script, str(app_js)],
@@ -226,4 +256,3 @@ assert.equal(canManage("co-user"), true, "local development mode should not requ
         capture_output=True,
         text=True,
     )
-
