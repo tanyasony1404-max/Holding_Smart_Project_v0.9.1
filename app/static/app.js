@@ -189,16 +189,18 @@ const amendmentTypeLabels={
   supplemental:"تکمیلی",modifying:"اصلاح مفاد",replacement:"جایگزینی مفاد",
   termination:"خاتمه / فسخ توافقی",other:"سایر"
 };
+let amendmentTemplateRows=[];
 async function loadAmendmentTemplateOptions(companyId){
   const select=$("#contract-amendment-template");
   select.innerHTML="<option value=''>در حال بارگذاری…</option>";
+  amendmentTemplateRows=[];
   try{
     const rows=await request("/api/templates?company_id="+encodeURIComponent(companyId));
-    const published=rows.filter(row=>row.active!==0&&row.published_version!==null&&row.published_version!==undefined);
-    select.innerHTML=published.length
-      ?"<option value=''>انتخاب الگوی منتشرشده</option>"+published.map(row=>"<option value='"+escapeHtml(row.id)+"'>"+escapeHtml(row.name)+" · نسخه "+escapeHtml(row.published_version)+" · "+escapeHtml(row.category||"عمومی")+"</option>").join("")
+    amendmentTemplateRows=rows.filter(row=>row.active!==0&&row.published_version!==null&&row.published_version!==undefined);
+    select.innerHTML=amendmentTemplateRows.length
+      ?"<option value=''>انتخاب الگوی منتشرشده</option>"+amendmentTemplateRows.map(row=>"<option value='"+escapeHtml(row.id)+"'>"+escapeHtml(row.published_name||row.name)+" · نسخه "+escapeHtml(row.published_version)+" · "+escapeHtml(row.published_category||row.category||"عمومی")+"</option>").join("")
       :"<option value=''>الگوی منتشرشده‌ای برای این شرکت در دسترس نیست</option>";
-    select.disabled=!published.length;
+    select.disabled=!amendmentTemplateRows.length;
   }catch(err){
     select.innerHTML="<option value=''>خطا در بارگذاری الگوها</option>";
     select.disabled=true;
@@ -459,6 +461,14 @@ $("#contract-amendments-table").addEventListener("click",async e=>{
   if(!button)return;
   try{await openAmendmentChildContract(Number(button.dataset.amendmentOpenChild))}
   catch(err){toast(err.message)}
+});
+$("#contract-amendment-template").addEventListener("change",()=>{
+  const template=amendmentTemplateRows.find(row=>Number(row.id)===Number($("#contract-amendment-template").value));
+  if(template&&typeof template.published_body==="string"&&template.published_body.trim()){
+    $("#contract-amendment-form [name=after_text]").value=template.published_body;
+    $("#contract-amendment-result").textContent=
+      "متن نسخه منتشرشده "+template.published_version+" الگو در متن پیشنهادی بارگذاری شد؛ تغییرات نهایی را اعمال و بازبینی کنید.";
+  }
 });
 $("#contract-amendment-form").addEventListener("submit",async e=>{
   e.preventDefault();
