@@ -61,7 +61,7 @@ def test_request_creation_tracking_search_and_tenant_scope():
         assert [item["id"] for item in filtered.json()] == [row["id"]]
 
         searched = client.get(
-            "/api/contract-requests?company_id=request-company&q=%D8%AE%D8%AF%D9%85%D8%A7%D8%AA"
+            "/api/contract-requests?company_id=request-company&q=%D8%B3%D8%A7%D9%85%D8%A7%D9%86%D9%87"
         )
         assert searched.status_code == 200
         assert [item["id"] for item in searched.json()] == [row["id"]]
@@ -133,11 +133,11 @@ def test_request_review_requires_manager_role(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     email = "request-specialist@example.test"
     password = "Request-Role-Test-Password-2026"
-    create_user_membership(
-        email, "Contract Request Specialist", password,
-        "request-company", "specialist"
-    )
     with TestClient(app) as client:
+        create_user_membership(
+            email, "Contract Request Specialist", password,
+            "request-company", "specialist"
+        )
         login = client.post("/api/auth/login", json={"email": email, "password": password})
         assert login.status_code == 200
         headers = {"Authorization": "Bearer " + login.json()["access_token"]}
