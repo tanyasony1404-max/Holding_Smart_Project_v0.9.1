@@ -203,7 +203,7 @@ const source = fs.readFileSync(process.argv[1], "utf8");
 const guardStart = source.indexOf("function canManageSignatureEvidence(companyId=activeCompanyId)");
 const guardEnd = source.indexOf("function updateSignatureEvidenceAccess()", guardStart);
 const actionsStart = source.indexOf("function signatureEvidenceReviewActions(row,companyId=activeCompanyId)");
-const actionsEnd = source.indexOf("async function loadContractSignatures()", actionsStart);
+const actionsEnd = source.indexOf("function updateSignatureEvidenceAccess()", actionsStart);
 assert.ok(guardStart >= 0 && guardEnd > guardStart, "signature evidence role guards were not found");
 assert.ok(actionsStart >= 0 && actionsEnd > actionsStart, "version-aware review renderer was not found");
 
