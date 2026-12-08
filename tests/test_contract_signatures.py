@@ -99,6 +99,23 @@ def test_signature_evidence_is_bound_to_approved_version_and_document_hash(monke
         assert listed.status_code == 200
         assert [row["id"] for row in listed.json()] == [evidence["id"]]
 
+        # One signed-copy file may contain several authorized signers.
+        second_signer = signature_payload(signed_copy["id"])
+        second_signer["signer_name"] = "نماینده دوم طرف قرارداد"
+        second_signer["signer_capacity"] = "عضو هیئت‌مدیره"
+        second_signer["authority_reference"] = "مصوبه-اختیار-آزمون-002"
+        second_response = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=second_signer,
+        )
+        assert second_response.status_code == 201, second_response.text
+        listed_after_second = client.get(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+        )
+        assert {row["id"] for row in listed_after_second.json()} == {
+            evidence["id"], second_response.json()["id"]
+        }
+
         wrong_company = client.get(
             f"/api/contracts/{contract['id']}/signatures?company_id=other-company"
         )
