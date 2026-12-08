@@ -1,8 +1,10 @@
+import base64
 import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth import create_user_membership
 from app.database import DB_PATH, connect
 from app.main import app
 
@@ -56,6 +58,49 @@ def test_amendment_creates_new_child_and_keeps_parent_version_immutable(monkeypa
         template_id = publish_template(client, company)
         parent = create_approved_parent(client, company)
         parent_id = int(parent["id"])
+
+        document_key = base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
+        monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", document_key)
+        monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "archived-parent-documents"))
+        uploaded = client.post(
+            f"/api/contracts/{parent_id}/documents?company_id={company}",
+            files={"file": ("parent-signed.pdf", b"%PDF-1.7\\nSigned parent contract\\n", "application/pdf")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        evidence = client.post(
+            f"/api/contracts/{parent_id}/signatures?company_id={company}",
+            json={
+                "signer_name": "نماینده قرارداد مادر",
+                "signer_capacity": "نماینده مجاز",
+                "authority_reference": "مرجع اختیار آزمون",
+                "signing_method": "manual",
+                "signed_at": "2026-12-08T12:00:00+03:30",
+                "evidence_document_id": uploaded.json()["id"],
+            },
+        )
+        assert evidence.status_code == 201, evidence.text
+        reviewer_email = "reviewer-" + __import__("uuid").uuid4().hex[:12] + "@example.com"
+        reviewer_password = __import__("uuid").uuid4().hex + "A!"
+        create_user_membership(
+            reviewer_email, "Amendment Parent Reviewer", reviewer_password, company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": reviewer_password
+        })
+        assert login.status_code == 200, login.text
+        reviewed = client.post(
+            f"/api/contracts/{parent_id}/signatures/{evidence.json()['id']}/review?company_id={company}",
+            headers={"Authorization": "Bearer " + login.json()["access_token"]},
+            json={"decision": "accepted", "review_note": "مدرک نسخه مبنا بررسی شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        archived = client.post(
+            f"/api/contracts/{parent_id}/transition?target=archived&company_id={company}"
+        )
+        assert archived.status_code == 200, archived.text
+        parent = archived.json()
+        assert parent["archive_status"] == "archived"
+        assert parent["status"] == "approved"
 
         with connect() as db:
             before_parent = dict(db.execute(
