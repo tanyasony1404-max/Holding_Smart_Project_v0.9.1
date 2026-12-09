@@ -148,6 +148,19 @@
             <button class="primary wide">ثبت تعهد و سررسید</button>
           </form>
           <div id="contract-obligation-result" class="result" aria-live="polite"></div>
+          <section id="contract-obligation-edit-panel" class="panel hidden">
+            <h3>ویرایش تعهد</h3>
+            <form id="contract-obligation-edit-form" class="form-grid">
+              <input type="hidden" name="company_id"><input type="hidden" name="obligation_id">
+              <label class="wide">عنوان تعهد<input name="title" maxlength="240" required></label>
+              <label>نوع تعهد<select name="obligation_type"><option value="delivery">تحویل</option><option value="payment">پرداخت</option><option value="report">گزارش</option><option value="insurance">بیمه و ضمانت</option><option value="renewal">تمدید</option><option value="other">سایر</option></select></label>
+              <label>مسئول پیگیری<input name="responsible_person" maxlength="160"></label>
+              <label>تاریخ سررسید<input name="due_date" type="date" required></label>
+              <label>تاریخ یادآوری<input name="reminder_date" type="date"></label>
+              <label class="wide">شرح تعهد<textarea name="description" rows="3" maxlength="4000"></textarea></label>
+              <div class="wide toolbar"><button class="primary" type="submit">ذخیره ویرایش</button><button id="contract-obligation-edit-cancel" type="button">انصراف</button></div>
+            </form>
+          </section>
           <div class="table-wrap"><table><thead><tr><th>عنوان</th><th>نوع</th><th>مسئول</th><th>سررسید</th><th>یادآوری</th><th>وضعیت</th><th>نتیجه / توضیح</th></tr></thead><tbody id="contract-obligation-selected-table"><tr><td colspan="7">برای این قرارداد تعهدی ثبت نشده است.</td></tr></tbody></table></div>
         </div>
         <form id="contract-version-form" class="panel form-grid">
