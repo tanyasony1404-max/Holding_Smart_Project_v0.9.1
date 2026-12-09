@@ -232,3 +232,75 @@ def test_contract_obligation_database_prevents_cross_contract_reassignment():
                     "UPDATE contract_obligations SET contract_id=? WHERE id=?",
                     (second["id"], created.json()["id"]),
                 )
+
+
+
+def test_contract_obligation_register_filters_due_reminders_only_for_open_items():
+    with TestClient(app) as client:
+        company = "company-reminder-filter"
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "REM-001",
+            "title": "قرارداد آزمون یادآوری",
+        }).json()
+        contract_id = contract["id"]
+        due = date.today() + timedelta(days=5)
+
+        due_reminder = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            json={
+                "title": "یادآوری موعدشده",
+                "due_date": due.isoformat(),
+                "reminder_date": (date.today() - timedelta(days=1)).isoformat(),
+            },
+        )
+        assert due_reminder.status_code == 201
+
+        future_reminder = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            json={
+                "title": "یادآوری آینده",
+                "due_date": due.isoformat(),
+                "reminder_date": (date.today() + timedelta(days=1)).isoformat(),
+            },
+        )
+        assert future_reminder.status_code == 201
+
+        without_reminder = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            json={"title": "بدون یادآوری", "due_date": due.isoformat()},
+        )
+        assert without_reminder.status_code == 201
+
+        completed = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            json={
+                "title": "یادآوری مختومه",
+                "due_date": due.isoformat(),
+                "reminder_date": (date.today() - timedelta(days=1)).isoformat(),
+            },
+        )
+        assert completed.status_code == 201
+        closed = client.post(
+            f"/api/contracts/{contract_id}/obligations/{completed.json()['id']}/transition"
+            f"?company_id={company}&target=completed",
+            json={"resolution_note": "انجام شد"},
+        )
+        assert closed.status_code == 200
+
+        filtered = client.get(
+            f"/api/contract-obligations?company_id={company}&reminder_due_only=true"
+        )
+        assert filtered.status_code == 200
+        assert [row["id"] for row in filtered.json()] == [due_reminder.json()["id"]]
+        assert filtered.json()[0]["due_state"] == "reminder_due"
+
+        unfiltered = client.get(f"/api/contract-obligations?company_id={company}")
+        assert unfiltered.status_code == 200
+        assert len(unfiltered.json()) == 4
+
+        other_company = client.get(
+            "/api/contract-obligations?company_id=other-company&reminder_due_only=true"
+        )
+        assert other_company.status_code == 200
+        assert other_company.json() == []
