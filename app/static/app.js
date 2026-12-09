@@ -763,6 +763,7 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
 });$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);let quotationOptionsRequestId=0;
+let quotationOptionsCompanyId="";
 function resetQuotationSupplierOptions(message="ابتدا استعلام باز را انتخاب کنید."){
   const selector=$("#quotation-form [name=supplier_id]");
   if(selector){
@@ -808,6 +809,7 @@ async function loadQuotationInvitees(rfqId,company,requestId,selectedSupplierId=
 }
 async function loadQuotationOptions(company=($("#quotation-form [name=company_id]")?.value||activeCompanyId||"company-demo").trim(),selectedRfqId=""){
   const requestId=++quotationOptionsRequestId;
+  quotationOptionsCompanyId=String(company||"").trim();
   const rfqSelector=$("#quotation-form [name=rfq_id]");
   if(!company){
     rfqSelector.innerHTML='<option value="">شناسه شرکت معتبر نیست</option>';
@@ -959,6 +961,7 @@ function updateSignatureEvidenceAccess(){
   if(note)note.classList.toggle("hidden",allowed);
 }
 function setActiveCompanyContext(companyId){
+  const previousCompanyId=activeCompanyId;
   activeCompanyId=String(companyId||"").trim();
   syncCompanyFields(activeCompanyId);
   const role=activeCompanyRoles.get(activeCompanyId);
@@ -966,6 +969,11 @@ function setActiveCompanyContext(companyId){
   const selector=$("#company-switcher");
   if(selector&&selector.value!==activeCompanyId)selector.value=activeCompanyId;
   updateSignatureEvidenceAccess();
+  // Company fields are synchronized programmatically, so their change events do not fire.
+  // Refresh quotation options here to prevent an RFQ selected for another tenant being reused.
+  if(previousCompanyId&&previousCompanyId!==activeCompanyId&&typeof loadQuotationOptions==="function"){
+    loadQuotationOptions(activeCompanyId);
+  }
 }
 function applyCompanyContext(memberships){
   activeCompanyRoles.clear();
@@ -1041,9 +1049,10 @@ $("#quotation-form [name=rfq_id]").addEventListener("change",e=>{
   if(!rfqId){resetQuotationSupplierOptions("ابتدا استعلام باز را انتخاب کنید.");return;}
   loadQuotationInvitees(rfqId,company,requestId);
 });
-$$(".nav-item[data-view='orders']").forEach(item=>item.addEventListener("click",()=>{
+$(".nav-item[data-view='orders']").forEach(item=>item.addEventListener("click",()=>{
   const form=$("#quotation-form");
-  if(form&&!form.elements.rfq_id.value)loadQuotationOptions(String(form.elements.company_id.value||activeCompanyId||"").trim());
+  const company=String(form?.elements.company_id.value||activeCompanyId||"").trim();
+  if(form&&(quotationOptionsCompanyId!==company||!form.elements.rfq_id.value))loadQuotationOptions(company);
 }));
 $("#quotation-form").addEventListener("submit",async e=>{
   e.preventDefault();
