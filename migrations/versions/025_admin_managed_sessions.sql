@@ -25,13 +25,35 @@ BEGIN
     v_actor_id := holding_private.current_authenticated_user_id();
     v_context_company := holding_private.current_company_id();
 
-    IF v_actor_id IS NULL OR v_context_company IS DISTINCT FROM p_company_id
-       OR NOT EXISTS (
-            SELECT 1 FROM public.company_memberships m
-            WHERE m.user_id = v_actor_id
-              AND m.company_id = p_company_id
-              AND m.role = 'senior_manager'
-       ) THEN
+    IF v_actor_id IS NULL OR v_context_company IS DISTINCT FROM p_company_id THEN
+        RAISE EXCEPTION 'senior-manager company context required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    -- Serialize this operation with every insert/update/delete on
+    -- company_memberships for both actor and target. Lock IDs in a stable
+    -- order so concurrent reciprocal revocations cannot deadlock.
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(
+            'holding-smart:user-membership:' || LEAST(v_actor_id, p_target_user_id)::TEXT,
+            0
+        )
+    );
+    IF v_actor_id <> p_target_user_id THEN
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended(
+                'holding-smart:user-membership:' || GREATEST(v_actor_id, p_target_user_id)::TEXT,
+                0
+            )
+        );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM public.company_memberships m
+        WHERE m.user_id = v_actor_id
+          AND m.company_id = p_company_id
+          AND m.role = 'senior_manager'
+    ) THEN
         RAISE EXCEPTION 'senior-manager company context required'
             USING ERRCODE = '42501';
     END IF;
@@ -135,3 +157,48 @@ REVOKE ALL ON FUNCTION holding_private.list_company_member_sessions(TEXT) FROM P
 REVOKE ALL ON FUNCTION holding_private.revoke_company_member_sessions(TEXT, BIGINT, BIGINT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION holding_private.list_company_member_sessions(TEXT) TO holding_app;
 GRANT EXECUTE ON FUNCTION holding_private.revoke_company_member_sessions(TEXT, BIGINT, BIGINT) TO holding_app;
+
+-- Every membership mutation shares the same transaction-scoped advisory lock.
+-- This also covers provisioning paths that do not call the application helper.
+CREATE OR REPLACE FUNCTION holding_private.serialize_company_membership_change()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, holding_private
+AS $$
+DECLARE
+    v_user_id BIGINT;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        v_user_id := OLD.user_id;
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended(
+                'holding-smart:user-membership:' || v_user_id::TEXT,
+                0
+            )
+        );
+        RETURN OLD;
+    END IF;
+
+    v_user_id := NEW.user_id;
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(
+            'holding-smart:user-membership:' || v_user_id::TEXT,
+            0
+        )
+    );
+    RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION holding_private.serialize_company_membership_change()
+    OWNER TO holding_auth_lookup;
+
+REVOKE ALL ON FUNCTION holding_private.serialize_company_membership_change() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION holding_private.serialize_company_membership_change() TO holding_provisioner;
+
+DROP TRIGGER IF EXISTS trg_company_memberships_serialize_user_scope
+    ON public.company_memberships;
+CREATE TRIGGER trg_company_memberships_serialize_user_scope
+BEFORE INSERT OR UPDATE OR DELETE ON public.company_memberships
+FOR EACH ROW EXECUTE FUNCTION holding_private.serialize_company_membership_change();
