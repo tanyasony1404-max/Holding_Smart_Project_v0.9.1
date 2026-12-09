@@ -317,7 +317,7 @@ assert.equal(url.searchParams.get("status"), "approved");
 assert.equal(url.searchParams.get("contract_type"), "service");
 assert.equal(url.searchParams.has("empty"), false);
 assert.equal(url.searchParams.has("disabled"), false);
-const obligations = new URL(build("/api/reports/contract-obligations.csv","co-a",{overdue_only:true}));
+const obligations = new URL(build("/api/reports/contract-obligations.csv","co-a",{overdue_only:true}), "https://example.test");
 assert.equal(obligations.searchParams.get("overdue_only"), "true");
 """;
     subprocess.run(
