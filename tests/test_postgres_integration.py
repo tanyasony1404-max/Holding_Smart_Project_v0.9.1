@@ -1423,6 +1423,21 @@ def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypa
             headers=headers, json={"title": "تعهد ویرایش‌شده"},
         )
         assert no_op.status_code == 200, no_op.text
+
+        # A company member below specialist level must not edit obligations.
+        viewer_email = "obligation-viewer-" + uuid.uuid4().hex[:10] + "@example.com"
+        create_user_membership(viewer_email, "Obligation Viewer", "Viewer-Password-2026", company, "user")
+        viewer_login = client.post("/api/auth/login", json={
+            "email": viewer_email, "password": "Viewer-Password-2026"
+        })
+        assert viewer_login.status_code == 200, viewer_login.text
+        viewer_headers = {"Authorization": "Bearer " + viewer_login.json()["access_token"]}
+        forbidden = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
+            headers=viewer_headers, json={"title": "ویرایش غیرمجاز"},
+        )
+        assert forbidden.status_code == 403
+
         completed = client.post(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
             f"?company_id={company}&target=completed",
