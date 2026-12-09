@@ -33,4 +33,4 @@ addopts = "-q"
 
 [tool.setuptools.package-data]
 migrations = ["versions/*.sql"]
-app = ["assets/fonts/*.lzma", "assets/fonts/*.txt"]
+app = ["assets/fonts/*.lzma", "assets/fonts/*.txt", "static/*.html", "static/*.js", "static/*.css"]

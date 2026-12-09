@@ -1705,3 +1705,75 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
                     "UPDATE contract_versions SET body_snapshot='tampered' WHERE contract_id=%s AND version_number=1",
                     (parent_id,),
                 )
+
+
+
+def test_postgres_supplier_lifecycle_update_is_company_and_role_scoped(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-supplier-" + uuid.uuid4().hex[:10]
+    foreign_company = "pg-supplier-foreign-" + uuid.uuid4().hex[:8]
+    email = "supplier-specialist-" + uuid.uuid4().hex[:8] + "@example.com"
+    reader_email = "supplier-reader-" + uuid.uuid4().hex[:8] + "@example.com"
+    manager_email = "supplier-manager-" + uuid.uuid4().hex[:8] + "@example.com"
+    password = "Postgres-Supplier-Password-2026!"
+    with TestClient(app) as client:
+        create_user_membership(email, "Supplier Specialist", password, company, "specialist")
+        create_user_membership(reader_email, "Supplier Reader", password, company, "user")
+        create_user_membership(manager_email, "Supplier Manager", password, company, "manager")
+        specialist = client.post("/api/auth/login", json={"email": email, "password": password})
+        reader = client.post("/api/auth/login", json={"email": reader_email, "password": password})
+        manager = client.post("/api/auth/login", json={"email": manager_email, "password": password})
+        assert specialist.status_code == reader.status_code == manager.status_code == 200
+        specialist_headers = {"Authorization": "Bearer " + specialist.json()["access_token"]}
+        reader_headers = {"Authorization": "Bearer " + reader.json()["access_token"]}
+        manager_headers = {"Authorization": "Bearer " + manager.json()["access_token"]}
+        created = client.post("/api/commercial/suppliers", headers=specialist_headers, json={
+            "company_id": company, "supplier_code": "PG-LIFE-1", "name": "Postgres Supplier",
+            "national_id": "PG-REG-001", "contact_name": "Old Contact",
+        })
+        assert created.status_code == 201, created.text
+        supplier_id = created.json()["id"]
+        denied = client.patch(f"/api/commercial/suppliers/{supplier_id}", headers=reader_headers, json={
+            "company_id": company, "name": "Reader Cannot Edit",
+        })
+        assert denied.status_code == 403
+        foreign = client.patch(f"/api/commercial/suppliers/{supplier_id}", headers=specialist_headers, json={
+            "company_id": foreign_company, "name": "Cross Tenant Update",
+        })
+        assert foreign.status_code == 403
+        updated = client.patch(f"/api/commercial/suppliers/{supplier_id}", headers=specialist_headers, json={
+            "company_id": company, "name": "Postgres Supplier Updated",
+            "contact_name": "New Contact", "email": "SUPPLIER@EXAMPLE.COM",
+        })
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["name"] == "Postgres Supplier Updated"
+        assert updated.json()["contact_name"] == "New Contact"
+        assert updated.json()["email"] == "supplier@example.com"
+        rfq = client.post("/api/commercial/rfqs", headers=specialist_headers, json={
+            "company_id": company, "rfq_number": "PG-SUP-RFQ-1",
+            "title": "Supplier lifecycle RFQ", "supplier_ids": [supplier_id],
+        })
+        assert rfq.status_code == 201, rfq.text
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
+            headers=specialist_headers,
+            json={"supplier_id": supplier_id, "amount_minor": 50000, "currency": "IRR", "delivery_days": 3},
+        )
+        assert quotation.status_code == 201, quotation.text
+        inactive = client.patch(f"/api/commercial/suppliers/{supplier_id}", headers=specialist_headers, json={
+            "company_id": company, "status": "inactive",
+        })
+        assert inactive.status_code == 200, inactive.text
+        assert inactive.json()["status"] == "inactive"
+        new_rfq = client.post("/api/commercial/rfqs", headers=specialist_headers, json={
+            "company_id": company, "rfq_number": "PG-SUP-RFQ-2",
+            "title": "Inactive supplier cannot be invited", "supplier_ids": [supplier_id],
+        })
+        assert new_rfq.status_code == 422
+        blocked_order = client.post("/api/commercial/purchase-orders", headers=manager_headers, json={
+            "company_id": company, "po_number": "PG-SUP-PO-1", "quotation_id": quotation.json()["id"],
+        })
+        assert blocked_order.status_code == 409
+        listed = client.get("/api/commercial/suppliers?company_id=" + company, headers=reader_headers)
+        assert listed.status_code == 200
+        assert next(row for row in listed.json() if row["id"] == supplier_id)["status"] == "inactive"
