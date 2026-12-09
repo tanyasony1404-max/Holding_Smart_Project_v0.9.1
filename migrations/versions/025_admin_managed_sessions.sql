@@ -43,7 +43,10 @@ BEGIN
         u.full_name,
         u.is_active,
         array_agg(DISTINCT member.role ORDER BY member.role)::TEXT[],
-        COUNT(DISTINCT s.token_hash)::BIGINT,
+        CASE
+            WHEN COUNT(DISTINCT all_memberships.company_id) > 1 THEN NULL
+            ELSE COUNT(DISTINCT s.token_hash)::BIGINT
+        END,
         COUNT(DISTINCT all_memberships.company_id) > 1
     FROM public.company_memberships member
     JOIN public.auth_users u ON u.id = member.user_id
