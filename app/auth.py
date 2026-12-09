@@ -502,6 +502,8 @@ def list_company_members(
     actor: dict[str, Any] = Depends(require_actor),
 ):
     """List only members of one company for its senior manager's session panel."""
+    if actor is None:
+        raise HTTPException(401, "احراز هویت برای مدیریت نشست اعضا الزامی است")
     with connect() as db:
         authorize_company(db, actor, company_id, "senior_manager")
         if is_postgres():
@@ -574,6 +576,8 @@ def revoke_company_member_sessions(
     """Revoke a single-company member's active sessions; never expose token hashes."""
     if target_user_id <= 0:
         raise HTTPException(422, "شناسه عضو نامعتبر است")
+    if actor is None:
+        raise HTTPException(401, "احراز هویت برای مدیریت نشست اعضا الزامی است")
 
     with connect() as db:
         authorize_company(db, actor, company_id, "senior_manager")
