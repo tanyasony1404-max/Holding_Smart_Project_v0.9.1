@@ -59,7 +59,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             versions = db.execute(
                 "SELECT version,checksum_sha256 FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert [row["version"] for row in versions] == [
+            migration_names = [row["version"] for row in versions]
+            assert migration_names[:22] == [
                 "001_initial_schema.sql",
                 "002_tenant_row_level_security.sql",
                 "003_signed_tenant_rls_context.sql",
@@ -83,6 +84,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
             ]
+            assert migration_names == sorted(migration_names)
+            assert migration_names[-1] == "025_admin_managed_sessions.sql"
             contract_columns = {
                 row["column_name"] for row in db.execute(
                     """SELECT column_name FROM information_schema.columns
@@ -132,6 +135,25 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                    ) AS can_revoke_own_sessions"""
             ).fetchone()
             assert own_session_revoke["can_revoke_own_sessions"] is True
+            managed_session_privileges = db.execute(
+                """SELECT
+                     has_table_privilege(current_user,'auth_sessions','SELECT') AS can_read_sessions,
+                     has_table_privilege(current_user,'auth_sessions','UPDATE') AS can_update_sessions,
+                     has_function_privilege(
+                       current_user,
+                       'holding_private.list_company_member_sessions(text)',
+                       'EXECUTE'
+                     ) AS can_list_company_members,
+                     has_function_privilege(
+                       current_user,
+                       'holding_private.revoke_company_member_sessions(text,bigint,bigint)',
+                       'EXECUTE'
+                     ) AS can_revoke_company_member_sessions"""
+            ).fetchone()
+            assert managed_session_privileges["can_read_sessions"] is False
+            assert managed_session_privileges["can_update_sessions"] is False
+            assert managed_session_privileges["can_list_company_members"] is True
+            assert managed_session_privileges["can_revoke_company_member_sessions"] is True
 
 
         # The isolated provisioner can only read/create account rows; it cannot change/delete them.
