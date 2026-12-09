@@ -1016,10 +1016,10 @@ def test_postgres_senior_manager_can_revoke_single_company_member_sessions(monke
         assert set(by_id) == {admin_id, target_id, multi_id, manager_id}
         assert by_id[target_id]["roles"] == ["specialist", "user"]
         assert by_id[target_id]["active_session_count"] == 2
-        assert by_id[target_id]["is_multi_company"] is False
+        assert "is_multi_company" not in by_id[target_id]
         assert "membership_company_count" not in by_id[target_id]
         assert by_id[target_id]["can_revoke_sessions"] is True
-        assert by_id[multi_id]["is_multi_company"] is True
+        assert "is_multi_company" not in by_id[multi_id]
         assert by_id[multi_id]["active_session_count"] is None
         assert "membership_company_count" not in by_id[multi_id]
         assert by_id[multi_id]["can_revoke_sessions"] is False
