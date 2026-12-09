@@ -314,7 +314,8 @@ const container = {
 };
 const summary = {textContent:""};
 const error = {textContent:""};
-const companyField = {get value(){return company;}};
+const companyField = {get value(){return company;},addEventListener(){}};
+const refreshButton = {addEventListener(){}};
 const responses = {
   "co-a":[
     {id:11,name:"تأمین‌کننده فعال",supplier_code:"A-11",contact_name:"رابط الف",status:"active"},
@@ -330,6 +331,7 @@ const context = {
   $(selector) {
     if(selector==="#rfq-form [name=company_id]")return companyField;
     if(selector==="#rfq-supplier-options")return container;
+    if(selector==="#refresh-rfq-suppliers")return refreshButton;
     if(selector==="#rfq-supplier-summary")return summary;
     if(selector==="#rfq-supplier-error")return error;
     throw new Error("Unexpected selector: "+selector);
