@@ -765,11 +765,18 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
 });$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers();loadRfqSupplierOptions()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);
 let rfqSupplierLoadToken=0;
 let rfqSupplierCompanyId="";
+let rfqSupplierOptionsRendered=false;
+let rfqSelectedSupplierIds=new Set();
 function selectedRfqSupplierIds(){
   const container=$("#rfq-supplier-options");
-  if(!container)return [];
-  return Array.from(container.querySelectorAll('input[data-rfq-supplier]:checked'))
-    .map(input=>Number(input.value))
+  if(container&&rfqSupplierOptionsRendered){
+    rfqSelectedSupplierIds=new Set(
+      Array.from(container.querySelectorAll('input[data-rfq-supplier]:checked'))
+        .map(input=>String(Number(input.value)))
+        .filter(id=>Number.isSafeInteger(Number(id))&&Number(id)>0)
+    );
+  }
+  return Array.from(rfqSelectedSupplierIds).map(Number)
     .filter(id=>Number.isSafeInteger(id)&&id>0);
 }
 function updateRfqSupplierSummary(){
@@ -784,9 +791,15 @@ async function loadRfqSupplierOptions(){
   const container=$("#rfq-supplier-options");
   if(!container)return;
   const requestToken=++rfqSupplierLoadToken;
-  const selectedIds=company===rfqSupplierCompanyId
-    ?new Set(selectedRfqSupplierIds().map(String)):new Set();
-  rfqSupplierCompanyId=company;
+  if(company!==rfqSupplierCompanyId){
+    rfqSupplierCompanyId=company;
+    rfqSelectedSupplierIds=new Set();
+  }else{
+    // Snapshot checked boxes before replacing the DOM with the loading state.
+    selectedRfqSupplierIds();
+  }
+  const selectedIds=new Set(rfqSelectedSupplierIds);
+  rfqSupplierOptionsRendered=false;
   const summary=$("#rfq-supplier-summary");
   const error=$("#rfq-supplier-error");
   if(error)error.textContent="";
@@ -801,17 +814,21 @@ async function loadRfqSupplierOptions(){
     if(requestToken!==rfqSupplierLoadToken||
        company!==($("#rfq-form [name=company_id]")?.value||"").trim())return;
     const activeSuppliers=rows.filter(s=>String(s.status||"").toLowerCase()==="active");
+    const activeIds=new Set(activeSuppliers.map(s=>String(s.id)));
+    rfqSelectedSupplierIds=new Set([...selectedIds].filter(id=>activeIds.has(id)));
     container.innerHTML=activeSuppliers.length?activeSuppliers.map(s=>{
       const details=[s.supplier_code?"کد: "+s.supplier_code:"",s.contact_name||""]
         .filter(Boolean).join(" · ");
-      const checked=selectedIds.has(String(s.id))?" checked":"";
+      const checked=rfqSelectedSupplierIds.has(String(s.id))?" checked":"";
       return `<label class="rfq-supplier-option"><input type="checkbox" data-rfq-supplier value="${escapeHtml(s.id)}"${checked}><span><strong>${escapeHtml(s.name)}</strong><small>${escapeHtml(details||"تأمین‌کننده فعال")}</small></span></label>`;
     }).join(""):"<p class='muted'>برای این شرکت تأمین‌کننده فعالی ثبت نشده است.</p>";
+    rfqSupplierOptionsRendered=true;
     updateRfqSupplierSummary();
   }catch(err){
     if(requestToken!==rfqSupplierLoadToken)return;
     container.innerHTML="<p class='muted'>فهرست تأمین‌کنندگان بارگذاری نشد.</p>";
-    if(summary)summary.textContent="۰ تأمین‌کننده انتخاب شده";
+    rfqSupplierOptionsRendered=false;
+    if(summary)summary.textContent=rfqSelectedSupplierIds.size.toLocaleString("fa-IR")+" تأمین‌کننده انتخاب شده";
     if(error)error.textContent=err.message;
   }
 }
