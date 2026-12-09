@@ -56,6 +56,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="refresh-rfqs"' in page.text
         assert 'id="rfq-comparison-panel"' in page.text
         assert 'id="rfq-comparison-table"' in page.text
+        assert '<select name="rfq_id" required>' in page.text
+        assert '<select name="supplier_id" required disabled>' in page.text
+        assert 'id="quotation-option-status"' in page.text
+        assert 'id="quotation-form"' in page.text
         css = client.get("/static/styles.css")
         js = client.get("/static/app.js")
         assert css.status_code == 200
@@ -69,6 +73,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'data-rfq-action="close"' in js.text
         assert "/comparison?company_id=" in js.text
         assert "loadRfqComparison" in js.text
+        assert "/invitees?company_id=" in js.text
+        assert "function loadQuotationOptions" in js.text
+        assert "function loadQuotationInvitees" in js.text
+        assert "quotationOptionsRequestId" in js.text
         assert "data-quotation-award" in js.text
         assert "rfq.awarded" not in js.text
         assert "#receipt-form" in js.text
