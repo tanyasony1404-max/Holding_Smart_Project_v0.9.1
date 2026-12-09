@@ -14,7 +14,7 @@ import secrets
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 
@@ -481,4 +481,147 @@ def logout_all(actor: dict[str, Any] = Depends(require_actor)):
     return {
         "status": "logged_out_everywhere",
         "revoked_sessions": revoked_count,
+    }
+
+
+def _admin_session_error(exc: Exception) -> None:
+    """Translate the deliberately narrow SECURITY DEFINER error contract."""
+    state = getattr(exc, "sqlstate", None)
+    if state == "42501":
+        raise HTTPException(403, "برای مدیریت نشست اعضا در این شرکت مجوز کافی ندارید") from exc
+    if state == "P0002":
+        raise HTTPException(404, "عضو در شرکت انتخاب‌شده یافت نشد") from exc
+    if state == "22023":
+        raise HTTPException(409, "این حساب به دلیل عضویت چندشرکتی یا انتخاب حساب جاری قابل ابطال نیست") from exc
+    raise exc
+
+
+@router.get("/company-members")
+def list_company_members(
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] = Depends(require_actor),
+):
+    """List only members of one company for its senior manager's session panel."""
+    with connect() as db:
+        authorize_company(db, actor, company_id, "senior_manager")
+        if is_postgres():
+            try:
+                rows = db.execute(
+                    "SELECT * FROM holding_private.list_company_member_sessions(?)",
+                    (company_id,),
+                ).fetchall()
+            except Exception as exc:
+                _admin_session_error(exc)
+        else:
+            now = int(time.time())
+            rows = db.execute(
+                """SELECT u.id AS user_id,u.email,u.full_name,u.is_active,
+                          (SELECT GROUP_CONCAT(role, ',') FROM (
+                               SELECT DISTINCT role FROM company_memberships
+                               WHERE user_id=u.id AND company_id=?
+                               ORDER BY role
+                           )) AS roles,
+                          (SELECT COUNT(*) FROM auth_sessions s
+                           WHERE s.user_id=u.id AND s.revoked_at IS NULL
+                             AND s.expires_at>?) AS active_session_count,
+                          (SELECT COUNT(DISTINCT m2.company_id)
+                           FROM company_memberships m2 WHERE m2.user_id=u.id)
+                              AS membership_company_count
+                   FROM company_memberships m
+                   JOIN auth_users u ON u.id=m.user_id
+                   WHERE m.company_id=?
+                   GROUP BY u.id,u.email,u.full_name,u.is_active
+                   ORDER BY LOWER(u.full_name),u.id""",
+                (company_id, now, company_id),
+            ).fetchall()
+
+    result = []
+    for row in rows:
+        item = dict(row)
+        roles = item.get("roles") or []
+        if isinstance(roles, str):
+            roles = sorted({value for value in roles.split(",") if value})
+        else:
+            roles = list(roles)
+        session_count = int(item.get("active_session_count") or 0)
+        company_count = int(item.get("membership_company_count") or 0)
+        user_id = int(item["user_id"])
+        item["user_id"] = user_id
+        item["roles"] = roles
+        item["active_session_count"] = session_count
+        item["membership_company_count"] = company_count
+        item["is_active"] = bool(item["is_active"])
+        item["can_revoke_sessions"] = (
+            user_id != int(actor["user_id"])
+            and session_count > 0
+            and company_count == 1
+        )
+        result.append(item)
+    return result
+
+
+@router.post("/company-members/{target_user_id}/revoke-sessions")
+def revoke_company_member_sessions(
+    target_user_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] = Depends(require_actor),
+):
+    """Revoke a single-company member's active sessions; never expose token hashes."""
+    if target_user_id <= 0:
+        raise HTTPException(422, "شناسه عضو نامعتبر است")
+
+    with connect() as db:
+        authorize_company(db, actor, company_id, "senior_manager")
+        revoked_at = int(time.time())
+        if is_postgres():
+            try:
+                row = db.execute(
+                    "SELECT holding_private.revoke_company_member_sessions(?,?,?) AS revoked_count",
+                    (company_id, target_user_id, revoked_at),
+                ).fetchone()
+                revoked_count = int(row["revoked_count"]) if row else 0
+            except Exception as exc:
+                _admin_session_error(exc)
+        else:
+            if target_user_id == int(actor["user_id"]):
+                raise HTTPException(409, "برای خروج از نشست‌های حساب خود از گزینه «خروج از همه دستگاه‌ها» استفاده کنید")
+            member = db.execute(
+                """SELECT COUNT(DISTINCT company_id) AS company_count
+                   FROM company_memberships WHERE user_id=? AND company_id=?""",
+                (target_user_id, company_id),
+            ).fetchone()
+            if int(member["company_count"] or 0) == 0:
+                raise HTTPException(404, "عضو در شرکت انتخاب‌شده یافت نشد")
+            all_memberships = db.execute(
+                "SELECT COUNT(DISTINCT company_id) AS company_count FROM company_memberships WHERE user_id=?",
+                (target_user_id,),
+            ).fetchone()
+            if int(all_memberships["company_count"] or 0) != 1:
+                raise HTTPException(409, "نشست حساب‌های چندشرکتی از پنل یک شرکت قابل ابطال نیست")
+            cursor = db.execute(
+                """UPDATE auth_sessions SET revoked_at=?
+                   WHERE user_id=? AND revoked_at IS NULL AND expires_at>?""",
+                (revoked_at, target_user_id, revoked_at),
+            )
+            revoked_count = max(0, int(cursor.rowcount))
+
+        if revoked_count <= 0:
+            raise HTTPException(409, "برای این حساب نشست فعالی جهت ابطال وجود ندارد")
+
+        # Keep audit metadata minimal: no email, token hash, IP or other identity data.
+        from .audit import write_audit
+        write_audit(
+            db,
+            company_id=company_id,
+            actor=actor,
+            entity_type="auth_user_session",
+            entity_id=target_user_id,
+            action="auth.admin_sessions_revoked",
+            details={"revoked_sessions": revoked_count},
+        )
+
+    return {
+        "status": "revoked",
+        "revoked_sessions": revoked_count,
+        "user_id": target_user_id,
     }
