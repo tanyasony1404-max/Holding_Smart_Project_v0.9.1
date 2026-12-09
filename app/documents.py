@@ -18,6 +18,7 @@ from .audit import write_audit
 from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
 from .document_generation import TemplateRenderError, render_contract_docx
+from .pdf_generation import render_contract_pdf
 
 router = APIRouter(prefix="/api", tags=["contract-documents"])
 
@@ -425,6 +426,138 @@ def generate_contract_docx(
                     "template_id": int(template_id),
                     "template_version": int(template_version),
                     "format": "docx",
+                    "draft_only": True,
+                },
+            )
+            row = db.execute(
+                """SELECT id,company_id,contract_id,version_number,original_filename,
+                          media_type,size_bytes,sha256,uploaded_by,created_at
+                   FROM contract_documents WHERE id=?""",
+                (document_id,),
+            ).fetchone()
+            return dict(row)
+        except Exception:
+            store.remove(object_key)
+            raise
+
+
+
+@router.post("/contracts/{contract_id}/documents/generate-pdf", status_code=201)
+def generate_contract_pdf(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Generate and encrypt an RTL PDF from the exact published template snapshot."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        contract = db.execute(
+            """SELECT c.*,cv.title_snapshot,cv.body_snapshot,cv.created_by AS version_created_by
+               FROM contracts c
+               JOIN contract_versions cv
+                 ON cv.contract_id=c.id AND cv.version_number=c.current_version
+               WHERE c.id=? AND c.company_id=?"""
+            + (" FOR UPDATE OF c" if is_postgres() else ""),
+            (contract_id, company_id),
+        ).fetchone()
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        if contract["status"] != "draft" or contract["archive_status"] != "active":
+            raise HTTPException(409, "تولید سند اولیه فقط برای پیش‌نویس فعال و ارسال‌نشده مجاز است")
+        if contract["approved_version"] is not None:
+            raise HTTPException(409, "برای نسخه‌ای که سابقه تأیید دارد، ابتدا نسخه اصلاحی مستقل ایجاد کنید")
+        template_id = contract["source_template_id"]
+        template_version = contract["source_template_version"]
+        if template_id is None or template_version is None:
+            raise HTTPException(409, "این قرارداد به نسخه منتشرشده یک الگوی مشخص متصل نیست")
+
+        source = db.execute(
+            """SELECT t.code,t.scope,t.owner_user_id,
+                      v.version_number,v.name_snapshot,v.body_snapshot,
+                      v.category_snapshot,v.status,v.published_at
+               FROM contract_templates t
+               JOIN contract_template_versions v
+                 ON v.company_id=t.company_id AND v.template_id=t.id
+               WHERE t.company_id=? AND t.id=? AND v.version_number=?""",
+            (company_id, template_id, template_version),
+        ).fetchone()
+        if source is None or source["status"] not in ("PUBLISHED", "RETIRED") or source["published_at"] is None:
+            raise HTTPException(409, "نسخه مبنای الگو، سابقه انتشار معتبر ندارد")
+        if source["scope"] == "personal":
+            if actor is None or source["owner_user_id"] is None:
+                raise HTTPException(404, "الگوی شخصی قرارداد یافت نشد")
+            if int(actor["user_id"]) != int(source["owner_user_id"]):
+                raise HTTPException(404, "الگوی شخصی قرارداد یافت نشد")
+        if contract["body_snapshot"] != source["body_snapshot"]:
+            raise HTTPException(409, "متن نسخه قرارداد با Snapshot الگوی مبنا یکسان نیست")
+
+        template_data = {
+            "code": source["code"],
+            "name_snapshot": source["name_snapshot"],
+            "category_snapshot": source["category_snapshot"],
+            "version_number": source["version_number"],
+        }
+        contract_data = dict(contract)
+        contract_data["title"] = contract["title_snapshot"]
+        try:
+            generated = render_contract_pdf(
+                contract=contract_data,
+                template=template_data,
+                body_snapshot=contract["body_snapshot"],
+            )
+        except TemplateRenderError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        if not generated:
+            raise HTTPException(500, "تولید سند PDF خروجی خالی ایجاد کرد")
+        if len(generated) > MAX_DOCUMENT_BYTES:
+            raise HTTPException(413, "حجم سند تولیدشده از سقف ۱۰ مگابایت بیشتر است")
+        if not generated.startswith(b"%PDF-") or not generated.rstrip().endswith(b"%%EOF"):
+            raise HTTPException(500, "ساختار فایل PDF تولیدشده معتبر نیست")
+
+        document_id = uuid.uuid4().hex
+        object_key = f"{document_id[:2]}/{document_id}.enc"
+        filename_token = re.sub(r"[^A-Za-z0-9._-]+", "_", str(contract["contract_number"]))
+        filename_token = filename_token.strip("._-")[:80] or f"contract-{contract_id}"
+        filename = f"HoldingSmart_{filename_token}_v{contract['current_version']}_draft.pdf"
+        media_type = MIME_BY_EXTENSION[".pdf"][0]
+        digest = hashlib.sha256(generated).hexdigest()
+        uploaded_by = actor["email"] if actor else "development"
+        store = EncryptedDocumentStore()
+        store.write(
+            object_key=object_key,
+            company_id=company_id,
+            contract_id=contract_id,
+            version_number=int(contract["current_version"]),
+            document_id=document_id,
+            plaintext=generated,
+        )
+        try:
+            db.execute(
+                """INSERT INTO contract_documents(
+                       id,company_id,contract_id,version_number,object_key,
+                       original_filename,media_type,size_bytes,sha256,uploaded_by
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    document_id, company_id, contract_id, int(contract["current_version"]),
+                    object_key, filename, media_type, len(generated), digest, uploaded_by,
+                ),
+            )
+            write_audit(
+                db, company_id=company_id, actor=actor,
+                entity_type="contract_document", entity_id=document_id,
+                action="contract.document_generated",
+                version_number=int(contract["current_version"]),
+                details={
+                    "contract_id": contract_id,
+                    "filename": filename,
+                    "size_bytes": len(generated),
+                    "sha256": digest,
+                    "template_id": int(template_id),
+                    "template_version": int(template_version),
+                    "format": "pdf",
                     "draft_only": True,
                 },
             )

@@ -257,7 +257,7 @@ python -m scripts.release_manifest verify
 
 ### تولید سند Word از الگوی مصوب
 
-برای قراردادهایی که از یک نسخه منتشرشده الگو ایجاد شده‌اند، از بخش «پیوست‌ها و اسناد قرارداد» می‌توان DOCX راست‌به‌چپ تولید کرد. API این کار `POST /api/contracts/{contract_id}/documents/generate-docx?company_id=...` است. این عملیات فقط برای پیش‌نویس فعال و ارسال‌نشده و توسط نقش متخصص یا بالاتر مجاز است؛ نسخه دقیق الگو و Snapshot متن کنترل می‌شوند. سند با AES-256-GCM ذخیره و در زنجیره ممیزی ثبت می‌شود و هیچ وضعیت تأیید، امضا یا بایگانی را تغییر نمی‌دهد. نشانگرهای مجاز `{{contract_number}}`، `{{title}}`، `{{counterparty_name}}`، `{{amount_minor}}`، `{{currency}}`، تاریخ‌ها و شناسه نسخه الگو هستند. فهرست کامل در `docs/DOCX_TEMPLATE_GENERATION.md` آمده است. در این نسخه تولید PDF انجام نمی‌شود.
+برای قراردادهایی که از یک نسخه منتشرشده الگو ایجاد شده‌اند، از بخش «پیوست‌ها و اسناد قرارداد» می‌توان DOCX راست‌به‌چپ تولید کرد. API این کار `POST /api/contracts/{contract_id}/documents/generate-docx?company_id=...` است. این عملیات فقط برای پیش‌نویس فعال و ارسال‌نشده و توسط نقش متخصص یا بالاتر مجاز است؛ نسخه دقیق الگو و Snapshot متن کنترل می‌شوند. سند با AES-256-GCM ذخیره و در زنجیره ممیزی ثبت می‌شود و هیچ وضعیت تأیید، امضا یا بایگانی را تغییر نمی‌دهد. نشانگرهای مجاز `{{contract_number}}`، `{{title}}`، `{{counterparty_name}}`، `{{amount_minor}}`، `{{currency}}`، تاریخ‌ها و شناسه نسخه الگو هستند. فهرست کامل در `docs/DOCX_TEMPLATE_GENERATION.md` آمده است. در بخش اسناد قرارداد، تولید PDF فارسی با فونت Noto Kufi Arabic تعبیه‌شده، راست‌به‌چپ و ذخیره‌سازی رمزنگاری‌شده نیز پشتیبانی می‌شود. API تولید PDF برابر `POST /api/contracts/{contract_id}/documents/generate-pdf?company_id=...` است. جزئیات در `docs/PDF_TEMPLATE_GENERATION.md` آمده است.
 
 ### گزارش‌ها و خروجی‌ها
 
