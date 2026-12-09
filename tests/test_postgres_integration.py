@@ -1085,6 +1085,107 @@ def test_postgres_senior_manager_can_revoke_single_company_member_sessions(monke
         assert json.loads(audit_event["details_json"]) == {"revoked_sessions": 2}
 
 
+
+def test_postgres_membership_changes_serialize_with_administrative_session_revocation(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-membership-serialization-" + uuid.uuid4().hex[:8]
+    other_company = company + "-other"
+    admin_email = "pg-membership-admin-" + uuid.uuid4().hex[:8] + "@example.com"
+    target_email = "pg-membership-target-" + uuid.uuid4().hex[:8] + "@example.com"
+    admin_password = "PG-Membership-Admin-Password-2026"
+    target_password = "PG-Membership-Target-Password-2026"
+
+    with TestClient(app) as client:
+        admin_id = create_user_membership(
+            admin_email, "Membership Serialization Admin",
+            admin_password, company, "senior_manager"
+        )
+        target_id = create_user_membership(
+            target_email, "Membership Serialization Target",
+            target_password, company, "user"
+        )
+        target_login = client.post(
+            "/api/auth/login",
+            json={"email": target_email, "password": target_password},
+        )
+        assert target_login.status_code == 200, target_login.text
+        target_headers = {"Authorization": "Bearer " + target_login.json()["access_token"]}
+
+        lock_db = connect()
+        lock_db.execute(
+            """SELECT pg_advisory_xact_lock(
+                 hashtextextended(
+                   'holding-smart:user-membership:' || CAST(? AS TEXT), 0
+                 )
+               )""",
+            (target_id,),
+        )
+        revoke_started = Event()
+        membership_started = Event()
+
+        def revoke_target_sessions():
+            revoke_started.set()
+            try:
+                with connect() as db:
+                    set_authenticated_user_context(db, admin_id)
+                    _set_signed_business_context(db, company, admin_id)
+                    row = db.execute(
+                        """SELECT holding_private.revoke_company_member_sessions(?,?,?) AS revoked_count""",
+                        (company, target_id, int(time.time())),
+                    ).fetchone()
+                    return ("revoked", int(row["revoked_count"]))
+            except psycopg.errors.InvalidParameterValue:
+                return ("membership_guard", 0)
+
+        def add_second_company_membership():
+            membership_started.set()
+            return create_user_membership(
+                target_email, "Membership Serialization Target",
+                target_password, other_company, "specialist"
+            )
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                revoke_future = executor.submit(revoke_target_sessions)
+                membership_future = executor.submit(add_second_company_membership)
+                assert revoke_started.wait(timeout=5)
+                assert membership_started.wait(timeout=5)
+                time.sleep(0.2)
+                assert not revoke_future.done()
+                assert not membership_future.done()
+                lock_db.commit()
+                revoke_result = revoke_future.result(timeout=15)
+                assert membership_future.result(timeout=15) == target_id
+        finally:
+            lock_db.close()
+
+        with connect() as db:
+            membership_count = db.execute(
+                """SELECT COUNT(DISTINCT company_id) AS company_count
+                   FROM company_memberships WHERE user_id=?""",
+                (target_id,),
+            ).fetchone()["company_count"]
+            active_session_count = db.execute(
+                """SELECT COUNT(*) AS session_count FROM auth_sessions
+                   WHERE user_id=? AND revoked_at IS NULL
+                     AND expires_at>?""",
+                (target_id, int(time.time())),
+            ).fetchone()["session_count"]
+
+        assert int(membership_count) == 2
+        if revoke_result[0] == "revoked":
+            assert revoke_result[1] == 1
+            assert int(active_session_count) == 0
+            assert client.get("/api/auth/me", headers=target_headers).status_code == 401
+        else:
+            assert revoke_result == ("membership_guard", 0)
+            assert int(active_session_count) == 1
+            assert client.get("/api/auth/me", headers=target_headers).status_code == 200
+
+
 def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch, tmp_path):
     admin_url = os.environ["DATABASE_ADMIN_URL"]
     target_database = "holding_restore_" + uuid.uuid4().hex[:12]
