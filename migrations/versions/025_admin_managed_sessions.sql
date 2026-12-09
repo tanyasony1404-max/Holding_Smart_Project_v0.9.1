@@ -114,6 +114,12 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
+    IF p_target_user_id IS NULL OR p_target_user_id <= 0
+       OR p_revoked_at IS NULL OR p_revoked_at <= 0 THEN
+        RAISE EXCEPTION 'invalid target user or revocation timestamp'
+            USING ERRCODE = '22023';
+    END IF;
+
     IF p_target_user_id = v_actor_id THEN
         RAISE EXCEPTION 'self-revocation must use the account-owned logout endpoint'
             USING ERRCODE = '22023';
@@ -178,6 +184,22 @@ BEGIN
             )
         );
         RETURN OLD;
+    END IF;
+
+    IF TG_OP = 'UPDATE' AND OLD.user_id <> NEW.user_id THEN
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended(
+                'holding-smart:user-membership:' || LEAST(OLD.user_id, NEW.user_id)::TEXT,
+                0
+            )
+        );
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended(
+                'holding-smart:user-membership:' || GREATEST(OLD.user_id, NEW.user_id)::TEXT,
+                0
+            )
+        );
+        RETURN NEW;
     END IF;
 
     v_user_id := NEW.user_id;
