@@ -1298,6 +1298,32 @@ $("#generate-contract-docx").addEventListener("click",async()=>{
   }
 });
 
+
+$("#generate-contract-pdf").addEventListener("click",async()=>{
+  const form=$("#contract-document-form");
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  const button=$("#generate-contract-pdf");
+  const result=$("#contract-document-result");
+  if(!company||!Number.isInteger(contractId)||contractId<1){
+    result.textContent="شناسه شرکت و قرارداد را وارد کنید.";
+    toast("شناسه شرکت و قرارداد معتبر نیست.");
+    return;
+  }
+  button.disabled=true;
+  try{
+    const row=await request("/api/contracts/"+contractId+"/documents/generate-pdf?company_id="+encodeURIComponent(company),{method:"POST"});
+    result.textContent="سند PDF «"+row.original_filename+"» از Snapshot دقیق الگوی منتشرشده تولید و رمزنگاری شد؛ نسخه قرارداد "+row.version_number+" تغییر نکرد.";
+    await loadContractDocuments();
+    toast("سند PDF پیش‌نویس با موفقیت تولید شد.");
+  }catch(err){
+    result.textContent=err.message;
+    toast(err.message);
+  }finally{
+    button.disabled=false;
+  }
+});
+
 const signatureReviewLabels={
   pending_review:"در انتظار بررسی مستقل",
   accepted:"بررسی پذیرفته شد",

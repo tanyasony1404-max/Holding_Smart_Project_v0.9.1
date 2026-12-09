@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 from docx import Document
+from pypdf import PdfReader
 import psycopg
 from fastapi.testclient import TestClient
 
@@ -289,6 +290,27 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert "PG-REQUEST-CONTRACT-001" in generated_text
         assert "متن الگوی قرارداد ایجادشده از درخواست" in generated_text
         assert "پیش‌نویس" in generated_word.sections[0].footer.paragraphs[0].text
+
+        generated_pdf = client.post(
+            f"/api/contracts/{converted_contract['id']}/documents/generate-pdf?company_id={company}",
+            headers=headers,
+        )
+        assert generated_pdf.status_code == 201, generated_pdf.text
+        generated_pdf_metadata = generated_pdf.json()
+        assert generated_pdf_metadata["media_type"] == "application/pdf"
+        assert generated_pdf_metadata["version_number"] == 1
+        generated_pdf_download = client.get(
+            f"/api/contracts/{converted_contract['id']}/documents/{generated_pdf_metadata['id']}/download?company_id={company}",
+            headers=headers,
+        )
+        assert generated_pdf_download.status_code == 200
+        assert generated_pdf_download.content.startswith(b"%PDF-")
+        assert generated_pdf_metadata["sha256"] == hashlib.sha256(generated_pdf_download.content).hexdigest()
+        generated_pdf_reader = PdfReader(io.BytesIO(generated_pdf_download.content))
+        generated_pdf_text = "\n".join(page.extract_text() or "" for page in generated_pdf_reader.pages)
+        assert "PG-REQUEST-CONTRACT-001" in generated_pdf_text
+        assert "Holding Smart" in generated_pdf_text
+
         assert client.post(
             f"/api/contract-requests/{request_row['id']}/create-contract?company_id={company}",
             headers=headers,
