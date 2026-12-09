@@ -1217,14 +1217,14 @@ async function loadCompanySessions(){
     if(version!==companySessionsRequestVersion||company!==activeCompanyId)return;
     $("#company-sessions-table").innerHTML=members.length?members.map(member=>{
       const activeSessions=Number(member.active_session_count)||0;
-      const multiCompany=Number(member.membership_company_count)>1;
+      const multiCompany=Boolean(member.is_multi_company);
       const disabled=!member.can_revoke_sessions||multiCompany||activeSessions===0;
       const reason=multiCompany?"حساب چندشرکتی":activeSessions===0?"نشست فعالی ندارد":"غیرقابل ابطال";
       const roles=(Array.isArray(member.roles)?member.roles:[]).map(role=>escapeHtml(roleNames[role]||role)).join("، ");
       const action=disabled
         ?'<span class="muted">'+escapeHtml(reason)+'</span>'
         :'<button type="button" data-revoke-company-member-sessions="'+Number(member.user_id)+'">لغو نشست‌ها</button>';
-      return '<tr><td>'+escapeHtml(member.full_name)+'</td><td>'+escapeHtml(member.email)+'</td><td>'+roles+'</td><td>'+(member.is_active?"فعال":"غیرفعال")+'</td><td>'+activeSessions.toLocaleString("fa-IR")+'</td><td>'+Number(member.membership_company_count).toLocaleString("fa-IR")+'</td><td>'+action+'</td></tr>';
+      return '<tr><td>'+escapeHtml(member.full_name)+'</td><td>'+escapeHtml(member.email)+'</td><td>'+roles+'</td><td>'+(member.is_active?"فعال":"غیرفعال")+'</td><td>'+(multiCompany?"پنهان":activeSessions.toLocaleString("fa-IR"))+'</td><td>'+multiCompany?"چندشرکتی":"تک‌شرکتی"+'</td><td>'+action+'</td></tr>';
     }).join(""):'<tr><td colspan="7">عضوی برای نمایش وجود ندارد.</td></tr>';
     $("#company-sessions-result").textContent="فهرست اعضای شرکت بروزرسانی شد.";
   }catch(err){
