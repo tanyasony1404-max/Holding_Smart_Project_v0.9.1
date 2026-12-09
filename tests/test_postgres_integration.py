@@ -1725,7 +1725,7 @@ def test_postgres_password_change_revokes_sessions_and_audits_each_membership(mo
     password="Postgres-Original-Password-2026!"
     new_password="Postgres-New-Password-2026!"
     with TestClient(app) as client:
-        user_id=create_user_membership(email,"PostgreSQL Password User",password,company_a,"user")
+        user_id=create_user_membership(email,"PostgreSQL Password User",password,company_a,"manager")
         create_user_membership(email,"PostgreSQL Password User",password,company_b,"manager")
         first=client.post("/api/auth/login",json={"email":email,"password":password})
         second=client.post("/api/auth/login",json={"email":email,"password":password})
