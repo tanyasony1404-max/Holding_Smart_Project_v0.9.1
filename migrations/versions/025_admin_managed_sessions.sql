@@ -11,7 +11,7 @@ RETURNS TABLE (
     is_active SMALLINT,
     roles TEXT[],
     active_session_count BIGINT,
-    membership_company_count BIGINT
+    is_multi_company BOOLEAN
 )
 LANGUAGE plpgsql
 STABLE
@@ -44,7 +44,7 @@ BEGIN
         u.is_active,
         array_agg(DISTINCT member.role ORDER BY member.role)::TEXT[],
         COUNT(DISTINCT s.token_hash)::BIGINT,
-        COUNT(DISTINCT all_memberships.company_id)::BIGINT
+        COUNT(DISTINCT all_memberships.company_id) > 1
     FROM public.company_memberships member
     JOIN public.auth_users u ON u.id = member.user_id
     LEFT JOIN public.company_memberships all_memberships
