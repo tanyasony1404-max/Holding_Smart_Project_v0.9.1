@@ -292,3 +292,6 @@ def test_company_session_management_ui_is_gated_to_senior_managers():
     assert 'activeCompanyRoles.get(String(companyId||"").trim())==="senior_manager"' in script
     assert "window.confirm(" in script
     assert "companySessionsRequestVersion" in script
+    assert "member.is_multi_company" not in script
+    assert "تعداد شرکت‌ها" not in html
+    assert "active_session_count===null" in script
