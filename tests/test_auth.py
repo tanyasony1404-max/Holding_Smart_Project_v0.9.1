@@ -510,6 +510,11 @@ def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monk
         multi_token = login(client, "multi-company-member@example.com", multi_password)
         other_token = login(client, "other-company-member@example.com", other_password)
         manager_token = login(client, "company-manager-only@example.com", manager_password)
+        unauthenticated = client.get(
+            "/api/auth/company-members", params={"company_id": company}
+        )
+        assert unauthenticated.status_code == 401
+
         admin_headers = {"Authorization": f"Bearer {admin_token}"}
         manager_headers = {"Authorization": f"Bearer {manager_token}"}
         target_headers_a = {"Authorization": f"Bearer {target_token_a}"}
