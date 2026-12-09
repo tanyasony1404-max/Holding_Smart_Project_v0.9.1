@@ -112,3 +112,8 @@ PR #11 introduced migration `012_audit_hash_chain.sql` and the per-company SHA-2
 
 The latest available repository governance check reported that `main` had no enforced branch protection or required status checks. The current connected GitHub API returns HTTP 403 (`Resource not accessible by integration`) for the branch-protection endpoint, so I cannot verify or change those settings through this connection. The repository metadata shows the signed-in repository owner has admin permission, but a separate authenticated GitHub browser session still needs to be connected before enabling pull-request-only updates and required Linux, PostgreSQL and Windows checks.
 
+
+
+## Supplier lifecycle authorization
+
+Supplier profile updates and activation/deactivation require a specialist or higher role in the exact company scope. The API accepts an allowlisted patch only; company scope and supplier code cannot be changed. PostgreSQL row locks serialize status transitions against quote and award operations. Audit details record changed field names and resulting status, never supplier personal/contact fields. Inactive suppliers are excluded from new RFQs, new quotations and new purchase orders while historical records remain queryable.

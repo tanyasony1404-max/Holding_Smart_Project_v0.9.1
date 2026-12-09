@@ -6,6 +6,7 @@ for local sample data only.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
@@ -269,6 +270,19 @@ class SupplierCreate(BaseModel):
     phone: str = Field(default="", max_length=40)
 
 
+class SupplierUpdate(BaseModel):
+    """Allowlisted supplier profile changes; company and supplier code stay immutable."""
+    model_config = {"extra": "forbid"}
+
+    company_id: str = Field(min_length=1, max_length=80)
+    name: str | None = Field(default=None, min_length=1, max_length=240)
+    national_id: str | None = Field(default=None, max_length=80)
+    contact_name: str | None = Field(default=None, max_length=160)
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=40)
+    status: Literal["active", "inactive"] | None = None
+
+
 class RfqCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
     rfq_number: str = Field(min_length=1, max_length=100)
@@ -331,6 +345,63 @@ def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(curren
         _unique_error(exc, "کد تأمین‌کننده در این شرکت تکراری است")
 
 
+@router.patch("/suppliers/{supplier_id}")
+def update_supplier(
+    supplier_id: int,
+    payload: SupplierUpdate,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Update a supplier profile or its active status within one company."""
+    changes = payload.model_dump(exclude={"company_id"}, exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "حداقل یک فیلد برای ویرایش انتخاب کنید")
+    for field, value in changes.items():
+        if value is None:
+            raise HTTPException(422, "مقدار خالی مجاز نیست؛ برای پاک‌کردن متن، رشته خالی ارسال کنید")
+        if isinstance(value, str):
+            normalized = value.strip()
+            if field == "name" and not normalized:
+                raise HTTPException(422, "نام تأمین‌کننده نمی‌تواند خالی باشد")
+            if field == "email":
+                normalized = normalized.lower()
+            changes[field] = normalized
+    with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        supplier = db.execute(
+            "SELECT * FROM suppliers WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (supplier_id, payload.company_id),
+        ).fetchone()
+        if supplier is None:
+            raise HTTPException(404, "تأمین‌کننده در شرکت انتخاب‌شده یافت نشد")
+        effective = {
+            field: value for field, value in changes.items()
+            if str(supplier[field]) != value
+        }
+        if not effective:
+            return dict(supplier)
+        assignments = ", ".join(f"{field}=?" for field in effective)
+        db.execute(
+            f"UPDATE suppliers SET {assignments} WHERE id=? AND company_id=?",
+            [*effective.values(), supplier_id, payload.company_id],
+        )
+        status_changed = "status" in effective
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="supplier", entity_id=supplier_id,
+            action="supplier.status_changed" if status_changed and len(effective) == 1 else "supplier.updated",
+            details={"changed_fields": sorted(effective),
+                     "status": effective.get("status", supplier["status"])},
+        )
+        updated = db.execute(
+            "SELECT * FROM suppliers WHERE id=? AND company_id=?",
+            (supplier_id, payload.company_id),
+        ).fetchone()
+        return dict(updated)
+
+
 @router.get("/suppliers")
 def list_suppliers(company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
@@ -349,7 +420,8 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
         authorize_company(db, actor, payload.company_id, "specialist")
         placeholders = ",".join("?" for _ in payload.supplier_ids)
         suppliers = db.execute(
-            f"SELECT id FROM suppliers WHERE company_id=? AND status='active' AND id IN ({placeholders})",
+            f"SELECT id FROM suppliers WHERE company_id=? AND status='active' AND id IN ({placeholders})" +
+            (" FOR UPDATE" if is_postgres() else ""),
             [payload.company_id, *payload.supplier_ids],
         ).fetchall()
         if len(suppliers) != len(payload.supplier_ids):
@@ -397,6 +469,15 @@ def submit_quotation(
         ).fetchone()
         if invitation is None:
             raise HTTPException(403, "تأمین‌کننده برای این استعلام دعوت نشده است")
+        supplier = db.execute(
+            "SELECT status FROM suppliers WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (payload.supplier_id, company_id),
+        ).fetchone()
+        if supplier is None:
+            raise HTTPException(404, "تأمین‌کننده یافت نشد")
+        if supplier["status"] != "active":
+            raise HTTPException(409, "تأمین‌کننده غیرفعال است و پیشنهاد جدید نمی‌پذیرد")
         try:
             cur = db.execute(
                 """INSERT INTO quotations(rfq_id,supplier_id,amount_minor,currency,delivery_days,notes)
@@ -506,10 +587,11 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "manager")
         quotation = db.execute(
-            """SELECT q.*,r.company_id,r.status AS rfq_status
+            """SELECT q.*,r.company_id,r.status AS rfq_status,s.status AS supplier_status
                FROM quotations q JOIN rfqs r ON r.id=q.rfq_id
+               JOIN suppliers s ON s.id=q.supplier_id AND s.company_id=r.company_id
                WHERE q.id=? AND r.company_id=?""" +
-               (" FOR UPDATE OF r" if is_postgres() else ""),
+               (" FOR UPDATE OF r,s" if is_postgres() else ""),
             (payload.quotation_id, payload.company_id),
         ).fetchone()
         if quotation is None:
@@ -518,6 +600,8 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
             raise HTTPException(409, "فقط پیشنهاد ثبت‌شده قابل انتخاب است")
         if quotation["rfq_status"] != "open":
             raise HTTPException(409, "این استعلام باز نیست یا قبلاً تعیین برنده شده است")
+        if quotation["supplier_status"] != "active":
+            raise HTTPException(409, "تأمین‌کننده غیرفعال است؛ سفارش خرید جدید مجاز نیست")
         existing = db.execute(
             "SELECT id FROM purchase_orders WHERE quotation_id=?",
             (payload.quotation_id,),

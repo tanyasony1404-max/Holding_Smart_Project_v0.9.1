@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 from app.main import app
-from app.database import DB_PATH
+from app.database import DB_PATH, connect
+from app.auth import create_user_membership
 
 
 def setup_function():
@@ -351,3 +352,126 @@ def test_rfq_close_cancel_and_closed_rfq_rejects_new_quotations():
 
         final_list = client.get("/api/commercial/rfqs?company_id=co-rfq-state")
         assert final_list.json()[0]["status"] == "cancelled"
+
+
+
+def test_supplier_profile_edit_status_lifecycle_and_audit():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-supplier-lifecycle", "supplier_code": "SUP-LIFE-01",
+            "name": "تأمین‌کننده اولیه", "national_id": "14001234567",
+            "contact_name": "رابط قبلی", "email": "old@example.com", "phone": "02100000000",
+        })
+        assert supplier.status_code == 201
+        supplier_id = supplier.json()["id"]
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-supplier-lifecycle", "rfq_number": "RFQ-LIFE-01",
+            "title": "خرید تجهیزات", "supplier_ids": [supplier_id],
+        })
+        assert rfq.status_code == 201
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-supplier-lifecycle",
+            json={"supplier_id": supplier_id, "amount_minor": 250000, "currency": "IRR", "delivery_days": 7},
+        )
+        assert quotation.status_code == 201
+        edited = client.patch(f"/api/commercial/suppliers/{supplier_id}", json={
+            "company_id": "co-supplier-lifecycle", "name": "تأمین‌کننده بروزرسانی‌شده",
+            "national_id": "14007654321", "contact_name": "رابط جدید",
+            "email": "NEW@example.com", "phone": "02111111111",
+        })
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["name"] == "تأمین‌کننده بروزرسانی‌شده"
+        assert edited.json()["national_id"] == "14007654321"
+        assert edited.json()["contact_name"] == "رابط جدید"
+        assert edited.json()["email"] == "new@example.com"
+        assert edited.json()["supplier_code"] == "SUP-LIFE-01"
+        inactive = client.patch(f"/api/commercial/suppliers/{supplier_id}", json={
+            "company_id": "co-supplier-lifecycle", "status": "inactive",
+        })
+        assert inactive.status_code == 200
+        assert inactive.json()["status"] == "inactive"
+        new_rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-supplier-lifecycle", "rfq_number": "RFQ-LIFE-02",
+            "title": "استعلام جدید", "supplier_ids": [supplier_id],
+        })
+        assert new_rfq.status_code == 422
+        late_quote = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-supplier-lifecycle",
+            json={"supplier_id": supplier_id, "amount_minor": 260000, "currency": "IRR", "delivery_days": 8},
+        )
+        assert late_quote.status_code == 409
+        new_order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-supplier-lifecycle", "po_number": "PO-LIFE-01",
+            "quotation_id": quotation.json()["id"],
+        })
+        assert new_order.status_code == 409
+        inactive_again = client.patch(f"/api/commercial/suppliers/{supplier_id}", json={
+            "company_id": "co-supplier-lifecycle", "status": "inactive",
+        })
+        assert inactive_again.status_code == 200
+        missing = client.patch(f"/api/commercial/suppliers/{supplier_id}", json={
+            "company_id": "co-supplier-lifecycle",
+        })
+        assert missing.status_code == 422
+        invalid_status = client.patch(f"/api/commercial/suppliers/{supplier_id}", json={
+            "company_id": "co-supplier-lifecycle", "status": "suspended",
+        })
+        assert invalid_status.status_code == 422
+        wrong_company = client.patch(f"/api/commercial/suppliers/{supplier_id}", json={
+            "company_id": "co-other", "name": "نباید جابجا شود",
+        })
+        assert wrong_company.status_code == 404
+        register = client.get("/api/commercial/suppliers?company_id=co-supplier-lifecycle")
+        assert register.status_code == 200 and len(register.json()) == 1
+        assert register.json()[0]["status"] == "inactive"
+        with connect() as db:
+            events = db.execute(
+                """SELECT action,details_json FROM audit_events
+                   WHERE company_id=? AND entity_type='supplier' AND entity_id=? ORDER BY id""",
+                ("co-supplier-lifecycle", str(supplier_id)),
+            ).fetchall()
+        assert [row["action"] for row in events] == [
+            "supplier.created", "supplier.updated", "supplier.status_changed"
+        ]
+        for row in events[1:]:
+            assert "new@example.com" not in row["details_json"]
+            assert "تأمین‌کننده بروزرسانی‌شده" not in row["details_json"]
+
+
+def test_supplier_profile_update_requires_specialist_and_company_scope(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with TestClient(app) as client:
+        create_user_membership(
+            "supplier-reader@example.com", "Supplier Reader", "Supplier-Reader-Password-2026",
+            "co-supplier-auth", "user",
+        )
+        create_user_membership(
+            "supplier-specialist@example.com", "Supplier Specialist", "Supplier-Specialist-Password-2026",
+            "co-supplier-auth", "specialist",
+        )
+        reader = client.post("/api/auth/login", json={
+            "email": "supplier-reader@example.com", "password": "Supplier-Reader-Password-2026",
+        }).json()["access_token"]
+        specialist = client.post("/api/auth/login", json={
+            "email": "supplier-specialist@example.com", "password": "Supplier-Specialist-Password-2026",
+        }).json()["access_token"]
+        reader_headers = {"Authorization": f"Bearer {reader}"}
+        specialist_headers = {"Authorization": f"Bearer {specialist}"}
+        created = client.post("/api/commercial/suppliers", headers=specialist_headers, json={
+            "company_id": "co-supplier-auth", "supplier_code": "AUTH-SUP-1", "name": "تأمین‌کننده مجاز",
+        })
+        assert created.status_code == 201
+        supplier_id = created.json()["id"]
+        denied_role = client.patch(f"/api/commercial/suppliers/{supplier_id}", headers=reader_headers, json={
+            "company_id": "co-supplier-auth", "name": "ویرایش غیرمجاز",
+        })
+        assert denied_role.status_code == 403
+        denied_company = client.patch(f"/api/commercial/suppliers/{supplier_id}", headers=specialist_headers, json={
+            "company_id": "co-supplier-foreign", "name": "ویرایش خارج از شرکت",
+        })
+        assert denied_company.status_code == 403
+        allowed = client.patch(f"/api/commercial/suppliers/{supplier_id}", headers=specialist_headers, json={
+            "company_id": "co-supplier-auth", "contact_name": "رابط مجاز",
+        })
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["contact_name"] == "رابط مجاز"

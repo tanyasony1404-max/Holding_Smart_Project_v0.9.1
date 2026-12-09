@@ -305,7 +305,38 @@
         </form>
         <div id="template-result" class="result"></div>
       </section>
-      <section id="view-suppliers" class="view hidden"><div class="page-heading"><div><p class="eyebrow">تدارکات</p><h1>تأمین‌کنندگان</h1></div></div><form id="supplier-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد تأمین‌کننده<input name="supplier_code" required></label><label class="wide">نام تأمین‌کننده<input name="name" required></label><label>نام رابط<input name="contact_name"></label><label>تلفن<input name="phone"></label><label class="wide">ایمیل<input name="email" type="email"></label><button class="primary wide">ثبت تأمین‌کننده</button></form><div class="panel"><div class="panel-heading"><h2>فهرست تأمین‌کنندگان</h2><button id="refresh-suppliers">بروزرسانی</button></div><div id="suppliers-list" class="list"></div></div></section>
+      <section id="view-suppliers" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">تدارکات</p><h1>مدیریت تأمین‌کنندگان</h1><p class="muted">ثبت، ویرایش اطلاعات تماس و مدیریت وضعیت فعال بودن تأمین‌کننده</p></div></div>
+        <form id="supplier-form" class="panel form-grid">
+          <h2 class="wide">ثبت تأمین‌کننده جدید</h2>
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
+          <label>کد تأمین‌کننده<input name="supplier_code" required maxlength="80"></label>
+          <label class="wide">نام تأمین‌کننده<input name="name" required maxlength="240"></label>
+          <label>شناسه ملی / ثبت<input name="national_id" maxlength="80"></label>
+          <label>نام رابط<input name="contact_name" maxlength="160"></label>
+          <label>تلفن<input name="phone" maxlength="40"></label>
+          <label class="wide">ایمیل<input name="email" type="email" maxlength="254"></label>
+          <button class="primary wide">ثبت تأمین‌کننده</button>
+        </form>
+        <div class="panel">
+          <div class="panel-heading"><h2>دفتر تأمین‌کنندگان</h2><button id="refresh-suppliers" type="button">بروزرسانی</button></div>
+          <div id="suppliers-list" class="supplier-list" aria-live="polite"></div>
+        </div>
+        <div id="supplier-editor-panel" class="panel hidden">
+          <div class="panel-heading"><h2>ویرایش تأمین‌کننده</h2><button id="cancel-supplier-edit" type="button">بستن</button></div>
+          <form id="supplier-edit-form" class="form-grid">
+            <input type="hidden" name="company_id"><input type="hidden" name="supplier_id">
+            <label class="wide">نام تأمین‌کننده<input name="name" required maxlength="240"></label>
+            <label>شناسه ملی / ثبت<input name="national_id" maxlength="80"></label>
+            <label>نام رابط<input name="contact_name" maxlength="160"></label>
+            <label>تلفن<input name="phone" maxlength="40"></label>
+            <label>ایمیل<input name="email" type="email" maxlength="254"></label>
+            <label>وضعیت<select name="status"><option value="active">فعال</option><option value="inactive">غیرفعال</option></select></label>
+            <p class="muted wide">کد تأمین‌کننده پس از ثبت ثابت می‌ماند تا سوابق سفارش و استعلام به شناسه نادرست منتقل نشوند.</p>
+            <div class="supplier-editor-actions wide"><button class="primary" type="submit">ذخیره تغییرات</button><button type="button" id="cancel-supplier-edit-secondary">انصراف</button></div>
+          </form>
+        </div>
+      </section>
       <section id="view-rfqs" class="view hidden"><div class="page-heading"><div><p class="eyebrow">فرایند خرید</p><h1>استعلام و پیشنهادها</h1><p class="muted">برای ایجاد استعلام، شناسه تأمین‌کنندگان فعال را با کاما جدا کنید.</p></div></div><form id="rfq-form" class="panel form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>شماره استعلام<input name="rfq_number" required></label><label class="wide">عنوان استعلام<input name="title" required></label><label class="wide">شرح<textarea name="description" rows="3"></textarea></label><label class="wide">شناسه تأمین‌کنندگان دعوت‌شده<input name="supplier_ids" placeholder="1, 2" required></label><button class="primary wide">ایجاد استعلام</button></form><div class="panel">
           <div class="panel-heading"><h2>دفتر استعلام‌ها و وضعیت انتخاب</h2><button id="refresh-rfqs" type="button">بروزرسانی</button></div>
           <div class="table-wrap"><table><thead><tr><th>شماره</th><th>عنوان</th><th>وضعیت</th><th>دعوت‌شده</th><th>پیشنهاد</th><th>عملیات</th></tr></thead><tbody id="rfqs-table"><tr><td colspan="6">برای مشاهده استعلام‌ها، بروزرسانی کنید.</td></tr></tbody></table></div>

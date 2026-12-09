@@ -109,3 +109,12 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 9. تکمیل انبارداری در صورت نیاز عملیاتی: SKU، تبدیل واحد، سری/بچ، بازرسی، حواله، انتقال، تعدیل، انبارگردانی و ارزش‌گذاری.
 
 **نتیجه:** نسخه سورس و بسته portable قابل اجرا و در محیط‌های CI/آزمون ایزوله بررسی شده‌اند. مسیر PostgreSQL و Compose نیز در CI آزمون شده است. این شواهد جایگزین استقرار در زیرساخت کاربر یا تأییدیه امنیتی/عملیاتی تولید نیستند.
+
+
+## Supplier lifecycle management — implementation candidate 2026-12-09
+
+- Added company-scoped `PATCH /api/commercial/suppliers/{supplier_id}` for supplier profile fields (name, registration identifier, contact, email, phone) and active/inactive state. Company ID and supplier code remain immutable to preserve references.
+- Writes require specialist or higher membership; row locks serialize profile updates and lifecycle status changes with concurrent procurement operations. Cross-company access returns no supplier record.
+- Inactive suppliers remain visible in registers and historical transactions, but cannot be invited to new RFQs, submit new quotations, or be selected for a new purchase order. Existing records are retained.
+- Added audit events containing changed field names/status only, not supplier contact/identity values; no-op requests do not append audit events.
+- Added Persian UI edit/status controls and SQLite/PostgreSQL role/tenant integration tests. This candidate must pass the complete CI matrix before merge.
