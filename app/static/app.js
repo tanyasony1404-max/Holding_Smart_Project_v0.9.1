@@ -1167,8 +1167,8 @@ async function loadWarehouses(){
     const rows=await request("/api/commercial/warehouses?company_id="+encodeURIComponent(company));
     $("#warehouses-table").innerHTML=rows.length?rows.map(w=>"<tr><td>"+escapeHtml(w.warehouse_code)+"</td><td>"+escapeHtml(w.name)+"</td><td>"+escapeHtml(w.location||"—")+"</td><td>"+(w.is_active?"فعال":"غیرفعال")+"</td><td>"+(w.is_default?"بله":"—")+"</td></tr>").join(""):'<tr><td colspan="5">انبار تعریف نشده است.</td></tr>';
     const inventory=await request("/api/commercial/inventory?company_id="+encodeURIComponent(company));
-    $("#inventory-table").innerHTML=inventory.length?inventory.map(x=>"<tr><td>"+escapeHtml(x.warehouse_code)+" — "+escapeHtml(x.warehouse_name)+"</td><td>"+escapeHtml(x.item_number)+"</td><td>"+escapeHtml(x.description)+"</td><td>"+escapeHtml(x.unit)+"</td><td>"+(Number(x.received_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</td><td>"+(Number(x.returned_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</td><td><strong>"+(Number(x.on_hand_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</strong></td></tr>").join(""):'<tr><td colspan="7">موجودی‌ای برای انبارهای این شرکت ثبت نشده است.</td></tr>';
-  }catch(err){$("#warehouses-table").innerHTML='<tr><td colspan="5">'+escapeHtml(err.message)+'</td></tr>';$("#inventory-table").innerHTML='<tr><td colspan="7">'+escapeHtml(err.message)+'</td></tr>';toast(err.message)}
+    $("#inventory-table").innerHTML=inventory.length?inventory.map(x=>"<tr><td>"+escapeHtml(x.warehouse_code)+" — "+escapeHtml(x.warehouse_name)+"</td><td>"+escapeHtml(x.item_number)+"</td><td>"+escapeHtml(x.description)+"</td><td>"+escapeHtml(x.unit)+"</td><td>"+(Number(x.received_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</td><td>"+(Number(x.returned_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</td><td><strong>"+(Number(x.on_hand_quantity_milli)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3})+"</strong></td></tr>").join(""):'<tr><td colspan="6">موجودی‌ای برای انبارهای این شرکت ثبت نشده است.</td></tr>';
+  }catch(err){$("#warehouses-table").innerHTML='<tr><td colspan="5">'+escapeHtml(err.message)+'</td></tr>';$("#inventory-table").innerHTML='<tr><td colspan="6">'+escapeHtml(err.message)+'</td></tr>';toast(err.message)}
 }
 $("#warehouse-form").addEventListener("submit",async e=>{
   e.preventDefault();
@@ -1194,7 +1194,7 @@ async function loadAudit(){
   try{
     const rows=await request("/api/audit?company_id="+encodeURIComponent(company)+"&limit="+limit);
     $("#audit-count").textContent=rows.length.toLocaleString("fa-IR")+" رویداد";
-    $("#audit-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.occurred_at)}</td><td>${escapeHtml(x.actor_id)}</td><td>${escapeHtml(x.entity_type)}</td><td>${escapeHtml(x.entity_id)}</td><td>${escapeHtml(x.action)}</td><td>${x.version_number??"—"}</td><td><span title="${escapeHtml(JSON.stringify(x.details))}">${escapeHtml(JSON.stringify(x.details))}</span></td></tr>`).join(""):'<tr><td colspan="7">رویدادی برای این شرکت یافت نشد.</td></tr>';
+    $("#audit-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.occurred_at)}</td><td>${escapeHtml(x.actor_id)}</td><td>${escapeHtml(x.entity_type)}</td><td>${escapeHtml(x.entity_id)}</td><td>${escapeHtml(x.action)}</td><td>${x.version_number??"—"}</td><td><span title="${escapeHtml(JSON.stringify(x.details))}">${escapeHtml(JSON.stringify(x.details))}</span></td></tr>`).join(""):'<tr><td colspan="6">رویدادی برای این شرکت یافت نشد.</td></tr>';
     $("#audit-result").textContent="رویدادها بارگذاری شدند.";
   }catch(err){$("#audit-result").textContent=err.message;toast(err.message)}
 
@@ -1217,19 +1217,19 @@ async function loadCompanySessions(){
     if(version!==companySessionsRequestVersion||company!==activeCompanyId)return;
     $("#company-sessions-table").innerHTML=members.length?members.map(member=>{
       const activeSessions=Number(member.active_session_count)||0;
-      const multiCompany=Boolean(member.is_multi_company);
-      const disabled=!member.can_revoke_sessions||multiCompany||activeSessions===0;
-      const reason=multiCompany?"حساب چندشرکتی":activeSessions===0?"نشست فعالی ندارد":"غیرقابل ابطال";
+      const sessionCountHidden=member.active_session_count===null;
+      const disabled=!member.can_revoke_sessions||sessionCountHidden||activeSessions===0;
+      const reason=activeSessions===0&&!sessionCountHidden?"نشست فعالی ندارد":"غیرقابل انجام از این پنل";
       const roles=(Array.isArray(member.roles)?member.roles:[]).map(role=>escapeHtml(roleNames[role]||role)).join("، ");
       const action=disabled
         ?'<span class="muted">'+escapeHtml(reason)+'</span>'
         :'<button type="button" data-revoke-company-member-sessions="'+Number(member.user_id)+'">لغو نشست‌ها</button>';
-      return '<tr><td>'+escapeHtml(member.full_name)+'</td><td>'+escapeHtml(member.email)+'</td><td>'+roles+'</td><td>'+(member.is_active?"فعال":"غیرفعال")+'</td><td>'+(multiCompany?"پنهان":activeSessions.toLocaleString("fa-IR"))+'</td><td>'+multiCompany?"چندشرکتی":"تک‌شرکتی"+'</td><td>'+action+'</td></tr>';
-    }).join(""):'<tr><td colspan="7">عضوی برای نمایش وجود ندارد.</td></tr>';
+      return '<tr><td>'+escapeHtml(member.full_name)+'</td><td>'+escapeHtml(member.email)+'</td><td>'+roles+'</td><td>'+(member.is_active?"فعال":"غیرفعال")+'</td><td>'+(sessionCountHidden?"—":activeSessions.toLocaleString("fa-IR"))+'</td><td>'+action+'</td></tr>';
+    }).join(""):'<tr><td colspan="6">عضوی برای نمایش وجود ندارد.</td></tr>';
     $("#company-sessions-result").textContent="فهرست اعضای شرکت بروزرسانی شد.";
   }catch(err){
     if(version!==companySessionsRequestVersion||company!==activeCompanyId)return;
-    $("#company-sessions-table").innerHTML='<tr><td colspan="7">'+escapeHtml(err.message)+'</td></tr>';
+    $("#company-sessions-table").innerHTML='<tr><td colspan="6">'+escapeHtml(err.message)+'</td></tr>';
     $("#company-sessions-result").textContent="دریافت فهرست اعضا انجام نشد.";
   }
 }
