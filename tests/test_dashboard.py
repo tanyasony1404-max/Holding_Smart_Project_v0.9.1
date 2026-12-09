@@ -306,3 +306,12 @@ def test_expiry_watch_hides_duplicate_renewal_action_and_refreshes_after_changes
     transition_end = script.index("async function loadContractVersions()", transition_start)
     transition_handler = script[transition_start:transition_end]
     assert "await loadContractExpiryWatch();" in transition_handler
+
+
+def test_contract_workflow_refreshes_expiry_watch():
+    root = Path(__file__).parents[1]
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    start = script.index('#contract-workflow-form").addEventListener("submit"')
+    end = script.index('#supplier-form").addEventListener("submit"', start)
+    handler = script[start:end]
+    assert "loadContracts();loadContractExpiryWatch();" in handler
