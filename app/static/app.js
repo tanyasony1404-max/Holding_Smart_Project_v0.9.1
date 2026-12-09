@@ -343,6 +343,7 @@ async function loadContractObligationRegister(){
   if(status)params.set("status",status);
   if(query)params.set("q",query);
   if($("#contract-obligation-overdue-only")?.checked)params.set("overdue_only","true");
+  if($("#contract-obligation-reminder-due-only")?.checked)params.set("reminder_due_only","true");
   try{
     const rows=await request("/api/contract-obligations?"+params.toString());
     $("#contract-obligations-table").innerHTML=rows.length?rows.map(row=>{
@@ -390,6 +391,7 @@ async function selectObligationContract(contractId){
 $("#refresh-contract-obligations").addEventListener("click",loadContractObligationRegister);
 $("#contract-obligation-status").addEventListener("change",loadContractObligationRegister);
 $("#contract-obligation-overdue-only").addEventListener("change",loadContractObligationRegister);
+$("#contract-obligation-reminder-due-only").addEventListener("change",loadContractObligationRegister);
 $("#contract-obligation-search").addEventListener("change",loadContractObligationRegister);
 $("#contract-form [name=company_id]").addEventListener("change",async()=>{
   selectedObligationContract=null;
