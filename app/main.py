@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from .schemas import ContractCreate, ContractResponse
@@ -116,7 +116,19 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 
 @app.get("/", include_in_schema=False)
 def dashboard():
-    return FileResponse(Path(__file__).parent / "static" / "index.html")
+    dashboard_path = Path(__file__).parent / "static" / "index.html"
+    content = dashboard_path.read_text(encoding="utf-8")
+    content = content.replace(
+        "</head>",
+        '<link rel="stylesheet" href="/static/supplier-lifecycle.css">\\n</head>',
+        1,
+    )
+    content = content.replace(
+        "</body>",
+        '<script src="/static/supplier-lifecycle.js" defer></script>\\n</body>',
+        1,
+    )
+    return HTMLResponse(content)
 
 
 @app.get("/health")
