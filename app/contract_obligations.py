@@ -1,7 +1,7 @@
 """Contract obligation and due-date tracking, scoped to the owning company."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -224,6 +224,58 @@ def list_contract_obligations(
             params,
         ).fetchall()
         return [_decorate_obligation(row) for row in rows]
+
+
+
+@router.get("/contracts/expiry-watch")
+def list_contract_expiry_watch(
+    company_id: str = Query(min_length=1, max_length=80),
+    days_ahead: int = Query(default=90, ge=0, le=730),
+    expired_days: int = Query(default=30, ge=0, le=730),
+    limit: int = Query(default=200, ge=1, le=500),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Show approved active contracts nearing or recently past expiry."""
+    today = date.today()
+    window_start = today - timedelta(days=expired_days)
+    window_end = today + timedelta(days=days_ahead)
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        rows = db.execute(
+            """SELECT c.*,
+                      (SELECT COUNT(*) FROM contract_obligations o
+                       WHERE o.company_id=c.company_id AND o.contract_id=c.id
+                         AND o.obligation_type='renewal'
+                         AND o.status IN ('open','in_progress')) AS open_renewal_obligation_count,
+                      (SELECT MIN(o.due_date) FROM contract_obligations o
+                       WHERE o.company_id=c.company_id AND o.contract_id=c.id
+                         AND o.obligation_type='renewal'
+                         AND o.status IN ('open','in_progress')) AS next_renewal_obligation_date
+               FROM contracts c
+               WHERE c.company_id=? AND c.status='approved'
+                 AND c.approved_version=c.current_version
+                 AND c.archive_status='active'
+                 AND c.end_date IS NOT NULL
+                 AND c.end_date>=? AND c.end_date<=?
+               ORDER BY c.end_date ASC,c.id ASC
+               LIMIT ?""",
+            (company_id, window_start, window_end, limit),
+        ).fetchall()
+        results = []
+        for row in rows:
+            item = dict(row)
+            end_date = _date_value(item["end_date"])
+            item["days_to_end"] = (end_date - today).days
+            item["expiry_state"] = (
+                "expired" if end_date < today
+                else "ends_today" if end_date == today
+                else "ending_soon"
+            )
+            item["open_renewal_obligation_count"] = int(item["open_renewal_obligation_count"] or 0)
+            item["has_open_renewal_obligation"] = item["open_renewal_obligation_count"] > 0
+            item["renewal_action_required"] = not item["has_open_renewal_obligation"]
+            results.append(item)
+        return results
 
 
 @router.get("/contract-obligations")
