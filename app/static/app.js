@@ -818,7 +818,7 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
       result=await request(`/api/contracts/${id}/approvals${companyQuery}`,{method:"POST",body:JSON.stringify({stage:data.stage,approver_id:data.approver_id||"local-approver",decision:data.action==="reject"?"rejected":"approved",comment:data.comment||""})});
       $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
     }
-    toast("عملیات گردش قرارداد ثبت شد");loadContracts();
+    toast("عملیات گردش قرارداد ثبت شد");loadContracts();loadContractExpiryWatch();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
 });$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);async function loadRfqs(){
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
