@@ -944,6 +944,140 @@ def test_postgres_login_throttle_persists_only_hmac_identifiers(monkeypatch):
 
 
 
+
+def test_postgres_senior_manager_can_revoke_single_company_member_sessions(monkeypatch):
+    import json
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    with connect() as db:
+        db.execute("DELETE FROM auth_login_throttle")
+
+    company = "pg-session-admin-" + uuid.uuid4().hex[:8]
+    other_company = "pg-session-admin-other-" + uuid.uuid4().hex[:8]
+    admin_email = "pg-session-admin-" + uuid.uuid4().hex[:8] + "@example.com"
+    target_email = "pg-session-target-" + uuid.uuid4().hex[:8] + "@example.com"
+    multi_email = "pg-session-multi-" + uuid.uuid4().hex[:8] + "@example.com"
+    manager_email = "pg-session-manager-" + uuid.uuid4().hex[:8] + "@example.com"
+    admin_password = "PG-Senior-Manager-Password-2026"
+    target_password = "PG-Session-Target-Password-2026"
+    multi_password = "PG-Session-Multi-Password-2026"
+    manager_password = "PG-Session-Manager-Password-2026"
+
+    with TestClient(app) as client:
+        admin_id = create_user_membership(
+            admin_email, "PostgreSQL Senior Manager", admin_password,
+            company, "senior_manager"
+        )
+        target_id = create_user_membership(
+            target_email, "PostgreSQL Single Company Member", target_password,
+            company, "user"
+        )
+        create_user_membership(
+            target_email, "PostgreSQL Single Company Member", target_password,
+            company, "specialist"
+        )
+        multi_id = create_user_membership(
+            multi_email, "PostgreSQL Multi Company Member", multi_password,
+            company, "user"
+        )
+        create_user_membership(
+            multi_email, "PostgreSQL Multi Company Member", multi_password,
+            other_company, "specialist"
+        )
+        manager_id = create_user_membership(
+            manager_email, "PostgreSQL Company Manager", manager_password,
+            company, "manager"
+        )
+
+        def token(email, password):
+            response = client.post(
+                "/api/auth/login", json={"email": email, "password": password}
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["access_token"]
+
+        admin_headers = {"Authorization": "Bearer " + token(admin_email, admin_password)}
+        target_headers_a = {"Authorization": "Bearer " + token(target_email, target_password)}
+        target_headers_b = {"Authorization": "Bearer " + token(target_email, target_password)}
+        multi_headers = {"Authorization": "Bearer " + token(multi_email, multi_password)}
+        manager_headers = {"Authorization": "Bearer " + token(manager_email, manager_password)}
+
+        register = client.get(
+            "/api/auth/company-members",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert register.status_code == 200, register.text
+        by_id = {int(row["user_id"]): row for row in register.json()}
+        assert set(by_id) == {admin_id, target_id, multi_id, manager_id}
+        assert by_id[target_id]["roles"] == ["specialist", "user"]
+        assert by_id[target_id]["active_session_count"] == 2
+        assert by_id[target_id]["membership_company_count"] == 1
+        assert by_id[target_id]["can_revoke_sessions"] is True
+        assert by_id[multi_id]["membership_company_count"] == 2
+        assert by_id[multi_id]["can_revoke_sessions"] is False
+        assert by_id[admin_id]["can_revoke_sessions"] is False
+
+        assert client.get(
+            "/api/auth/company-members",
+            params={"company_id": company},
+            headers=manager_headers,
+        ).status_code == 403
+        assert client.get(
+            "/api/auth/company-members",
+            params={"company_id": other_company},
+            headers=admin_headers,
+        ).status_code == 403
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with connect() as db:
+                set_authenticated_user_context(db, manager_id)
+                _set_signed_business_context(db, company, manager_id)
+                db.execute(
+                    "SELECT * FROM holding_private.list_company_member_sessions(?)",
+                    (company,),
+                ).fetchall()
+
+        self_revoke = client.post(
+            f"/api/auth/company-members/{admin_id}/revoke-sessions",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert self_revoke.status_code == 409
+        multi_revoke = client.post(
+            f"/api/auth/company-members/{multi_id}/revoke-sessions",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert multi_revoke.status_code == 409
+        assert client.get("/api/auth/me", headers=multi_headers).status_code == 200
+
+        revoked = client.post(
+            f"/api/auth/company-members/{target_id}/revoke-sessions",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["revoked_sessions"] == 2
+        assert client.get("/api/auth/me", headers=target_headers_a).status_code == 401
+        assert client.get("/api/auth/me", headers=target_headers_b).status_code == 401
+        assert client.get("/api/auth/me", headers=admin_headers).status_code == 200
+        assert client.get("/api/auth/me", headers=multi_headers).status_code == 200
+
+        with connect() as db:
+            set_authenticated_user_context(db, admin_id)
+            _set_signed_business_context(db, company, admin_id)
+            audit_event = db.execute(
+                """SELECT action,details_json FROM audit_events
+                   WHERE company_id=? AND entity_type='auth_user_session'
+                     AND entity_id=? ORDER BY id DESC LIMIT 1""",
+                (company, str(target_id)),
+            ).fetchone()
+        assert audit_event is not None
+        assert audit_event["action"] == "auth.admin_sessions_revoked"
+        assert json.loads(audit_event["details_json"]) == {"revoked_sessions": 2}
+
+
 def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch, tmp_path):
     admin_url = os.environ["DATABASE_ADMIN_URL"]
     target_database = "holding_restore_" + uuid.uuid4().hex[:12]
