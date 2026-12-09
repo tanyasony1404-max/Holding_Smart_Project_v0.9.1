@@ -501,9 +501,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "company_id": company,
             "rfq_number": "PG-RFQ-001",
             "title": "PostgreSQL Integration RFQ",
+            "response_due_date": date.today().isoformat(),
             "supplier_ids": [supplier_id],
         })
         assert rfq.status_code == 201
+        assert rfq.json()["response_due_date"] == date.today().isoformat()
+        assert rfq.json()["deadline_state"] == "due_today"
+        assert rfq.json()["accepts_quotations"] is True
 
         quotation = client.post(
             f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
