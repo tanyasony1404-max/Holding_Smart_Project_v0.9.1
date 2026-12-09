@@ -1012,7 +1012,8 @@ def test_postgres_senior_manager_can_revoke_single_company_member_sessions(monke
         assert set(by_id) == {admin_id, target_id, multi_id, manager_id}
         assert by_id[target_id]["roles"] == ["specialist", "user"]
         assert by_id[target_id]["active_session_count"] == 2
-        assert by_id[target_id]["membership_company_count"] == 1
+        assert by_id[target_id]["is_multi_company"] is False
+        assert "membership_company_count" not in by_id[target_id]
         assert by_id[target_id]["can_revoke_sessions"] is True
         assert by_id[multi_id]["is_multi_company"] is True
         assert by_id[multi_id]["active_session_count"] is None
@@ -1132,8 +1133,10 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 22
-            assert [row["version"] for row in versions][-8:] == [
+            restored_migration_names = [row["version"] for row in versions]
+            assert restored_migration_names == sorted(restored_migration_names)
+            assert restored_migration_names[-1] == "025_admin_managed_sessions.sql"
+            assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
@@ -1282,8 +1285,10 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 22
-            assert [row["version"] for row in versions][-8:] == [
+            restored_migration_names = [row["version"] for row in versions]
+            assert restored_migration_names == sorted(restored_migration_names)
+            assert restored_migration_names[-1] == "025_admin_managed_sessions.sql"
+            assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
