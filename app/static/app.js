@@ -1206,11 +1206,15 @@ function canManageCompanySessions(companyId=activeCompanyId){
 async function loadCompanySessions(){
   const panel=$("#company-sessions-panel");
   if(!panel)return;
+  const version=++companySessionsRequestVersion;
   const company=String(activeCompanyId||"").trim();
   const allowed=canManageCompanySessions(company);
   panel.classList.toggle("hidden",!allowed);
-  if(!allowed)return;
-  const version=++companySessionsRequestVersion;
+  if(!allowed){
+    $("#company-sessions-table").innerHTML='<tr><td colspan="6">برای این نقش نمایش داده نمی‌شود.</td></tr>';
+    $("#company-sessions-result").textContent="";
+    return;
+  }
   $("#company-sessions-result").textContent="در حال دریافت فهرست اعضا…";
   try{
     const members=await request("/api/auth/company-members?company_id="+encodeURIComponent(company));
