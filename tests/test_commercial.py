@@ -307,6 +307,49 @@ def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
 
 
 
+def test_rfq_invitee_register_is_company_scoped_and_marks_prior_quotations():
+    with TestClient(app) as client:
+        invited_a = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-invitees", "supplier_code": "INV-A", "name": "دعوت‌شده الف"
+        }).json()
+        invited_b = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-invitees", "supplier_code": "INV-B", "name": "دعوت‌شده ب"
+        }).json()
+        unrelated = client.post("/api/commercial/suppliers", json={
+            "company_id": "other-invitees", "supplier_code": "OTHER", "name": "تأمین‌کننده شرکت دیگر"
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-invitees", "rfq_number": "INV-RFQ",
+            "title": "استعلام برای فهرست دعوت‌شدگان",
+            "supplier_ids": [invited_a["id"], invited_b["id"]],
+        }).json()
+
+        quote = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-invitees",
+            json={
+                "supplier_id": invited_a["id"], "amount_minor": 125000,
+                "currency": "IRR", "delivery_days": 5,
+            },
+        )
+        assert quote.status_code == 201
+
+        response = client.get(
+            f"/api/commercial/rfqs/{rfq['id']}/invitees?company_id=co-invitees"
+        )
+        assert response.status_code == 200
+        rows = response.json()
+        assert {row["supplier_id"] for row in rows} == {invited_a["id"], invited_b["id"]}
+        by_id = {row["supplier_id"]: row for row in rows}
+        assert by_id[invited_a["id"]]["quotation_status"] == "submitted"
+        assert by_id[invited_b["id"]]["quotation_status"] is None
+        assert unrelated["id"] not in by_id
+
+        wrong_company = client.get(
+            f"/api/commercial/rfqs/{rfq['id']}/invitees?company_id=other-invitees"
+        )
+        assert wrong_company.status_code == 404
+
+
 def test_rfq_close_cancel_and_closed_rfq_rejects_new_quotations():
     with TestClient(app) as client:
         supplier = client.post("/api/commercial/suppliers", json={
