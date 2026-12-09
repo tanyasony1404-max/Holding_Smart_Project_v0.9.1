@@ -495,7 +495,7 @@ def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monk
             "multi-company-member@example.com", "Multi Company Member",
             multi_password, "company-session-other", "specialist"
         )
-        create_user_membership(
+        other_id = create_user_membership(
             "other-company-member@example.com", "Other Company Member",
             other_password, "company-session-other", "user"
         )
@@ -532,8 +532,7 @@ def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monk
         assert by_id[multi_id]["membership_company_count"] == 2
         assert by_id[multi_id]["can_revoke_sessions"] is False
         assert by_id[admin_id]["can_revoke_sessions"] is False
-        assert all(row["user_id"] != other_id for row in register.json()
-                   for other_id in {create_id for create_id in [999999]})
+        assert other_id not in by_id
 
         assert client.get(
             "/api/auth/company-members",
