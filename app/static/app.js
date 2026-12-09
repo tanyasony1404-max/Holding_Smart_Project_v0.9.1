@@ -912,6 +912,10 @@ function setWorkspaceEnabled(enabled){
 }
 function clearAuthenticatedWorkspace(){
   sessionToken=null;
+  companySessionsRequestVersion++;
+  $("#company-sessions-panel").classList.add("hidden");
+  $("#company-sessions-table").innerHTML='<tr><td colspan="6">برای مشاهده وارد شوید.</td></tr>';
+  $("#company-sessions-result").textContent="";
   activeCompanyId="";
   activeCompanyRoles.clear();
   $("#company-context").classList.add("hidden");
@@ -1215,6 +1219,7 @@ async function loadCompanySessions(){
     $("#company-sessions-result").textContent="";
     return;
   }
+  $("#company-sessions-table").innerHTML='<tr><td colspan="6">در حال دریافت فهرست اعضا…</td></tr>';
   $("#company-sessions-result").textContent="در حال دریافت فهرست اعضا…";
   try{
     const members=await request("/api/auth/company-members?company_id="+encodeURIComponent(company));
