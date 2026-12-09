@@ -52,7 +52,7 @@ BEGIN
     LEFT JOIN public.auth_sessions s
         ON s.user_id = u.id
        AND s.revoked_at IS NULL
-       AND s.expires_at > extract(epoch FROM clock_timestamp())::BIGINT
+       AND s.expires_at > extract(epoch FROM statement_timestamp())::BIGINT
     WHERE member.company_id = p_company_id
     GROUP BY u.id, u.email, u.full_name, u.is_active
     ORDER BY lower(u.full_name), u.id;
