@@ -215,7 +215,7 @@ bindCsvExport("export-contracts-csv","/api/reports/contracts.csv","contracts.csv
 bindCsvExport("export-contract-obligations-csv","/api/reports/contract-obligations.csv","contract-obligations.csv");
 bindCsvExport("export-orders-csv","/api/reports/purchase-orders.csv","purchase-orders.csv");
 
-function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
+function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit"){loadAudit();loadCompanySessions()}}$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
 const amendmentTypeLabels={
   supplemental:"تکمیلی",modifying:"اصلاح مفاد",replacement:"جایگزینی مفاد",
   termination:"خاتمه / فسخ توافقی",other:"سایر"
@@ -1197,7 +1197,57 @@ async function loadAudit(){
     $("#audit-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.occurred_at)}</td><td>${escapeHtml(x.actor_id)}</td><td>${escapeHtml(x.entity_type)}</td><td>${escapeHtml(x.entity_id)}</td><td>${escapeHtml(x.action)}</td><td>${x.version_number??"—"}</td><td><span title="${escapeHtml(JSON.stringify(x.details))}">${escapeHtml(JSON.stringify(x.details))}</span></td></tr>`).join(""):'<tr><td colspan="7">رویدادی برای این شرکت یافت نشد.</td></tr>';
     $("#audit-result").textContent="رویدادها بارگذاری شدند.";
   }catch(err){$("#audit-result").textContent=err.message;toast(err.message)}
+
 }
+let companySessionsRequestVersion=0;
+function canManageCompanySessions(companyId=activeCompanyId){
+  return Boolean(sessionToken&&activeCompanyRoles.get(String(companyId||"").trim())==="senior_manager");
+}
+async function loadCompanySessions(){
+  const panel=$("#company-sessions-panel");
+  if(!panel)return;
+  const company=String(activeCompanyId||"").trim();
+  const allowed=canManageCompanySessions(company);
+  panel.classList.toggle("hidden",!allowed);
+  if(!allowed)return;
+  const version=++companySessionsRequestVersion;
+  $("#company-sessions-result").textContent="در حال دریافت فهرست اعضا…";
+  try{
+    const members=await request("/api/auth/company-members?company_id="+encodeURIComponent(company));
+    if(version!==companySessionsRequestVersion||company!==activeCompanyId)return;
+    $("#company-sessions-table").innerHTML=members.length?members.map(member=>{
+      const activeSessions=Number(member.active_session_count)||0;
+      const multiCompany=Number(member.membership_company_count)>1;
+      const disabled=!member.can_revoke_sessions||multiCompany||activeSessions===0;
+      const reason=multiCompany?"حساب چندشرکتی":activeSessions===0?"نشست فعالی ندارد":"غیرقابل ابطال";
+      const roles=(Array.isArray(member.roles)?member.roles:[]).map(role=>escapeHtml(roleNames[role]||role)).join("، ");
+      const action=disabled
+        ?'<span class="muted">'+escapeHtml(reason)+'</span>'
+        :'<button type="button" data-revoke-company-member-sessions="'+Number(member.user_id)+'">لغو نشست‌ها</button>';
+      return '<tr><td>'+escapeHtml(member.full_name)+'</td><td>'+escapeHtml(member.email)+'</td><td>'+roles+'</td><td>'+(member.is_active?"فعال":"غیرفعال")+'</td><td>'+activeSessions.toLocaleString("fa-IR")+'</td><td>'+Number(member.membership_company_count).toLocaleString("fa-IR")+'</td><td>'+action+'</td></tr>';
+    }).join(""):'<tr><td colspan="7">عضوی برای نمایش وجود ندارد.</td></tr>';
+    $("#company-sessions-result").textContent="فهرست اعضای شرکت بروزرسانی شد.";
+  }catch(err){
+    if(version!==companySessionsRequestVersion||company!==activeCompanyId)return;
+    $("#company-sessions-table").innerHTML='<tr><td colspan="7">'+escapeHtml(err.message)+'</td></tr>';
+    $("#company-sessions-result").textContent="دریافت فهرست اعضا انجام نشد.";
+  }
+}
+$("#refresh-company-sessions").addEventListener("click",loadCompanySessions);
+$("#company-sessions-table").addEventListener("click",async event=>{
+  const button=event.target.closest("[data-revoke-company-member-sessions]");
+  if(!button)return;
+  const targetUserId=Number(button.dataset.revokeCompanyMemberSessions);
+  if(!Number.isSafeInteger(targetUserId)||targetUserId<=0)return;
+  const company=String(activeCompanyId||"").trim();
+  if(!window.confirm("همه نشست‌های فعال این حساب در دستگاه‌های مختلف لغو می‌شوند. حساب‌های چندشرکتی از این عملیات مستثنا هستند. ادامه می‌دهید؟"))return;
+  button.disabled=true;
+  try{
+    const result=await request("/api/auth/company-members/"+targetUserId+"/revoke-sessions?company_id="+encodeURIComponent(company),{method:"POST"});
+    toast(Number(result.revoked_sessions).toLocaleString("fa-IR")+" نشست لغو شد.");
+    await loadCompanySessions();
+  }catch(error){toast(error.message);button.disabled=false;}
+});
 $("#refresh-audit").addEventListener("click",loadAudit);
 
 
