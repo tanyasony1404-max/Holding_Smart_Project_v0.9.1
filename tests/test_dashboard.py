@@ -296,3 +296,6 @@ def test_company_session_management_ui_is_gated_to_senior_managers():
     assert "member.is_multi_company" not in script
     assert "تعداد شرکت‌ها" not in html
     assert "active_session_count===null" in script
+    assert 'در حال دریافت فهرست اعضا…' in script
+    assert 'برای مشاهده وارد شوید.' in script
+    assert "companySessionsRequestVersion++;" in script
