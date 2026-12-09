@@ -1742,9 +1742,11 @@ def test_postgres_password_change_revokes_sessions_and_audits_each_membership(mo
         assert client.get("/api/auth/me",headers=headers).status_code==401
         assert client.get("/api/auth/me",headers=second_headers).status_code==401
         assert client.post("/api/auth/login",json={"email":email,"password":password}).status_code==401
-        assert client.post("/api/auth/login",json={"email":email,"password":new_password}).status_code==200
-        audit_a=client.get("/api/audit?company_id="+company_a+"&limit=200",headers=headers)
-        audit_b=client.get("/api/audit?company_id="+company_b+"&limit=200",headers=headers)
+        new_login=client.post("/api/auth/login",json={"email":email,"password":new_password})
+        assert new_login.status_code==200
+        audit_headers={"Authorization":"Bearer "+new_login.json()["access_token"]}
+        audit_a=client.get("/api/audit?company_id="+company_a+"&limit=200",headers=audit_headers)
+        audit_b=client.get("/api/audit?company_id="+company_b+"&limit=200",headers=audit_headers)
         assert audit_a.status_code==audit_b.status_code==200
         rows=[event for event in audit_a.json()+audit_b.json()
               if event["entity_type"]=="user" and event["entity_id"]==str(user_id)
