@@ -287,3 +287,49 @@ def test_contract_amendment_workbench_is_present_and_calls_parent_linked_api():
     assert '"/api/contracts/"+parentId+"/amendments?company_id="' in script
     assert 'data-amendment-open-child' in script
     assert 'amendment_contract_id' in script
+
+
+def test_company_switch_reloads_company_scoped_quotation_options():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the company-switch behavior test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("function setActiveCompanyContext(companyId){");
+const end = source.indexOf("\nfunction applyCompanyContext", start);
+assert.ok(start >= 0 && end > start, "company context function was not found");
+const selector = {value:"co-new"};
+const roleLabel = {textContent:""};
+const calls = [];
+const context = {
+  activeCompanyId:"co-old",
+  activeCompanyRoles:new Map([["co-new","manager"]]),
+  roleOrder:{user:0,specialist:1,manager:2,senior_manager:3},
+  roleNames:{manager:"مدیر"},
+  syncCompanyFields:company=>calls.push("sync:"+company),
+  updateSignatureEvidenceAccess:()=>calls.push("permissions"),
+  loadQuotationOptions:company=>calls.push("quotation:"+company),
+  $:name=>name==="#company-switcher"?selector:roleLabel
+};
+const fn = vm.runInNewContext("("+source.slice(start,end)+"; setActiveCompanyContext)", context);
+fn("co-new");
+assert.equal(context.activeCompanyId,"co-new");
+assert.equal(selector.value,"co-new");
+assert.equal(roleLabel.textContent,"نقش دسترسی: مدیر");
+assert.ok(calls.includes("quotation:co-new"), "changing company must refresh quotation options");
+const count = calls.filter(value=>value==="quotation:co-new").length;
+fn("co-new");
+assert.equal(calls.filter(value=>value==="quotation:co-new").length,count,
+  "selecting the already active company must not trigger an unnecessary reload");
+""";
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
