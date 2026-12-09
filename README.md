@@ -152,7 +152,7 @@ docker compose logs --tail 100 postgres
 - `GET /api/auth/me`
 - `POST /api/auth/logout`
 - `POST /api/auth/logout-all` — لغو همه نشست‌های حساب احرازشده؛ نیازمند تأیید کاربر در داشبورد.
-- `GET /api/auth/company-members?company_id=...` — فهرست اعضا و تعداد نشست‌های فعال شرکت؛ فقط مدیر ارشد همان شرکت.
+- `GET /api/auth/company-members?company_id=...` — فهرست اعضای شرکت و تعداد نشست‌های فعالِ مجاز برای نمایش؛ برای حساب‌های بین‌شرکتی مقدار نشست و نشانگر وضعیت بازگردانده نمی‌شود؛ فقط مدیر ارشد همان شرکت.
 - `POST /api/auth/company-members/{user_id}/revoke-sessions?company_id=...` — لغو نشست‌های فعال عضو تک‌شرکتی؛ حساب جاری و حساب‌های چندشرکتی از این مسیر قابل ابطال نیستند.
 
 نقش‌ها:
