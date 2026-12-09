@@ -386,6 +386,7 @@ const api=vm.runInNewContext(source.slice(start,end)+
   assert.ok(container.innerHTML.includes('value="11" checked'),"stale response must not erase the winning selection");
 
   company="co-b";
+  checkedInputs=[];
   await api.loadRfqSupplierOptions();
   assert.ok(container.innerHTML.includes("تأمین‌کننده شرکت دوم"));
   assert.ok(!container.innerHTML.includes("checked"),"selection from a different company must not carry over");
