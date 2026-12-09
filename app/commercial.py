@@ -434,6 +434,35 @@ def compare_quotations(rfq_id: int, company_id: str, actor: dict | None = Depend
         return {"rfq_id": rfq_id, "quotations": [dict(row) for row in rows]}
 
 
+@router.get("/rfqs/{rfq_id}/invitees")
+def list_rfq_invitees(
+    rfq_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Return only the suppliers invited to this company's RFQ and their quote state."""
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        rfq = db.execute(
+            "SELECT id FROM rfqs WHERE id=? AND company_id=?",
+            (rfq_id, company_id),
+        ).fetchone()
+        if rfq is None:
+            raise HTTPException(404, "استعلام یافت نشد")
+        rows = db.execute(
+            """SELECT s.id AS supplier_id, s.supplier_code, s.name AS supplier_name,
+                      s.status AS supplier_status, q.status AS quotation_status
+               FROM rfq_invitations i
+               JOIN suppliers s ON s.id=i.supplier_id AND s.company_id=?
+               LEFT JOIN quotations q
+                 ON q.rfq_id=i.rfq_id AND q.supplier_id=i.supplier_id
+               WHERE i.rfq_id=?
+               ORDER BY s.name,s.id""",
+            (company_id, rfq_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 @router.get("/rfqs")
 def list_rfqs(company_id: str, actor: dict | None = Depends(current_actor_optional)):
     with connect() as db:
