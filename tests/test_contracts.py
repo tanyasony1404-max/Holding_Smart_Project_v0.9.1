@@ -211,6 +211,84 @@ def test_contract_obligation_register_tracks_overdue_due_today_and_resolution():
                 )
 
 
+
+def test_contract_obligation_partial_update_validates_scope_dates_and_terminal_state():
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": "company-obligation-edit",
+            "contract_number": "OBL-EDIT-001",
+            "title": "قرارداد ویرایش تعهد",
+        }).json()
+        contract_id = contract["id"]
+        created = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id=company-obligation-edit",
+            json={
+                "title": "عنوان اولیه", "obligation_type": "report",
+                "description": "شرح اولیه", "responsible_person": "مسئول اولیه",
+                "due_date": (date.today() + timedelta(days=20)).isoformat(),
+                "reminder_date": (date.today() + timedelta(days=10)).isoformat(),
+            },
+        )
+        assert created.status_code == 201, created.text
+        obligation_id = created.json()["id"]
+
+        edited = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
+            json={"title": "عنوان اصلاح‌شده", "responsible_person": "مسئول جدید"},
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["title"] == "عنوان اصلاح‌شده"
+        assert edited.json()["responsible_person"] == "مسئول جدید"
+        assert edited.json()["description"] == "شرح اولیه"
+        assert edited.json()["due_date"] == created.json()["due_date"]
+
+        no_op = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
+            json={"title": "عنوان اصلاح‌شده"},
+        )
+        assert no_op.status_code == 200
+        with connect() as db:
+            audit = db.execute(
+                """SELECT action,details_json FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_obligation' AND entity_id=?
+                   ORDER BY id""",
+                ("company-obligation-edit", str(obligation_id)),
+            ).fetchall()
+        assert [row["action"] for row in audit] == [
+            "contract_obligation.created", "contract_obligation.updated"
+        ]
+        assert "عنوان اصلاح‌شده" not in audit[-1]["details_json"]
+        assert "responsible_person" in audit[-1]["details_json"]
+
+        invalid_reminder = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
+            json={"reminder_date": (date.today() + timedelta(days=30)).isoformat()},
+        )
+        assert invalid_reminder.status_code == 422
+        empty = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
+            json={},
+        )
+        assert empty.status_code == 422
+        wrong_company = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=other-company",
+            json={"title": "نباید تغییر کند"},
+        )
+        assert wrong_company.status_code == 404
+
+        completed = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            "?company_id=company-obligation-edit&target=completed",
+            json={"resolution_note": "تعهد انجام شد"},
+        )
+        assert completed.status_code == 200
+        terminal_edit = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
+            json={"title": "ویرایش پس از اختتام"},
+        )
+        assert terminal_edit.status_code == 409
+
+
 def test_contract_obligation_database_prevents_cross_contract_reassignment():
     with TestClient(app) as client:
         first = client.post("/api/contracts", json={
