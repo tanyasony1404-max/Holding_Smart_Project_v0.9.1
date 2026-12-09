@@ -80,7 +80,13 @@
   // Existing dashboard listeners call this global function to refresh the register.
   window.loadSuppliers = loadSuppliers;
   loadSuppliers();
-  $("#refresh-suppliers")?.addEventListener("click", loadSuppliers);
+  // Replace the legacy button node (and its listener) before registering the lifecycle renderer.
+  const refreshButton = $("#refresh-suppliers");
+  if (refreshButton) {
+    const lifecycleRefreshButton = refreshButton.cloneNode(true);
+    refreshButton.replaceWith(lifecycleRefreshButton);
+    lifecycleRefreshButton.addEventListener("click", loadSuppliers);
+  }
   supplierList.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-supplier-action]");
     if (!button) return;
