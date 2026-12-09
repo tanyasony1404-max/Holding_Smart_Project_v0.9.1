@@ -215,7 +215,7 @@ bindCsvExport("export-contracts-csv","/api/reports/contracts.csv","contracts.csv
 bindCsvExport("export-contract-obligations-csv","/api/reports/contract-obligations.csv","contract-obligations.csv");
 bindCsvExport("export-orders-csv","/api/reports/purchase-orders.csv","purchase-orders.csv");
 
-function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
+function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs"){loadRfqs();loadRfqSupplierOptions()}if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
 const amendmentTypeLabels={
   supplemental:"تکمیلی",modifying:"اصلاح مفاد",replacement:"جایگزینی مفاد",
   termination:"خاتمه / فسخ توافقی",other:"سایر"
@@ -762,7 +762,65 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
-});$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);async function loadRfqs(){
+});$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers();loadRfqSupplierOptions()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);
+let rfqSupplierLoadToken=0;
+let rfqSupplierCompanyId="";
+function selectedRfqSupplierIds(){
+  const container=$("#rfq-supplier-options");
+  if(!container)return [];
+  return Array.from(container.querySelectorAll('input[data-rfq-supplier]:checked'))
+    .map(input=>Number(input.value))
+    .filter(id=>Number.isSafeInteger(id)&&id>0);
+}
+function updateRfqSupplierSummary(){
+  const count=selectedRfqSupplierIds().length;
+  const summary=$("#rfq-supplier-summary");
+  if(summary)summary.textContent=count.toLocaleString("fa-IR")+" تأمین‌کننده انتخاب شده";
+  const error=$("#rfq-supplier-error");
+  if(error)error.textContent="";
+}
+async function loadRfqSupplierOptions(){
+  const company=($("#rfq-form [name=company_id]")?.value||"").trim();
+  const container=$("#rfq-supplier-options");
+  if(!container)return;
+  const requestToken=++rfqSupplierLoadToken;
+  const selectedIds=company===rfqSupplierCompanyId
+    ?new Set(selectedRfqSupplierIds().map(String)):new Set();
+  rfqSupplierCompanyId=company;
+  const summary=$("#rfq-supplier-summary");
+  const error=$("#rfq-supplier-error");
+  if(error)error.textContent="";
+  if(!company){
+    container.innerHTML="<p class='muted'>شناسه شرکت را وارد کنید.</p>";
+    if(summary)summary.textContent="۰ تأمین‌کننده انتخاب شده";
+    return;
+  }
+  container.innerHTML="<p class='muted'>در حال بارگذاری فهرست تأمین‌کنندگان…</p>";
+  try{
+    const rows=await request("/api/commercial/suppliers?company_id="+encodeURIComponent(company));
+    if(requestToken!==rfqSupplierLoadToken||
+       company!==($("#rfq-form [name=company_id]")?.value||"").trim())return;
+    const activeSuppliers=rows.filter(s=>String(s.status||"").toLowerCase()==="active");
+    container.innerHTML=activeSuppliers.length?activeSuppliers.map(s=>{
+      const details=[s.supplier_code?"کد: "+s.supplier_code:"",s.contact_name||""]
+        .filter(Boolean).join(" · ");
+      const checked=selectedIds.has(String(s.id))?" checked":"";
+      return `<label class="rfq-supplier-option"><input type="checkbox" data-rfq-supplier value="${escapeHtml(s.id)}"${checked}><span><strong>${escapeHtml(s.name)}</strong><small>${escapeHtml(details||"تأمین‌کننده فعال")}</small></span></label>`;
+    }).join(""):"<p class='muted'>برای این شرکت تأمین‌کننده فعالی ثبت نشده است.</p>";
+    updateRfqSupplierSummary();
+  }catch(err){
+    if(requestToken!==rfqSupplierLoadToken)return;
+    container.innerHTML="<p class='muted'>فهرست تأمین‌کنندگان بارگذاری نشد.</p>";
+    if(summary)summary.textContent="۰ تأمین‌کننده انتخاب شده";
+    if(error)error.textContent=err.message;
+  }
+}
+$("#refresh-rfq-suppliers").addEventListener("click",loadRfqSupplierOptions);
+$("#rfq-form [name=company_id]").addEventListener("change",()=>{loadRfqSupplierOptions();loadRfqs()});
+$("#rfq-supplier-options").addEventListener("change",e=>{
+  if(e.target.matches("input[data-rfq-supplier]"))updateRfqSupplierSummary();
+});
+async function loadRfqs(){
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
   if(!company)return;
   try{
@@ -839,7 +897,22 @@ $("#rfq-comparison-table").addEventListener("click",e=>{
   navigate("orders");
   toast("پیشنهاد انتخاب شد؛ شماره سفارش را بررسی و ایجاد سفارش را اجرا کنید. تعیین برنده با تأیید مدیر انجام می‌شود.");
 });
-$("#rfq-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);data.supplier_ids=data.supplier_ids.split(",").map(x=>Number(x.trim())).filter(Number.isInteger);try{const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});$("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";toast("استعلام ایجاد شد");await loadRfqs()}catch(err){toast(err.message)}});
+$("#rfq-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const data=formData(e.currentTarget);
+  data.supplier_ids=selectedRfqSupplierIds();
+  if(!data.supplier_ids.length){
+    $("#rfq-supplier-error").textContent="برای ایجاد استعلام، دست‌کم یک تأمین‌کننده فعال را انتخاب کنید.";
+    toast("انتخاب دست‌کم یک تأمین‌کننده الزامی است.");
+    return;
+  }
+  try{
+    const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});
+    $("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";
+    toast("استعلام ایجاد شد");
+    await loadRfqs();
+  }catch(err){toast(err.message)}
+});
 const roleOrder={user:0,specialist:1,manager:2,senior_manager:3};
 const roleNames={user:"کاربر",specialist:"کارشناس",manager:"مدیر",senior_manager:"مدیر ارشد"};
 const activeCompanyRoles=new Map();
