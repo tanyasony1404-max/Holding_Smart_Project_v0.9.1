@@ -316,7 +316,7 @@ const context = {
   loadQuotationOptions:company=>calls.push("quotation:"+company),
   $:name=>name==="#company-switcher"?selector:roleLabel
 };
-const fn = vm.runInNewContext("("+source.slice(start,end)+"; setActiveCompanyContext)", context);
+const fn = vm.runInNewContext("(function(){"+source.slice(start,end)+"; return setActiveCompanyContext;})()", context);
 fn("co-new");
 assert.equal(context.activeCompanyId,"co-new");
 assert.equal(selector.value,"co-new");
