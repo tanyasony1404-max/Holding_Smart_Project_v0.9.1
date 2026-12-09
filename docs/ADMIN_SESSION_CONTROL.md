@@ -30,7 +30,7 @@ POST /api/auth/company-members/{user_id}/revoke-sessions?company_id={company_id}
 
 در SQLite، کنترل شرکت/نقش و به‌روزرسانی نشست‌ها در تراکنش برنامه انجام می‌شود.
 
-در PostgreSQL، Migration شمارهٔ 025 دو تابع محدود SECURITY DEFINER ایجاد می‌کند. این توابع زمینهٔ کاربر و شرکت امضاشده را بررسی و نقش senior_manager را دوباره در مرز پایگاه داده اعتبارسنجی می‌کنند. مالک آن‌ها نقش holding_auth_lookup است؛ نقش runtime یعنی holding_app مجوز مستقیم SELECT یا UPDATE روی auth_sessions و مجوز خواندن auth_users ندارد و فقط EXECUTE توابع مشخص را دریافت می‌کند.
+در PostgreSQL، Migration شمارهٔ 025 توابع محدود SECURITY DEFINER و یک trigger برای قفل تراکنشی تغییرات عضویت شرکت ایجاد می‌کند. عملیات لغو نشست و تمام درج/تغییر/حذف‌های company_memberships از کلید advisory یکسان استفاده می‌کنند؛ قفل‌های کاربر مدیر و عضو هدف نیز با ترتیب ثابت اخذ می‌شوند. این توابع زمینهٔ کاربر و شرکت امضاشده را بررسی و نقش senior_manager را دوباره در مرز پایگاه داده اعتبارسنجی می‌کنند. مالک آن‌ها نقش holding_auth_lookup است؛ نقش runtime یعنی holding_app مجوز مستقیم SELECT یا UPDATE روی auth_sessions و مجوز خواندن auth_users ندارد و فقط EXECUTE توابع مشخص را دریافت می‌کند.
 
 ## ممیزی و حریم داده
 
