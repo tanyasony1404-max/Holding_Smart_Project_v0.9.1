@@ -556,7 +556,7 @@ def list_company_members(
         # Do not disclose cross-company activity/counts from a subsidiary panel.
         item["active_session_count"] = None if is_multi_company else raw_session_count
         item.pop("membership_company_count", None)
-        item["is_multi_company"] = is_multi_company
+        item.pop("is_multi_company", None)
         item["is_active"] = bool(item["is_active"])
         item["can_revoke_sessions"] = (
             user_id != int(actor["user_id"])
