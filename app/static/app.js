@@ -762,7 +762,89 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
-});$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);async function loadRfqs(){
+});$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);let quotationOptionsRequestId=0;
+function resetQuotationSupplierOptions(message="ابتدا استعلام باز را انتخاب کنید."){
+  const selector=$("#quotation-form [name=supplier_id]");
+  if(selector){
+    selector.innerHTML='<option value="">ابتدا استعلام را انتخاب کنید</option>';
+    selector.value="";
+    selector.disabled=true;
+  }
+  const status=$("#quotation-option-status");
+  if(status)status.textContent=message;
+}
+async function loadQuotationInvitees(rfqId,company,requestId,selectedSupplierId=""){
+  const selector=$("#quotation-form [name=supplier_id]");
+  resetQuotationSupplierOptions("در حال دریافت فهرست دعوت‌شدگان است...");
+  if(!rfqId||!company)return;
+  try{
+    const rows=await request(`/api/commercial/rfqs/${encodeURIComponent(rfqId)}/invitees?company_id=${encodeURIComponent(company)}`);
+    if(requestId!==quotationOptionsRequestId||
+       String($("#quotation-form [name=company_id]")?.value||"").trim()!==String(company)||
+       Number($("#quotation-form [name=rfq_id]")?.value||0)!==Number(rfqId))return;
+    if(!rows.length){
+      resetQuotationSupplierOptions("برای این استعلام تأمین‌کننده دعوت‌شده‌ای ثبت نشده است.");
+      return;
+    }
+    const available=rows.filter(row=>!row.quotation_status&&Number.isSafeInteger(Number(row.supplier_id))&&Number(row.supplier_id)>0);
+    selector.innerHTML='<option value="">انتخاب تأمین‌کننده دعوت‌شده</option>'+rows.map(row=>{
+      const id=Number(row.supplier_id);
+      const submitted=Boolean(row.quotation_status);
+      const inactive=row.supplier_status==="inactive"?" — غیرفعال (دعوت قبلی)":"";
+      const quoted=submitted?" — پیشنهاد قبلاً ثبت شده":"";
+      return `<option value="${id}" ${submitted?"disabled":""}>${escapeHtml(row.supplier_name)} — ${escapeHtml(row.supplier_code)}${inactive}${quoted}</option>`;
+    }).join("");
+    selector.disabled=available.length===0;
+    if(selectedSupplierId&&available.some(row=>String(row.supplier_id)===String(selectedSupplierId)))selector.value=String(selectedSupplierId);
+    $("#quotation-option-status").textContent=available.length
+      ? "فقط تأمین‌کنندگان دعوت‌شده به این استعلام نمایش داده می‌شوند؛ پیشنهاد ثبت‌شده دوباره قابل انتخاب نیست."
+      : "برای همه تأمین‌کنندگان دعوت‌شده قبلاً پیشنهاد ثبت شده است.";
+  }catch(err){
+    if(requestId===quotationOptionsRequestId){
+      resetQuotationSupplierOptions(err.message);
+      toast(err.message);
+    }
+  }
+}
+async function loadQuotationOptions(company=($("#quotation-form [name=company_id]")?.value||activeCompanyId||"company-demo").trim(),selectedRfqId=""){
+  const requestId=++quotationOptionsRequestId;
+  const rfqSelector=$("#quotation-form [name=rfq_id]");
+  if(!company){
+    rfqSelector.innerHTML='<option value="">شناسه شرکت معتبر نیست</option>';
+    rfqSelector.disabled=true;
+    resetQuotationSupplierOptions("ابتدا شرکت معتبر را انتخاب کنید.");
+    return;
+  }
+  rfqSelector.disabled=true;
+  rfqSelector.innerHTML='<option value="">در حال دریافت استعلام‌های باز...</option>';
+  resetQuotationSupplierOptions("ابتدا یک استعلام باز را انتخاب کنید.");
+  try{
+    const rows=await request("/api/commercial/rfqs?company_id="+encodeURIComponent(company));
+    if(requestId!==quotationOptionsRequestId||
+       String($("#quotation-form [name=company_id]")?.value||"").trim()!==String(company))return;
+    const openRows=rows.filter(row=>row.status==="open");
+    rfqSelector.innerHTML=openRows.length
+      ? '<option value="">انتخاب استعلام باز</option>'+openRows.map(row=>`<option value="${Number(row.id)}">${escapeHtml(row.rfq_number)} — ${escapeHtml(row.title)}</option>`).join("")
+      : '<option value="">استعلام بازی برای این شرکت وجود ندارد</option>';
+    rfqSelector.disabled=openRows.length===0;
+    const selected=openRows.find(row=>String(row.id)===String(selectedRfqId));
+    if(selected){
+      rfqSelector.value=String(selected.id);
+      await loadQuotationInvitees(selected.id,company,requestId);
+    }else{
+      rfqSelector.value="";
+      resetQuotationSupplierOptions("برای ثبت پیشنهاد، ابتدا یکی از استعلام‌های باز را انتخاب کنید.");
+    }
+  }catch(err){
+    if(requestId===quotationOptionsRequestId){
+      rfqSelector.innerHTML='<option value="">بارگذاری استعلام‌ها ناموفق بود</option>';
+      rfqSelector.disabled=true;
+      resetQuotationSupplierOptions(err.message);
+      toast(err.message);
+    }
+  }
+}
+async function loadRfqs(){
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
   if(!company)return;
   try{
@@ -815,9 +897,9 @@ $("#rfqs-table").addEventListener("click",async e=>{
   }
   if(action==="quote"){
     $("#quotation-form [name=company_id]").value=company;
-    $("#quotation-form [name=rfq_id]").value=rfqId;
+    await loadQuotationOptions(company,String(rfqId));
     navigate("orders");
-    toast("شناسه استعلام برای ثبت پیشنهاد انتخاب شد.");
+    toast("استعلام انتخاب شد؛ اکنون تأمین‌کننده دعوت‌شده را انتخاب کنید.");
     return;
   }
   try{
@@ -949,10 +1031,35 @@ async function loadOrders(){
     $("#orders-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.po_number)}</td><td>${escapeHtml(x.supplier_name)}</td><td>${escapeHtml(x.status)}</td><td>${Number(x.amount_minor).toLocaleString("fa-IR")}</td><td>${Number(x.received_amount_minor).toLocaleString("fa-IR")}</td><td>${Number(x.outstanding_amount_minor).toLocaleString("fa-IR")}</td></tr>`).join(""):'<tr><td colspan="6">سفارشی برای این شرکت ثبت نشده است.</td></tr>';
   }catch(e){toast(e.message)}
 }
+$("#quotation-form [name=company_id]").addEventListener("change",e=>{
+  loadQuotationOptions(String(e.currentTarget.value||"").trim());
+});
+$("#quotation-form [name=rfq_id]").addEventListener("change",e=>{
+  const company=String($("#quotation-form [name=company_id]").value||"").trim();
+  const rfqId=Number(e.currentTarget.value||0);
+  const requestId=++quotationOptionsRequestId;
+  if(!rfqId){resetQuotationSupplierOptions("ابتدا استعلام باز را انتخاب کنید.");return;}
+  loadQuotationInvitees(rfqId,company,requestId);
+});
+$$(".nav-item[data-view='orders']").forEach(item=>item.addEventListener("click",()=>{
+  const form=$("#quotation-form");
+  if(form&&!form.elements.rfq_id.value)loadQuotationOptions(String(form.elements.company_id.value||activeCompanyId||"").trim());
+}));
 $("#quotation-form").addEventListener("submit",async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);const rfqId=Number(d.rfq_id);
-  const payload={supplier_id:Number(d.supplier_id),amount_minor:Number(d.amount_minor),currency:d.currency.toUpperCase(),delivery_days:Number(d.delivery_days),notes:d.notes||""};
-  try{const r=await request(`/api/commercial/rfqs/${rfqId}/quotations?company_id=${encodeURIComponent(d.company_id)}`,{method:"POST",body:JSON.stringify(payload)});showOrderResult("پیشنهاد ثبت شد؛ شناسه پیشنهاد: "+r.id)}catch(err){toast(err.message)}
+  e.preventDefault();
+  const d=formData(e.currentTarget);
+  const rfqId=Number(d.rfq_id);
+  const supplierId=Number(d.supplier_id);
+  if(!Number.isSafeInteger(rfqId)||rfqId<=0||!Number.isSafeInteger(supplierId)||supplierId<=0){
+    toast("استعلام و تأمین‌کننده دعوت‌شده را انتخاب کنید.");
+    return;
+  }
+  const payload={supplier_id:supplierId,amount_minor:Number(d.amount_minor),currency:d.currency.toUpperCase(),delivery_days:Number(d.delivery_days),notes:d.notes||""};
+  try{
+    const r=await request(`/api/commercial/rfqs/${rfqId}/quotations?company_id=${encodeURIComponent(d.company_id)}`,{method:"POST",body:JSON.stringify(payload)});
+    showOrderResult("پیشنهاد ثبت شد؛ شناسه پیشنهاد: "+r.id);
+    await loadQuotationInvitees(rfqId,d.company_id,quotationOptionsRequestId);
+  }catch(err){toast(err.message)}
 });
 async function loadOrderItems(){
   const company=($("#purchase-order-item-form [name=company_id]")?.value||"").trim();
