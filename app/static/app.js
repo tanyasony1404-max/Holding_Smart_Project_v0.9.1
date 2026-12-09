@@ -368,7 +368,8 @@ async function loadSelectedContractObligations(){
   const contractId=selectedObligationContract.contractId;
   try{
     const rows=await request("/api/contracts/"+contractId+"/obligations?company_id="+encodeURIComponent(company));
-    $("#contract-obligation-selected-table").innerHTML=rows.length?rows.map(row=>"<tr><td>"+escapeHtml(row.title)+"</td><td>"+escapeHtml(obligationTypeLabels[row.obligation_type]||row.obligation_type)+"</td><td>"+escapeHtml(row.responsible_person||"—")+"</td><td>"+escapeHtml(row.due_date)+"</td><td>"+escapeHtml(row.reminder_date||"—")+"</td><td>"+escapeHtml(obligationStatusLabels[row.status]||row.status)+"</td><td>"+escapeHtml(row.resolution_note||row.description||"—")+"</td></tr>").join(""):"<tr><td colspan='7'>برای این قرارداد تعهدی ثبت نشده است.</td></tr>";
+    window.contractObligationRows=rows;
+    $("#contract-obligation-selected-table").innerHTML=rows.length?rows.map(row=>"<tr><td>"+escapeHtml(row.title)+"</td><td>"+escapeHtml(obligationTypeLabels[row.obligation_type]||row.obligation_type)+"</td><td>"+escapeHtml(row.responsible_person||"—")+"</td><td>"+escapeHtml(row.due_date)+"</td><td>"+escapeHtml(row.reminder_date||"—")+"</td><td>"+escapeHtml(obligationStatusLabels[row.status]||row.status)+"</td><td>"+escapeHtml(row.resolution_note||row.description||"—")+(["open","in_progress"].includes(row.status)?" <button type='button' data-obligation-edit='"+row.id+"'>ویرایش</button>":"")+"</td></tr>").join(""):"<tr><td colspan='7'>برای این قرارداد تعهدی ثبت نشده است.</td></tr>";
   }catch(err){
     $("#contract-obligation-selected-table").innerHTML="<tr><td colspan='7'>"+escapeHtml(err.message)+"</td></tr>";
     toast(err.message);
@@ -397,6 +398,42 @@ $("#contract-form [name=company_id]").addEventListener("change",async()=>{
   await loadContracts();
   await loadContractObligationRegister();
 });
+function closeContractObligationEditor(){
+  $("#contract-obligation-edit-panel").classList.add("hidden");
+  $("#contract-obligation-edit-form").reset();
+}
+$("#contract-obligation-selected-table").addEventListener("click",event=>{
+  const button=event.target.closest("[data-obligation-edit]");
+  if(!button)return;
+  const row=(window.contractObligationRows||[]).find(item=>Number(item.id)===Number(button.dataset.obligationEdit));
+  if(!row){toast("تعهد انتخاب‌شده در فهرست جاری یافت نشد");return;}
+  const form=$("#contract-obligation-edit-form");
+  for(const key of ["title","obligation_type","description","responsible_person","due_date","reminder_date"])form.elements[key].value=row[key]??"";
+  form.elements.company_id.value=selectedObligationContract?.companyId||"";
+  form.elements.obligation_id.value=String(row.id);
+  $("#contract-obligation-edit-panel").classList.remove("hidden");
+  $("#contract-obligation-edit-panel").scrollIntoView({behavior:"smooth",block:"nearest"});
+});
+$("#contract-obligation-edit-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(!selectedObligationContract)return;
+  const form=event.currentTarget,data=formData(form),id=Number(data.obligation_id);
+  try{
+    await request("/api/contracts/"+selectedObligationContract.contractId+"/obligations/"+id+"?company_id="+encodeURIComponent(data.company_id),{
+      method:"PATCH",
+      body:JSON.stringify({
+        title:data.title,obligation_type:data.obligation_type,description:data.description,
+        responsible_person:data.responsible_person,due_date:data.due_date,
+        reminder_date:data.reminder_date||null
+      })
+    });
+    closeContractObligationEditor();
+    await loadSelectedContractObligations();
+    await loadContractObligationRegister();
+    toast("تعهد با موفقیت ویرایش شد");
+  }catch(error){toast(error.message)}
+});
+$("#contract-obligation-edit-cancel").addEventListener("click",closeContractObligationEditor);
 $("#close-contract-obligation-selected").addEventListener("click",()=>{
   selectedObligationContract=null;
   $("#contract-obligation-selected-panel").classList.add("hidden");
