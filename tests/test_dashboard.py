@@ -58,6 +58,7 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="rfq-comparison-table"' in page.text
         assert 'id="orders-export-search"' in page.text
         assert 'id="orders-export-status"' in page.text
+        assert "این فیلترها فقط بر خروجی CSV اعمال می‌شوند" in page.text
         css = client.get("/static/styles.css")
         js = client.get("/static/app.js")
         assert css.status_code == 200
