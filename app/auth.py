@@ -543,18 +543,23 @@ def list_company_members(
             roles = sorted({value for value in roles.split(",") if value})
         else:
             roles = list(roles)
-        session_count = int(item.get("active_session_count") or 0)
-        company_count = int(item.get("membership_company_count") or 0)
+        raw_session_count = int(item.get("active_session_count") or 0)
+        is_multi_company = bool(
+            item.get("is_multi_company", int(item.get("membership_company_count") or 0) > 1)
+        )
         user_id = int(item["user_id"])
         item["user_id"] = user_id
         item["roles"] = roles
-        item["active_session_count"] = session_count
-        item["membership_company_count"] = company_count
+        # Session activity and exact membership cardinality are account-wide.
+        # Do not disclose cross-company activity/counts from a subsidiary panel.
+        item["active_session_count"] = None if is_multi_company else raw_session_count
+        item.pop("membership_company_count", None)
+        item["is_multi_company"] = is_multi_company
         item["is_active"] = bool(item["is_active"])
         item["can_revoke_sessions"] = (
             user_id != int(actor["user_id"])
-            and session_count > 0
-            and company_count == 1
+            and not is_multi_company
+            and raw_session_count > 0
         )
         result.append(item)
     return result
