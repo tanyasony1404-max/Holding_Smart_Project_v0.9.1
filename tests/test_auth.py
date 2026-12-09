@@ -529,7 +529,9 @@ def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monk
         assert by_id[target_id]["active_session_count"] == 2
         assert by_id[target_id]["membership_company_count"] == 1
         assert by_id[target_id]["can_revoke_sessions"] is True
-        assert by_id[multi_id]["membership_company_count"] == 2
+        assert by_id[multi_id]["is_multi_company"] is True
+        assert by_id[multi_id]["active_session_count"] is None
+        assert "membership_company_count" not in by_id[multi_id]
         assert by_id[multi_id]["can_revoke_sessions"] is False
         assert by_id[admin_id]["can_revoke_sessions"] is False
         assert other_id not in by_id
