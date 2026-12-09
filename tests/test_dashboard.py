@@ -56,11 +56,19 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="refresh-rfqs"' in page.text
         assert 'id="rfq-comparison-panel"' in page.text
         assert 'id="rfq-comparison-table"' in page.text
+        assert 'id="orders-export-search"' in page.text
+        assert 'id="orders-export-status"' in page.text
         css = client.get("/static/styles.css")
         js = client.get("/static/app.js")
         assert css.status_code == 200
         assert "grid-template-columns" in css.text
         assert js.status_code == 200
+        assert "function buildCsvReportUrl" in js.text
+        assert 'q:$("#contracts-search")?.value||""' in js.text
+        assert 'q:$("#contract-obligation-search")?.value||""' in js.text
+        assert 'overdue_only:$("#contract-obligation-overdue-only")?.checked||false' in js.text
+        assert 'q:$("#orders-export-search")?.value||""' in js.text
+        assert 'status:$("#orders-export-status")?.value||""' in js.text
         assert "/api/commercial/suppliers" in js.text
         assert "/api/commercial/purchase-orders" in js.text
         assert '"/api/commercial/purchase-orders?company_id="' in js.text
@@ -279,3 +287,41 @@ def test_contract_amendment_workbench_is_present_and_calls_parent_linked_api():
     assert '"/api/contracts/"+parentId+"/amendments?company_id="' in script
     assert 'data-amendment-open-child' in script
     assert 'amendment_contract_id' in script
+
+
+def test_csv_report_url_builds_company_scoped_filtered_query():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the CSV report URL behavior test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("function buildCsvReportUrl(");
+const end = source.indexOf("\nasync function downloadCsvReport", start);
+assert.ok(start >= 0 && end > start, "CSV report URL builder was not found");
+const code = source.slice(start, end);
+const build = vm.runInNewContext("(function(){"+code+"; return buildCsvReportUrl;})()", {
+  URLSearchParams
+});
+const url = new URL(build("/api/reports/contracts.csv", "co-a", {
+  q:"  ACME & Sons  ",status:"approved",contract_type:"service",empty:"  ",disabled:false
+}), "https://example.test");
+assert.equal(url.searchParams.get("company_id"), "co-a");
+assert.equal(url.searchParams.get("q"), "ACME & Sons");
+assert.equal(url.searchParams.get("status"), "approved");
+assert.equal(url.searchParams.get("contract_type"), "service");
+assert.equal(url.searchParams.has("empty"), false);
+assert.equal(url.searchParams.has("disabled"), false);
+const obligations = new URL(build("/api/reports/contract-obligations.csv","co-a",{overdue_only:true}));
+assert.equal(obligations.searchParams.get("overdue_only"), "true");
+""";
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
