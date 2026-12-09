@@ -133,6 +133,17 @@
           <div class="table-wrap"><table><thead><tr><th>شماره قرارداد</th><th>تعهد</th><th>نوع</th><th>مسئول</th><th>سررسید</th><th>یادآوری</th><th>وضعیت زمانی</th><th>وضعیت اجرا</th><th>اقدام</th></tr></thead><tbody id="contract-obligations-table"><tr><td colspan="9">برای مشاهده، شرکت را انتخاب و بروزرسانی کنید.</td></tr></tbody></table></div>
           <p class="muted">تاریخ یادآوری در این دفتر به‌صورت هشدار داخل سامانه نمایش داده می‌شود؛ ارسال خودکار پیامک یا ایمیل در این نسخه فعال نیست.</p>
         </div>
+        <div id="contract-expiry-watch" class="panel">
+          <div class="panel-heading">
+            <div><h2>قراردادهای نزدیک به پایان و تمدید</h2><p class="muted">فقط قراردادهای تأییدشده و فعال با تاریخ پایان مشخص</p></div>
+            <button id="refresh-contract-expiry-watch" type="button">بروزرسانی</button>
+          </div>
+          <div class="form-grid">
+            <label>روزهای آینده<input id="contract-expiry-days-ahead" type="number" min="0" max="730" value="90"></label>
+            <label>روزهای گذشته<input id="contract-expiry-expired-days" type="number" min="0" max="730" value="30"></label>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>شماره قرارداد</th><th>عنوان</th><th>طرف قرارداد</th><th>تاریخ پایان</th><th>روز تا پایان</th><th>وضعیت</th><th>پیگیری تمدید</th><th>اقدام</th></tr></thead><tbody id="contract-expiry-watch-table"><tr><td colspan="8">برای مشاهده، شرکت را انتخاب و بروزرسانی کنید.</td></tr></tbody></table></div>
+        </div>
         <div id="contract-obligation-selected-panel" class="panel hidden">
           <div class="panel-heading"><div><h2>تعهدهای قرارداد انتخاب‌شده</h2><p class="muted" id="contract-obligation-selected-label"></p></div><button type="button" id="close-contract-obligation-selected">بستن</button></div>
           <form id="contract-obligation-form" class="form-grid">
