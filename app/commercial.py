@@ -4,6 +4,8 @@ Authentication is required when HOLDING_SMART_ENV=production or
 HOLDING_SMART_AUTH_REQUIRED=true. Development mode remains intentionally open
 for local sample data only.
 """
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -51,6 +53,7 @@ def initialize_commercial() -> None:
             rfq_number TEXT NOT NULL,
             title TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
+            response_due_date TEXT,
             status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed','awarded','cancelled')),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(company_id, rfq_number)
@@ -131,6 +134,9 @@ def initialize_commercial() -> None:
         );
         """)
         # Forward-compatible SQLite schema adjustments for existing local databases.
+        rfq_columns = {row["name"] for row in db.execute("PRAGMA table_info(rfqs)")}
+        if "response_due_date" not in rfq_columns:
+            db.execute("ALTER TABLE rfqs ADD COLUMN response_due_date TEXT")
         receipt_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(purchase_order_receipts)")
         }
@@ -274,6 +280,7 @@ class RfqCreate(BaseModel):
     rfq_number: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=240)
     description: str = Field(default="", max_length=10000)
+    response_due_date: date | None = None
     supplier_ids: list[int] = Field(min_length=1)
 
 
@@ -311,6 +318,29 @@ def _unique_error(exc: Exception, message: str):
     raise exc
 
 
+def _rfq_deadline_date(value):
+    if value is None or value == "":
+        return None
+    return value if isinstance(value, date) else date.fromisoformat(str(value))
+
+
+def _decorate_rfq(row):
+    result = dict(row)
+    deadline = _rfq_deadline_date(result.get("response_due_date"))
+    if deadline is None:
+        result["deadline_state"] = "not_set"
+    elif deadline < date.today():
+        result["deadline_state"] = "expired"
+    elif deadline == date.today():
+        result["deadline_state"] = "due_today"
+    else:
+        result["deadline_state"] = "upcoming"
+    result["accepts_quotations"] = (
+        result.get("status") == "open" and result["deadline_state"] != "expired"
+    )
+    return result
+
+
 @router.post("/suppliers", status_code=201)
 def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(current_actor_optional)):
     try:
@@ -343,6 +373,8 @@ def list_suppliers(company_id: str, actor: dict | None = Depends(current_actor_o
 
 @router.post("/rfqs", status_code=201)
 def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_optional)):
+    if payload.response_due_date and payload.response_due_date < date.today():
+        raise HTTPException(422, "مهلت دریافت پیشنهاد نمی‌تواند در گذشته باشد")
     if len(set(payload.supplier_ids)) != len(payload.supplier_ids):
         raise HTTPException(422, "تأمین‌کننده تکراری در فهرست دعوت وجود دارد")
     with connect() as db:
@@ -356,8 +388,11 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
             raise HTTPException(422, "همه تأمین‌کنندگان فعال و متعلق به شرکت نیستند")
         try:
             cur = db.execute(
-                "INSERT INTO rfqs(company_id,rfq_number,title,description) VALUES(?,?,?,?)",
-                (payload.company_id,payload.rfq_number,payload.title,payload.description),
+                """INSERT INTO rfqs(
+                       company_id,rfq_number,title,description,response_due_date
+                   ) VALUES(?,?,?,?,?)""",
+                (payload.company_id,payload.rfq_number,payload.title,payload.description,
+                 payload.response_due_date.isoformat() if payload.response_due_date else None),
             )
         except Exception as exc:
             _unique_error(exc, "شماره استعلام در این شرکت تکراری است")
@@ -369,8 +404,12 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
         write_audit(db, company_id=payload.company_id, actor=actor,
                     entity_type="rfq", entity_id=rfq_id, action="rfq.created",
                     details={"rfq_number": payload.rfq_number,
+                             "response_due_date": payload.response_due_date.isoformat()
+                                 if payload.response_due_date else None,
                              "invited_supplier_count": len(payload.supplier_ids)})
-        return dict(db.execute("SELECT * FROM rfqs WHERE id=?", (rfq_id,)).fetchone())
+        return _decorate_rfq(
+            db.execute("SELECT * FROM rfqs WHERE id=?", (rfq_id,)).fetchone()
+        )
 
 
 @router.post("/rfqs/{rfq_id}/quotations", status_code=201)
@@ -391,6 +430,9 @@ def submit_quotation(
             raise HTTPException(404, "استعلام یافت نشد")
         if rfq["status"] != "open":
             raise HTTPException(409, "ثبت پیشنهاد برای استعلام بسته مجاز نیست")
+        response_due_date = _rfq_deadline_date(rfq["response_due_date"])
+        if response_due_date and response_due_date < date.today():
+            raise HTTPException(409, "مهلت دریافت پیشنهاد برای این استعلام پایان یافته است")
         invitation = db.execute(
             "SELECT 1 FROM rfq_invitations WHERE rfq_id=? AND supplier_id=?",
             (rfq_id, payload.supplier_id),
@@ -449,7 +491,7 @@ def list_rfqs(company_id: str, actor: dict | None = Depends(current_actor_option
                ORDER BY r.created_at DESC,r.id DESC""",
             (company_id,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        return [_decorate_rfq(row) for row in rows]
 
 
 @router.post("/rfqs/{rfq_id}/close")
