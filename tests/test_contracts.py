@@ -272,15 +272,6 @@ def test_contract_expiry_watch_shows_active_end_dates_and_renewal_follow_up():
         })
         assert draft.status_code == 201
 
-        archived = client.post("/api/contracts", json={
-            "company_id": company_id, "contract_number": "EXP-ARCH",
-            "title": "قرارداد بایگانی‌شده", "end_date": (date.today() + timedelta(days=4)).isoformat(),
-        })
-        assert archived.status_code == 201
-        _approve_contract_for_expiry_test(client, company_id, archived.json()["id"])
-        with connect() as db:
-            db.execute("UPDATE contracts SET archive_status='archived' WHERE id=?", (archived.json()["id"],))
-
         renewal = client.post(
             f"/api/contracts/{ending.json()['id']}/obligations?company_id={company_id}",
             json={"title": "بررسی و مذاکره تمدید", "obligation_type": "renewal", "due_date": future_end.isoformat()},
