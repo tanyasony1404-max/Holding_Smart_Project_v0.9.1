@@ -82,7 +82,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
-                "023_rfq_response_deadline.sql",
+                "024_rfq_response_deadline.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -989,7 +989,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
-                "023_rfq_response_deadline.sql",
+                "024_rfq_response_deadline.sql",
             ]
 
             function_owner = restored.execute(
@@ -1140,7 +1140,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
-                "023_rfq_response_deadline.sql",
+                "024_rfq_response_deadline.sql",
             ]
 
             function_owner = restored.execute(
