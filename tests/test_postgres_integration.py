@@ -1007,6 +1007,10 @@ def test_postgres_senior_manager_can_revoke_single_company_member_sessions(monke
             params={"company_id": company},
             headers=admin_headers,
         )
+        unauthenticated = client.get(
+            "/api/auth/company-members", params={"company_id": company}
+        )
+        assert unauthenticated.status_code == 401
         assert register.status_code == 200, register.text
         by_id = {int(row["user_id"]): row for row in register.json()}
         assert set(by_id) == {admin_id, target_id, multi_id, manager_id}
