@@ -1726,7 +1726,7 @@ def test_postgres_password_change_revokes_sessions_and_audits_each_membership(mo
     new_password="Postgres-New-Password-2026!"
     with TestClient(app) as client:
         user_id=create_user_membership(email,"PostgreSQL Password User",password,company_a,"user")
-        create_user_membership(email,"PostgreSQL Password User",password,company_b,"specialist")
+        create_user_membership(email,"PostgreSQL Password User",password,company_b,"manager")
         first=client.post("/api/auth/login",json={"email":email,"password":password})
         second=client.post("/api/auth/login",json={"email":email,"password":password})
         assert first.status_code==second.status_code==200
@@ -1743,13 +1743,14 @@ def test_postgres_password_change_revokes_sessions_and_audits_each_membership(mo
         assert client.get("/api/auth/me",headers=second_headers).status_code==401
         assert client.post("/api/auth/login",json={"email":email,"password":password}).status_code==401
         assert client.post("/api/auth/login",json={"email":email,"password":new_password}).status_code==200
-        with connect() as db:
-            rows=db.execute("""SELECT company_id,action,details_json,correlation_id FROM audit_events
-                WHERE company_id IN (?,?) AND entity_type='user' AND entity_id=?
-                AND action='auth.password_changed' ORDER BY company_id""",
-                (company_a,company_b,str(user_id))).fetchall()
+        audit_a=client.get("/api/audit?company_id="+company_a+"&limit=200",headers=headers)
+        audit_b=client.get("/api/audit?company_id="+company_b+"&limit=200",headers=headers)
+        assert audit_a.status_code==audit_b.status_code==200
+        rows=[event for event in audit_a.json()+audit_b.json()
+              if event["entity_type"]=="user" and event["entity_id"]==str(user_id)
+              and event["action"]=="auth.password_changed"]
         assert [row["company_id"] for row in rows]==sorted([company_a,company_b])
         assert len({row["correlation_id"] for row in rows})==1
         for row in rows:
-            assert '"revoked_sessions":2' in row["details_json"]
-            assert password not in row["details_json"] and new_password not in row["details_json"]
+            assert row["details"]["revoked_sessions"]==2
+            assert password not in str(row["details"]) and new_password not in str(row["details"])
