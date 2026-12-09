@@ -304,6 +304,8 @@ assert.ok(start >= 0 && end > start, "RFQ supplier picker functions were not fou
 
 let company = "co-a";
 let checkedInputs = [];
+let deferOneRequest = false;
+let releaseOldResponse = null;
 const container = {
   innerHTML: "",
   querySelectorAll(selector) {
@@ -339,6 +341,10 @@ const context = {
   async request(path) {
     calls.push(path);
     const key=path.split("company_id=")[1];
+    if(deferOneRequest){
+      deferOneRequest=false;
+      return new Promise(resolve=>{releaseOldResponse=()=>resolve(responses[key]||[]);});
+    }
     return responses[key]||[];
   },
   escapeHtml(value) {
@@ -369,11 +375,21 @@ const api=vm.runInNewContext(source.slice(start,end)+
   await api.loadRfqSupplierOptions();
   assert.ok(container.innerHTML.includes('value="11" checked'),"same-company refresh should retain the user's selection");
 
+  deferOneRequest=true;
+  const olderRefresh=api.loadRfqSupplierOptions();
+  assert.ok(container.innerHTML.includes("در حال بارگذاری"));
+  const newerRefresh=api.loadRfqSupplierOptions();
+  await newerRefresh;
+  assert.ok(container.innerHTML.includes('value="11" checked'),"overlapping refresh must preserve the selected supplier");
+  releaseOldResponse();
+  await olderRefresh;
+  assert.ok(container.innerHTML.includes('value="11" checked'),"stale response must not erase the winning selection");
+
   company="co-b";
   await api.loadRfqSupplierOptions();
   assert.ok(container.innerHTML.includes("تأمین‌کننده شرکت دوم"));
   assert.ok(!container.innerHTML.includes("checked"),"selection from a different company must not carry over");
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,5);
   assert.ok(calls.every(path=>path.startsWith("/api/commercial/suppliers?company_id=")));
   console.log("RFQ supplier picker behavior passed");
 })().catch(error=>{console.error(error);process.exit(1)});
