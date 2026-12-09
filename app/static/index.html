@@ -388,6 +388,23 @@
         <div class="page-heading"><div><p class="eyebrow">کنترل و نظارت</p><h1>رویدادهای ممیزی</h1><p class="muted">مشاهده تاریخچه تغییرات ثبت‌شده برای شرکت انتخاب‌شده؛ نیازمند نقش مدیر یا بالاتر.</p></div></div>
         <div class="panel"><div class="form-grid"><label>شناسه شرکت<input id="audit-company" value="company-demo"></label><label>تعداد رویدادها<select id="audit-limit"><option value="50">۵۰ رویداد</option><option value="100" selected>۱۰۰ رویداد</option><option value="200">۲۰۰ رویداد</option></select></label><div class="wide"><button class="primary" id="refresh-audit" type="button">بارگذاری رویدادها</button></div></div></div>
         <div class="panel"><div class="panel-heading"><h2>تاریخچه فعالیت</h2><span class="muted" id="audit-count">—</span></div><div class="table-wrap"><table><thead><tr><th>زمان</th><th>کاربر</th><th>نوع موجودیت</th><th>شناسه</th><th>عملیات</th><th>نسخه</th><th>جزئیات</th></tr></thead><tbody id="audit-table"><tr><td colspan="7">برای مشاهده، شرکت را انتخاب و بارگذاری کنید.</td></tr></tbody></table></div></div>
+        <section id="company-sessions-panel" class="panel hidden" aria-labelledby="company-sessions-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="company-sessions-title">مدیریت نشست اعضای شرکت</h2>
+              <p class="muted">ویژه مدیر ارشد؛ فقط نشست‌های فعال اعضای همین شرکت را نمایش می‌دهد.</p>
+            </div>
+            <button type="button" id="refresh-company-sessions">بروزرسانی اعضا</button>
+          </div>
+          <p class="muted wide">برای حفاظت از جداسازی شرکت‌ها، حسابی که در بیش از یک شرکت عضویت دارد از این پنل قابل ابطال نیست. کاربر برای لغو نشست‌های حساب خودش باید از «خروج از همه دستگاه‌ها» استفاده کند.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>نام عضو</th><th>ایمیل</th><th>نقش در شرکت</th><th>وضعیت حساب</th><th>نشست فعال</th><th>تعداد شرکت‌ها</th><th>اقدام</th></tr></thead>
+              <tbody id="company-sessions-table"><tr><td colspan="7">برای مشاهده، بروزرسانی را انتخاب کنید.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="result" id="company-sessions-result" aria-live="polite"></div>
+        </section>
         <div class="result" id="audit-result" aria-live="polite"></div>
       </section>
       </section>
