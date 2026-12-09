@@ -82,6 +82,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
+                "023_change_own_password.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -132,6 +133,14 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                    ) AS can_revoke_own_sessions"""
             ).fetchone()
             assert own_session_revoke["can_revoke_own_sessions"] is True
+            assert db.execute("""SELECT has_function_privilege(
+                current_user,'holding_private.change_own_password_and_revoke_sessions(bigint,text,text,text,bigint,bigint)','EXECUTE'
+            ) AS can_change_own_password""").fetchone()["can_change_own_password"] is True
+            assert db.execute("""SELECT has_function_privilege(
+                current_user,'holding_private.lock_user_for_session_issue(bigint,text)','EXECUTE'
+            ) AS can_lock_account_for_login""").fetchone()["can_lock_account_for_login"] is True
+            assert db.execute("SELECT has_column_privilege(current_user,'auth_users','password_hash','UPDATE') AS can_update_password").fetchone()["can_update_password"] is False
+
 
 
         # The isolated provisioner can only read/create account rows; it cannot change/delete them.
@@ -974,9 +983,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 22
+            assert len(versions) == 23
             assert [row["version"] for row in versions][-8:] == [
-                "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
@@ -984,6 +992,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
+                "023_change_own_password.sql",
             ]
 
             function_owner = restored.execute(
@@ -1124,9 +1133,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 22
+            assert len(versions) == 23
             assert [row["version"] for row in versions][-8:] == [
-                "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
                 "018_contract_obligations.sql",
@@ -1134,6 +1142,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
+                "023_change_own_password.sql",
             ]
 
             function_owner = restored.execute(
@@ -1705,3 +1714,45 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
                     "UPDATE contract_versions SET body_snapshot='tampered' WHERE contract_id=%s AND version_number=1",
                     (parent_id,),
                 )
+
+
+
+def test_postgres_password_change_revokes_sessions_and_audits_each_membership(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED","true")
+    company_a="pg-password-a-"+uuid.uuid4().hex[:8]
+    company_b="pg-password-b-"+uuid.uuid4().hex[:8]
+    email="password-change-"+uuid.uuid4().hex[:8]+"@example.com"
+    password="Postgres-Original-Password-2026!"
+    new_password="Postgres-New-Password-2026!"
+    with TestClient(app) as client:
+        user_id=create_user_membership(email,"PostgreSQL Password User",password,company_a,"manager")
+        create_user_membership(email,"PostgreSQL Password User",password,company_b,"manager")
+        first=client.post("/api/auth/login",json={"email":email,"password":password})
+        second=client.post("/api/auth/login",json={"email":email,"password":password})
+        assert first.status_code==second.status_code==200
+        headers={"Authorization":"Bearer "+first.json()["access_token"]}
+        second_headers={"Authorization":"Bearer "+second.json()["access_token"]}
+        failed=client.post("/api/auth/change-password",headers=headers,json={"current_password":"Wrong-Postgres-Current-Password","new_password":new_password})
+        assert failed.status_code==401
+        assert client.get("/api/auth/me",headers=second_headers).status_code==200
+        changed=client.post("/api/auth/change-password",headers=headers,json={"current_password":password,"new_password":new_password})
+        assert changed.status_code==200,changed.text
+        assert changed.json()["revoked_sessions"]==2
+        assert changed.json()["relogin_required"] is True
+        assert client.get("/api/auth/me",headers=headers).status_code==401
+        assert client.get("/api/auth/me",headers=second_headers).status_code==401
+        assert client.post("/api/auth/login",json={"email":email,"password":password}).status_code==401
+        new_login=client.post("/api/auth/login",json={"email":email,"password":new_password})
+        assert new_login.status_code==200
+        audit_headers={"Authorization":"Bearer "+new_login.json()["access_token"]}
+        audit_a=client.get("/api/audit?company_id="+company_a+"&limit=200",headers=audit_headers)
+        audit_b=client.get("/api/audit?company_id="+company_b+"&limit=200",headers=audit_headers)
+        assert audit_a.status_code==audit_b.status_code==200
+        rows=[event for event in audit_a.json()+audit_b.json()
+              if event["entity_type"]=="user" and event["entity_id"]==str(user_id)
+              and event["action"]=="auth.password_changed"]
+        assert [row["company_id"] for row in rows]==sorted([company_a,company_b])
+        assert len({row["correlation_id"] for row in rows})==1
+        for row in rows:
+            assert row["details"]["revoked_sessions"]==2
+            assert password not in str(row["details"]) and new_password not in str(row["details"])
