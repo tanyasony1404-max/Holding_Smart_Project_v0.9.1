@@ -343,6 +343,11 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=12, max_length=200)
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request):
     email = str(payload.email).strip().lower()
@@ -355,6 +360,8 @@ def login(payload: LoginRequest, request: Request):
     login_result: dict[str, Any] | None = None
 
     with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         account_locked_until, ip_locked_until = _login_lockout_until(db, entries, now)
         if ip_locked_until <= now and account_locked_until <= now:
             if is_postgres():
@@ -377,29 +384,46 @@ def login(payload: LoginRequest, request: Request):
                     db, entries, now
                 )
             else:
-                _clear_login_failures(db, entries)
                 set_authenticated_user_context(db, int(user["id"]))
-                token = secrets.token_urlsafe(48)
-                expiry = now + SESSION_TTL_SECONDS
-                db.execute(
-                    "INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
-                    (_token_digest(token), user["id"], expiry),
-                )
-                memberships = db.execute(
-                    "SELECT company_id,role FROM company_memberships WHERE user_id=? ORDER BY company_id,role",
-                    (user["id"],),
-                ).fetchall()
-                login_result = {
-                    "access_token": token,
-                    "token_type": "bearer",
-                    "expires_at": expiry,
-                    "user": {
-                        "id": user["id"],
-                        "email": user["email"],
-                        "full_name": user["full_name"],
-                        "memberships": [dict(row) for row in memberships],
-                    },
-                }
+                if is_postgres():
+                    locked = db.execute(
+                        "SELECT holding_private.lock_user_for_session_issue(?,?) AS allowed",
+                        (int(user["id"]), password_hash),
+                    ).fetchone()
+                    session_allowed = bool(locked and locked["allowed"])
+                else:
+                    locked = db.execute(
+                        """UPDATE auth_users SET password_hash=password_hash
+                           WHERE id=? AND password_hash=? AND is_active=1""",
+                        (int(user["id"]), password_hash),
+                    )
+                    session_allowed = locked.rowcount == 1
+                if not session_allowed:
+                    failed_credentials = True
+                    account_locked_until, ip_locked_until = _record_login_failure(db, entries, now)
+                else:
+                    _clear_login_failures(db, entries)
+                    token = secrets.token_urlsafe(48)
+                    expiry = now + SESSION_TTL_SECONDS
+                    db.execute(
+                        "INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
+                        (_token_digest(token), user["id"], expiry),
+                    )
+                    memberships = db.execute(
+                        "SELECT company_id,role FROM company_memberships WHERE user_id=? ORDER BY company_id,role",
+                        (user["id"],),
+                    ).fetchall()
+                    login_result = {
+                        "access_token": token,
+                        "token_type": "bearer",
+                        "expires_at": expiry,
+                        "user": {
+                            "id": user["id"],
+                            "email": user["email"],
+                            "full_name": user["full_name"],
+                            "memberships": [dict(row) for row in memberships],
+                        },
+                    }
         elif account_locked_until > now:
             # Keep account lockout indistinguishable from invalid credentials;
             # only the shared IP bucket emits a rate-limit response.
@@ -482,3 +506,69 @@ def logout_all(actor: dict[str, Any] = Depends(require_actor)):
         "status": "logged_out_everywhere",
         "revoked_sessions": revoked_count,
     }
+
+
+@router.post("/change-password")
+def change_password(payload: ChangePasswordRequest, actor: dict[str, Any] = Depends(require_actor)):
+    """Change current password and revoke every active session owned by this account."""
+    user_id=int(actor["user_id"]); now=int(time.time())
+    new_password_hash=hash_password(payload.new_password)
+    correlation_id=secrets.token_hex(16)
+    with connect() as db:
+        if is_postgres():
+            set_authenticated_user_context(db,user_id)
+            user=db.execute(
+                "SELECT id,password_hash FROM holding_private.lookup_active_user_by_email(?)",
+                (actor["email"],),
+            ).fetchone()
+            if user is None or int(user["id"])!=user_id:
+                raise HTTPException(401,"نشست معتبر نیست؛ دوباره وارد شوید")
+            expected_hash=str(user["password_hash"])
+        else:
+            db.execute("BEGIN IMMEDIATE")
+            user=db.execute(
+                """SELECT u.id,u.password_hash FROM auth_users u JOIN auth_sessions s ON s.user_id=u.id
+                   WHERE u.id=? AND s.token_hash=? AND s.revoked_at IS NULL
+                     AND s.expires_at>? AND u.is_active=1""",
+                (user_id,actor["token_hash"],now),
+            ).fetchone()
+            if user is None: raise HTTPException(401,"نشست معتبر نیست؛ دوباره وارد شوید")
+            expected_hash=str(user["password_hash"])
+        if not verify_password(payload.current_password,expected_hash):
+            raise HTTPException(401,"گذرواژه فعلی نادرست است")
+        if verify_password(payload.new_password,expected_hash):
+            raise HTTPException(422,"گذرواژه جدید باید با گذرواژه فعلی متفاوت باشد")
+        if is_postgres():
+            row=db.execute(
+                """SELECT holding_private.change_own_password_and_revoke_sessions(
+                    ?,?,?,?,?,?) AS revoked_sessions""",
+                (user_id,actor["token_hash"],expected_hash,new_password_hash,now,now),
+            ).fetchone()
+            revoked_sessions=int(row["revoked_sessions"])
+            if revoked_sessions==-1: raise HTTPException(409,"اطلاعات حساب هم‌زمان تغییر کرده است؛ دوباره تلاش کنید")
+            if revoked_sessions==-2: raise HTTPException(401,"نشست معتبر نیست؛ دوباره وارد شوید")
+        else:
+            updated=db.execute(
+                """UPDATE auth_users SET password_hash=? WHERE id=? AND password_hash=? AND is_active=1""",
+                (new_password_hash,user_id,expected_hash),
+            )
+            if updated.rowcount!=1: raise HTTPException(409,"اطلاعات حساب هم‌زمان تغییر کرده است؛ دوباره تلاش کنید")
+            revoked=db.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+                (now,user_id),
+            )
+            revoked_sessions=max(0,int(revoked.rowcount))
+        from .audit import write_audit
+        memberships=db.execute(
+            "SELECT company_id FROM company_memberships WHERE user_id=? ORDER BY company_id",
+            (user_id,),
+        ).fetchall()
+        for membership in memberships:
+            company_id=str(membership["company_id"])
+            authorize_company(db,actor,company_id,"user")
+            write_audit(
+                db,company_id=company_id,actor=actor,entity_type="user",entity_id=user_id,
+                action="auth.password_changed",details={"revoked_sessions":revoked_sessions},
+                correlation_id=correlation_id,
+            )
+    return {"status":"password_changed","revoked_sessions":revoked_sessions,"relogin_required":True}
