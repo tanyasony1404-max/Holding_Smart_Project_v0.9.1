@@ -589,7 +589,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
-const start = source.indexOf("let contractArchiveReadinessRequestVersion=0;");
+const start = source.indexOf("async function fetchContractArchiveReadiness(contractId,companyId){");
 const end = source.indexOf("\nconst signatureReviewLabels", start);
 assert.ok(start >= 0 && end > start, "archive readiness loader was not found");
 const code = source.slice(start, end);
