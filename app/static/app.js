@@ -863,14 +863,19 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
   try{
     const rows=await request("/api/commercial/rfqs?company_id="+encodeURIComponent(company));
     const statusLabels={open:"باز",closed:"بسته",awarded:"برنده تعیین شد",cancelled:"لغو شد"};
+    const deadlineLabels={expired:"مهلت گذشته",due_today:"امروز",upcoming:"فعال",not_set:"بدون مهلت"};
     $("#rfqs-table").innerHTML=rows.length?rows.map(r=>{
       let actions="";
       if(r.quotation_count>0){
         actions+=`<button type="button" data-rfq-action="compare" data-rfq-id="${r.id}" data-rfq-number="${escapeHtml(r.rfq_number)}" data-rfq-status="${r.status}">مقایسه پیشنهادها</button>`;
       }
       if(r.status==="open"){
-        actions+=`<button type="button" data-rfq-action="quote" data-rfq-id="${r.id}">ثبت پیشنهاد</button>
-          <button type="button" data-rfq-action="close" data-rfq-id="${r.id}">بستن</button>
+        if(r.accepts_quotations){
+          actions+=`<button type="button" data-rfq-action="quote" data-rfq-id="${r.id}">ثبت پیشنهاد</button>`;
+        }else{
+          actions+='<span class="muted">مهلت دریافت پیشنهاد پایان یافته</span> ';
+        }
+        actions+=`<button type="button" data-rfq-action="close" data-rfq-id="${r.id}">بستن</button>
           <button type="button" data-rfq-action="cancel" data-rfq-id="${r.id}">لغو</button>`;
       }else if(r.status==="closed"){
         actions+=`<button type="button" data-rfq-action="cancel" data-rfq-id="${r.id}">لغو</button>`;
@@ -879,9 +884,12 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
       }else if(!actions){
         actions='<span class="muted">عملیات پایان یافته</span>';
       }
-      return `<tr><td>${escapeHtml(r.rfq_number)}</td><td>${escapeHtml(r.title)}</td><td>${escapeHtml(statusLabels[r.status]||r.status)}</td><td>${Number(r.invited_supplier_count).toLocaleString("fa-IR")}</td><td>${Number(r.quotation_count).toLocaleString("fa-IR")}</td><td>${actions}</td></tr>`;
-    }).join(""):'<tr><td colspan="6">استعلامی برای این شرکت ثبت نشده است.</td></tr>';
-  }catch(err){$("#rfqs-table").innerHTML=`<tr><td colspan="6">${escapeHtml(err.message)}</td></tr>`;toast(err.message)}
+      const deadline=r.response_due_date
+        ?`${escapeHtml(r.response_due_date)} — ${escapeHtml(deadlineLabels[r.deadline_state]||"—")}`
+        :"بدون مهلت";
+      return `<tr><td>${escapeHtml(r.rfq_number)}</td><td>${escapeHtml(r.title)}</td><td>${deadline}</td><td>${escapeHtml(statusLabels[r.status]||r.status)}</td><td>${Number(r.invited_supplier_count).toLocaleString("fa-IR")}</td><td>${Number(r.quotation_count).toLocaleString("fa-IR")}</td><td>${actions}</td></tr>`;
+    }).join(""):'<tr><td colspan="7">استعلامی برای این شرکت ثبت نشده است.</td></tr>';
+  }catch(err){$("#rfqs-table").innerHTML=`<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;toast(err.message)}
 }
 async function loadRfqComparison(rfqId,rfqNumber,status){
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
@@ -934,7 +942,7 @@ $("#rfq-comparison-table").addEventListener("click",e=>{
   navigate("orders");
   toast("پیشنهاد انتخاب شد؛ شماره سفارش را بررسی و ایجاد سفارش را اجرا کنید. تعیین برنده با تأیید مدیر انجام می‌شود.");
 });
-$("#rfq-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);data.supplier_ids=data.supplier_ids.split(",").map(x=>Number(x.trim())).filter(Number.isInteger);try{const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});$("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";toast("استعلام ایجاد شد");await loadRfqs()}catch(err){toast(err.message)}});
+$("#rfq-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);data.supplier_ids=data.supplier_ids.split(",").map(x=>Number(x.trim())).filter(Number.isInteger);data.response_due_date=data.response_due_date||null;try{const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});$("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";toast("استعلام ایجاد شد");await loadRfqs()}catch(err){toast(err.message)}});
 const roleOrder={user:0,specialist:1,manager:2,senior_manager:3};
 const roleNames={user:"کاربر",specialist:"کارشناس",manager:"مدیر",senior_manager:"مدیر ارشد"};
 const activeCompanyRoles=new Map();

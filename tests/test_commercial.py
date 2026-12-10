@@ -1,6 +1,8 @@
+from datetime import date, timedelta
+
 from fastapi.testclient import TestClient
 from app.main import app
-from app.database import DB_PATH
+from app.database import DB_PATH, connect
 
 
 def setup_function():
@@ -351,3 +353,77 @@ def test_rfq_close_cancel_and_closed_rfq_rejects_new_quotations():
 
         final_list = client.get("/api/commercial/rfqs?company_id=co-rfq-state")
         assert final_list.json()[0]["status"] == "cancelled"
+
+
+def test_rfq_response_deadline_is_inclusive_and_blocks_late_quotations():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-deadline", "supplier_code": "DEADLINE-SUP",
+            "name": "تأمین‌کننده مهلت‌دار",
+        }).json()
+        today = date.today()
+        today_rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-deadline", "rfq_number": "TODAY-RFQ",
+            "title": "استعلام با مهلت امروز",
+            "response_due_date": today.isoformat(),
+            "supplier_ids": [supplier["id"]],
+        })
+        assert today_rfq.status_code == 201
+        assert today_rfq.json()["deadline_state"] == "due_today"
+        assert today_rfq.json()["accepts_quotations"] is True
+        on_time = client.post(
+            f"/api/commercial/rfqs/{today_rfq.json()['id']}/quotations?company_id=co-deadline",
+            json={"supplier_id": supplier["id"], "amount_minor": 1200,
+                  "currency": "IRR", "delivery_days": 2},
+        )
+        assert on_time.status_code == 201
+
+        expired_rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-deadline", "rfq_number": "EXPIRED-RFQ",
+            "title": "استعلام مهلت‌گذشته", "supplier_ids": [supplier["id"]],
+        })
+        assert expired_rfq.status_code == 201
+        expired_id = expired_rfq.json()["id"]
+        yesterday = (today - timedelta(days=1)).isoformat()
+        with connect() as db:
+            db.execute(
+                "UPDATE rfqs SET response_due_date=? WHERE id=?",
+                (yesterday, expired_id),
+            )
+
+        listed = client.get("/api/commercial/rfqs?company_id=co-deadline")
+        assert listed.status_code == 200
+        expired_row = next(row for row in listed.json() if row["id"] == expired_id)
+        assert expired_row["deadline_state"] == "expired"
+        assert expired_row["accepts_quotations"] is False
+
+        late = client.post(
+            f"/api/commercial/rfqs/{expired_id}/quotations?company_id=co-deadline",
+            json={"supplier_id": supplier["id"], "amount_minor": 1300,
+                  "currency": "IRR", "delivery_days": 3},
+        )
+        assert late.status_code == 409
+        assert "مهلت دریافت پیشنهاد" in late.json()["detail"]
+
+        invalid_past = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-deadline", "rfq_number": "PAST-RFQ",
+            "title": "استعلام با تاریخ گذشته",
+            "response_due_date": yesterday,
+            "supplier_ids": [supplier["id"]],
+        })
+        assert invalid_past.status_code == 422
+
+
+def test_rfqs_without_deadline_remain_open_for_quotations():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-no-deadline", "supplier_code": "NO-DEADLINE-SUP",
+            "name": "تأمین‌کننده بدون مهلت",
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-no-deadline", "rfq_number": "NO-DEADLINE-RFQ",
+            "title": "استعلام بدون مهلت", "supplier_ids": [supplier["id"]],
+        })
+        assert rfq.status_code == 201
+        assert rfq.json()["deadline_state"] == "not_set"
+        assert rfq.json()["accepts_quotations"] is True

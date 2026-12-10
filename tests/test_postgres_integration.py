@@ -82,6 +82,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
+                "024_rfq_response_deadline.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -501,9 +502,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "company_id": company,
             "rfq_number": "PG-RFQ-001",
             "title": "PostgreSQL Integration RFQ",
+            "response_due_date": date.today().isoformat(),
             "supplier_ids": [supplier_id],
         })
         assert rfq.status_code == 201
+        assert rfq.json()["response_due_date"] == date.today().isoformat()
+        assert rfq.json()["deadline_state"] == "due_today"
+        assert rfq.json()["accepts_quotations"] is True
 
         quotation = client.post(
             f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
@@ -974,8 +979,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 22
-            assert [row["version"] for row in versions][-8:] == [
+            assert len(versions) == 23
+            assert [row["version"] for row in versions][-9:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
@@ -984,6 +989,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
+                "024_rfq_response_deadline.sql",
             ]
 
             function_owner = restored.execute(
@@ -1124,8 +1130,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             versions = restored.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
-            assert len(versions) == 22
-            assert [row["version"] for row in versions][-8:] == [
+            assert len(versions) == 23
+            assert [row["version"] for row in versions][-9:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
                 "017_template_publication_governance.sql",
@@ -1134,6 +1140,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "020_contract_signature_evidence.sql",
                 "021_contract_signature_review_gate.sql",
                 "022_contract_amendments.sql",
+                "024_rfq_response_deadline.sql",
             ]
 
             function_owner = restored.execute(
