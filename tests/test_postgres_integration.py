@@ -2860,7 +2860,7 @@ def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_
                 """SELECT COUNT(*) AS total FROM audit_events
                    WHERE company_id=%s AND action='template.catalog_read' AND actor_id=%s""",
                 (company, accounts["viewer"][0]),
-            ).fetchone()["total"]
+            ).fetchone()[0]
         assert viewer_events == 0
 
         privileged_page = client.get(
@@ -2879,11 +2879,11 @@ def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_
                    ORDER BY id DESC LIMIT 1""",
                 (company,),
             ).fetchone()
-        assert audit_row["actor_id"] == accounts["author"][0]
-        assert audit_row["entity_type"] == "contract_template_catalog"
-        assert audit_row["entity_id"] == "list"
-        assert audit_row["action"] == "template.catalog_read"
-        assert '"includes_working_versions":true' in audit_row["details_json"]
-        assert '"total_count":3' in audit_row["details_json"]
-        assert "Published body A" not in audit_row["details_json"]
-        assert "Draft body that must not leak" not in audit_row["details_json"]
+        assert audit_row[0] == accounts["author"][0]
+        assert audit_row[1] == "contract_template_catalog"
+        assert audit_row[2] == "list"
+        assert audit_row[3] == "template.catalog_read"
+        assert '"includes_working_versions":true' in audit_row[4]
+        assert '"total_count":3' in audit_row[4]
+        assert "Published body A" not in audit_row[4]
+        assert "Draft body that must not leak" not in audit_row[4]
