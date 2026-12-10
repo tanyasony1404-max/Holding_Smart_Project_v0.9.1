@@ -390,6 +390,20 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             and item["contract_number"] == converted_contract["contract_number"]
             for item in linked_order_register.json()
         )
+        contract_trace = client.get(
+            f"/api/commercial/contracts/{converted_contract['id']}/procurement-trace?company_id={company}",
+            headers=headers,
+        )
+        assert contract_trace.status_code == 200, contract_trace.text
+        assert contract_trace.json()["rfq_count"] == 1
+        assert contract_trace.json()["purchase_order_count"] == 1
+        assert contract_trace.json()["purchase_orders"][0]["po_number"] == linked_order.json()["po_number"]
+        assert contract_trace.json()["purchase_orders"][0]["supplier_name"] == "تأمین‌کننده پیوند PostgreSQL"
+        wrong_company_trace = client.get(
+            f"/api/commercial/contracts/{converted_contract['id']}/procurement-trace?company_id=pg-other-{uuid.uuid4().hex[:6]}",
+            headers=headers,
+        )
+        assert wrong_company_trace.status_code == 404
 
         # Generate a Word draft from the exact published template snapshot and
         # exercise the PostgreSQL tenant context plus encrypted document store.
