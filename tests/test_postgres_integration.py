@@ -2476,7 +2476,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
             {
                 **transfer_payload,
                 "transfer_number": "STOCK-TRANSFER-RACE-B-" + suffix,
-                "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 4000}],
+                "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 8000}],
             },
         ]
 
@@ -2503,8 +2503,8 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         by_warehouse = {row["warehouse_id"]: row for row in moved.json()}
         assert by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"] == 7000
         assert by_warehouse[warehouse.json()["id"]]["transferred_out_quantity_milli"] == 17000
-        assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 13000
-        assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 13000
+        assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 17000
+        assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 17000
 
         over_return = client.post(
             f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
