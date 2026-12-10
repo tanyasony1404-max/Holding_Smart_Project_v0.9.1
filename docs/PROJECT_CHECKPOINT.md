@@ -189,3 +189,34 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Grouped local tests: **145 passed, 1 skipped** (the skip requires a configured PostgreSQL DATABASE_URL).
 - `python -m compileall -q app migrations tests` and the focused direct-SQL archive regression passed.
 - PostgreSQL 16 is not available in the local test environment; PostgreSQL integration and full platform CI remain required before merge.
+
+## Candidate 033 — bounded contract catalog pagination — 2026-12-11
+
+### Source baseline and finding
+- Based on the post-merge `main` commit `06cd8501fd1aac74ed6e5918cc459a28a3bf4646` (PR #57).
+- `GET /api/contracts` returned the complete company catalogue without a row bound. The contracts dashboard, obligation contract selector, metrics panel and RFQ contract selector all consumed the unbounded response. This created avoidable memory/response growth as each company catalogue expanded.
+
+### Implementation
+- Added bounded `limit`/`offset` parameters: limit defaults to 250 and is constrained to 1..1000; offset defaults to 0 and is constrained to 0..1,000,000.
+- Preserved the existing JSON array response and added `X-Total-Count`, `X-Page-Limit`, `X-Page-Offset` and `X-Has-More` headers.
+- Count and page queries share the exact same company, lifecycle status, archive status, contract type and search filters.
+- Added `requestAllContracts` to the dashboard. It follows pagination headers, preserves the bearer token and filters, stops on a non-progressing page, and limits unified UI loading to 10,000 rows.
+- Updated contract list, contract obligation selector, overview metrics and RFQ contract selector to use the page-aware loader.
+
+### Files changed
+- `app/main.py`
+- `app/static/app.js`
+- `tests/test_contracts.py`
+- `tests/test_dashboard.py`
+- `tests/test_postgres_integration.py`
+- `docs/PROJECT_CHECKPOINT.md`
+- `docs/SECURITY_AND_RELEASE_GATES.md`
+
+### Local verification
+- `PYTHONPATH=. python -m pytest -q tests/test_contracts.py tests/test_dashboard.py tests/test_contract_master_data.py`: **29 passed**.
+- `python -m compileall -q app migrations tests`: passed.
+- `node --check app/static/app.js`: passed.
+- The PostgreSQL-specific test is added but could not be run locally in this workspace; PostgreSQL 16 CI is required before merge.
+
+### Release status
+- Candidate only; not yet pushed, opened as a PR, reviewed, merged or run in GitHub CI. The source baseline remains main commit `06cd8501fd1aac74ed6e5918cc459a28a3bf4646` until the PR is validated and merged.
