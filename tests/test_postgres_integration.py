@@ -2570,6 +2570,103 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
             == 3400
         )
 
+        # Two concurrent partial receipts compete for the same remaining
+        # purchase-order quantity. Only one 600/1,000 receipt may be recorded.
+        receipt_rfq = client.post("/api/commercial/rfqs", headers=headers, json={
+            "company_id": company,
+            "rfq_number": "STOCK-RECEIPT-RACE-RFQ-" + suffix,
+            "title": "Concurrent receipt capacity",
+            "supplier_ids": [supplier.json()["id"]],
+        })
+        assert receipt_rfq.status_code == 201, receipt_rfq.text
+        receipt_quote = client.post(
+            f"/api/commercial/rfqs/{receipt_rfq.json()['id']}/quotations?company_id={company}",
+            headers=headers,
+            json={
+                "supplier_id": supplier.json()["id"],
+                "amount_minor": 1200,
+                "currency": "IRR",
+                "delivery_days": 3,
+            },
+        )
+        assert receipt_quote.status_code == 201, receipt_quote.text
+        receipt_order = client.post("/api/commercial/purchase-orders", headers=headers, json={
+            "company_id": company,
+            "po_number": "STOCK-RECEIPT-RACE-PO-" + suffix,
+            "quotation_id": receipt_quote.json()["id"],
+        })
+        assert receipt_order.status_code == 201, receipt_order.text
+        receipt_line = client.post(
+            f"/api/commercial/purchase-orders/{receipt_order.json()['id']}/items",
+            headers=headers,
+            json={
+                "company_id": company,
+                "item_number": "RACE-1",
+                "quantity_milli": 1000,
+                "unit_price_minor": 1200,
+                "stock_item_id": item.json()["id"],
+                "stock_item_unit_id": conversion.json()["id"],
+            },
+        )
+        assert receipt_line.status_code == 201, receipt_line.text
+        receipt_issue = client.post(
+            f"/api/commercial/purchase-orders/{receipt_order.json()['id']}/issue?company_id={company}",
+            headers=headers,
+        )
+        assert receipt_issue.status_code == 200, receipt_issue.text
+
+        receipt_race_payloads = [
+            {
+                "company_id": company,
+                "warehouse_id": warehouse.json()["id"],
+                "receipt_number": "STOCK-RACE-GRN-A-" + suffix,
+                "amount_minor": 720,
+                "notes": "Concurrent partial receipt capacity test",
+                "items": [{
+                    "order_item_id": receipt_line.json()["id"],
+                    "quantity_milli": 600,
+                }],
+            },
+            {
+                "company_id": company,
+                "warehouse_id": warehouse.json()["id"],
+                "receipt_number": "STOCK-RACE-GRN-B-" + suffix,
+                "amount_minor": 720,
+                "notes": "Concurrent partial receipt capacity test",
+                "items": [{
+                    "order_item_id": receipt_line.json()["id"],
+                    "quantity_milli": 600,
+                }],
+            },
+        ]
+        receipt_race_barrier = Barrier(2)
+        receipt_url = (
+            f"/api/commercial/purchase-orders/{receipt_order.json()['id']}/receipts"
+        )
+
+        def post_racing_receipt(payload):
+            receipt_race_barrier.wait(timeout=10)
+            return client.post(receipt_url, headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            receipt_futures = [
+                executor.submit(post_racing_receipt, payload)
+                for payload in receipt_race_payloads
+            ]
+            receipt_responses = [future.result(timeout=30) for future in receipt_futures]
+
+        receipt_statuses = sorted(response.status_code for response in receipt_responses)
+        assert receipt_statuses == [201, 409], [
+            (response.status_code, response.text) for response in receipt_responses
+        ]
+        saved_receipts = client.get(
+            f"/api/commercial/purchase-orders/{receipt_order.json()['id']}/receipts?company_id={company}",
+            headers=headers,
+        )
+        assert saved_receipts.status_code == 200, saved_receipts.text
+        assert len(saved_receipts.json()) == 1
+        assert saved_receipts.json()[0]["items"][0]["quantity_milli"] == 600
+
         with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
             rls = admin.execute(
                 """SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class
