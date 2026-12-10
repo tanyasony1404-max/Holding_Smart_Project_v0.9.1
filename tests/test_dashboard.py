@@ -541,3 +541,23 @@ assert.equal(obligations.searchParams.get("overdue_only"), "true");
         capture_output=True,
         text=True,
     )
+
+def test_company_session_management_ui_is_gated_to_senior_managers():
+    root = Path(__file__).parents[1]
+    html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert 'id="company-sessions-panel"' in html
+    assert 'id="company-sessions-table"' in html
+    assert 'id="refresh-company-sessions"' in html
+    assert "/api/auth/company-members?company_id=" in script
+    assert "/revoke-sessions?company_id=" in script
+    assert 'activeCompanyRoles.get(String(companyId||"").trim())==="senior_manager"' in script
+    assert "window.confirm(" in script
+    assert "companySessionsRequestVersion" in script
+    assert script.index("const version=++companySessionsRequestVersion;") < script.index("if(!allowed){")
+    assert "member.is_multi_company" not in script
+    assert "تعداد شرکت‌ها" not in html
+    assert "active_session_count===null" in script
+    assert 'در حال دریافت فهرست اعضا…' in script
+    assert 'برای مشاهده وارد شوید.' in script
+    assert "companySessionsRequestVersion++;" in script
