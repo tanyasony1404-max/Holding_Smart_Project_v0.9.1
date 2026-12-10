@@ -188,14 +188,14 @@ def test_export_rejects_cross_company_membership_for_authenticated_user():
 @pytest.mark.parametrize(
     "value",
     [
-        "\\v=1+1",
-        "\\f+SUM(1,1)",
-        "\\x00@SUM(A1:A2)",
-        "\\u00a0=1+1",
-        "\\u2003-1+2",
-        "\\u0085=1+1",
-        "\\ufeff=1+1",
-        "\\u200b=1+1",
+        "\v=1+1",
+        "\f+SUM(1,1)",
+        "\x00@SUM(A1:A2)",
+        "\u00a0=1+1",
+        "\u2003-1+2",
+        "\u0085=1+1",
+        "\ufeff=1+1",
+        "\u200b=1+1",
     ],
 )
 def test_csv_cell_neutralizes_formula_after_unicode_or_control_prefix(value):
