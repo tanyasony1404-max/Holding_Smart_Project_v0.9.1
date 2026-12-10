@@ -27,7 +27,7 @@ Existing RFQs are migrated with a null `contract_id`; existing orders and all cu
 
 Read-only endpoint: GET /api/commercial/contracts/{contract_id}/procurement-trace?company_id=...
 
-The endpoint first authorizes the active company and verifies the contract belongs to it; unknown or cross-company contract IDs return 404. RFQs are selected using both company_id and contract_id. Awarded purchase orders are derived by joining through the existing RFQ relation. The query does not accept a purchase-order-supplied contract ID and does not persist a duplicate key.
+The endpoint runs `authorize_company` before record lookup. A caller without membership/role in the requested company is rejected with 403 before any record lookup. An authorized user requesting a contract ID absent from that company (including an ID belonging to another company) receives 404. RFQs are selected using both company_id and contract_id. Awarded purchase orders are derived by joining through the existing RFQ relation. The query does not accept a purchase-order-supplied contract ID and does not persist a duplicate key.
 
 Receipt, return, net-received and remaining values are calculated from the order's receipt/return ledgers. Net received equals gross receipts minus returns; remaining equals order value minus net received, floored at zero. The contract register contains a Persian read-only panel for the RFQ and purchase-order lists.
 
