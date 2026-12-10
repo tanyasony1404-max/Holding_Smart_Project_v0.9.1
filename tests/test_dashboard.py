@@ -577,3 +577,97 @@ def test_company_session_management_ui_is_gated_to_senior_managers():
     assert 'در حال دریافت فهرست اعضا…' in script
     assert 'برای مشاهده وارد شوید.' in script
     assert "companySessionsRequestVersion++;" in script
+
+def test_contract_archive_readiness_ignores_out_of_order_selection_responses():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the archive-readiness UI behavior test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("let contractArchiveReadinessRequestVersion=0;");
+const end = source.indexOf("\\nconst signatureReviewLabels", start);
+assert.ok(start >= 0 && end > start, "archive readiness loader was not found");
+const code = source.slice(start, end);
+
+const form = {elements:{company_id:{value:"co-a"},contract_id:{value:"101"}}};
+const summary = {textContent:""};
+const blockers = {innerHTML:""};
+const classes = new Set();
+const button = {
+  disabled:false,
+  dataset:{},
+  classList:{
+    add:name=>classes.add(name),
+    toggle:(name,force)=>force?classes.add(name):classes.delete(name)
+  }
+};
+const pending = [];
+const context = {
+  activeCompanyId:"co-a",
+  $:selector=>({
+    "#contract-signature-form":form,
+    "#contract-archive-readiness-summary":summary,
+    "#contract-archive-readiness-blockers":blockers,
+    "#archive-contract-from-readiness":button
+  })[selector],
+  request:path=>new Promise((resolve,reject)=>pending.push({path,resolve,reject})),
+  escapeHtml:value=>String(value)
+};
+const api = vm.runInNewContext(
+  "(function(){" + code + ";return {loadContractArchiveReadiness};})()",
+  context
+);
+const payload = (company, contract) => ({
+  company_id:company, contract_id:contract, ready:true, current_version:3,
+  signature_count:1, accepted_count:1, pending_count:0, rejected_count:0,
+  blockers:[]
+});
+
+(async()=>{
+  const olderContractRequest = api.loadContractArchiveReadiness();
+  form.elements.contract_id.value = "202";
+  const currentContractRequest = api.loadContractArchiveReadiness();
+
+  pending[1].resolve(payload("co-a",202));
+  const currentContractResult = await currentContractRequest;
+  assert.equal(currentContractResult.contract_id,202);
+  assert.equal(button.dataset.contractId,"202");
+  assert.ok(summary.textContent.includes("۳"));
+
+  pending[0].resolve(payload("co-a",101));
+  assert.equal(await olderContractRequest,null);
+  assert.equal(button.dataset.contractId,"202",
+    "late response for the old contract must not replace the current contract");
+  assert.equal(summary.textContent,"نسخه 3 آماده بایگانی است. ۱ مدرک امضا · ۱ پذیرفته · ۰ در انتظار · ۰ ردشده");
+
+  form.elements.company_id.value = "co-b";
+  form.elements.contract_id.value = "303";
+  const olderCompanyRequest = api.loadContractArchiveReadiness();
+  form.elements.company_id.value = "co-c";
+  form.elements.contract_id.value = "404";
+  const currentCompanyRequest = api.loadContractArchiveReadiness();
+
+  pending[3].resolve(payload("co-c",404));
+  await currentCompanyRequest;
+  assert.equal(button.dataset.companyId,"co-c");
+  assert.equal(button.dataset.contractId,"404");
+
+  pending[2].resolve(payload("co-b",303));
+  assert.equal(await olderCompanyRequest,null);
+  assert.equal(button.dataset.companyId,"co-c",
+    "late response for the previous company must not overwrite the current company");
+  assert.equal(button.dataset.contractId,"404");
+  console.log("Contract archive readiness stale-response behavior passed");
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
