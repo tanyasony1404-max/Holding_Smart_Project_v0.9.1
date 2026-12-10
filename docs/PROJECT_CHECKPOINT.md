@@ -273,3 +273,33 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 ### Release status
 - Candidate only; a PR and CI are still required. No local test result is claimed for this branch. Do not merge until Linux, PostgreSQL 16 and Windows checks pass on the final PR head.
+
+
+## Candidate 036 — SQL-level aggregation and pagination for warehouse inventory — 2026-12-11
+
+### Verified baseline and finding
+- Based on latest verified main commit `fe936e0afe8f52e7a644cd56cdc143dfce26810d`; PR #63 and post-merge CI #775 passed on Linux, PostgreSQL 16 and Windows.
+- `GET /api/commercial/inventory` merged receipt/return aggregates with posted stock-transfer movements in Python and returned the entire company result. Response-only paging would either repeat the full aggregation for every page or page the two inputs separately and produce incorrect stock balances.
+
+### Implementation in candidate branch
+- Move both receipt/return quality buckets and posted transfer in/out sums into SQL CTEs.
+- Combine receipt groups and transfer groups with `UNION ALL`, then aggregate by a stable inventory row key: company warehouse, stock item (or purchase-order item ID for legacy/freeform lines), SKU/item number and unit metadata.
+- Apply `LIMIT/OFFSET` only after that final merged aggregation; return count and page rows from a single SQL statement so an out-of-range empty page still reports the correct total under the same query snapshot.
+- Preserve the existing JSON array shape and add `X-Total-Count`, `X-Page-Limit`, `X-Page-Offset`, and `X-Has-More` headers. Defaults: limit 250, valid 1..1000; offset 0..1,000,000.
+- Keep `_warehouse_inventory_rows` unpaged for transfer-creation balance enforcement. Only the read API uses the page-returning helper; source-balance checks must still use all rows.
+- Switch the dashboard inventory table to `requestAllCommercial` so all pages are assembled for its current full-register view.
+
+### Tests added
+- SQLite test: full result equals concatenated one-row pages after receipt, return and transfer; checks empty offset metadata, warehouse filter and invalid bounds.
+- PostgreSQL 16 integration test: authenticated tenant-scoped pages include source/destination warehouses after simultaneous transfers; checks total/page headers, empty out-of-range page, warehouse filter and invalid bounds.
+- Dashboard regression ensures inventory consumer uses the shared page-aware loader.
+
+### Candidate status
+- Branch: `feat/sql-paginate-aggregate-inventory-2026-12-11`.
+- This candidate is not yet a PR or part of main. No new test result is claimed until the candidate CI completes.
+- Preserve the full unpaged helper for transactional stock-availability decisions; do not use page-limited inventory results in transfer guards.
+
+### Release gates
+- Verify Linux pytest, PostgreSQL 16 RLS/aggregate integration and Windows smoke on the PR head.
+- Inspect page concatenation and no-stock/out-of-range behavior, then merge only after all jobs pass.
+- Rebuild current-main source/manifest/portable artifacts after merge; Dropbox binary upload remains a separate uncompleted step.
