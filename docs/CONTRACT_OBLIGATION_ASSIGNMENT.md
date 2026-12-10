@@ -13,3 +13,7 @@ Contract obligations can be assigned to an active user account that belongs to t
 The feature does not grant contract approval, purchasing, or archive permissions. Existing contract approval and archive controls remain unchanged.
 
 Database change is delivered by `migrations/versions/023_contract_obligation_assignments.sql`; SQLite installations receive the equivalent additive column and validation triggers at startup.
+
+## Database privilege minimization
+
+Migration `031_restrict_obligation_lookup_privileges.sql` narrows the no-login `holding_auth_lookup` role's access to contractual obligations. Guard functions need only `company_id`, `assigned_user_id`, and `status` to prevent cross-company assignment and unsafe membership/account offboarding. The previous table-wide SELECT grant is revoked; these three columns are granted individually. PostgreSQL integration verifies that table-wide SELECT and `title` column access are denied.

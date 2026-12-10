@@ -85,12 +85,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert migration_names[-5:] == [
+            assert migration_names[-6:] == [
                 "026_stock_item_catalog_and_uom.sql",
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
+                "031_restrict_obligation_lookup_privileges.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -197,6 +198,32 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert managed_session_privileges["can_update_sessions"] is False
             assert managed_session_privileges["can_list_company_members"] is True
             assert managed_session_privileges["can_revoke_company_member_sessions"] is True
+
+            # The no-login SECURITY DEFINER owner receives only the three
+            # columns required to validate assigned obligation ownership.
+            assignee_lookup_privileges = db.execute(
+                """SELECT
+                     has_table_privilege(
+                       'holding_auth_lookup','public.contract_obligations','SELECT'
+                     ) AS can_read_whole_table,
+                     has_column_privilege(
+                       'holding_auth_lookup','public.contract_obligations','company_id','SELECT'
+                     ) AS can_read_company,
+                     has_column_privilege(
+                       'holding_auth_lookup','public.contract_obligations','assigned_user_id','SELECT'
+                     ) AS can_read_assignee,
+                     has_column_privilege(
+                       'holding_auth_lookup','public.contract_obligations','status','SELECT'
+                     ) AS can_read_status,
+                     has_column_privilege(
+                       'holding_auth_lookup','public.contract_obligations','title','SELECT'
+                     ) AS can_read_title"""
+            ).fetchone()
+            assert assignee_lookup_privileges["can_read_whole_table"] is False
+            assert assignee_lookup_privileges["can_read_company"] is True
+            assert assignee_lookup_privileges["can_read_assignee"] is True
+            assert assignee_lookup_privileges["can_read_status"] is True
+            assert assignee_lookup_privileges["can_read_title"] is False
 
 
         # The isolated provisioner can only read/create account rows; it cannot change/delete them.
@@ -1148,12 +1175,13 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert restored_migration_names[-5:] == [
+            assert restored_migration_names[-6:] == [
                 "026_stock_item_catalog_and_uom.sql",
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
+                "031_restrict_obligation_lookup_privileges.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
