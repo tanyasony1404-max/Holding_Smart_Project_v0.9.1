@@ -195,6 +195,7 @@ def export_contract_obligation_register(
     due_from: date | None = None,
     due_to: date | None = None,
     overdue_only: bool = False,
+    reminder_due_only: bool = False,
     q: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=10_000, ge=1, le=MAX_EXPORT_ROWS),
     actor: dict | None = Depends(current_actor_optional),
@@ -218,6 +219,14 @@ def export_contract_obligation_register(
             filters.append("o.due_date<?")
             parameters.append(date.today().isoformat())
             filters.append("o.status IN ('open','in_progress')")
+        if reminder_due_only:
+            today = date.today().isoformat()
+            filters.append("o.status IN ('open','in_progress')")
+            filters.append("o.reminder_date IS NOT NULL")
+            filters.append("o.reminder_date<=?")
+            parameters.append(today)
+            filters.append("o.due_date>?")
+            parameters.append(today)
         if q and q.strip():
             pattern = "%" + q.strip().lower() + "%"
             filters.append(
@@ -254,7 +263,8 @@ def export_contract_obligation_register(
             db, company_id=company_id, actor=actor, entity_type="report",
             entity_id="contract-obligations", action="report.exported",
             details={"row_count": len(records), "limit": limit, "status": status,
-                     "overdue_only": overdue_only, "search_used": bool(q and q.strip()),
+                     "overdue_only": overdue_only, "reminder_due_only": reminder_due_only,
+                     "search_used": bool(q and q.strip()),
                      "due_from": due_from.isoformat() if due_from else None,
                      "due_to": due_to.isoformat() if due_to else None},
         )
