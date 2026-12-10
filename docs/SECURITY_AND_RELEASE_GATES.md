@@ -15,15 +15,15 @@
 
 ## Open release gates
 
-1. Add dedicated concurrent transfer/return/receipt-quality transaction-race tests and test deadlock/serialization handling.
-2. Run representative load, soak and performance tests for the expected 500+ users; this has not been demonstrated by CI smoke/integration jobs.
+1. Add and execute concurrency tests for receipt/return/quality disposition races, plus deadlock and serialization-retry behavior. The transfer-vs-transfer race is covered by PR #51; it does not prove all stock-movement races.
+2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
 5. Establish independent/off-site immutable (WORM) audit retention and external chain-head anchoring.
 6. Schedule encrypted backups off-site, escrow/rotate keys and perform restore plus disaster-recovery drills.
 7. Complete independent security review, penetration testing, dependency/vulnerability review and browser E2E testing.
 8. Complete business UAT, operational runbooks, monitoring/alerting and a real installation/deployment rehearsal.
-9. If required by business scope, complete lot/batch/serial/expiry traceability, transfer approval/cancellation, in-transit custody, partial destination receipt, issue/consumption, adjustments, stocktaking and valuation.
+9. If required by business scope, complete lot/batch/serial/expiry traceability, transfer approval/cancellation, in-transit custody, partial destination receipt, issue/consumption, adjustments, stocktaking, reservations and valuation.
 
 ## Historical status — baseline before 2026-12-10 (superseded by the latest verification above)
 
