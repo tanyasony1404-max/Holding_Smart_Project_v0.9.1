@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
@@ -178,6 +178,7 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
 
 @app.get("/api/contracts", response_model=list[ContractResponse])
 def list_contracts(
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
     status: str | None = Query(default=None, pattern="^(draft|review|approved|archived)$"),
     archive_status: str | None = Query(default=None, pattern="^(active|archived)$"),
@@ -186,12 +187,14 @@ def list_contracts(
         pattern="^(service|goods_purchase|construction|nda|amendment|other)$",
     ),
     q: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: dict | None = Depends(current_actor_optional),
 ):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         filters = ["company_id=?"]
-        parameters: list[str] = [company_id]
+        parameters: list[str | int] = [company_id]
         if status == "archived":
             # Backward-compatible filter: archive state is no longer lifecycle status.
             filters.append("(archive_status='archived' OR status='archived')")
@@ -211,10 +214,19 @@ def list_contracts(
                 "OR LOWER(counterparty_name) LIKE ? OR LOWER(counterparty_registration_no) LIKE ?)"
             )
             parameters.extend([pattern, pattern, pattern, pattern])
-        rows = db.execute(
-            "SELECT * FROM contracts WHERE " + " AND ".join(filters) + " ORDER BY id DESC",
+        where_clause = " AND ".join(filters)
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM contracts WHERE " + where_clause,
             parameters,
+        ).fetchone()["total"]
+        rows = db.execute(
+            "SELECT * FROM contracts WHERE " + where_clause + " ORDER BY id DESC LIMIT ? OFFSET ?",
+            [*parameters, limit, offset],
         ).fetchall()
+        response.headers["X-Total-Count"] = str(total)
+        response.headers["X-Page-Limit"] = str(limit)
+        response.headers["X-Page-Offset"] = str(offset)
+        response.headers["X-Has-More"] = "true" if offset + len(rows) < total else "false"
         return [dict(row) for row in rows]
 
 

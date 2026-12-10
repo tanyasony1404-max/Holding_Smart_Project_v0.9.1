@@ -2744,6 +2744,62 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
                     (other_company, line.json()["id"]),
                 )
 
+def test_postgres_contract_catalog_pagination_and_company_scope(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-catalog-" + uuid.uuid4().hex[:12]
+    other_company = company + "-other"
+    email = f"contract-catalog-{uuid.uuid4().hex[:8]}@example.com"
+    password = "Contract-Catalog-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(email, "Contract Catalog Manager", password, company, "manager")
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        created_ids = []
+        for index in range(5):
+            created = client.post("/api/contracts", headers=headers, json={
+                "company_id": company,
+                "contract_number": f"PG-CATALOG-{index:03d}-" + uuid.uuid4().hex[:4],
+                "title": f"PostgreSQL contract catalog {index}",
+                "contract_type": "service" if index < 3 else "goods_purchase",
+            })
+            assert created.status_code == 201, created.text
+            created_ids.append(created.json()["id"])
+
+        first = client.get(
+            f"/api/contracts?company_id={company}&limit=2&offset=0", headers=headers
+        )
+        assert first.status_code == 200, first.text
+        assert first.headers["x-total-count"] == "5"
+        assert first.headers["x-page-limit"] == "2"
+        assert first.headers["x-page-offset"] == "0"
+        assert first.headers["x-has-more"] == "true"
+        assert [row["id"] for row in first.json()] == sorted(created_ids, reverse=True)[:2]
+
+        second = client.get(
+            f"/api/contracts?company_id={company}&limit=2&offset=2", headers=headers
+        )
+        assert second.status_code == 200, second.text
+        assert second.headers["x-total-count"] == "5"
+        assert second.headers["x-has-more"] == "true"
+
+        filtered = client.get(
+            f"/api/contracts?company_id={company}&contract_type=service&limit=1", headers=headers
+        )
+        assert filtered.status_code == 200, filtered.text
+        assert filtered.headers["x-total-count"] == "3"
+        assert all(row["contract_type"] == "service" for row in filtered.json())
+
+        assert client.get(
+            f"/api/contracts?company_id={company}&limit=0", headers=headers
+        ).status_code == 422
+        assert client.get(
+            f"/api/contracts?company_id={other_company}&limit=1", headers=headers
+        ).status_code == 403
+
+
 def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_read_audit(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     company = "pg-template-catalog-" + uuid.uuid4().hex[:12]

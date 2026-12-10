@@ -1,16 +1,16 @@
 # Security and release gates
 
-## Latest verified status — 2026-12-10
+## Latest verified status — 2026-12-11
 
 - Canonical source branch: `main`.
-- Canonical source commit: `a2fb5b65ca4ad60658e05fbbd732546540aefddf`.
-- Main CI run #647 completed successfully on `test`, `postgres-integration` (PostgreSQL 16), and `windows-smoke`; run #648 also passed all three jobs on a PR tree verified identical to main.
-- PostgreSQL 16 ran `tests/test_postgres_integration.py` and `tests/test_postgres_contract_assignments.py`; the integration test includes authenticated contract/commercial flows and warehouse-transfer checks for cross-company denial, insufficient stock, inventory balances, forced RLS and database guards.
-- Windows CI built the portable package and smoke-tested the launcher/API and executable outside the source checkout.
-- Artifacts: source bundle ID `16415304573`, source manifest ID `16415848841`, Windows portable ID `16415534432`.
-- SHA-256 manifest for the recovered source: 119/119 files verified. Local `compileall`, both JavaScript syntax checks, and `tests/test_commercial.py` (13 passed) also succeeded.
-- The local full-suite collection could not run because `psycopg` was absent and network access prevented installing it. The official PostgreSQL 16 CI result above is the validation evidence for that environment.
-- PR #50 (warehouse-transfer documentation and release evidence) and PR #51 (concurrent transfer regression test) are merged.
+- Canonical source commit: `06cd8501fd1aac74ed6e5918cc459a28a3bf4646` (PR #57; merged 2026-12-10 21:03:43 UTC).
+- Main post-merge CI run #711 (`48647042547`) completed successfully on all three jobs: `test`, `postgres-integration` (PostgreSQL 16) and `windows-smoke`.
+- The PostgreSQL 16 job installed project/dev dependencies, bootstrapped database roles, compiled the application and ran `tests/test_postgres_integration.py` plus `tests/test_postgres_contract_assignments.py`; the job succeeded.
+- The Linux job passed pytest, JavaScript syntax checks, Docker image builds, PostgreSQL Compose runtime smoke and source manifest generation/verification.
+- The Windows job passed SQLite tests, launcher/API smoke, self-contained portable EXE build and smoke outside the source checkout.
+- Post-merge artifacts: source bundle ID `16454753755` (376,820 bytes), source manifest ID `16454678867` (6,176 bytes), Windows portable ID `16455893042` (44,410,844 bytes); retained until 2027-01-09.
+- The extracted source archive manifest contains 121 entries; all 121 file hashes verified. Source, manifest and Windows portable ZIPs passed archive integrity checks.
+- PR #57 adds SQLite and PostgreSQL enforcement that the contract lifecycle remains `approved` and `approved_version=current_version` in the same archive-state update, with direct-SQL regression coverage.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates

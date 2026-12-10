@@ -34,6 +34,31 @@ async function requestAllTemplates(companyId,category=null){
     if(offset>=maximumRows)throw new Error("تعداد الگوها از سقف بارگذاری یکپارچه بیشتر است؛ فیلتر دسته‌بندی را محدود کنید.");
   }
 }
+async function requestAllContracts(companyId,filters={}){
+  const rows=[];
+  const pageSize=250;
+  const maximumRows=10000;
+  let offset=0;
+  while(true){
+    const params=new URLSearchParams({
+      company_id:String(companyId),
+      limit:String(pageSize),
+      offset:String(offset)
+    });
+    for(const key of ["q","status","contract_type"]){
+      const value=filters[key];
+      if(value!==undefined&&value!==null&&String(value).trim())params.set(key,String(value).trim());
+    }
+    const page=await requestWithMetadata("/api/contracts?"+params.toString());
+    if(!Array.isArray(page.body))throw new Error("ساختار پاسخ فهرست قراردادها معتبر نیست.");
+    rows.push(...page.body);
+    const hasMore=page.headers.get("X-Has-More")==="true";
+    if(!hasMore)return rows;
+    if(page.body.length===0)throw new Error("صفحه‌بندی فهرست قراردادها پیشرفت نکرد.");
+    offset+=page.body.length;
+    if(offset>=maximumRows)throw new Error("تعداد قراردادها از سقف بارگذاری یکپارچه بیشتر است؛ فیلتر جست‌وجو را محدود کنید.");
+  }
+}
 function formData(form){return Object.fromEntries(new FormData(form).entries())}
 function contractPayload(data){
   const amountText=String(data.amount_minor??"").trim();
@@ -371,15 +396,11 @@ async function openAmendmentChildContract(contractId){
 }
 async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
-  const params=new URLSearchParams({company_id:company});
   const search=$("#contracts-search")?.value?.trim()||"";
   const status=$("#contracts-status-filter")?.value||"";
   const contractType=$("#contracts-type-filter")?.value||"";
-  if(search)params.set("q",search);
-  if(status)params.set("status",status);
-  if(contractType)params.set("contract_type",contractType);
   try{
-    const rows=await request("/api/contracts?"+params.toString());
+    const rows=await requestAllContracts(company,{q:search,status,contract_type:contractType});
     contractRows=rows;
     $("#contracts-table").innerHTML=rows.length?rows.map(x=>{
       const amount=x.amount_minor===null||x.amount_minor===undefined?"—":Number(x.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(x.currency||"IRR");
@@ -518,8 +539,8 @@ async function loadSelectedContractObligations(){
 }
 async function selectObligationContract(contractId){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
-  const contract=await request("/api/contracts?company_id="+encodeURIComponent(company));
-  const selected=contract.find(row=>row.id===Number(contractId));
+  const contracts=await requestAllContracts(company);
+  const selected=contracts.find(row=>row.id===Number(contractId));
   if(!selected){toast("قرارداد انتخاب‌شده در شرکت جاری یافت نشد");return}
   selectedObligationContract={companyId:company,contractId:Number(contractId)};
   $("#contract-obligation-form [name=company_id]").value=company;
@@ -813,7 +834,7 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
   const company=(activeCompanyId||$("#contract-form [name=company_id]")?.value||"company-demo").trim();
   try{
     const [contracts,suppliers,rfqs,orders]=await Promise.all([
-      request("/api/contracts?company_id="+encodeURIComponent(company)),
+      requestAllContracts(company),
       request("/api/commercial/suppliers?company_id="+encodeURIComponent(company)),
       request("/api/commercial/rfqs?company_id="+encodeURIComponent(company)),
       request("/api/commercial/purchase-orders?company_id="+encodeURIComponent(company))
@@ -1163,7 +1184,7 @@ async function loadRfqContractOptions(){
   selector.disabled=true;
   selector.innerHTML='<option value="">در حال بارگذاری قراردادها…</option>';
   try{
-    const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));
+    const rows=await requestAllContracts(company);
     if(requestId!==rfqContractOptionsRequestId||
        company!==($("#rfq-form [name=company_id]")?.value||"").trim())return;
     const activeRows=rows.filter(row=>row.archive_status!=="archived"&&row.status!=="archived");
