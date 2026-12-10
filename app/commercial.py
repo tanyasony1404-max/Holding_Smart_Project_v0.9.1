@@ -2471,3 +2471,75 @@ def list_purchase_orders(company_id: str, actor: dict | None = Depends(current_a
             )
             result.append(item)
         return result
+
+@router.get("/contracts/{contract_id}/procurement-trace")
+def get_contract_procurement_trace(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Return the in-product RFQ/PO chain linked to one company's contract dossier."""
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        contract = db.execute(
+            "SELECT id FROM contracts WHERE id=? AND company_id=?",
+            (contract_id, company_id),
+        ).fetchone()
+        if contract is None:
+            raise HTTPException(404, "پرونده قرارداد در شرکت انتخاب‌شده یافت نشد")
+
+        rfq_rows = db.execute(
+            """SELECT r.id,r.rfq_number,r.title,r.response_due_date,r.status,r.created_at,
+                      (SELECT COUNT(*) FROM rfq_invitations i WHERE i.rfq_id=r.id)
+                          AS invited_supplier_count,
+                      (SELECT COUNT(*) FROM quotations q
+                       WHERE q.rfq_id=r.id AND q.status='submitted')
+                          AS quotation_count
+               FROM rfqs r
+               WHERE r.company_id=? AND r.contract_id=?
+               ORDER BY r.created_at DESC,r.id DESC""",
+            (company_id, contract_id),
+        ).fetchall()
+
+        order_rows = db.execute(
+            """SELECT p.id,p.po_number,p.rfq_id,r.rfq_number,
+                      s.name AS supplier_name,p.status,p.amount_minor,p.currency,p.created_at,
+                      COALESCE((
+                          SELECT SUM(receipt.amount_minor)
+                          FROM purchase_order_receipts receipt
+                          WHERE receipt.order_id=p.id
+                      ),0) AS received_amount_minor,
+                      COALESCE((
+                          SELECT SUM(ret.amount_minor)
+                          FROM purchase_order_returns ret
+                          JOIN purchase_order_receipts receipt ON receipt.id=ret.receipt_id
+                          WHERE receipt.order_id=p.id
+                      ),0) AS returned_amount_minor
+               FROM purchase_orders p
+               JOIN rfqs r
+                 ON r.id=p.rfq_id AND r.company_id=p.company_id
+               JOIN suppliers s
+                 ON s.id=p.supplier_id AND s.company_id=p.company_id
+               WHERE p.company_id=? AND r.contract_id=?
+               ORDER BY p.created_at DESC,p.id DESC""",
+            (company_id, contract_id),
+        ).fetchall()
+
+        purchase_orders = []
+        for row in order_rows:
+            item = dict(row)
+            item["net_received_amount_minor"] = max(
+                0, int(item["received_amount_minor"]) - int(item["returned_amount_minor"])
+            )
+            item["remaining_amount_minor"] = max(
+                0, int(item["amount_minor"]) - item["net_received_amount_minor"]
+            )
+            purchase_orders.append(item)
+
+        return {
+            "contract_id": contract_id,
+            "rfq_count": len(rfq_rows),
+            "purchase_order_count": len(purchase_orders),
+            "rfqs": [dict(row) for row in rfq_rows],
+            "purchase_orders": purchase_orders,
+        }
