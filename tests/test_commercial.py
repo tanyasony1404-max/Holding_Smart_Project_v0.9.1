@@ -785,6 +785,56 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
         assert balances[destination.json()["id"]]["on_hand_quantity_milli"] == 4000
         assert balances[destination.json()["id"]]["transferred_in_quantity_milli"] == 4000
         assert balances[warehouse["id"]]["on_hand_quantity_milli"] + balances[destination.json()["id"]]["on_hand_quantity_milli"] == 15000
+        # The aggregate endpoint pages only after receipt, return and transfer
+        # balances have been merged, preserving the exact full-ledger row set.
+        first_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=0"
+        )
+        second_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=1"
+        )
+        assert first_page.status_code == second_page.status_code == 200
+        assert first_page.headers["x-total-count"] == "2"
+        assert first_page.headers["x-page-limit"] == "1"
+        assert first_page.headers["x-page-offset"] == "0"
+        assert first_page.headers["x-has-more"] == "true"
+        assert second_page.headers["x-total-count"] == "2"
+        assert second_page.headers["x-has-more"] == "false"
+        paged_rows = first_page.json() + second_page.json()
+        assert paged_rows == moved_inventory.json()
+
+        empty_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=2"
+        )
+        assert empty_page.status_code == 200
+        assert empty_page.json() == []
+        assert empty_page.headers["x-total-count"] == "2"
+        assert empty_page.headers["x-has-more"] == "false"
+
+        selected_warehouse = client.get(
+            f"/api/commercial/inventory?company_id={company}&warehouse_id={warehouse['id']}&limit=1"
+        )
+        assert selected_warehouse.status_code == 200
+        assert selected_warehouse.headers["x-total-count"] == "1"
+        assert selected_warehouse.headers["x-has-more"] == "false"
+        assert selected_warehouse.json()[0]["warehouse_id"] == warehouse["id"]
+
+        assert client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=0"
+        ).status_code == 422
+        assert client.get(
+            f"/api/commercial/inventory?company_id={company}&offset=-1"
+        ).status_code == 422
+        assert client.get(
+            f"/api/commercial/inventory?company_id={company}&offset=1000001"
+        ).status_code == 422
+        no_stock = client.get(
+            "/api/commercial/inventory?company_id=empty-inventory-company&limit=1"
+        )
+        assert no_stock.status_code == 200
+        assert no_stock.json() == []
+        assert no_stock.headers["x-total-count"] == "0"
+        assert no_stock.headers["x-has-more"] == "false"
 
         late_return = client.post(
             f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/returns",

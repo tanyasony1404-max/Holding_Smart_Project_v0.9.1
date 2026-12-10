@@ -1716,7 +1716,7 @@ async function loadWarehouses(){
   try{
     const rows=await request("/api/commercial/warehouses?company_id="+encodeURIComponent(company));
     $("#warehouses-table").innerHTML=rows.length?rows.map(w=>"<tr><td>"+escapeHtml(w.warehouse_code)+"</td><td>"+escapeHtml(w.name)+"</td><td>"+escapeHtml(w.location||"—")+"</td><td>"+(w.is_active?"فعال":"غیرفعال")+"</td><td>"+(w.is_default?"بله":"—")+"</td></tr>").join(""):'<tr><td colspan="5">انبار تعریف نشده است.</td></tr>';
-    const inventory=await request("/api/commercial/inventory?company_id="+encodeURIComponent(company));
+    const inventory=await requestAllCommercial("/api/commercial/inventory",company);
     const qty=v=>(Number(v||0)/1000).toLocaleString("fa-IR",{maximumFractionDigits:3});
     $("#inventory-table").innerHTML=inventory.length?inventory.map(x=>"<tr><td>"+escapeHtml(x.warehouse_code)+" — "+escapeHtml(x.warehouse_name)+"</td><td>"+escapeHtml(x.item_number)+"</td><td>"+escapeHtml(x.description)+"</td><td>"+escapeHtml(x.unit)+"</td><td>"+qty(x.received_quantity_milli)+"</td><td>"+qty(x.accepted_quantity_milli)+"</td><td>"+qty(x.pending_quality_quantity_milli)+"</td><td>"+qty(x.quarantined_quantity_milli)+"</td><td>"+qty(x.rejected_quantity_milli)+"</td><td>"+qty(x.returned_quantity_milli)+"</td><td>"+qty(x.transferred_in_quantity_milli)+"</td><td>"+qty(x.transferred_out_quantity_milli)+"</td><td><strong>"+qty(x.on_hand_quantity_milli)+"</strong></td></tr>").join(""):'<tr><td colspan="13">موجودی‌ای برای انبارهای این شرکت ثبت نشده است.</td></tr>';
     await loadStockTransferOptions(company);

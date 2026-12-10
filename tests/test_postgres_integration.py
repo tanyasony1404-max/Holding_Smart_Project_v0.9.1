@@ -2574,6 +2574,46 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 17000
         assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 17000
 
+        first_inventory_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=0",
+            headers=headers,
+        )
+        second_inventory_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=1",
+            headers=headers,
+        )
+        assert first_inventory_page.status_code == second_inventory_page.status_code == 200
+        assert first_inventory_page.headers["x-total-count"] == "2"
+        assert first_inventory_page.headers["x-page-limit"] == "1"
+        assert first_inventory_page.headers["x-page-offset"] == "0"
+        assert first_inventory_page.headers["x-has-more"] == "true"
+        assert second_inventory_page.headers["x-total-count"] == "2"
+        assert second_inventory_page.headers["x-has-more"] == "false"
+        assert {
+            row["warehouse_id"]
+            for row in first_inventory_page.json() + second_inventory_page.json()
+        } == {warehouse.json()["id"], destination.json()["id"]}
+
+        beyond_inventory_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=2",
+            headers=headers,
+        )
+        assert beyond_inventory_page.status_code == 200
+        assert beyond_inventory_page.json() == []
+        assert beyond_inventory_page.headers["x-total-count"] == "2"
+        assert beyond_inventory_page.headers["x-has-more"] == "false"
+
+        warehouse_inventory_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&warehouse_id={warehouse.json()['id']}&limit=1",
+            headers=headers,
+        )
+        assert warehouse_inventory_page.status_code == 200
+        assert warehouse_inventory_page.headers["x-total-count"] == "1"
+        assert warehouse_inventory_page.json()[0]["warehouse_id"] == warehouse.json()["id"]
+        assert client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=0", headers=headers
+        ).status_code == 422
+
         over_return = client.post(
             f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
             headers=headers,

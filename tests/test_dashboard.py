@@ -113,6 +113,7 @@ def test_dashboard_and_static_assets_are_served():
         assert "rfq.awarded" not in js.text
         assert "#receipt-form" in js.text
         assert "/api/commercial/stock-transfers" in js.text
+        assert 'requestAllCommercial("/api/commercial/inventory",company)' in js.text
         assert "loadStockTransfers" in js.text
         assert "/api/auth/login" in js.text
         assert "function applyCompanyContext(memberships)" in js.text
