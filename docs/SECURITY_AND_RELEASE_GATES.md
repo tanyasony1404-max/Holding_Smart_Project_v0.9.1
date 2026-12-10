@@ -1,6 +1,31 @@
 # Security and release gates
 
-## Current status
+## Latest verified status — 2026-12-10
+
+- Canonical source branch: `main`.
+- Canonical source commit: `6b65e8d32b224e179c0ff2ba7ef6d497f626a8fa` (merged PR #51; post-merge CI run #647 was queued when this note was prepared).
+- GitHub Actions run #638 (`48570328178`): `success`; `test`, `postgres-integration` (PostgreSQL 16), and `windows-smoke` all completed successfully.
+- PostgreSQL 16 ran `tests/test_postgres_integration.py` and `tests/test_postgres_contract_assignments.py`; the integration test includes authenticated contract/commercial flows and warehouse-transfer checks for cross-company denial, insufficient stock, inventory balances, forced RLS and database guards.
+- Windows CI built the portable package and smoke-tested the launcher/API and executable outside the source checkout.
+- Artifacts: source bundle ID `16415304573`, source manifest ID `16415848841`, Windows portable ID `16415534432`.
+- SHA-256 manifest for the recovered source: 119/119 files verified. Local `compileall`, both JavaScript syntax checks, and `tests/test_commercial.py` (13 passed) also succeeded.
+- The local full-suite collection could not run because `psycopg` was absent and network access prevented installing it. The official PostgreSQL 16 CI result above is the validation evidence for that environment.
+- Documentation-only PR #50 updates the warehouse-transfer guide, project checkpoint and release-gate evidence. It is open and not merged; use the PR page for the current review and CI status: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/50.
+- **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
+
+## Open release gates
+
+1. Add dedicated concurrent transfer/return/receipt-quality transaction-race tests and test deadlock/serialization handling.
+2. Run representative load, soak and performance tests for the expected 500+ users; this has not been demonstrated by CI smoke/integration jobs.
+3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
+4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
+5. Establish independent/off-site immutable (WORM) audit retention and external chain-head anchoring.
+6. Schedule encrypted backups off-site, escrow/rotate keys and perform restore plus disaster-recovery drills.
+7. Complete independent security review, penetration testing, dependency/vulnerability review and browser E2E testing.
+8. Complete business UAT, operational runbooks, monitoring/alerting and a real installation/deployment rehearsal.
+9. If required by business scope, complete lot/batch/serial/expiry traceability, transfer approval/cancellation, in-transit custody, partial destination receipt, issue/consumption, adjustments, stocktaking and valuation.
+
+## Historical status — baseline before 2026-12-10 (superseded by the latest verification above)
 
 This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
 
@@ -126,9 +151,9 @@ The next local candidate adds a receipt-line inspection disposition. New receipt
 Local PostgreSQL binaries/driver are not available in this execution environment, so migration `027` and the new PostgreSQL route scenario have not been run locally. The currently observed GitHub Actions run `48489729744` on PR #38 head `95903258e2ed3d85393f1ef41f17521ef501538c` is for the earlier source and its PostgreSQL 16 integration job remains in progress; it does not validate this local candidate. The inventory/quality candidate remains uncommitted and no PR #39 exists as of this checkpoint. Do not treat this candidate as production-approved until PostgreSQL 16 migration/RLS tests, review and remaining deployment gates pass.
 
 
-## Candidate migration 029 — Internal warehouse transfers
+## Historical candidate migration 029 — superseded by main CI #638
 
-Posted transfers move catalog stock between two active warehouses in one company. The transaction locks the participating warehouse rows in deterministic ID order on PostgreSQL, checks that accepted and non-returned inventory is sufficient, writes immutable transfer headers and lines with product identity snapshots, and emits an audit event. PostgreSQL migration `029_stock_warehouse_transfers.sql` enables and forces tenant RLS on both tables and has database triggers for warehouse ownership/activity, item ownership/activity, stock sufficiency, and immutability. SQLite initialization adds corresponding company constraints and stock-sufficiency/immutability triggers. Supplier returns use the same source-warehouse lock before receipt-line locking to serialize the reduction of accepted stock against transfers. PostgreSQL execution remains a release gate until the CI integration test passes.
+Posted transfers move catalog stock between two active warehouses in one company. The transaction locks the participating warehouse rows in deterministic ID order on PostgreSQL, checks that accepted and non-returned inventory is sufficient, writes immutable transfer headers and lines with product identity snapshots, and emits an audit event. PostgreSQL migration `029_stock_warehouse_transfers.sql` enables and forces tenant RLS on both tables and has database triggers for warehouse ownership/activity, item ownership/activity, stock sufficiency, and immutability. SQLite initialization adds corresponding company constraints and stock-sufficiency/immutability triggers. Supplier returns use the same source-warehouse lock before receipt-line locking to serialize the reduction of accepted stock against transfers. PostgreSQL 16 integration is no longer an open gate: main CI run #638 completed successfully and exercised this transfer path, tenant denial, insufficient-stock handling and database guards. The remaining gates are dedicated parallel-transaction race tests and representative load/performance testing.
 
 
 ## Least-privilege hardening — contract obligation assignment lookup

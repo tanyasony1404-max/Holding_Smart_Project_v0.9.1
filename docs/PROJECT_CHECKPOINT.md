@@ -1,8 +1,34 @@
 # Holding Smart Project v0.9.1 — وضعیت مرجع پروژه
 
-تاریخ بازبینی: 2026-12-08
+تاریخ بازبینی جاری: 2026-12-10
 
-## مرجع کد و وضعیت انتشار
+## وضعیت جاری و مرجع کد
+
+- مخزن: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
+- شاخه canonical: `main`.
+- commit جاری روی `main`: `6b65e8d32b224e179c0ff2ba7ef6d497f626a8fa` (PR #51 ادغام شد). اجرای post-merge CI #647 بلافاصله پس از merge در صف قرار گرفت.
+- CI baseline: [run #638](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/48570328178) — موفق در test، PostgreSQL 16 integration و Windows portable.
+- PR #51 تست رقابت انتقال انبار را اضافه کرد و با commit `6b65e8d32b224e179c0ff2ba7ef6d497f626a8fa` در main ادغام شد؛ CI run #645 روی PR head در هر سه job test، PostgreSQL 16 و Windows smoke موفق بود. اجرای پس از ادغام [run #647](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/48588832087) هنگام ثبت این سند در صف بود.
+- Artifactها: source bundle `16415304573`، source manifest `16415848841`، Windows portable `16415534432`.
+- سورس بازیابی‌شده: 119/119 فایل Manifest با SHA-256 معتبر. `compileall`، دو بررسی نحوی JavaScript و `tests/test_commercial.py` با 13 تست موفق در محیط محلی اجرا شدند.
+- CI PostgreSQL 16 مسیر انتقال انبار، منع دسترسی بین شرکت‌ها، کمبود موجودی، مانده‌های پس از انتقال، forced RLS و guardهای پایگاه داده را بررسی کرده است.
+- بستهٔ تحویل محلی MAIN #638 شامل سورس، Manifest، Windows Portable و ابزار کنترل Migration ساخته و ZIP آن بررسی شد. **Artifactهای باینری MAIN #638 هنوز در Dropbox ذخیره نشده‌اند.** ابزار Forward-Port نسخه 0.1.0 قبلاً در Dropbox ذخیره و read-back آن تأیید شده است.
+- PR مستنداتی #50 در شاخه `docs/align-warehouse-transfer-validation-evidence-2026-12-10` قرار دارد و فقط مستندات را تغییر می‌دهد. CI run #646 در هر سه job موفق است؛ PR در انتظار تکمیل بازبینی مجدد Codex است. وضعیت جاری در صفحه [PR #50](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/50) قابل مشاهده است.
+- محدودیت محلی: اجرای کامل pytest در این محیط به دلیل نبود `psycopg` در مرحله collection متوقف شد و نصب وابستگی به دلیل قطع شبکه ممکن نبود. مرجع PostgreSQL 16، CI موفق #638 است.
+- **وضعیت بهره‌برداری:** نسخه توسعه/pre-pilot است و برای داده محرمانه یا استقرار تولیدی تأیید نشده است.
+
+## گیت‌های باز قبل از Go-Live
+
+- آزمون اختصاصی رقابت هم‌زمان انتقال/مرجوعی/تغییر کیفیت و رفتار deadlock/serialization.
+- آزمون بار، soak و کارایی متناسب با بیش از 500 کاربر.
+- تکمیل SSO/MFA، بازیابی حساب، TLS/reverse proxy، مدیریت اسرار و pooling.
+- نگهداری مستقل WORM و anchor بیرونی برای ممیزی.
+- backup رمزنگاری‌شدهٔ off-site، escrow/rotation کلید و DR/restore drill.
+- pentest و بازبینی امنیت مستقل، آزمون وابستگی‌ها و browser E2E.
+- UAT، runbook عملیاتی، پایش/هشدار و تمرین نصب/استقرار واقعی.
+- در صورت نیاز عملیاتی: رهگیری batch/serial/expiry، تأیید/لغو انتقال، موجودی در راه، دریافت جزئی مقصد، مصرف/صدور، تعدیل، انبارگردانی و ارزش‌گذاری.
+
+## سابقهٔ baseline در 2026-12-08 (تاریخی؛ وضعیت جاری در بخش بالا آمده است)
 
 - مخزن: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
 - شاخه مرجع فعلی: `main`
@@ -13,6 +39,7 @@
 - وضعیت branch protection در آخرین بررسی: `main` هنوز محافظت‌شده نیست و required checks اجباری نشده‌اند.
 
 این سند مرجع فعلی را مشخص می‌کند. گزارش‌ها و checkpointهای تاریخی قدیمی‌تر، مبنای تشخیص وضعیت فعلی نیستند.
+
 
 ## شواهد آزمون و بسته‌بندی
 
