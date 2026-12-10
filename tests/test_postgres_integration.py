@@ -2112,15 +2112,29 @@ def test_postgres_membership_changes_serialize_with_administrative_session_revoc
                 finally:
                     raise
 
-        with connect() as db:
-            membership_count = db.execute(
-                """SELECT COUNT(DISTINCT company_id) AS company_count
-                   FROM company_memberships WHERE user_id=?""",
-                (target_id,),
-            ).fetchone()["company_count"]
         session_status = client.get("/api/auth/me", headers=target_headers).status_code
+        assert session_status in {200, 401}
 
-        assert int(membership_count) == 2
+        if session_status == 401:
+            # The old token must remain revoked, but the account still exists.
+            # A fresh login lets the test inspect the account's own memberships
+            # through the public authenticated endpoint, not by reading tables
+            # that the runtime role is intentionally forbidden to query.
+            fresh_login = client.post(
+                "/api/auth/login",
+                json={"email": target_email, "password": target_password},
+            )
+            assert fresh_login.status_code == 200, fresh_login.text
+            membership_headers = {
+                "Authorization": "Bearer " + fresh_login.json()["access_token"]
+            }
+        else:
+            membership_headers = target_headers
+
+        membership_response = client.get("/api/auth/me", headers=membership_headers)
+        assert membership_response.status_code == 200, membership_response.text
+        assert len(membership_response.json()["memberships"]) == 2
+
         if revoke_result[0] == "revoked":
             assert revoke_result[1] == 1
             assert session_status == 401
