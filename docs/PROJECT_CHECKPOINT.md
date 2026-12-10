@@ -219,4 +219,4 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - The PostgreSQL-specific test is added but could not be run locally in this workspace; PostgreSQL 16 CI is required before merge.
 
 ### Release status
-- Candidate only; not yet pushed, opened as a PR, reviewed, merged or run in GitHub CI. The source baseline remains main commit `06cd8501fd1aac74ed6e5918cc459a28a3bf4646` until the PR is validated and merged.
+- PR #58 is open against `main` from `fix/contract-catalog-pagination-2026-12-11`; the initial pull-request CI has started. This PR must not be merged until Linux, PostgreSQL 16 and Windows checks pass on the final head.
