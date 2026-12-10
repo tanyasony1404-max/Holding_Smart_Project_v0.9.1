@@ -219,7 +219,7 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - The PostgreSQL-specific test is added but could not be run locally in this workspace; PostgreSQL 16 CI is required before merge.
 
 ### Release status
-- PR #58 is open against `main` from `fix/contract-catalog-pagination-2026-12-11`; the initial pull-request CI has started. This PR must not be merged until Linux, PostgreSQL 16 and Windows checks pass on the final head.
+- PR #58 was squash-merged as `2c928425092d101eb7d7aa698f90dc744de59b28`. PR CI #723 and post-merge main CI #724 completed successfully on Linux, PostgreSQL 16 and Windows; post-merge artifacts and their 121/121 source plus 1,510/1,510 Windows SHA manifests were verified.
 
 
 ## Candidate 034 — bounded commercial catalogs — 2026-12-11
