@@ -684,7 +684,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
 const start = source.indexOf("async function requestWithMetadata(path,options={}){");
-const end = source.indexOf("\\nfunction formData", start);
+const end = source.indexOf("\nfunction formData", start);
 assert.ok(start >= 0 && end > start, "shared request helper was not found");
 const code = source.slice(start, end);
 
