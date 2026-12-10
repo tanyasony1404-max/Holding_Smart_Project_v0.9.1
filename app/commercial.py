@@ -1679,156 +1679,203 @@ def list_warehouses(company_id: str, actor: dict | None = Depends(current_actor_
         return [dict(row) for row in rows]
 
 
-def _warehouse_inventory_rows(db, company_id: str, warehouse_id: int | None = None) -> list[dict]:
-    parameters: list[object] = [company_id]
-    warehouse_filter = ""
+def _warehouse_inventory_ctes(
+    company_id: str, warehouse_id: int | None = None
+) -> tuple[str, list[object]]:
+    receipt_filter = ""
+    receipt_parameters: list[object] = [company_id]
+    transfer_filter = ""
+    transfer_parameters: list[object] = [company_id, company_id, company_id]
     if warehouse_id is not None:
-        warehouse_filter = " AND w.id=?"
-        parameters.append(warehouse_id)
-    base_rows = db.execute(
-        f"""SELECT w.id AS warehouse_id,w.warehouse_code,w.name AS warehouse_name,
-                   si.id AS stock_item_id,
-                   CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END AS item_number,
-                   CASE WHEN si.id IS NULL THEN oi.description ELSE si.name END AS description,
-                   CASE WHEN si.id IS NULL THEN oi.unit ELSE base_u.code END AS unit,
-                   SUM(CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
-                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
-                                            /item_u.to_base_denominator) AS BIGINT) END)
-                       AS received_quantity_milli,
-                   SUM(CASE WHEN item_u.id IS NULL THEN COALESCE(ret.returned_quantity_milli,0)
-                            ELSE CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)
-                                            *item_u.to_base_numerator/item_u.to_base_denominator) AS BIGINT) END)
-                       AS returned_quantity_milli,
-                   SUM(CASE WHEN ri.quality_status='accepted' THEN
-                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
-                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
-                                            /item_u.to_base_denominator) AS BIGINT) END
-                       ELSE 0 END) AS accepted_quantity_milli,
-                   SUM(CASE WHEN ri.quality_status='pending' THEN
-                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
-                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
-                                            /item_u.to_base_denominator) AS BIGINT) END
-                       ELSE 0 END) AS pending_quality_quantity_milli,
-                   SUM(CASE WHEN ri.quality_status='quarantined' THEN
-                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
-                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
-                                            /item_u.to_base_denominator) AS BIGINT) END
-                       ELSE 0 END) AS quarantined_quantity_milli,
-                   SUM(CASE WHEN ri.quality_status='rejected' THEN
-                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
-                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
-                                         /item_u.to_base_denominator) AS BIGINT) END
-                       ELSE 0 END) AS rejected_quantity_milli,
-                   SUM(CASE WHEN ri.quality_status='accepted' THEN
-                       CASE WHEN item_u.id IS NULL
-                            THEN ri.quantity_milli-COALESCE(ret.returned_quantity_milli,0)
-                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
-                                           /item_u.to_base_denominator) AS BIGINT)
-                               - CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)
-                                           *item_u.to_base_numerator/item_u.to_base_denominator) AS BIGINT) END
-                       ELSE 0 END) AS on_hand_quantity_milli
-            FROM warehouses w
-            JOIN purchase_orders p ON p.company_id=w.company_id
-            JOIN purchase_order_receipts r ON r.order_id=p.id AND r.warehouse_id=w.id
-            JOIN purchase_order_receipt_items ri ON ri.order_id=p.id AND ri.receipt_id=r.id
-            JOIN purchase_order_items oi ON oi.order_id=p.id AND oi.id=ri.order_item_id
-            LEFT JOIN stock_items si ON si.id=oi.stock_item_id AND si.company_id=oi.company_id
-            LEFT JOIN stock_item_units item_u ON item_u.id=oi.stock_item_unit_id
-                 AND item_u.company_id=oi.company_id AND item_u.stock_item_id=oi.stock_item_id
-            LEFT JOIN stock_units base_u ON base_u.id=si.base_unit_id AND base_u.company_id=si.company_id
-            LEFT JOIN (
-                SELECT receipt_item_id,SUM(quantity_milli) AS returned_quantity_milli
-                FROM purchase_order_return_items GROUP BY receipt_item_id
-            ) ret ON ret.receipt_item_id=ri.id
-            WHERE w.company_id=?{warehouse_filter}
-            GROUP BY w.id,w.warehouse_code,w.name,si.id,si.sku,si.name,base_u.code,
-                     CASE WHEN si.id IS NULL THEN oi.id ELSE 0 END,
-                     CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END,
-                     CASE WHEN si.id IS NULL THEN oi.description ELSE si.name END,
-                     CASE WHEN si.id IS NULL THEN oi.unit ELSE base_u.code END
-            ORDER BY w.warehouse_code,
-                     CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END,si.id""",
+        receipt_filter = " AND w.id=?"
+        receipt_parameters.append(warehouse_id)
+        transfer_filter = " AND movement.warehouse_id=?"
+        transfer_parameters.append(warehouse_id)
+
+    ctes = f"""WITH receipt_rows AS (
+        SELECT w.id AS warehouse_id,w.warehouse_code,w.name AS warehouse_name,
+               si.id AS stock_item_id,
+               CASE WHEN si.id IS NULL THEN oi.id ELSE 0 END AS source_item_id,
+               CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END AS item_number,
+               CASE WHEN si.id IS NULL THEN oi.description ELSE si.name END AS description,
+               CASE WHEN si.id IS NULL THEN oi.unit ELSE base_u.code END AS unit,
+               SUM(CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                        ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                        /item_u.to_base_denominator) AS BIGINT) END)
+                   AS received_quantity_milli,
+               SUM(CASE WHEN item_u.id IS NULL THEN COALESCE(ret.returned_quantity_milli,0)
+                        ELSE CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)
+                                        *item_u.to_base_numerator/item_u.to_base_denominator) AS BIGINT) END)
+                   AS returned_quantity_milli,
+               SUM(CASE WHEN ri.quality_status='accepted' THEN
+                   CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                        ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                        /item_u.to_base_denominator) AS BIGINT) END
+                   ELSE 0 END) AS accepted_quantity_milli,
+               SUM(CASE WHEN ri.quality_status='pending' THEN
+                   CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                        ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                        /item_u.to_base_denominator) AS BIGINT) END
+                   ELSE 0 END) AS pending_quality_quantity_milli,
+               SUM(CASE WHEN ri.quality_status='quarantined' THEN
+                   CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                        ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                        /item_u.to_base_denominator) AS BIGINT) END
+                   ELSE 0 END) AS quarantined_quantity_milli,
+               SUM(CASE WHEN ri.quality_status='rejected' THEN
+                   CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                        ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                        /item_u.to_base_denominator) AS BIGINT) END
+                   ELSE 0 END) AS rejected_quantity_milli,
+               SUM(CASE WHEN ri.quality_status='accepted' THEN
+                   CASE WHEN item_u.id IS NULL
+                        THEN ri.quantity_milli-COALESCE(ret.returned_quantity_milli,0)
+                        ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                       /item_u.to_base_denominator) AS BIGINT)
+                           - CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)
+                                       *item_u.to_base_numerator/item_u.to_base_denominator) AS BIGINT) END
+                   ELSE 0 END) AS on_hand_quantity_milli,
+               0 AS transferred_in_quantity_milli,
+               0 AS transferred_out_quantity_milli
+        FROM warehouses w
+        JOIN purchase_orders p ON p.company_id=w.company_id
+        JOIN purchase_order_receipts r ON r.order_id=p.id AND r.warehouse_id=w.id
+        JOIN purchase_order_receipt_items ri ON ri.order_id=p.id AND ri.receipt_id=r.id
+        JOIN purchase_order_items oi ON oi.order_id=p.id AND oi.id=ri.order_item_id
+        LEFT JOIN stock_items si ON si.id=oi.stock_item_id AND si.company_id=oi.company_id
+        LEFT JOIN stock_item_units item_u ON item_u.id=oi.stock_item_unit_id
+             AND item_u.company_id=oi.company_id AND item_u.stock_item_id=oi.stock_item_id
+        LEFT JOIN stock_units base_u ON base_u.id=si.base_unit_id AND base_u.company_id=si.company_id
+        LEFT JOIN (
+            SELECT receipt_item_id,SUM(quantity_milli) AS returned_quantity_milli
+            FROM purchase_order_return_items GROUP BY receipt_item_id
+        ) ret ON ret.receipt_item_id=ri.id
+        WHERE w.company_id=?{receipt_filter}
+        GROUP BY w.id,w.warehouse_code,w.name,si.id,si.sku,si.name,base_u.code,
+                 CASE WHEN si.id IS NULL THEN oi.id ELSE 0 END,
+                 CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END,
+                 CASE WHEN si.id IS NULL THEN oi.description ELSE si.name END,
+                 CASE WHEN si.id IS NULL THEN oi.unit ELSE base_u.code END
+    ),
+    transfer_rows AS (
+        SELECT movement.warehouse_id,w.warehouse_code,w.name AS warehouse_name,
+               movement.stock_item_id,0 AS source_item_id,
+               i.sku AS item_number,i.name AS description,u.code AS unit,
+               0 AS received_quantity_milli,
+               0 AS returned_quantity_milli,
+               0 AS accepted_quantity_milli,
+               0 AS pending_quality_quantity_milli,
+               0 AS quarantined_quantity_milli,
+               0 AS rejected_quantity_milli,
+               SUM(movement.transferred_in-movement.transferred_out) AS on_hand_quantity_milli,
+               SUM(movement.transferred_in) AS transferred_in_quantity_milli,
+               SUM(movement.transferred_out) AS transferred_out_quantity_milli
+        FROM (
+            SELECT t.destination_warehouse_id AS warehouse_id,ti.stock_item_id,
+                   ti.quantity_milli AS transferred_in,0 AS transferred_out
+            FROM stock_transfer_items ti JOIN stock_transfers t
+              ON t.id=ti.transfer_id AND t.company_id=ti.company_id
+            WHERE t.company_id=? AND t.status='posted'
+            UNION ALL
+            SELECT t.source_warehouse_id AS warehouse_id,ti.stock_item_id,
+                   0 AS transferred_in,ti.quantity_milli AS transferred_out
+            FROM stock_transfer_items ti JOIN stock_transfers t
+              ON t.id=ti.transfer_id AND t.company_id=ti.company_id
+            WHERE t.company_id=? AND t.status='posted'
+        ) movement
+        JOIN warehouses w ON w.id=movement.warehouse_id AND w.company_id=?
+        JOIN stock_items i ON i.id=movement.stock_item_id AND i.company_id=w.company_id
+        JOIN stock_units u ON u.id=i.base_unit_id AND u.company_id=i.company_id
+        WHERE w.company_id=?{transfer_filter}
+        GROUP BY movement.warehouse_id,w.warehouse_code,w.name,movement.stock_item_id,
+                 i.sku,i.name,u.code
+    ),
+    combined AS (
+        SELECT warehouse_id,warehouse_code,warehouse_name,stock_item_id,source_item_id,
+               item_number,description,unit,received_quantity_milli,returned_quantity_milli,
+               accepted_quantity_milli,pending_quality_quantity_milli,
+               quarantined_quantity_milli,rejected_quantity_milli,on_hand_quantity_milli,
+               transferred_in_quantity_milli,transferred_out_quantity_milli
+        FROM receipt_rows
+        UNION ALL
+        SELECT warehouse_id,warehouse_code,warehouse_name,stock_item_id,source_item_id,
+               item_number,description,unit,received_quantity_milli,returned_quantity_milli,
+               accepted_quantity_milli,pending_quality_quantity_milli,
+               quarantined_quantity_milli,rejected_quantity_milli,on_hand_quantity_milli,
+               transferred_in_quantity_milli,transferred_out_quantity_milli
+        FROM transfer_rows
+    ),
+    inventory_rows AS (
+        SELECT warehouse_id,warehouse_code,warehouse_name,stock_item_id,source_item_id,
+               item_number,description,unit,
+               SUM(received_quantity_milli) AS received_quantity_milli,
+               SUM(returned_quantity_milli) AS returned_quantity_milli,
+               SUM(accepted_quantity_milli) AS accepted_quantity_milli,
+               SUM(pending_quality_quantity_milli) AS pending_quality_quantity_milli,
+               SUM(quarantined_quantity_milli) AS quarantined_quantity_milli,
+               SUM(rejected_quantity_milli) AS rejected_quantity_milli,
+               SUM(on_hand_quantity_milli) AS on_hand_quantity_milli,
+               SUM(transferred_in_quantity_milli) AS transferred_in_quantity_milli,
+               SUM(transferred_out_quantity_milli) AS transferred_out_quantity_milli
+        FROM combined
+        GROUP BY warehouse_id,warehouse_code,warehouse_name,stock_item_id,source_item_id,
+                 item_number,description,unit
+    )"""
+    return ctes, [*receipt_parameters, *transfer_parameters]
+
+
+def _inventory_order_by() -> str:
+    return "warehouse_code,item_number,COALESCE(stock_item_id,0),source_item_id"
+
+
+def _warehouse_inventory_rows(
+    db, company_id: str, warehouse_id: int | None = None
+) -> list[dict]:
+    ctes, parameters = _warehouse_inventory_ctes(company_id, warehouse_id)
+    rows = db.execute(
+        ctes + f" SELECT * FROM inventory_rows ORDER BY {_inventory_order_by()}",
         parameters,
     ).fetchall()
-    rows = [dict(row) for row in base_rows]
+    return [dict(row) for row in rows]
 
-    transfer_parameters: list[object] = [company_id, company_id]
-    transfer_warehouse_filter = ""
-    if warehouse_id is not None:
-        transfer_warehouse_filter = " AND movement.warehouse_id=?"
-        transfer_parameters.append(warehouse_id)
-    movement_rows = db.execute(
-        f"""SELECT movement.warehouse_id,movement.stock_item_id,
-                   SUM(movement.transferred_in) AS transferred_in_quantity_milli,
-                   SUM(movement.transferred_out) AS transferred_out_quantity_milli,
-                   w.warehouse_code,w.name AS warehouse_name,
-                   i.sku AS item_number,i.name AS description,u.code AS unit
-            FROM (
-                SELECT t.destination_warehouse_id AS warehouse_id,ti.stock_item_id,
-                       ti.quantity_milli AS transferred_in,0 AS transferred_out
-                FROM stock_transfer_items ti JOIN stock_transfers t
-                  ON t.id=ti.transfer_id AND t.company_id=ti.company_id
-                WHERE t.company_id=? AND t.status='posted'
-                UNION ALL
-                SELECT t.source_warehouse_id AS warehouse_id,ti.stock_item_id,
-                       0 AS transferred_in,ti.quantity_milli AS transferred_out
-                FROM stock_transfer_items ti JOIN stock_transfers t
-                  ON t.id=ti.transfer_id AND t.company_id=ti.company_id
-                WHERE t.company_id=? AND t.status='posted'
-            ) movement
-            JOIN warehouses w ON w.id=movement.warehouse_id AND w.company_id=?
-            JOIN stock_items i ON i.id=movement.stock_item_id AND i.company_id=w.company_id
-            JOIN stock_units u ON u.id=i.base_unit_id AND u.company_id=i.company_id
-            WHERE 1=1{transfer_warehouse_filter}
-            GROUP BY movement.warehouse_id,movement.stock_item_id,w.warehouse_code,w.name,
-                     i.sku,i.name,u.code""",
-        [*transfer_parameters[:2], company_id, *transfer_parameters[2:]],
-    ).fetchall()
 
-    by_key: dict[tuple[int, int], dict] = {}
-    for row in rows:
-        row.setdefault("transferred_in_quantity_milli", 0)
-        row.setdefault("transferred_out_quantity_milli", 0)
-        if row["stock_item_id"] is not None:
-            by_key[(int(row["warehouse_id"]), int(row["stock_item_id"]))] = row
-    for movement in movement_rows:
-        key = (int(movement["warehouse_id"]), int(movement["stock_item_id"]))
-        target = by_key.get(key)
-        if target is None:
-            target = {
-                "warehouse_id": int(movement["warehouse_id"]),
-                "warehouse_code": movement["warehouse_code"],
-                "warehouse_name": movement["warehouse_name"],
-                "stock_item_id": int(movement["stock_item_id"]),
-                "item_number": movement["item_number"],
-                "description": movement["description"],
-                "unit": movement["unit"],
-                "received_quantity_milli": 0,
-                "returned_quantity_milli": 0,
-                "accepted_quantity_milli": 0,
-                "pending_quality_quantity_milli": 0,
-                "quarantined_quantity_milli": 0,
-                "rejected_quantity_milli": 0,
-                "on_hand_quantity_milli": 0,
-                "transferred_in_quantity_milli": 0,
-                "transferred_out_quantity_milli": 0,
-            }
-            rows.append(target)
-            by_key[key] = target
-        target["transferred_in_quantity_milli"] += int(movement["transferred_in_quantity_milli"] or 0)
-        target["transferred_out_quantity_milli"] += int(movement["transferred_out_quantity_milli"] or 0)
-        target["on_hand_quantity_milli"] = (
-            int(target["on_hand_quantity_milli"] or 0)
-            + int(movement["transferred_in_quantity_milli"] or 0)
-            - int(movement["transferred_out_quantity_milli"] or 0)
+def _warehouse_inventory_page(
+    db, company_id: str, warehouse_id: int | None, limit: int, offset: int
+) -> tuple[list[dict], int]:
+    ctes, parameters = _warehouse_inventory_ctes(company_id, warehouse_id)
+    rows = db.execute(
+        ctes
+        + f""",
+        total AS (SELECT COUNT(*) AS total_count FROM inventory_rows),
+        page AS (
+            SELECT * FROM inventory_rows
+            ORDER BY {_inventory_order_by()}
+            LIMIT ? OFFSET ?
         )
-    return rows
+        SELECT page.*,total.total_count
+        FROM total LEFT JOIN page ON TRUE
+        ORDER BY page.warehouse_code,page.item_number,
+                 COALESCE(page.stock_item_id,0),page.source_item_id""",
+        [*parameters, limit, offset],
+    ).fetchall()
+    total = int(rows[0]["total_count"] or 0) if rows else 0
+    page_rows = []
+    for row in rows:
+        item = dict(row)
+        if item.get("warehouse_id") is None:
+            continue
+        item.pop("total_count", None)
+        page_rows.append(item)
+    return page_rows, total
 
 
 @router.get("/inventory")
 def list_inventory(
+    response: Response,
     company_id: str,
     warehouse_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: dict | None = Depends(current_actor_optional),
 ):
     """Net stock by warehouse, after supplier returns and immutable internal transfers."""
@@ -1838,7 +1885,9 @@ def list_inventory(
             "SELECT 1 FROM warehouses WHERE id=? AND company_id=?", (warehouse_id, company_id)
         ).fetchone() is None:
             raise HTTPException(404, "انبار متعلق به شرکت انتخاب‌شده یافت نشد")
-        return _warehouse_inventory_rows(db, company_id, warehouse_id)
+        rows, total = _warehouse_inventory_page(db, company_id, warehouse_id, limit, offset)
+        _set_catalog_page_headers(response, total, limit, offset, len(rows))
+        return rows
 
 
 def _lock_inventory_warehouses(db, company_id: str, warehouse_ids: list[int]) -> None:
