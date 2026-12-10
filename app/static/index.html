@@ -349,6 +349,8 @@
           <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
           <label>شناسه سفارش<input name="order_id" type="number" min="1" required></label>
           <label>شماره قلم<input name="item_number" required></label>
+          <label>کالای کاتالوگ (اختیاری)<select name="stock_item_id"><option value="">قلم آزاد / بدون اتصال به کاتالوگ</option></select></label>
+          <label>واحد کالای انتخاب‌شده<select name="stock_item_unit_id" disabled><option value="">ابتدا کالا را انتخاب کنید</option></select></label>
           <label class="wide">شرح قلم<input name="description" required></label>
           <label>مقدار<input name="quantity" type="number" step="0.001" min="0.001" required></label>
           <label>واحد<input name="unit" value="عدد" required></label>
@@ -389,24 +391,30 @@
         <div class="panel"><div class="panel-heading"><h2>دفتر سفارش‌های خرید</h2><div class="toolbar"><button id="export-orders-csv" type="button">دریافت CSV</button><button id="refresh-orders" type="button">بروزرسانی</button></div></div><label class="wide">شناسه شرکت برای فهرست<input id="order-company" value="company-demo"></label><div class="form-grid"><label>جست‌وجوی شماره سفارش یا تأمین‌کننده<input id="orders-export-search" placeholder="شماره سفارش یا نام تأمین‌کننده"></label><label>وضعیت سفارش<select id="orders-export-status"><option value="">همه وضعیت‌ها</option><option value="draft">پیش‌نویس</option><option value="issued">صادرشده</option><option value="received">دریافت‌شده</option><option value="cancelled">لغوشده</option></select></label></div><p class="muted wide">این فیلترها فقط بر خروجی CSV اعمال می‌شوند؛ دفتر سفارش‌ها با دکمهٔ بروزرسانی بارگذاری می‌شود.</p><div class="table-wrap"><table><thead><tr><th>شماره سفارش</th><th>تأمین‌کننده</th><th>وضعیت</th><th>مبلغ سفارش</th><th>دریافت‌شده</th><th>مانده</th></tr></thead><tbody id="orders-table"><tr><td colspan="6">برای نمایش سفارش‌ها بروزرسانی کنید.</td></tr></tbody></table></div></div>
         <div id="order-result" class="result" aria-live="polite"></div>
       <section id="view-inventory" class="view hidden">
-        <div class="page-heading"><div><p class="eyebrow">مدیریت کالا</p><h1>انبار و موجودی</h1><p class="muted">تعریف انبارهای شرکت و مشاهده موجودی خالص بر اساس رسیدها پس از کسر مرجوعی‌ها</p></div></div>
-        <form id="warehouse-form" class="panel form-grid">
-          <h2 class="wide">تعریف انبار</h2>
-          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
-          <label>کد انبار<input name="warehouse_code" maxlength="80" required></label>
-          <label>نام انبار<input name="name" maxlength="240" required></label>
-          <label>موقعیت / نشانی<input name="location" maxlength="500"></label>
-          <label>انبار پیش‌فرض شرکت<input name="is_default" type="checkbox"></label>
-          <button class="primary wide">ثبت انبار</button>
-        </form>
-        <div class="panel">
-          <div class="panel-heading"><h2>دفتر انبارها</h2><button id="refresh-warehouses" type="button">بروزرسانی</button></div>
-          <div class="table-wrap"><table><thead><tr><th>کد</th><th>نام</th><th>موقعیت</th><th>وضعیت</th><th>پیش‌فرض</th></tr></thead><tbody id="warehouses-table"><tr><td colspan="5">برای مشاهده، شناسه شرکت را وارد کنید.</td></tr></tbody></table></div>
-        </div>
-        <div class="panel">
-          <div class="panel-heading"><h2>مانده موجودی</h2><button id="refresh-inventory" type="button">محاسبه مجدد</button></div>
-          <div class="table-wrap"><table><thead><tr><th>انبار</th><th>شماره قلم سفارش</th><th>شرح</th><th>واحد</th><th>دریافت‌شده</th><th>مرجوع‌شده</th><th>موجودی خالص</th></tr></thead><tbody id="inventory-table"><tr><td colspan="7">هنوز موجودی ثبت‌شده‌ای برای نمایش وجود ندارد.</td></tr></tbody></table></div>
-        </div>
+        <div class="page-heading"><div><p class="eyebrow">مدیریت کالا</p><h1>کاتالوگ کالا، واحدها و انبار</h1><p class="muted">شناسه کالا (SKU)، واحد پایه و ضریب تبدیل اختصاصی هر کالا؛ رسید تازه تا تکمیل بازرسی در انتظار می‌ماند و کالای قرنطینه/مردود وارد موجودی قابل مصرف نمی‌شود.</p></div></div>
+        <div class="panel"><h2>تعریف واحد اندازه‌گیری</h2><form id="stock-unit-form" class="form-grid">
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد واحد<input name="code" maxlength="40" required></label><label>نام واحد<input name="name" maxlength="120" required></label>
+          <label>بُعد اندازه‌گیری<select name="dimension" required><option value="count">تعداد</option><option value="mass">جرم</option><option value="volume">حجم</option><option value="length">طول</option><option value="area">مساحت</option><option value="time">زمان</option><option value="other">سایر</option></select></label>
+          <button class="primary wide" type="submit">ثبت واحد</button></form>
+          <div class="table-wrap"><table><thead><tr><th>کد</th><th>نام</th><th>بُعد</th><th>وضعیت</th></tr></thead><tbody id="stock-units-table"><tr><td colspan="4">برای مشاهده واحدها، شناسه شرکت را بارگذاری کنید.</td></tr></tbody></table></div></div>
+        <div class="panel"><div class="panel-heading"><h2>کاتالوگ کالاها</h2><button id="refresh-stock-items" type="button">بروزرسانی</button></div>
+          <form id="stock-item-form" class="form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>شناسه کالا (SKU)<input name="sku" maxlength="80" required></label><label>نام کالا<input name="name" maxlength="240" required></label><label>دسته‌بندی<input name="category" maxlength="160"></label>
+          <label>واحد پایه<select name="base_unit_id" required><option value="">ابتدا واحد تعریف کنید</option></select></label><label class="wide">شرح کالا<input name="description" maxlength="1000"></label><button class="primary wide" type="submit">ثبت کالا</button></form>
+          <div class="table-wrap"><table><thead><tr><th>SKU</th><th>نام کالا</th><th>دسته‌بندی</th><th>واحد پایه</th><th>وضعیت</th><th>شناسه</th><th>عملیات</th></tr></thead><tbody id="stock-items-table"><tr><td colspan="7">هنوز کالایی ثبت نشده است.</td></tr></tbody></table></div></div>
+        <div class="panel"><h2>تعریف تبدیل واحد برای کالا</h2><form id="stock-item-unit-form" class="form-grid">
+          <label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کالا<select name="stock_item_id" required><option value="">انتخاب کالا</option></select></label><label>واحد جایگزین<select name="unit_id" required><option value="">انتخاب واحد</option></select></label>
+          <label>صورت ضریب تبدیل<input name="to_base_numerator" type="number" min="1" step="1" required></label><label>مخرج ضریب تبدیل<input name="to_base_denominator" type="number" min="1" step="1" required></label>
+          <p class="muted wide">مثال: اگر هر جعبه ۱۲ عدد است، واحد جعبه را با ضریب ۱۲/۱ به واحد پایه «عدد» متصل کنید. تبدیل فقط بین واحدهای هم‌بُعد مجاز است.</p><button class="primary wide" type="submit">ثبت تبدیل واحد</button></form>
+          <div class="result" id="stock-item-unit-result" aria-live="polite"></div><div class="table-wrap"><table><thead><tr><th>واحد</th><th>تبدیل به واحد پایه</th><th>بُعد</th><th>نوع</th><th>وضعیت</th></tr></thead><tbody id="stock-item-units-table"><tr><td colspan="5">برای مشاهده تبدیل‌ها، کالا را انتخاب کنید.</td></tr></tbody></table></div></div>
+        <form id="warehouse-form" class="panel form-grid"><h2 class="wide">تعریف انبار</h2><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>کد انبار<input name="warehouse_code" maxlength="80" required></label><label>نام انبار<input name="name" maxlength="240" required></label><label>موقعیت / نشانی<input name="location" maxlength="500"></label><label>انبار پیش‌فرض شرکت<input name="is_default" type="checkbox"></label><button class="primary wide" type="submit">ثبت انبار</button></form>
+        <div class="panel"><div class="panel-heading"><h2>دفتر انبارها</h2><button id="refresh-warehouses" type="button">بروزرسانی</button></div><div class="table-wrap"><table><thead><tr><th>کد</th><th>نام</th><th>موقعیت</th><th>وضعیت</th><th>پیش‌فرض</th></tr></thead><tbody id="warehouses-table"><tr><td colspan="5">برای مشاهده، شناسه شرکت را وارد کنید.</td></tr></tbody></table></div></div>
+        <div class="panel"><div class="panel-heading"><h2>مانده موجودی</h2><button id="refresh-inventory" type="button">محاسبه مجدد</button></div><div class="table-wrap"><table><thead><tr><th>انبار</th><th>شماره قلم سفارش</th><th>شرح</th><th>واحد</th><th>دریافت‌شده</th><th>تأییدشده</th><th>در انتظار</th><th>قرنطینه</th><th>مردود</th><th>مرجوع‌شده</th><th>انتقال ورودی</th><th>انتقال خروجی</th><th>موجودی قابل مصرف</th></tr></thead><tbody id="inventory-table"><tr><td colspan="13">هنوز موجودی ثبت‌شده‌ای برای نمایش وجود ندارد.</td></tr></tbody></table></div></div>
+        <div class="panel"><div class="panel-heading"><h2>حواله انتقال بین انبارها</h2><button id="refresh-stock-transfers" type="button">بروزرسانی حواله‌ها</button></div>
+          <form id="stock-transfer-form" class="form-grid"><label>شناسه شرکت<input name="company_id" value="company-demo" required></label><label>شماره حواله<input name="transfer_number" maxlength="80" required></label><label>انبار مبدأ<select name="source_warehouse_id" required><option value="">انتخاب انبار مبدأ</option></select></label><label>انبار مقصد<select name="destination_warehouse_id" required><option value="">انتخاب انبار مقصد</option></select></label>
+            <div id="stock-transfer-lines" class="wide"><div class="toolbar stock-transfer-line" data-stock-transfer-line><select class="transfer-stock-item" aria-label="کالای قابل انتقال" required><option value="">انتخاب کالا</option></select><input class="transfer-stock-quantity" type="number" min="1" max="9000000000000000" step="1" placeholder="مقدار به هزارم واحد پایه" aria-label="مقدار انتقال" required><span class="muted transfer-stock-unit">واحد پایه</span><button type="button" data-remove-stock-transfer-line>حذف قلم</button></div></div>
+            <div class="wide toolbar"><button id="add-stock-transfer-line" type="button">افزودن قلم</button><span class="muted">مقدار بر حسب هزارم واحد پایه کالا ثبت می‌شود؛ فقط موجودی تأییدشده قابل انتقال است.</span></div>
+            <label class="wide">توضیحات<textarea name="notes" rows="2" maxlength="2000"></textarea></label><button class="primary wide" type="submit">ثبت و قطعی‌کردن حواله انتقال</button></form>
+          <div class="result" id="stock-transfer-result" aria-live="polite"></div><div class="table-wrap"><table><thead><tr><th>شماره حواله</th><th>مبدأ</th><th>مقصد</th><th>اقلام</th><th>زمان ثبت</th></tr></thead><tbody id="stock-transfers-table"><tr><td colspan="5">برای مشاهده، شناسه شرکت را وارد کنید.</td></tr></tbody></table></div></div>
         <div class="result" id="warehouse-result" aria-live="polite"></div>
       </section>
       <section id="view-audit" class="view hidden">
