@@ -3,6 +3,7 @@ import json
 from datetime import date, timedelta
 
 from app.auth import create_user_membership
+import app.contract_obligations as contract_obligations
 
 import pytest
 from fastapi.testclient import TestClient
@@ -398,6 +399,47 @@ def test_contract_expiry_watch_shows_active_end_dates_and_renewal_follow_up():
         other_company = client.get("/api/contracts/expiry-watch?company_id=another-expiry-company")
         assert other_company.status_code == 200
         assert other_company.json() == []
+
+
+def test_contract_expiry_watch_uses_iso_date_parameters_for_sqlite(monkeypatch):
+    """SQLite receives ISO strings rather than deprecated sqlite3 date adapters."""
+    class EmptyCursor:
+        def fetchall(self):
+            return []
+
+    class CaptureDatabase:
+        def __init__(self):
+            self.calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def execute(self, statement, parameters):
+            self.calls.append((statement, tuple(parameters)))
+            return EmptyCursor()
+
+    db = CaptureDatabase()
+    monkeypatch.setattr(contract_obligations, "connect", lambda: db)
+    monkeypatch.setattr(contract_obligations, "is_postgres", lambda: False)
+    result = contract_obligations.list_contract_expiry_watch(
+        company_id="company-date-adapter",
+        days_ahead=90,
+        expired_days=30,
+        limit=200,
+        actor=None,
+    )
+    assert result == []
+    assert len(db.calls) == 1
+    parameters = db.calls[0][1]
+    assert parameters[0] == "company-date-adapter"
+    assert isinstance(parameters[1], str)
+    assert isinstance(parameters[2], str)
+    from datetime import date
+    assert (date.fromisoformat(parameters[2]) - date.fromisoformat(parameters[1])).days == 120
+    assert parameters[3] == 200
 
 
 def test_contract_expiry_watch_rejects_invalid_windows():
