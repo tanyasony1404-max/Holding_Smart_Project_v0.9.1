@@ -1,5 +1,14 @@
 # Security and release gates
 
+## Latest verified status — 2026-12-11
+
+- Canonical main commit: `2c928425092d101eb7d7aa698f90dc744de59b28` (PR #58).
+- Main post-merge CI run #724 (`48650411752`) completed successfully on all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
+- Post-merge source, manifest and Windows portable artifacts passed ZIP integrity and checksum verification: 121/121 source files and 1,510/1,510 Windows portable files matched their manifests.
+- PR #57 enforces current approved-version state at the database archival gate; PR #58 introduced bounded contract catalogue pagination while preserving the previous JSON response.
+- Current Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
+- **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
+
 ## Historical status — previous verification before main 2c928425
 
 ## Open release gates
