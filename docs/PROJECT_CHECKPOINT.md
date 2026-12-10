@@ -165,3 +165,27 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - SSO/MFA and recovery integration, independent WORM/off-site audit retention, backup key rotation/escrow and disaster-recovery drills.
 - Serial/lot/batch/expiry tracking, issue/consumption, adjustments, stocktaking, reservations and valuation remain future inventory work.
 - Passing CI is not production approval; the product remains development/pre-pilot until deployment and business acceptance gates pass.
+
+
+## Candidate 032 — harden direct database archive writes — 2026-12-11
+
+### Source baseline and scope
+- Based on main commit `844db623be896fc878f6b6f5a9897ae9a7664517`; scope is limited to the contract archive gate.
+
+### Finding and implementation
+- The database archive guard previously checked signature evidence and independent review but did not reassert `status='approved'` and `approved_version=current_version` in the same archive-state update.
+- SQLite now enforces this invariant with `trg_contracts_archive_approval_gate`; PostgreSQL migration `032_contract_archive_approval_gate.sql` applies the matching guard.
+- Direct-SQL regression tests verify the archive is rejected and the failed transaction preserves the approved/active state.
+
+### Files changed
+- `app/contract_signatures.py`
+- `migrations/versions/032_contract_archive_approval_gate.sql`
+- `tests/test_contracts.py`
+- `tests/test_postgres_integration.py`
+- `docs/CONTRACT_ARCHIVE_READINESS.md`
+- `docs/PROJECT_CHECKPOINT.md`
+
+### Local verification
+- Grouped local tests: **145 passed, 1 skipped** (the skip requires a configured PostgreSQL DATABASE_URL).
+- `python -m compileall -q app migrations tests` and the focused direct-SQL archive regression passed.
+- PostgreSQL 16 is not available in the local test environment; PostgreSQL integration and full platform CI remain required before merge.
