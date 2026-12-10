@@ -414,6 +414,116 @@ def list_contract_signature_evidence(
 
 
 
+
+@router.get("/contracts/{contract_id}/archive-readiness")
+def get_contract_archive_readiness(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] | None = Depends(current_actor_optional),
+):
+    """Explain whether the current approved version satisfies every archive gate.
+
+    This endpoint is advisory only: the transition endpoint and database trigger
+    remain authoritative and re-check the same invariant at write time.
+    """
+    with connect() as db:
+        authorize_company(db, actor, company_id, "manager")
+        contract = db.execute(
+            """SELECT id,company_id,contract_number,title,status,current_version,
+                      approved_version,archive_status,archived_at,archived_by
+               FROM contracts WHERE id=? AND company_id=?""",
+            (contract_id, company_id),
+        ).fetchone()
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+
+        current_version = int(contract["current_version"])
+        evidence_rows = db.execute(
+            """SELECT s.id,s.signer_name,s.signer_capacity,s.authority_reference,
+                      s.version_number,s.signed_at,s.signing_method,
+                      COALESCE((
+                          SELECT r.decision FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ),'pending_review') AS review_status,
+                      (
+                          SELECT r.reviewed_by FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ) AS last_reviewed_by,
+                      (
+                          SELECT r.review_note FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ) AS review_note
+               FROM contract_signatures s
+               WHERE s.company_id=? AND s.contract_id=? AND s.version_number=?
+               ORDER BY s.signed_at ASC,s.created_at ASC,s.id ASC""",
+            (company_id, contract_id, current_version),
+        ).fetchall()
+        items = [dict(row) for row in evidence_rows]
+        pending_count = sum(row["review_status"] == "pending_review" for row in items)
+        rejected_count = sum(row["review_status"] == "rejected" for row in items)
+        accepted_count = sum(row["review_status"] == "accepted" for row in items)
+
+        blockers: list[dict[str, str]] = []
+        if contract["archive_status"] == "archived":
+            blockers.append({
+                "code": "already_archived",
+                "message": "این قرارداد قبلاً بایگانی شده است.",
+            })
+        elif contract["archive_status"] != "active":
+            blockers.append({
+                "code": "archive_state_not_active",
+                "message": "وضعیت بایگانی قرارداد فعال نیست.",
+            })
+        if contract["status"] != "approved":
+            blockers.append({
+                "code": "contract_not_approved",
+                "message": "گردش تأیید قرارداد هنوز تکمیل نشده است.",
+            })
+        if contract["approved_version"] is None or int(contract["approved_version"] or 0) != current_version:
+            blockers.append({
+                "code": "approved_version_not_current",
+                "message": "نسخه جاری همان نسخه تأییدشده نیست؛ نسخه باید دوباره بررسی و تأیید شود.",
+            })
+        if not items:
+            blockers.append({
+                "code": "signature_evidence_missing",
+                "message": "برای نسخه جاری هیچ مدرک امضایی ثبت نشده است.",
+            })
+        if pending_count:
+            blockers.append({
+                "code": "signature_review_pending",
+                "message": f"بررسی مستقل {pending_count} مدرک امضا هنوز انجام نشده است.",
+            })
+        if rejected_count:
+            blockers.append({
+                "code": "signature_review_rejected",
+                "message": f"بررسی مستقل {rejected_count} مدرک امضا رد شده و نیازمند رسیدگی است.",
+            })
+
+        ready = not blockers
+        return {
+            "contract_id": int(contract["id"]),
+            "company_id": contract["company_id"],
+            "contract_number": contract["contract_number"],
+            "title": contract["title"],
+            "lifecycle_status": contract["status"],
+            "archive_status": contract["archive_status"],
+            "current_version": current_version,
+            "approved_version": contract["approved_version"],
+            "ready": ready,
+            "blockers": blockers,
+            "signature_count": len(items),
+            "accepted_count": accepted_count,
+            "pending_count": pending_count,
+            "rejected_count": rejected_count,
+            "signature_evidence": items,
+            "archived_at": contract["archived_at"],
+            "archived_by": contract["archived_by"],
+        }
+
 def require_contract_signature_approval(
     db, company_id: str, contract_id: int, version_number: int
 ) -> None:

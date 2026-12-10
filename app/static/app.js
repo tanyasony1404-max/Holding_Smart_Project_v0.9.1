@@ -939,8 +939,13 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
       result=await request(`/api/contracts/${id}/submit${companyQuery}`,{method:"POST"});
       $("#contract-workflow-result").textContent="قرارداد برای بررسی ارسال شد.";
     }else if(data.action==="archive"){
+      const readiness=await fetchContractArchiveReadiness(id,companyId);
+      if(!readiness.ready){
+        throw new Error("بایگانی انجام نشد: "+readiness.blockers.map(item=>item.message).join("؛ "));
+      }
       result=await request(`/api/contracts/${id}/transition?target=archived&company_id=${encodeURIComponent(companyId)}`,{method:"POST"});
       $("#contract-workflow-result").textContent="قرارداد بایگانی شد.";
+      await loadContractArchiveReadiness();
     }else{
       result=await request(`/api/contracts/${id}/approvals${companyQuery}`,{method:"POST",body:JSON.stringify({stage:data.stage,approver_id:data.approver_id||"local-approver",decision:data.action==="reject"?"rejected":"approved",comment:data.comment||""})});
       $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
@@ -2032,6 +2037,52 @@ $("#generate-contract-pdf").addEventListener("click",async()=>{
   }
 });
 
+async function fetchContractArchiveReadiness(contractId,companyId){
+  return request("/api/contracts/"+Number(contractId)+"/archive-readiness?company_id="+encodeURIComponent(companyId));
+}
+function renderContractArchiveReadiness(readiness){
+  const summary=$("#contract-archive-readiness-summary");
+  const blockers=$("#contract-archive-readiness-blockers");
+  const archiveButton=$("#archive-contract-from-readiness");
+  if(!summary||!blockers||!archiveButton)return;
+  const counts=Number(readiness.signature_count||0).toLocaleString("fa-IR")+" مدرک امضا · "+
+    Number(readiness.accepted_count||0).toLocaleString("fa-IR")+" پذیرفته · "+
+    Number(readiness.pending_count||0).toLocaleString("fa-IR")+" در انتظار · "+
+    Number(readiness.rejected_count||0).toLocaleString("fa-IR")+" ردشده";
+  summary.textContent=readiness.ready
+    ?"نسخه "+readiness.current_version+" آماده بایگانی است. "+counts
+    :"نسخه "+readiness.current_version+" هنوز آماده بایگانی نیست. "+counts;
+  blockers.innerHTML=(readiness.blockers||[]).map(item=>"<li>"+escapeHtml(item.message)+"</li>").join("");
+  archiveButton.classList.toggle("hidden",!readiness.ready);
+  archiveButton.disabled=!readiness.ready;
+  archiveButton.dataset.contractId=String(readiness.contract_id);
+  archiveButton.dataset.companyId=String(readiness.company_id);
+}
+async function loadContractArchiveReadiness(){
+  const form=$("#contract-signature-form");
+  const summary=$("#contract-archive-readiness-summary");
+  const blockers=$("#contract-archive-readiness-blockers");
+  const archiveButton=$("#archive-contract-from-readiness");
+  if(!form||!summary||!blockers||!archiveButton)return null;
+  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(form.elements.contract_id.value||0);
+  archiveButton.classList.add("hidden");
+  archiveButton.disabled=true;
+  blockers.innerHTML="";
+  if(!company||!contractId){
+    summary.textContent="شناسه شرکت و قرارداد را برای بررسی وارد کنید.";
+    return null;
+  }
+  summary.textContent="در حال بررسی مراحل تأیید، نسخه جاری و شواهد امضا…";
+  try{
+    const readiness=await fetchContractArchiveReadiness(contractId,company);
+    renderContractArchiveReadiness(readiness);
+    return readiness;
+  }catch(err){
+    summary.textContent=err.message;
+    return null;
+  }
+}
 const signatureReviewLabels={
   pending_review:"در انتظار بررسی مستقل",
   accepted:"بررسی پذیرفته شد",
@@ -2116,7 +2167,7 @@ $("#contract-signature-form").addEventListener("submit",async e=>{
     form.elements.signer_capacity.value="";
     form.elements.authority_reference.value="";
     form.elements.signed_at.value="";
-    await loadContractSignatures();
+    await Promise.all([loadContractSignatures(),loadContractArchiveReadiness()]);
     toast("شاهد امضا ثبت شد؛ اعتبار حقوقی یا رمزنگاری آن جداگانه باید بررسی شود.");
   }catch(err){
     result.textContent=err.message;
@@ -2124,14 +2175,45 @@ $("#contract-signature-form").addEventListener("submit",async e=>{
   }
 });
 $("#refresh-contract-signatures").addEventListener("click",loadContractSignatures);
+$("#check-contract-archive-readiness").addEventListener("click",async()=>{
+  const readiness=await loadContractArchiveReadiness();
+  if(readiness&&!readiness.ready)toast("موانع بایگانی در پنل کنترل آمادگی نمایش داده شده است.");
+});
+$("#archive-contract-from-readiness").addEventListener("click",async e=>{
+  const button=e.currentTarget;
+  if(button.disabled)return;
+  const company=button.dataset.companyId||"";
+  const contractId=Number(button.dataset.contractId||0);
+  button.disabled=true;
+  try{
+    // Re-check immediately before the write; the server and DB trigger also enforce the gate.
+    const readiness=await fetchContractArchiveReadiness(contractId,company);
+    if(!readiness.ready){
+      renderContractArchiveReadiness(readiness);
+      toast("شرایط بایگانی تغییر کرده است؛ موانع دوباره بررسی شدند.");
+      return;
+    }
+    if(!window.confirm("آیا از بایگانی نسخه تأییدشده این قرارداد اطمینان دارید؟"))return;
+    await request("/api/contracts/"+contractId+"/transition?target=archived&company_id="+encodeURIComponent(company),{method:"POST"});
+    $("#contract-workflow-result").textContent="قرارداد و نسخه تأییدشده آن بایگانی شد.";
+    await Promise.all([loadContractArchiveReadiness(),loadContracts(),loadContractSignatures()]);
+    toast("قرارداد با موفقیت بایگانی شد.");
+  }catch(err){
+    $("#contract-archive-readiness-summary").textContent=err.message;
+    toast(err.message);
+  }finally{
+    button.disabled=false;
+  }
+});
+
 $("#contract-signatures-table").addEventListener("click",e=>{
   const button=e.target.closest("[data-signature-login]");
   if(!button)return;
   $("#login-panel").classList.remove("hidden");
   $("#login-form").scrollIntoView({behavior:"smooth",block:"center"});
 });
-$("#contract-signature-form [name=company_id]").addEventListener("change",loadContractSignatures);
-$("#contract-signature-form [name=contract_id]").addEventListener("change",loadContractSignatures);
+$("#contract-signature-form [name=company_id]").addEventListener("change",()=>{loadContractSignatures();loadContractArchiveReadiness();});
+$("#contract-signature-form [name=contract_id]").addEventListener("change",()=>{loadContractSignatures();loadContractArchiveReadiness();});
 $("#contract-signatures-table").addEventListener("click",async e=>{
   const button=e.target.closest("[data-signature-review]");
   if(!button)return;
@@ -2151,7 +2233,7 @@ $("#contract-signatures-table").addEventListener("click",async e=>{
       `/api/contracts/${contractId}/signatures/${encodeURIComponent(button.dataset.evidenceId)}/review?company_id=${encodeURIComponent(company)}`,
       {method:"POST",body:JSON.stringify({decision,review_note:reviewNote.trim()})}
     );
-    await loadContractSignatures();
+    await Promise.all([loadContractSignatures(),loadContractArchiveReadiness()]);
     toast("نتیجه بررسی مستقل ثبت شد.");
   }catch(err){toast(err.message)}
 });

@@ -3,27 +3,27 @@
 ## Latest verified status — 2026-12-10
 
 - Canonical source branch: `main`.
-- Canonical source commit: `6b65e8d32b224e179c0ff2ba7ef6d497f626a8fa` (merged PR #51; post-merge CI run #647 was queued when this note was prepared).
-- GitHub Actions run #638 (`48570328178`): `success`; `test`, `postgres-integration` (PostgreSQL 16), and `windows-smoke` all completed successfully.
+- Canonical source commit: `a2fb5b65ca4ad60658e05fbbd732546540aefddf`.
+- Main CI run #647 completed successfully on `test`, `postgres-integration` (PostgreSQL 16), and `windows-smoke`; run #648 also passed all three jobs on a PR tree verified identical to main.
 - PostgreSQL 16 ran `tests/test_postgres_integration.py` and `tests/test_postgres_contract_assignments.py`; the integration test includes authenticated contract/commercial flows and warehouse-transfer checks for cross-company denial, insufficient stock, inventory balances, forced RLS and database guards.
 - Windows CI built the portable package and smoke-tested the launcher/API and executable outside the source checkout.
 - Artifacts: source bundle ID `16415304573`, source manifest ID `16415848841`, Windows portable ID `16415534432`.
 - SHA-256 manifest for the recovered source: 119/119 files verified. Local `compileall`, both JavaScript syntax checks, and `tests/test_commercial.py` (13 passed) also succeeded.
 - The local full-suite collection could not run because `psycopg` was absent and network access prevented installing it. The official PostgreSQL 16 CI result above is the validation evidence for that environment.
-- Documentation-only PR #50 updates the warehouse-transfer guide, project checkpoint and release-gate evidence. It is open and not merged; use the PR page for the current review and CI status: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/50.
+- PR #50 (warehouse-transfer documentation and release evidence) and PR #51 (concurrent transfer regression test) are merged.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates
 
-1. Add dedicated concurrent transfer/return/receipt-quality transaction-race tests and test deadlock/serialization handling.
-2. Run representative load, soak and performance tests for the expected 500+ users; this has not been demonstrated by CI smoke/integration jobs.
+1. Add and execute concurrency tests for receipt/return/quality disposition races, plus deadlock and serialization-retry behavior. The transfer-vs-transfer race is covered by PR #51; it does not prove all stock-movement races.
+2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
 5. Establish independent/off-site immutable (WORM) audit retention and external chain-head anchoring.
 6. Schedule encrypted backups off-site, escrow/rotate keys and perform restore plus disaster-recovery drills.
 7. Complete independent security review, penetration testing, dependency/vulnerability review and browser E2E testing.
 8. Complete business UAT, operational runbooks, monitoring/alerting and a real installation/deployment rehearsal.
-9. If required by business scope, complete lot/batch/serial/expiry traceability, transfer approval/cancellation, in-transit custody, partial destination receipt, issue/consumption, adjustments, stocktaking and valuation.
+9. If required by business scope, complete lot/batch/serial/expiry traceability, transfer approval/cancellation, in-transit custody, partial destination receipt, issue/consumption, adjustments, stocktaking, reservations and valuation.
 
 ## Historical status — baseline before 2026-12-10 (superseded by the latest verification above)
 
@@ -50,7 +50,7 @@ The latest fully tested application-source snapshot is commit `bcd7641df2599b519
 - Authenticated creator and approver attribution is derived from the server-validated session.
 - An authenticated version creator cannot approve that same version.
 - An authenticated user cannot approve more than one stage of the same contract version; subsequent stages require distinct accounts.
-- Approval stage order and version binding are enforced; archive requires approval of the current version.
+- Approval stage order and version binding are enforced. Archiving additionally requires a signed-copy document bound to the current approved version and independent acceptance of every signature-evidence item for that version. The evidence register hashes the stored document and records signer/authority declarations, but does not independently prove legal authority or cryptographic authenticity of an electronic signature.
 - Main contract and commercial mutations write audit events. SQLite and PostgreSQL block ordinary audit event UPDATE/DELETE; the app role lacks UPDATE/DELETE rights on audit events.
 - PostgreSQL SQL migrations are ordered, protected with an advisory lock and checksum-verified.
 - PostgreSQL Compose uses distinct database administrator, migration-owner, auth-lookup (NOLOGIN), account-provisioner and runtime application roles. The runtime app role is a non-superuser, has no BYPASSRLS, does not own application tables and has no schema CREATE privilege. Account creation is isolated in the temporary `account-provisioner` service.
@@ -63,7 +63,7 @@ The latest fully tested application-source snapshot is commit `bcd7641df2599b519
 - RFQs have a bounded lifecycle (open, closed, awarded, cancelled). A manager can award one submitted quotation and the RFQ status update plus PO creation share a transaction. A database unique index prevents reuse of one quotation for multiple POs.
 - Dashboard receipt/return allocation forms allow quantity entry per available line, calculate monetary values automatically, and display the remaining quantity available for return.
 - Company-scoped warehouse directory enforces unique codes and one default warehouse per company. New receipts must select an active warehouse from the same company; a PostgreSQL trigger also checks this association.
-- Candidate migration 026 adds company-scoped SKU/product records, dimension-checked units and exact item-specific UOM ratios. Purchase-order lines may link a product and an approved item-unit conversion; PostgreSQL foreign keys, a write trigger and RLS enforce company/item/UOM consistency. Historical free-text purchase-order lines remain valid. Inventory projects linked items into the product base unit without rewriting receipt/return quantities.
+- Migration 026 adds company-scoped SKU/product records, dimension-checked units and exact item-specific UOM ratios. Purchase-order lines may link a product and an approved item-unit conversion; PostgreSQL foreign keys, a write trigger and RLS enforce company/item/UOM consistency. Historical free-text purchase-order lines remain valid. Inventory projects linked items into the product base unit without rewriting receipt/return quantities.
 - Migration 029 adds immutable company-scoped warehouse transfers. The API and PostgreSQL trigger check active same-company warehouses, catalog-item ownership and accepted/non-returned source availability; transfer lines are stored in base units and the inventory projection includes inbound/outbound movements. PostgreSQL RLS is enabled and forced on transfer headers and lines.
 - Remaining warehouse work is serial/batch/expiry traceability, issue/consumption, adjustment, stocktaking and inventory valuation.
 
@@ -87,7 +87,7 @@ The source and portable bundles are runnable evaluation artifacts. The Windows Z
 ## Remaining limits and mandatory gates before pilot
 
 1. Complete independent review and negative testing of per-user RLS, SECURITY DEFINER search paths, HMAC context rotation and account-provisioning grants.
-2. Integrate organization SSO/MFA and account recovery. Company-scoped senior-manager session revocation is implemented in this candidate; independently review its RLS/SECURITY DEFINER boundary and validate lockout thresholds and operational recovery process.
+2. Integrate organization SSO/MFA and account recovery. Company-scoped senior-manager session revocation is implemented in main; independently review its RLS/SECURITY DEFINER boundary and validate lockout thresholds and operational recovery process.
 3. Define separate legal/finance/executive permission groups and delegation rules to match organizational policy. The current role ladder is a baseline, not a final segregation-of-duties matrix.
 4. Extend audit coverage to every sensitive mutation and deploy independently retained WORM/off-site immutable logs plus a scheduled external checkpoint-retention job. PR #11 adds a per-company SHA-256 event chain covering the immutable row ID and UTC-normalized timestamp, bounded keyset-paginated verification, and a manager-authorized integrity endpoint. The endpoint returns the current `chain_head_event_id` + `chain_head` and accepts the same pair as `anchor_event_id` + `anchor_hash` when supplied from an independent external store; strict `valid=true` requires that trusted anchor. Historical pre-chain rows remain partial, and later unchained rows fail verification. PR #11 was merged on 2026-12-07; merge commit `cf391a8a8d7ad1b2d4258d5ce41cfb478d77d5e2` passed CI run `47907034133`. External WORM/off-site retention and scheduled external checkpoint export/replay remain unimplemented and mandatory before production.
 5. Complete secure attachment operations, malware scanning, encryption at rest, key management/rotation and controlled downloads. Existing encrypted contract document storage is not an independent security review.
@@ -144,16 +144,16 @@ The latest available repository governance check reported that `main` had no enf
 
 
 
-## Receiving quality control — local candidate, 2026-12-10
+## Receiving quality control — historical implementation notes; now shipped in main
 
-The next local candidate adds a receipt-line inspection disposition. New receipt lines begin as pending; only accepted lines contribute to usable on-hand stock. Quarantined and rejected quantities remain excluded. PostgreSQL migration `027_receipt_quality_inspection.sql` adds constrained status/note/inspector/time columns, a database trigger for valid status changes and a tenant-scoped index. Existing receipt lines default to accepted to preserve deployed stock balances. SQLite startup adds equivalent additive fields and a transition trigger. The specialist-authorized API writes an append-only audit event for every disposition change.
+Migrations `026` to `029` ship the catalogue/UOM, receipt-line quality disposition, supplier-return quality gate and same-company warehouse transfers. New receipt lines begin as pending; only accepted lines contribute to usable on-hand stock. Quarantined and rejected quantities remain excluded. PostgreSQL migration `027_receipt_quality_inspection.sql` adds constrained status/note/inspector/time columns, a database trigger for valid status changes and a tenant-scoped index. Existing receipt lines default to accepted to preserve deployed stock balances. SQLite startup adds equivalent additive fields and a transition trigger. The specialist-authorized API writes an append-only audit event for every disposition change.
 
-Local PostgreSQL binaries/driver are not available in this execution environment, so migration `027` and the new PostgreSQL route scenario have not been run locally. The currently observed GitHub Actions run `48489729744` on PR #38 head `95903258e2ed3d85393f1ef41f17521ef501538c` is for the earlier source and its PostgreSQL 16 integration job remains in progress; it does not validate this local candidate. The inventory/quality candidate remains uncommitted and no PR #39 exists as of this checkpoint. Do not treat this candidate as production-approved until PostgreSQL 16 migration/RLS tests, review and remaining deployment gates pass.
+Main CI runs #647 and #648 cover the shipped PostgreSQL 16 implementation. PR #51 adds the separate transfer concurrency regression. These controls remain development/pre-pilot until independent security review, load/performance testing, UAT and production deployment gates are completed.
 
 
-## Historical candidate migration 029 — superseded by main CI #638
+## Warehouse transfer implementation — shipped in main; later concurrency test in PR #51
 
-Posted transfers move catalog stock between two active warehouses in one company. The transaction locks the participating warehouse rows in deterministic ID order on PostgreSQL, checks that accepted and non-returned inventory is sufficient, writes immutable transfer headers and lines with product identity snapshots, and emits an audit event. PostgreSQL migration `029_stock_warehouse_transfers.sql` enables and forces tenant RLS on both tables and has database triggers for warehouse ownership/activity, item ownership/activity, stock sufficiency, and immutability. SQLite initialization adds corresponding company constraints and stock-sufficiency/immutability triggers. Supplier returns use the same source-warehouse lock before receipt-line locking to serialize the reduction of accepted stock against transfers. PostgreSQL 16 integration is no longer an open gate: main CI run #638 completed successfully and exercised this transfer path, tenant denial, insufficient-stock handling and database guards. The remaining gates are dedicated parallel-transaction race tests and representative load/performance testing.
+Posted transfers move catalog stock between two active warehouses in one company. The transaction locks the participating warehouse rows in deterministic ID order on PostgreSQL, checks that accepted and non-returned inventory is sufficient, writes immutable transfer headers and lines with product identity snapshots, and emits an audit event. PostgreSQL migration `029_stock_warehouse_transfers.sql` enables and forces tenant RLS on both tables and has database triggers for warehouse ownership/activity, item ownership/activity, stock sufficiency, and immutability. SQLite initialization adds corresponding company constraints and stock-sufficiency/immutability triggers. Supplier returns use the same source-warehouse lock before receipt-line locking to serialize the reduction of accepted stock against transfers. PostgreSQL 16 integration is validated in main CI runs #647 and #648. PR #51 separately adds the concurrent transfer race test. The remaining gates include other stock-movement races, representative load/performance testing, independent security review and production UAT.
 
 
 ## Least-privilege hardening — contract obligation assignment lookup

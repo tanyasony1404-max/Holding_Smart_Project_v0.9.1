@@ -240,6 +240,13 @@
           <div class="panel-heading"><h2>دفتر شواهد امضای قرارداد</h2><button id="refresh-contract-signatures" type="button">بارگذاری شواهد</button></div>
           <div class="table-wrap"><table><thead><tr><th>امضاکننده</th><th>سمت</th><th>نسخه</th><th>روش</th><th>زمان امضا</th><th>مرجع اختیار</th><th>SHA-256 مدرک</th><th>نتیجه بررسی مستقل</th><th>اقدام بازبین</th></tr></thead><tbody id="contract-signatures-table"><tr><td colspan="9">شناسه شرکت و قرارداد را وارد کنید.</td></tr></tbody></table></div>
         </div>
+        <div class="panel" id="contract-archive-readiness-panel">
+          <div class="panel-heading"><h2>کنترل آمادگی بایگانی</h2><button id="check-contract-archive-readiness" type="button">بررسی شرایط بایگانی</button></div>
+          <p id="contract-archive-readiness-summary" class="muted" role="status" aria-live="polite">برای مشاهده موانع یا مجازبودن بایگانی، شناسه شرکت و قرارداد را مشخص و بررسی را اجرا کنید.</p>
+          <ul id="contract-archive-readiness-blockers" aria-live="polite"></ul>
+          <button id="archive-contract-from-readiness" class="primary hidden" type="button" disabled>بایگانی نسخه تأییدشده</button>
+          <p class="muted">این گزارش صرفاً پیش‌بررسی است؛ سرور و پایگاه داده هنگام ثبت بایگانی، همه شروط را مجدداً کنترل می‌کنند.</p>
+        </div>
         <form id="contract-workflow-form" class="panel form-grid"><h2 class="wide">گردش کار و تأیید قرارداد</h2><label>شناسه قرارداد<input name="contract_id" type="number" min="1" required></label><label>عملیات<select name="action"><option value="submit">ارسال برای بررسی</option><option value="approve">تأیید مرحله</option><option value="reject">رد و بازگشت به پیش‌نویس</option><option value="archive">بایگانی پس از تأیید کامل</option></select></label><label>مرحله تأیید<select name="stage"><option value="legal">حقوقی</option><option value="finance">مالی</option><option value="executive">مدیر ارشد</option></select></label><label>شناسه تأییدکننده (فقط حالت توسعه)<input name="approver_id" value="local-approver"></label><label class="wide">توضیحات / علت رد<input name="comment" maxlength="4000"></label><button class="primary wide">اجرای عملیات</button></form>
         <div id="contract-workflow-result" class="result" aria-live="polite"></div>
       </section>

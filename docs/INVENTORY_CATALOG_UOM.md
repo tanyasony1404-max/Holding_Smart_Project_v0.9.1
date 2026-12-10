@@ -1,10 +1,10 @@
-# Product catalogue and unit conversion — candidate 0.1
+# Product catalogue, unit conversion, receiving quality and transfers — main release
 
-Status: local source candidate based on PR #38 head `95903258e2ed3d85393f1ef41f17521ef501538c`. It has not been committed to GitHub and PR #39 has not been opened; PostgreSQL 16 validation is still required.
+Status: shipped in canonical `main` commit `a2fb5b65ca4ad60658e05fbbd732546540aefddf`. Migrations `026`–`029` implement the catalogue/UOM, quality inspection, supplier-return quality guard and same-company warehouse transfers. CI run #647 on main and run #648 on an identical Git tree passed the PostgreSQL 16 integration job. PR #51 added a dedicated concurrent transfer race test. The product remains development/pre-pilot; passing CI is not production approval.
 
 ## Scope
 
-The candidate adds company-scoped product master records with a unique SKU, name, description, category, base unit and active state. Units have company-scoped codes and one measurement dimension (`count`, `mass`, `volume`, `length`, `area`, `time` or `other`). A product may define additional units using an exact positive integer ratio:
+The implementation adds company-scoped product master records with a unique SKU, name, description, category, base unit and active state. Units have company-scoped codes and one measurement dimension (`count`, `mass`, `volume`, `length`, `area`, `time` or `other`). A product may define additional units using an exact positive integer ratio:
 
 `to_base_numerator / to_base_denominator = base units per one selected unit`.
 
@@ -35,7 +35,7 @@ A purchase-order line may remain a legacy free-text line or reference a company 
 - SQLite development uses corresponding validation triggers and application authorization.
 - Existing free-text purchase-order lines remain supported for backward compatibility.
 
-## Receiving inspection and quality disposition — local candidate 0.2
+## Receiving inspection and quality disposition — shipped in main (Migration 027)
 
 New receipt lines start in `pending` quality status and are not included in usable on-hand stock until accepted. A specialist can set a receipt line to `accepted`, `quarantined` or `rejected` using:
 
@@ -45,16 +45,20 @@ The request includes `company_id`, `quality_status` and an optional `note`. A no
 
 The inventory projection preserves `received_quantity_milli` (all receipts) and adds accepted, pending-quality, quarantined and rejected quantity buckets. Only accepted quantities contribute to `on_hand_quantity_milli`; returns are still deducted from accepted stock. Product-linked buckets are converted to the product base unit. Existing receipt lines are backfilled/preserved as accepted so deployments do not lose previously available stock.
 
-## Remaining inventory slices
+## Release and operational boundary
 
-Serial/lot/batch and expiry tracking, stock issue or consumption, stock adjustments, stocktaking, reservations and inventory valuation remain separate phases. Internal same-company warehouse transfers are covered in the next section. These local candidates are not production releases until PostgreSQL 16 validation, independent review and remaining operational gates pass.
+The catalogue/UOM, receipt-inspection, supplier-return quality gate and same-company warehouse-transfer capabilities documented above are shipped in main and PostgreSQL 16 CI-validated. They still require independent security review, representative load/performance testing, UAT and production deployment gates before operational go-live.
+
+## Remaining inventory work (not included in this release)
+
+The following are separate future capabilities and must not be confused with the shipped catalogue, receiving quality, return-quality and internal-transfer flows: serial/lot/batch and expiry traceability; issue/consumption to a location or cost center; stock adjustments; stocktaking; reservations; valuation; transfer approval/cancellation and in-transit custody; partial destination receipt. These require their own business rules, migrations, authorization model, immutable movement ledger, UI, concurrency tests and PostgreSQL 16 validation.
 
 
 ### Supplier-return quality gate
 
 A supplier return cannot be posted while a receipt line is still pending inspection or quarantined. The receipt line must first have an explicit accepted or rejected disposition. This rule is enforced by the API and by database triggers so direct database writes cannot bypass the disposition gate.
 
-## Internal warehouse transfers
+## Internal warehouse transfers — shipped in main (Migration 029)
 
 Catalog-linked stock can be transferred between two active warehouses belonging to the same company. A transfer is posted atomically and immutably: the source and destination must differ, every product line is unique, quantities are recorded in the product base unit (thousandths), and only accepted, non-returned stock can be transferred. The operation checks source availability inside the transaction, serializes movements by warehouse on PostgreSQL, writes an audit event, and updates the inventory projection as transferred-in / transferred-out quantities. Legacy free-text purchase-order items are not eligible for internal transfers because they do not have a stable catalog identity. Posted transfers cannot be edited or deleted; a correcting movement should be recorded as a separate, authorized movement type in a future phase.
 
