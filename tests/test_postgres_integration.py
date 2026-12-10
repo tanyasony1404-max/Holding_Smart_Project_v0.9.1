@@ -1835,9 +1835,9 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
                 "SELECT status,approved_version,current_version,archive_status FROM contracts WHERE company_id=%s AND id=%s",
                 (company, contract_id),
             ).fetchone()
-        assert preserved["status"] == "approved"
-        assert preserved["approved_version"] == preserved["current_version"]
-        assert preserved["archive_status"] == "active"
+        assert preserved[0] == "approved"
+        assert preserved[1] == preserved[2]
+        assert preserved[3] == "active"
 
         archived = client.post(
             f"/api/contracts/{contract_id}/transition?company_id={company}&target=archived",
