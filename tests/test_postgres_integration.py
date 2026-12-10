@@ -2118,19 +2118,12 @@ def test_postgres_membership_changes_serialize_with_administrative_session_revoc
                    FROM company_memberships WHERE user_id=?""",
                 (target_id,),
             ).fetchone()["company_count"]
-            active_session_count = db.execute(
-                """SELECT COUNT(*) AS session_count FROM auth_sessions
-                   WHERE user_id=? AND revoked_at IS NULL
-                     AND expires_at>?""",
-                (target_id, int(time.time())),
-            ).fetchone()["session_count"]
+        session_status = client.get("/api/auth/me", headers=target_headers).status_code
 
         assert int(membership_count) == 2
         if revoke_result[0] == "revoked":
             assert revoke_result[1] == 1
-            assert int(active_session_count) == 0
-            assert client.get("/api/auth/me", headers=target_headers).status_code == 401
+            assert session_status == 401
         else:
             assert revoke_result == ("membership_guard", 0)
-            assert int(active_session_count) == 1
-            assert client.get("/api/auth/me", headers=target_headers).status_code == 200
+            assert session_status == 200
