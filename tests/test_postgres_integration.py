@@ -403,7 +403,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             f"/api/commercial/contracts/{converted_contract['id']}/procurement-trace?company_id=pg-other-{uuid.uuid4().hex[:6]}",
             headers=headers,
         )
-        assert wrong_company_trace.status_code == 404
+        # Authorization is evaluated before contract lookup; a non-member is denied.
+        assert wrong_company_trace.status_code == 403
 
         # Generate a Word draft from the exact published template snapshot and
         # exercise the PostgreSQL tenant context plus encrypted document store.
