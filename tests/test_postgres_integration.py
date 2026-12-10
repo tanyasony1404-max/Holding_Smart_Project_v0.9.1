@@ -1386,6 +1386,71 @@ def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatc
         assert terminal.status_code == 409
 
 
+def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-obligation-edit-" + uuid.uuid4().hex[:10]
+    email = "obligation-edit-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Obligation-Edit-Password-2026"
+    create_user_membership(email, "Obligation Editor", password, company, "specialist")
+
+    with TestClient(app) as client:
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company, "contract_number": "PG-OBL-EDIT-001",
+            "title": "قرارداد ویرایش تعهد PostgreSQL",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        created = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            headers=headers,
+            json={"title": "تعهد اولیه", "due_date": (date.today()+timedelta(days=20)).isoformat()},
+        )
+        assert created.status_code == 201, created.text
+        obligation_id = created.json()["id"]
+        updated = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
+            headers=headers,
+            json={"title": "تعهد ویرایش‌شده", "responsible_person": "مسئول جدید"},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["title"] == "تعهد ویرایش‌شده"
+        assert updated.json()["responsible_person"] == "مسئول جدید"
+        no_op = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
+            headers=headers, json={"title": "تعهد ویرایش‌شده"},
+        )
+        assert no_op.status_code == 200, no_op.text
+
+        # A company member below specialist level must not edit obligations.
+        viewer_email = "obligation-viewer-" + uuid.uuid4().hex[:10] + "@example.com"
+        create_user_membership(viewer_email, "Obligation Viewer", "Viewer-Password-2026", company, "user")
+        viewer_login = client.post("/api/auth/login", json={
+            "email": viewer_email, "password": "Viewer-Password-2026"
+        })
+        assert viewer_login.status_code == 200, viewer_login.text
+        viewer_headers = {"Authorization": "Bearer " + viewer_login.json()["access_token"]}
+        forbidden = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
+            headers=viewer_headers, json={"title": "ویرایش غیرمجاز"},
+        )
+        assert forbidden.status_code == 403
+
+        completed = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=completed",
+            headers=headers, json={"resolution_note": "ثبت تکمیل در آزمون"},
+        )
+        assert completed.status_code == 200, completed.text
+        blocked = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
+            headers=headers, json={"title": "نباید تغییر کند"},
+        )
+        assert blocked.status_code == 409
+
+
 def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "signed-evidence"))

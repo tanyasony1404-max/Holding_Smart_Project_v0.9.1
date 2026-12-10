@@ -21,6 +21,7 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-document-result"' in page.text
         assert 'id="contract-obligation-register"' in page.text
         assert 'id="contract-obligation-form"' in page.text
+        assert 'id="contract-obligation-edit-form"' in page.text
         assert 'id="contract-obligations-table"' in page.text
         assert 'id="refresh-contract-obligations"' in page.text
         assert 'id="refresh-contract-documents"' in page.text
@@ -100,6 +101,8 @@ def test_dashboard_and_static_assets_are_served():
         assert "/versions?company_id=" in js.text
         assert "loadContractVersions" in js.text
         assert "loadContractObligationRegister" in js.text
+        assert 'method:"PATCH"' in js.text
+        assert "data-obligation-edit" in js.text
         assert "/api/contract-obligations?" in js.text
         assert 'data-contract-obligations="' in js.text
         assert 'data-contract-versions="' in js.text

@@ -274,6 +274,115 @@ def list_company_contract_obligations(
         return [_decorate_obligation(row) for row in rows]
 
 
+
+class ContractObligationUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    obligation_type: Literal["delivery", "payment", "report", "insurance", "renewal", "other"] | None = None
+    description: str | None = Field(default=None, max_length=4000)
+    responsible_person: str | None = Field(default=None, max_length=160)
+    due_date: date | None = None
+    reminder_date: date | None = None
+
+    @field_validator("title")
+    @classmethod
+    def trim_optional_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("عنوان تعهد الزامی است")
+        return normalized
+
+
+@router.patch("/contracts/{contract_id}/obligations/{obligation_id}")
+def update_contract_obligation(
+    contract_id: int,
+    obligation_id: int,
+    payload: ContractObligationUpdate,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(422, "حداقل یک فیلد برای ویرایش باید ارسال شود")
+    if "due_date" in payload.model_fields_set and payload.due_date is None:
+        raise HTTPException(422, "تاریخ سررسید الزامی است")
+    for key in ("title", "obligation_type", "description", "responsible_person"):
+        if key in updates and updates[key] is None:
+            raise HTTPException(422, f"مقدار فیلد {key} نمی‌تواند خالی باشد")
+
+    normalized = {}
+    for key, value in updates.items():
+        normalized[key] = value.isoformat() if isinstance(value, date) else value
+
+    with connect() as db:
+        # SQLite serializes writers before reading the current row. PostgreSQL uses
+        # a row lock below, so concurrent edits cannot silently overwrite each other.
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        contract = _contract_for_company(db, contract_id, company_id, lock=True)
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
+        query = (
+            "SELECT * FROM contract_obligations WHERE id=? AND company_id=? AND contract_id=?"
+            + (" FOR UPDATE" if is_postgres() else "")
+        )
+        row = db.execute(query, (obligation_id, company_id, contract_id)).fetchone()
+        if row is None:
+            raise HTTPException(404, "تعهد قرارداد یافت نشد")
+        if row["status"] in {"completed", "waived"}:
+            raise HTTPException(409, "تعهد مختومه قابل ویرایش نیست")
+
+        effective_due = normalized.get("due_date", row["due_date"])
+        effective_reminder = normalized.get("reminder_date", row["reminder_date"])
+        if effective_reminder and _date_value(effective_reminder) > _date_value(effective_due):
+            raise HTTPException(422, "تاریخ یادآوری نمی‌تواند بعد از سررسید تعهد باشد")
+
+        changed = {
+            key: value for key, value in normalized.items()
+            if str(row[key])[:10] != str(value)[:10] if key in {"due_date", "reminder_date"}
+        }
+        for key, value in normalized.items():
+            if key not in {"due_date", "reminder_date"} and row[key] != value:
+                changed[key] = value
+        if not changed:
+            result = db.execute(
+                """SELECT o.*,c.contract_number,c.title AS contract_title
+                   FROM contract_obligations o
+                   JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
+                   WHERE o.id=? AND o.company_id=?""",
+                (obligation_id, company_id),
+            ).fetchone()
+            return _decorate_obligation(result)
+
+        allowed = {"title", "obligation_type", "description", "responsible_person", "due_date", "reminder_date"}
+        if not set(changed).issubset(allowed):
+            raise HTTPException(422, "فیلد ویرایش‌پذیر نامعتبر است")
+        assignments = ", ".join(f"{key}=?" for key in changed)
+        values = list(changed.values())
+        updated_by = actor["email"] if actor else "local-development"
+        db.execute(
+            f"UPDATE contract_obligations SET {assignments},updated_by=?,updated_at=CURRENT_TIMESTAMP "
+            "WHERE id=? AND company_id=? AND contract_id=?",
+            (*values, updated_by, obligation_id, company_id, contract_id),
+        )
+        updated = db.execute(
+            """SELECT o.*,c.contract_number,c.title AS contract_title
+               FROM contract_obligations o
+               JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
+               WHERE o.id=? AND o.company_id=?""",
+            (obligation_id, company_id),
+        ).fetchone()
+        write_audit(
+            db, company_id=company_id, actor=actor,
+            entity_type="contract_obligation", entity_id=obligation_id,
+            action="contract_obligation.updated",
+            details={"changed_fields": sorted(changed), "status": row["status"]},
+        )
+        return _decorate_obligation(updated)
+
+
 @router.post("/contracts/{contract_id}/obligations/{obligation_id}/transition")
 def transition_contract_obligation(
     contract_id: int,
