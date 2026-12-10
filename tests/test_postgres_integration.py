@@ -2506,6 +2506,56 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 17000
         assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 17000
 
+        # Two return requests race for the same accepted quantity and source stock.
+        # Each return requests 150 cartons (3,600 base pieces), while only 7,000
+        # pieces remain in the source warehouse. Order row locking must serialize
+        # the requests so exactly one can be accepted.
+        return_race_barrier = Barrier(2)
+        return_race_payloads = [
+            {
+                "company_id": company,
+                "return_number": "STOCK-RETURN-RACE-A-" + suffix,
+                "amount_minor": 180,
+                "reason": "Concurrent return inventory guard",
+                "items": [{"receipt_item_id": quality_item_id, "quantity_milli": 150}],
+            },
+            {
+                "company_id": company,
+                "return_number": "STOCK-RETURN-RACE-B-" + suffix,
+                "amount_minor": 180,
+                "reason": "Concurrent return inventory guard",
+                "items": [{"receipt_item_id": quality_item_id, "quantity_milli": 150}],
+            },
+        ]
+
+        def post_racing_return(payload):
+            return_race_barrier.wait(timeout=10)
+            return client.post(
+                f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
+                headers=headers,
+                json=payload,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return_futures = [
+                executor.submit(post_racing_return, payload)
+                for payload in return_race_payloads
+            ]
+            return_responses = [future.result(timeout=30) for future in return_futures]
+
+        return_statuses = sorted(response.status_code for response in return_responses)
+        assert return_statuses == [201, 409], [
+            (response.status_code, response.text) for response in return_responses
+        ]
+        after_return = client.get(
+            f"/api/commercial/inventory?company_id={company}&warehouse_id={warehouse.json()['id']}",
+            headers=headers,
+        )
+        assert after_return.status_code == 200, after_return.text
+        source_after_return = after_return.json()[0]
+        assert source_after_return["returned_quantity_milli"] == 3600
+        assert source_after_return["on_hand_quantity_milli"] == 3400
+
         over_return = client.post(
             f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
             headers=headers,
