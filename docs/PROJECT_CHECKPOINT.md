@@ -109,3 +109,49 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 9. تکمیل انبارداری در صورت نیاز عملیاتی: SKU، تبدیل واحد، سری/بچ، بازرسی، حواله، انتقال، تعدیل، انبارگردانی و ارزش‌گذاری.
 
 **نتیجه:** نسخه سورس و بسته portable قابل اجرا و در محیط‌های CI/آزمون ایزوله بررسی شده‌اند. مسیر PostgreSQL و Compose نیز در CI آزمون شده است. این شواهد جایگزین استقرار در زیرساخت کاربر یا تأییدیه امنیتی/عملیاتی تولید نیستند.
+
+---
+
+## Current execution checkpoint — 2026-12-10 — receiving quality candidate
+
+This entry supersedes the warehouse feature boundary above for the local candidate only. The GitHub repository remains the canonical shared source; no source commit for the following local changes has yet been created.
+
+### Baseline and repository state
+
+- Recovered source candidate: `HoldingSmart_InventoryCatalog_UOM_Candidate_0.9.1_2026-12-10.zip`, outer SHA-256 `5d8b6fe77679b6e6fa526810152c0b3deb8bc561b69ce26a460f8c8507c90d8b`.
+- Baseline application commit from the still-open PR #38: `95903258e2ed3d85393f1ef41f17521ef501538c`; PR #38 is not merged.
+- GitHub Actions run `48489729744` was rechecked during this work. Linux test and Windows smoke jobs succeeded; PostgreSQL 16 integration remained in progress at `tests/test_postgres_integration.py`. It validates the earlier PR #38 source, not this local candidate.
+- Branches `feat/inventory-catalog-uom-2026-12-10` and `feature/inventory-catalog-uom-2026-12-10` remain empty at the baseline commit. No PR #39 has been created; no inventory/quality source change is committed or pushed.
+
+### Local implementation added
+
+- PostgreSQL migration `027_receipt_quality_inspection.sql` adds constrained receipt-line quality status, inspection note, inspector and timestamp; a database trigger prevents invalid status changes and makes rejection terminal.
+- SQLite initialization applies equivalent additive fields and transition controls. Historical receipt lines default to accepted to preserve existing stock; new receipt lines are explicitly pending.
+- Specialist API route `PATCH /api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality` supports accepted, quarantined and rejected outcomes, requires a reason for quarantine/rejection, writes the inspector and timestamp, and appends a hash-chained audit event.
+- Inventory projection now separates accepted, pending, quarantined and rejected stock. Only accepted items contribute to usable on-hand quantity; catalogue-linked quantities remain converted to the item base unit.
+- RTL receipt table exposes quality disposition controls; inventory grid displays all quality buckets.
+- The prior catalog/UOM candidate and legacy free-text purchase-order paths remain in place.
+
+### Local test evidence and limits
+
+- `python -m compileall -q app migrations tests`: passed.
+- `node --check app/static/app.js`: passed.
+- Focused commercial/dashboard tests: 13 passed.
+- Full non-PostgreSQL suite: 106 passed, 1 skipped, 0 failed. The skipped PDF test cannot import optional `arabic_reshaper` in this environment.
+- PostgreSQL integration tests were not runnable locally because the `psycopg` driver and PostgreSQL service are unavailable; migration 027 remains unverified pending PostgreSQL 16 CI.
+- No claim is made that the candidate is deployed, merged, installed on the user's computer, or production-ready.
+
+### Remaining implementation and release gates
+
+- Run this candidate through PostgreSQL 16 migration/RLS/integration CI; resolve any failures before opening/advancing its PR.
+- Commit and push the full candidate source to the GitHub feature branch, then open a stacked PR against the approved PR #38 head; this transfer has not yet been completed.
+- Rebuild and verify the Windows portable artifact from the new candidate after CI is available.
+- Continue with lot/batch/serial and expiry traceability, then stock issue/consumption, transfers, adjustments, stocktaking and valuation.
+- Independent security review, SSO/MFA, TLS/secrets, WORM/off-site audit, backup/DR, 500+ load, E2E/WCAG and operational sign-off remain production gates.
+
+Overall project percentage remains unquantified: a complete, agreed requirements denominator and end-to-end acceptance matrix are not yet available.
+
+
+## Inventory transfer candidate — 2026-12-10
+
+The local candidate now supports immutable same-company warehouse transfers for catalog-linked items. Transfers are posted atomically in base-unit thousandths, reject duplicate item lines, require two different active company warehouses, check source on-hand stock after quality disposition, supplier returns and previous transfers, and update inventory projections for both warehouses. PostgreSQL Migration 029 creates RLS-protected transfer tables and database triggers for tenant/catalog/warehouse validation, source-availability control and immutability. The Persian RTL dashboard includes a multi-line transfer form and a transfer register. This remains a local candidate pending PostgreSQL 16 validation and GitHub publication.

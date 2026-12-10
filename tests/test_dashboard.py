@@ -32,6 +32,15 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="template-choice"' in page.text
         assert 'id="view-inventory"' in page.text
         assert 'data-view="inventory"' in page.text
+        assert 'id="stock-unit-form"' in page.text
+        assert 'id="stock-item-form"' in page.text
+        assert 'id="stock-item-unit-form"' in page.text
+        assert 'id="stock-transfer-form"' in page.text
+        assert 'id="stock-transfer-lines"' in page.text
+        assert 'id="stock-transfers-table"' in page.text
+        assert 'id="add-stock-transfer-line"' in page.text
+        assert 'name="stock_item_id"' in page.text
+        assert 'name="stock_item_unit_id"' in page.text
         assert 'name="warehouse_id"' in page.text
         assert 'id="view-audit"' in page.text
         assert 'id="purchase-order-item-form"' in page.text
@@ -72,6 +81,8 @@ def test_dashboard_and_static_assets_are_served():
         assert "data-quotation-award" in js.text
         assert "rfq.awarded" not in js.text
         assert "#receipt-form" in js.text
+        assert "/api/commercial/stock-transfers" in js.text
+        assert "loadStockTransfers" in js.text
         assert "/api/auth/login" in js.text
         assert "function applyCompanyContext(memberships)" in js.text
         assert "activeCompanyRoles" in js.text
@@ -166,6 +177,8 @@ const context = {
   loadOrders: () => calls.push("orders"),
   loadWarehouseOptions: () => calls.push("warehouse-options"),
   loadWarehouses: () => calls.push("warehouses"),
+  loadStockCatalog: () => calls.push("stock-catalog"),
+  loadPurchaseStockItems: () => calls.push("purchase-stock-items"),
   loadRfqs: () => calls.push("rfqs"),
   loadAudit: () => calls.push("audit")
 };
@@ -181,6 +194,9 @@ navigate("overview");
 assert.equal(views.find(view => view.id === "view-overview").classList.contains("hidden"), false);
 assert.equal(navItems.find(item => item.dataset.view === "overview").classList.contains("active"), true);
 assert.equal(calls.filter(call => call === "metrics").length, 1);
+navigate("inventory");
+assert.equal(calls.includes("warehouses"), true);
+assert.equal(calls.includes("stock-catalog"), true);
 """
     subprocess.run(
         [node, "-e", script, str(app_js)],
