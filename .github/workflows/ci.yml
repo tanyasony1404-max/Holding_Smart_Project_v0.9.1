@@ -22,6 +22,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: python -m compileall -q app tests
       - run: node --check app/static/app.js
+      - run: node --check app/static/contract_assignments.js
       - run: docker build --tag holding-smart:ci .
       - run: docker build --file Dockerfile.pg-maintenance --tag holding-smart-db-maintenance:16 .
       - run: pytest
@@ -107,7 +108,9 @@ jobs:
       - name: Compile application
         run: python -m compileall -q app tests
       - name: Validate dashboard JavaScript
-        run: node --check app/static/app.js
+        run: |
+          node --check app/static/app.js
+          node --check app/static/contract_assignments.js
       - name: Run SQLite application tests on Windows
         run: pytest
       - name: Run Windows launcher and verify local API

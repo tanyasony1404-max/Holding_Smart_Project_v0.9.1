@@ -14,6 +14,7 @@ from .audit import router as audit_router, initialize_audit
 from .documents import router as documents_router, initialize_documents
 from .contract_requests import router as contract_requests_router, initialize_contract_requests
 from .contract_obligations import router as contract_obligations_router, initialize_contract_obligations
+from .contract_assignments import router as contract_assignments_router, initialize_contract_assignments
 from .contract_amendments import router as contract_amendments_router, initialize_contract_amendments
 from .reports import router as reports_router
 from .contract_signatures import (
@@ -33,6 +34,7 @@ async def lifespan(_: FastAPI):
     initialize_documents()
     initialize_contract_requests()
     initialize_contract_obligations()
+    initialize_contract_assignments()
     initialize_contract_signatures()
     initialize_contract_amendments()
     yield
@@ -108,6 +110,7 @@ app.include_router(audit_router)
 app.include_router(documents_router)
 app.include_router(contract_requests_router)
 app.include_router(contract_obligations_router)
+app.include_router(contract_assignments_router)
 app.include_router(contract_signatures_router)
 app.include_router(contract_amendments_router)
 app.include_router(reports_router)
