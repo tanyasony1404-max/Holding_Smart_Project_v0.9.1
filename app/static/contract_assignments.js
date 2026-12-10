@@ -1,0 +1,110 @@
+(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const register = $("#contract-obligation-register");
+  if (!register || typeof request !== "function") return;
+  if (!$("#contract-obligation-assignment-panel")) {
+    register.insertAdjacentHTML("afterend", `
+      <section id="contract-obligation-assignment-panel" class="panel" aria-labelledby="contract-obligation-assignment-title">
+        <div class="panel-heading"><div><h2 id="contract-obligation-assignment-title">تخصیص مسئول و کارهای من</h2><p class="muted">تخصیص فقط به عضو فعال همین شرکت؛ صندوق شخصی نیازمند ورود کاربر است.</p></div><button type="button" id="refresh-obligation-assignment">بروزرسانی</button></div>
+        <form id="obligation-assignment-form" class="form-grid">
+          <label>تعهد باز / در حال انجام<select name="obligation_id" required><option value="">ابتدا بروزرسانی کنید</option></select></label>
+          <label>عضو مسئول<select name="assigned_user_id"><option value="">بدون مسئول حسابی / رفع تخصیص</option></select></label>
+          <button class="primary wide" type="submit">ذخیره تخصیص مسئول</button>
+        </form>
+        <div id="obligation-assignment-result" class="result" aria-live="polite"></div>
+        <h3>صندوق کارهای تخصیص‌یافته به من</h3>
+        <div class="table-wrap"><table><thead><tr><th>قرارداد</th><th>تعهد</th><th>سررسید</th><th>یادآوری</th><th>وضعیت</th></tr></thead><tbody id="my-contract-obligations-table"><tr><td colspan="5">برای مشاهده وارد سامانه شوید.</td></tr></tbody></table></div>
+        <p class="muted">این صندوق داخلی است و به‌تنهایی پیامک، ایمیل یا اعلان خارج از سامانه ارسال نمی‌کند.</p>
+      </section>`);
+  }
+  const form = $("#obligation-assignment-form");
+  const result = $("#obligation-assignment-result");
+
+  const statusLabels = {open:"باز", in_progress:"در حال انجام"};
+  const dueLabels = {overdue:"معوق", due_today:"سررسید امروز", reminder_due:"موعد یادآوری", upcoming:"در آینده"};
+  const state = {company:"", obligations:[], assignees:[]};
+
+  function currentCompany() {
+    return String($("#contract-form [name=company_id]")?.value || "company-demo").trim();
+  }
+
+  function setMessage(message, isError=false) {
+    result.textContent = message;
+    result.classList.toggle("error", isError);
+  }
+
+  async function loadMine(company) {
+    const target = $("#my-contract-obligations-table");
+    try {
+      const rows = await request("/api/contract-obligations/mine?company_id=" + encodeURIComponent(company));
+      target.innerHTML = rows.length ? rows.map(row =>
+        "<tr><td>" + escapeHtml(row.contract_number) + "</td><td>" + escapeHtml(row.title) +
+        "</td><td>" + escapeHtml(row.due_date) + "</td><td>" + escapeHtml(row.reminder_date || "—") +
+        "</td><td>" + escapeHtml(dueLabels[row.due_state] || row.due_state) + " · " +
+        escapeHtml(statusLabels[row.status] || row.status) + "</td></tr>"
+      ).join("") : "<tr><td colspan='5'>در حال حاضر تعهد باز تخصیص‌یافته‌ای به حساب شما وجود ندارد.</td></tr>";
+    } catch (error) {
+      target.innerHTML = "<tr><td colspan='5'>" + escapeHtml(error.message) + "</td></tr>";
+    }
+  }
+
+  async function refresh() {
+    const company = currentCompany();
+    state.company = company;
+    const obligationSelect = form.elements.obligation_id;
+    const assigneeSelect = form.elements.assigned_user_id;
+    obligationSelect.innerHTML = "<option value=''>در حال دریافت تعهدها...</option>";
+    assigneeSelect.innerHTML = "<option value=''>بدون مسئول حسابی / رفع تخصیص</option>";
+    try {
+      const [allRows, members] = await Promise.all([
+        request("/api/contract-obligations?company_id=" + encodeURIComponent(company) + "&limit=500"),
+        request("/api/contract-obligations/assignees?company_id=" + encodeURIComponent(company))
+      ]);
+      state.obligations = allRows.filter(row => ["open", "in_progress"].includes(row.status));
+      state.assignees = members;
+      obligationSelect.innerHTML = "<option value=''>انتخاب تعهد</option>" + state.obligations.map(row =>
+        "<option value='" + Number(row.id) + "'>" + escapeHtml(row.contract_number) + " — " +
+        escapeHtml(row.title) + (row.responsible_person ? " (" + escapeHtml(row.responsible_person) + ")" : "") + "</option>"
+      ).join("");
+      assigneeSelect.innerHTML = "<option value=''>بدون مسئول حسابی / رفع تخصیص</option>" + members.map(member =>
+        "<option value='" + Number(member.user_id) + "'>" + escapeHtml(member.full_name) + "</option>"
+      ).join("");
+      setMessage("فهرست تعهدها و اعضای فعال شرکت بارگذاری شد.");
+    } catch (error) {
+      obligationSelect.innerHTML = "<option value=''>فهرست تعهدها در دسترس نیست</option>";
+      assigneeSelect.innerHTML = "<option value=''>فهرست اعضا در دسترس نیست</option>";
+      setMessage(error.message, true);
+    }
+    await loadMine(company);
+  }
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const obligationId = Number(form.elements.obligation_id.value);
+    if (!obligationId) return setMessage("ابتدا یک تعهد باز یا در حال انجام انتخاب کنید.", true);
+    const selected = state.obligations.find(row => Number(row.id) === obligationId);
+    if (!selected) return setMessage("تعهد انتخاب‌شده دیگر در فهرست جاری نیست؛ فهرست را بروزرسانی کنید.", true);
+    const rawId = String(form.elements.assigned_user_id.value || "").trim();
+    const assignedUserId = rawId ? Number(rawId) : null;
+    try {
+      await request("/api/contracts/" + Number(selected.contract_id) + "/obligations/" + obligationId +
+        "/assignee?company_id=" + encodeURIComponent(state.company), {
+          method:"PUT", body:JSON.stringify({assigned_user_id:assignedUserId})
+        });
+      setMessage(assignedUserId === null ? "تخصیص حسابی تعهد برداشته شد." : "تعهد به عضو انتخاب‌شده تخصیص یافت.");
+      await refresh();
+    } catch (error) {
+      setMessage(error.message, true);
+    }
+  });
+
+  form.elements.obligation_id.addEventListener("change", () => {
+    const row = state.obligations.find(item => Number(item.id) === Number(form.elements.obligation_id.value));
+    form.elements.assigned_user_id.value = row?.assigned_user_id ? String(row.assigned_user_id) : "";
+  });
+
+  $("#refresh-obligation-assignment").addEventListener("click", refresh);
+  $("#contract-form [name=company_id]")?.addEventListener("change", refresh);
+  $(".nav-item[data-view=contracts]")?.addEventListener("click", refresh);
+  refresh();
+})();
