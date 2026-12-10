@@ -219,4 +219,31 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - The PostgreSQL-specific test is added but could not be run locally in this workspace; PostgreSQL 16 CI is required before merge.
 
 ### Release status
-- PR #58 is open against `main` from `fix/contract-catalog-pagination-2026-12-11`; the initial pull-request CI has started. This PR must not be merged until Linux, PostgreSQL 16 and Windows checks pass on the final head.
+- PR #58 was squash-merged as `2c928425092d101eb7d7aa698f90dc744de59b28`. PR CI #723 and post-merge main CI #724 completed successfully on Linux, PostgreSQL 16 and Windows; post-merge artifacts and their 121/121 source plus 1,510/1,510 Windows SHA manifests were verified.
+
+
+## Candidate 034 — bounded commercial catalogs — 2026-12-11
+
+### Main baseline and finding
+- Based on verified main commit `2c928425092d101eb7d7aa698f90dc744de59b28`; post-merge CI #724 (`48650411752`) completed successfully on Linux, PostgreSQL 16 and Windows.
+- Supplier, RFQ and purchase-order lists returned all company rows in one response. Their dashboard/register consumers and the supplier lifecycle editor loaded the full response, while stock transfer lists were already bounded separately.
+
+### Implementation in candidate branch
+- Add `limit` default 250 (1..1000) and `offset` (0..1,000,000) to `GET /api/commercial/suppliers`, `GET /api/commercial/rfqs` and `GET /api/commercial/purchase-orders`.
+- Preserve current JSON array shape. Add `X-Total-Count`, `X-Page-Limit`, `X-Page-Offset` and `X-Has-More` headers.
+- Use company-scoped count queries and matching company-scoped page queries; retain stable ordering and current RFQ/PO enrichment fields.
+- Add shared `requestAllCommercial` UI loader and update supplier list/editor, supplier and RFQ selectors, RFQ register, purchase-order register and overview metrics to follow all pages. Preserve the existing authorization token path and cap unified loading at 10,000 rows.
+- Add SQLite, dashboard JavaScript and PostgreSQL 16 integration pagination tests for all three catalogs, including response metadata and cross-company access checks.
+
+### Files changed
+- `app/commercial.py`
+- `app/static/app.js`
+- `app/static/supplier-lifecycle.js`
+- `tests/test_commercial.py`
+- `tests/test_dashboard.py`
+- `tests/test_postgres_integration.py`
+- `docs/PROJECT_CHECKPOINT.md`
+- `docs/SECURITY_AND_RELEASE_GATES.md`
+
+### Release status
+- PR #59 is open from `fix/commercial-catalog-pagination-2026-12-11` against `main` at `2c928425092d101eb7d7aa698f90dc744de59b28`. CI run #739 (`48652343604`) is queued. Local tests are not claimed for this candidate; do not merge until Linux, PostgreSQL 16 and Windows checks pass on the final head.

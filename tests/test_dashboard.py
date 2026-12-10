@@ -91,9 +91,9 @@ def test_dashboard_and_static_assets_are_served():
         assert 'status:$("#orders-export-status")?.value||""' in js.text
         assert "/api/commercial/suppliers" in js.text
         assert "/api/commercial/purchase-orders" in js.text
-        assert '"/api/commercial/purchase-orders?company_id="' in js.text
-        assert '"/api/commercial/rfqs?company_id="' in js.text
-        assert "/api/commercial/rfqs?company_id=" in js.text
+        assert 'requestAllCommercial("/api/commercial/purchase-orders",company)' in js.text
+        assert 'requestAllCommercial("/api/commercial/rfqs",company)' in js.text
+        assert 'company_id:String(companyId)' in js.text
         assert 'data-rfq-action="close"' in js.text
         assert "/comparison?company_id=" in js.text
         assert "loadRfqComparison" in js.text
@@ -410,9 +410,9 @@ const context = {
     if(selector==="#rfq-supplier-error")return error;
     throw new Error("Unexpected selector: "+selector);
   },
-  async request(path) {
-    calls.push(path);
-    const key=path.split("company_id=")[1];
+  async requestAllCommercial(path,companyId) {
+    calls.push(path+"?company_id="+encodeURIComponent(companyId));
+    const key=companyId;
     if(deferOneRequest){
       deferOneRequest=false;
       return new Promise(resolve=>{releaseOldResponse=()=>resolve(responses[key]||[]);});
@@ -783,6 +783,52 @@ const api=vm.runInNewContext(
   assert.ok(urls[1].includes("offset=2"));
   assert.deepEqual(authHeaders,["Bearer test-contract-session-token","Bearer test-contract-session-token"]);
   console.log("Contract catalog UI pagination behavior passed");
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_commercial_catalog_ui_loader_follows_server_pagination_headers():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the commercial pagination behavior test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("async function requestWithMetadata(path,options={}){");
+const end = source.indexOf("\nfunction formData", start);
+assert.ok(start >= 0 && end > start, "shared request helper was not found");
+const code = source.slice(start, end);
+const responses = [
+  {body:[{id:12},{id:11}],headers:{"X-Has-More":"true"}},
+  {body:[{id:10}],headers:{"X-Has-More":"false"}}
+];
+const urls=[];
+const authHeaders=[];
+const context={
+  API:"",sessionToken:"test-commercial-session-token",
+  FormData:class FormDataStub {},URLSearchParams,
+  fetch:async(url,options)=>{
+    urls.push(url);authHeaders.push(options.headers.Authorization);
+    const page=responses.shift();assert.ok(page,"unexpected extra page");
+    return {ok:true,json:async()=>page.body,headers:{get:name=>page.headers[name]??null}};
+  }
+};
+const api=vm.runInNewContext(
+  "(function(){"+code+";return {requestAllCommercial};})()",context
+);
+(async()=>{
+  const rows=await api.requestAllCommercial("/api/commercial/suppliers","co-commercial-ui");
+  assert.equal(JSON.stringify(rows.map(row=>row.id)),"[12,11,10]");
+  assert.equal(urls.length,2);
+  for(const key of ["/api/commercial/suppliers?","company_id=co-commercial-ui","limit=250","offset=0"])assert.ok(urls[0].includes(key),key);
+  assert.ok(urls[1].includes("offset=2"));
+  assert.deepEqual(authHeaders,["Bearer test-commercial-session-token","Bearer test-commercial-session-token"]);
+  console.log("Commercial catalog UI pagination behavior passed");
 })().catch(error=>{console.error(error);process.exit(1)});
 """
     subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)

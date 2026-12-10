@@ -2,15 +2,11 @@
 
 ## Latest verified status — 2026-12-11
 
-- Canonical source branch: `main`.
-- Canonical source commit: `06cd8501fd1aac74ed6e5918cc459a28a3bf4646` (PR #57; merged 2026-12-10 21:03:43 UTC).
-- Main post-merge CI run #711 (`48647042547`) completed successfully on all three jobs: `test`, `postgres-integration` (PostgreSQL 16) and `windows-smoke`.
-- The PostgreSQL 16 job installed project/dev dependencies, bootstrapped database roles, compiled the application and ran `tests/test_postgres_integration.py` plus `tests/test_postgres_contract_assignments.py`; the job succeeded.
-- The Linux job passed pytest, JavaScript syntax checks, Docker image builds, PostgreSQL Compose runtime smoke and source manifest generation/verification.
-- The Windows job passed SQLite tests, launcher/API smoke, self-contained portable EXE build and smoke outside the source checkout.
-- Post-merge artifacts: source bundle ID `16454753755` (376,820 bytes), source manifest ID `16454678867` (6,176 bytes), Windows portable ID `16455893042` (44,410,844 bytes); retained until 2027-01-09.
-- The extracted source archive manifest contains 121 entries; all 121 file hashes verified. Source, manifest and Windows portable ZIPs passed archive integrity checks.
-- PR #57 adds SQLite and PostgreSQL enforcement that the contract lifecycle remains `approved` and `approved_version=current_version` in the same archive-state update, with direct-SQL regression coverage.
+- Canonical main commit: `2c928425092d101eb7d7aa698f90dc744de59b28` (PR #58).
+- Main post-merge CI run #724 (`48650411752`) completed successfully on all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
+- Post-merge source, manifest and Windows portable artifacts passed ZIP integrity and checksum verification: 121/121 source files and 1,510/1,510 Windows portable files matched their manifests.
+- PR #57 enforces current approved-version state at the database archival gate; PR #58 introduced bounded contract catalogue pagination while preserving the previous JSON response.
+- Current Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates
