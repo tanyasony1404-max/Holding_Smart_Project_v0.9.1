@@ -17,11 +17,13 @@ from .audit import write_audit
 router = APIRouter(prefix="/api/commercial", tags=["commercial-affairs"])
 
 
-def _set_catalog_page_headers(response: Response, total: int, limit: int, offset: int) -> None:
+def _set_catalog_page_headers(
+    response: Response, total: int, limit: int, offset: int, row_count: int
+) -> None:
     response.headers["X-Total-Count"] = str(total)
     response.headers["X-Page-Limit"] = str(limit)
     response.headers["X-Page-Offset"] = str(offset)
-    response.headers["X-Has-More"] = "true" if offset + 0 < total else "false"
+    response.headers["X-Has-More"] = "true" if offset + row_count < total else "false"
 
 
 def initialize_commercial() -> None:
@@ -838,8 +840,7 @@ def list_suppliers(
             "SELECT * FROM suppliers WHERE company_id=? ORDER BY name,id LIMIT ? OFFSET ?",
             (company_id, limit, offset),
         ).fetchall()
-        _set_catalog_page_headers(response, total, limit, offset + len(rows))
-        response.headers["X-Page-Offset"] = str(offset)
+        _set_catalog_page_headers(response, total, limit, offset, len(rows))
         return [dict(row) for row in rows]
 
 
@@ -1029,8 +1030,7 @@ def list_rfqs(
                ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?""",
             (company_id, limit, offset),
         ).fetchall()
-        _set_catalog_page_headers(response, total, limit, offset + len(rows))
-        response.headers["X-Page-Offset"] = str(offset)
+        _set_catalog_page_headers(response, total, limit, offset, len(rows))
         return [_decorate_rfq(row) for row in rows]
 
 
@@ -2502,8 +2502,7 @@ def list_purchase_orders(
                ORDER BY p.id DESC LIMIT ? OFFSET ?""",
             (company_id, limit, offset),
         ).fetchall()
-        _set_catalog_page_headers(response, total, limit, offset + len(rows))
-        response.headers["X-Page-Offset"] = str(offset)
+        _set_catalog_page_headers(response, total, limit, offset, len(rows))
         result = []
         for row in rows:
             item = dict(row)
