@@ -2370,7 +2370,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
                            ) VALUES(%s,%s,%s,%s,%s) RETURNING id""",
                         (order.json()["id"],receipt.json()["receipt"]["id"],
                          "RAW-RETURN-OVER-" + suffix,840,"direct SQL over-return guard"),
-                    ).fetchone()["id"]
+                    ).fetchone()[0]
                     admin.execute(
                         """INSERT INTO purchase_order_return_items(
                                order_id,return_id,receipt_item_id,quantity_milli,amount_minor
@@ -2384,7 +2384,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
                                company_id,transfer_number,source_warehouse_id,destination_warehouse_id
                            ) VALUES(%s,%s,%s,%s) RETURNING id""",
                         (company,"RAW-OVER-"+suffix,warehouse.json()["id"],destination.json()["id"]),
-                    ).fetchone()["id"]
+                    ).fetchone()[0]
                     admin.execute(
                         """INSERT INTO stock_transfer_items(
                                company_id,transfer_id,stock_item_id,sku_snapshot,name_snapshot,unit_snapshot,quantity_milli
