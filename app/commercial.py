@@ -134,6 +134,118 @@ def initialize_commercial() -> None:
             UNIQUE(order_id, id)
         );
         """)
+        # Product master data and company-scoped unit conversions are additive.
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS stock_units (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            code TEXT NOT NULL,
+            name TEXT NOT NULL,
+            dimension TEXT NOT NULL CHECK(dimension IN ('count','mass','volume','length','area','time','other')),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id,code),
+            UNIQUE(company_id,id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_stock_units_company_active
+            ON stock_units(company_id,is_active,code);
+        CREATE TABLE IF NOT EXISTS stock_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            sku TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT '',
+            base_unit_id INTEGER NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id,sku),
+            UNIQUE(company_id,id),
+            FOREIGN KEY(company_id,base_unit_id) REFERENCES stock_units(company_id,id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_stock_items_company_active
+            ON stock_items(company_id,is_active,name);
+        CREATE TABLE IF NOT EXISTS stock_item_units (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            stock_item_id INTEGER NOT NULL,
+            unit_id INTEGER NOT NULL,
+            to_base_numerator INTEGER NOT NULL CHECK(to_base_numerator > 0),
+            to_base_denominator INTEGER NOT NULL CHECK(to_base_denominator > 0),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id,stock_item_id,unit_id),
+            UNIQUE(company_id,id,stock_item_id),
+            FOREIGN KEY(company_id,stock_item_id) REFERENCES stock_items(company_id,id),
+            FOREIGN KEY(company_id,unit_id) REFERENCES stock_units(company_id,id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_stock_item_units_item
+            ON stock_item_units(company_id,stock_item_id,is_active);
+        CREATE TRIGGER IF NOT EXISTS validate_stock_item_unit_dimension
+        BEFORE INSERT ON stock_item_units
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1 FROM stock_items i
+                JOIN stock_units base_u ON base_u.id=i.base_unit_id AND base_u.company_id=i.company_id
+                JOIN stock_units selected_u ON selected_u.id=NEW.unit_id AND selected_u.company_id=NEW.company_id
+                WHERE i.id=NEW.stock_item_id AND i.company_id=NEW.company_id
+                  AND base_u.dimension=selected_u.dimension
+            ) THEN RAISE(ABORT,'stock item unit dimension/company mismatch') END;
+        END;
+        """)
+        item_columns = {row["name"] for row in db.execute("PRAGMA table_info(purchase_order_items)")}
+        if "company_id" not in item_columns:
+            db.execute("ALTER TABLE purchase_order_items ADD COLUMN company_id TEXT NOT NULL DEFAULT ''")
+        if "stock_item_id" not in item_columns:
+            db.execute("ALTER TABLE purchase_order_items ADD COLUMN stock_item_id INTEGER")
+        if "stock_item_unit_id" not in item_columns:
+            db.execute("ALTER TABLE purchase_order_items ADD COLUMN stock_item_unit_id INTEGER")
+        db.execute(
+            """UPDATE purchase_order_items SET company_id=(
+                   SELECT company_id FROM purchase_orders WHERE purchase_orders.id=purchase_order_items.order_id
+               ) WHERE company_id='' OR company_id IS NULL"""
+        )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS ix_purchase_order_items_company_stock_item "
+            "ON purchase_order_items(company_id,stock_item_id,order_id)"
+        )
+        db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS validate_purchase_order_stock_reference_insert
+        BEFORE INSERT ON purchase_order_items
+        BEGIN
+            SELECT CASE WHEN NEW.company_id != (
+                SELECT company_id FROM purchase_orders WHERE id=NEW.order_id
+            ) THEN RAISE(ABORT,'purchase order item company mismatch') END;
+            SELECT CASE WHEN (NEW.stock_item_id IS NULL) != (NEW.stock_item_unit_id IS NULL)
+                THEN RAISE(ABORT,'stock item and stock item unit must be supplied together') END;
+            SELECT CASE WHEN NEW.stock_item_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM stock_items i
+                JOIN stock_item_units iu ON iu.company_id=i.company_id AND iu.stock_item_id=i.id
+                JOIN stock_units u ON u.company_id=iu.company_id AND u.id=iu.unit_id
+                WHERE i.id=NEW.stock_item_id AND i.company_id=NEW.company_id AND i.is_active=1
+                  AND iu.id=NEW.stock_item_unit_id AND iu.is_active=1 AND u.is_active=1
+                  AND u.code=NEW.unit
+            ) THEN RAISE(ABORT,'stock item or unit is inactive or outside company') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_purchase_order_stock_reference_update
+        BEFORE UPDATE OF company_id,order_id,stock_item_id,stock_item_unit_id,unit ON purchase_order_items
+        BEGIN
+            SELECT CASE WHEN NEW.company_id != (
+                SELECT company_id FROM purchase_orders WHERE id=NEW.order_id
+            ) THEN RAISE(ABORT,'purchase order item company mismatch') END;
+            SELECT CASE WHEN (NEW.stock_item_id IS NULL) != (NEW.stock_item_unit_id IS NULL)
+                THEN RAISE(ABORT,'stock item and stock item unit must be supplied together') END;
+            SELECT CASE WHEN NEW.stock_item_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM stock_items i
+                JOIN stock_item_units iu ON iu.company_id=i.company_id AND iu.stock_item_id=i.id
+                JOIN stock_units u ON u.company_id=iu.company_id AND u.id=iu.unit_id
+                WHERE i.id=NEW.stock_item_id AND i.company_id=NEW.company_id AND i.is_active=1
+                  AND iu.id=NEW.stock_item_unit_id AND iu.is_active=1 AND u.is_active=1
+                  AND u.code=NEW.unit
+            ) THEN RAISE(ABORT,'stock item or unit is inactive or outside company') END;
+        END;
+        """)
+
         # Forward-compatible SQLite schema adjustments for existing local databases.
         rfq_columns = {row["name"] for row in db.execute("PRAGMA table_info(rfqs)")}
         if "response_due_date" not in rfq_columns:
@@ -264,6 +376,237 @@ def initialize_commercial() -> None:
             ) THEN RAISE(ABORT, 'return item amount mismatch') END;
         END;
         """)
+        # Additive receiving-quality fields. Existing receipts are preserved as
+        # accepted stock; newly recorded receipt lines are explicitly pending.
+        receipt_item_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(purchase_order_receipt_items)")
+        }
+        if "quality_status" not in receipt_item_columns:
+            db.execute(
+                "ALTER TABLE purchase_order_receipt_items ADD COLUMN quality_status TEXT NOT NULL DEFAULT 'accepted' "
+                "CHECK(quality_status IN ('pending','accepted','quarantined','rejected'))"
+            )
+        if "quality_note" not in receipt_item_columns:
+            db.execute(
+                "ALTER TABLE purchase_order_receipt_items ADD COLUMN quality_note TEXT NOT NULL DEFAULT ''"
+            )
+        if "quality_inspected_by" not in receipt_item_columns:
+            db.execute(
+                "ALTER TABLE purchase_order_receipt_items ADD COLUMN quality_inspected_by TEXT"
+            )
+        if "quality_inspected_at" not in receipt_item_columns:
+            db.execute(
+                "ALTER TABLE purchase_order_receipt_items ADD COLUMN quality_inspected_at TEXT"
+            )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS ix_receipt_items_quality_status "
+            "ON purchase_order_receipt_items(order_id,quality_status,receipt_id)"
+        )
+        db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS validate_receipt_item_quality_update
+        BEFORE UPDATE OF quality_status,quality_note,quality_inspected_by,quality_inspected_at
+        ON purchase_order_receipt_items
+        WHEN NEW.quality_status != OLD.quality_status
+        BEGIN
+            SELECT CASE WHEN OLD.quality_status='rejected'
+                THEN RAISE(ABORT,'rejected receipt item quality status is terminal') END;
+            SELECT CASE WHEN NEW.quality_status NOT IN ('accepted','quarantined','rejected')
+                THEN RAISE(ABORT,'invalid receipt item quality transition') END;
+            SELECT CASE WHEN NEW.quality_status IN ('quarantined','rejected') AND length(trim(NEW.quality_note))=0
+                THEN RAISE(ABORT,'quality note is required for quarantine or rejection') END;
+            SELECT CASE WHEN NEW.quality_inspected_by IS NULL OR NEW.quality_inspected_at IS NULL
+                THEN RAISE(ABORT,'quality inspection identity and timestamp are required') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_return_item_quality_disposition
+        BEFORE INSERT ON purchase_order_return_items
+        WHEN COALESCE((
+            SELECT quality_status FROM purchase_order_receipt_items
+            WHERE id=NEW.receipt_item_id AND order_id=NEW.order_id
+        ),'') NOT IN ('accepted','rejected')
+        BEGIN
+            SELECT RAISE(ABORT,'supplier return requires an accepted or rejected quality disposition');
+        END;
+        """)
+        # Internal warehouse transfers are immutable, company-scoped stock movements.
+        db.executescript("""
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_warehouses_company_id
+            ON warehouses(company_id,id);
+        CREATE TABLE IF NOT EXISTS stock_transfers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            transfer_number TEXT NOT NULL,
+            source_warehouse_id INTEGER NOT NULL,
+            destination_warehouse_id INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'posted' CHECK(status='posted'),
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id,transfer_number),
+            UNIQUE(company_id,id),
+            CHECK(source_warehouse_id <> destination_warehouse_id),
+            FOREIGN KEY(company_id,source_warehouse_id) REFERENCES warehouses(company_id,id),
+            FOREIGN KEY(company_id,destination_warehouse_id) REFERENCES warehouses(company_id,id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_stock_transfers_company_created
+            ON stock_transfers(company_id,created_at,id);
+        CREATE TABLE IF NOT EXISTS stock_transfer_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            transfer_id INTEGER NOT NULL,
+            stock_item_id INTEGER NOT NULL,
+            sku_snapshot TEXT NOT NULL,
+            name_snapshot TEXT NOT NULL,
+            unit_snapshot TEXT NOT NULL,
+            quantity_milli INTEGER NOT NULL CHECK(quantity_milli > 0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id,transfer_id,stock_item_id),
+            FOREIGN KEY(company_id,transfer_id) REFERENCES stock_transfers(company_id,id),
+            FOREIGN KEY(company_id,stock_item_id) REFERENCES stock_items(company_id,id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_stock_transfer_items_item
+            ON stock_transfer_items(company_id,stock_item_id,transfer_id);
+
+        CREATE TRIGGER IF NOT EXISTS validate_stock_transfer_header_insert
+        BEFORE INSERT ON stock_transfers
+        BEGIN
+            SELECT CASE WHEN NEW.source_warehouse_id=NEW.destination_warehouse_id
+                THEN RAISE(ABORT,'source and destination warehouse must differ') END;
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1 FROM warehouses a JOIN warehouses b
+                  ON b.id=NEW.destination_warehouse_id AND b.company_id=NEW.company_id
+                WHERE a.id=NEW.source_warehouse_id AND a.company_id=NEW.company_id
+                  AND a.is_active=1 AND b.is_active=1
+            ) THEN RAISE(ABORT,'transfer warehouses must be active and belong to company') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_header_update
+        BEFORE UPDATE ON stock_transfers
+        BEGIN
+            SELECT RAISE(ABORT,'posted stock transfers are immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_header_delete
+        BEFORE DELETE ON stock_transfers
+        BEGIN
+            SELECT RAISE(ABORT,'posted stock transfers are immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_stock_transfer_item_insert
+        BEFORE INSERT ON stock_transfer_items
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1 FROM stock_transfers t JOIN stock_items i
+                  ON i.company_id=t.company_id AND i.id=NEW.stock_item_id AND i.is_active=1
+                WHERE t.id=NEW.transfer_id AND t.company_id=NEW.company_id
+                  AND t.status='posted'
+            ) THEN RAISE(ABORT,'transfer item/company/catalog mismatch') END;
+            SELECT CASE WHEN NEW.quantity_milli > (
+                COALESCE((
+                    SELECT SUM(CASE WHEN ri.quality_status='accepted' THEN
+                        (CASE WHEN iu.id IS NULL THEN ri.quantity_milli
+                              ELSE CAST(ROUND(1.0*ri.quantity_milli*iu.to_base_numerator/iu.to_base_denominator) AS INTEGER) END)
+                        -(CASE WHEN iu.id IS NULL THEN COALESCE(ret.returned_quantity_milli,0)
+                               ELSE CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)*iu.to_base_numerator/iu.to_base_denominator) AS INTEGER) END)
+                        ELSE 0 END)
+                    FROM purchase_order_receipt_items ri
+                    JOIN purchase_order_receipts r ON r.id=ri.receipt_id AND r.order_id=ri.order_id
+                    JOIN purchase_order_items oi ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+                    LEFT JOIN stock_item_units iu ON iu.id=oi.stock_item_unit_id
+                         AND iu.company_id=oi.company_id AND iu.stock_item_id=oi.stock_item_id
+                    LEFT JOIN (
+                        SELECT receipt_item_id,SUM(quantity_milli) AS returned_quantity_milli
+                        FROM purchase_order_return_items GROUP BY receipt_item_id
+                    ) ret ON ret.receipt_item_id=ri.id
+                    WHERE r.warehouse_id=(SELECT source_warehouse_id FROM stock_transfers WHERE id=NEW.transfer_id)
+                      AND oi.stock_item_id=NEW.stock_item_id
+                ),0)
+                + COALESCE((
+                    SELECT SUM(CASE WHEN t.destination_warehouse_id=x.source_warehouse_id THEN ti.quantity_milli
+                                    ELSE -ti.quantity_milli END)
+                    FROM stock_transfer_items ti JOIN stock_transfers t
+                      ON t.id=ti.transfer_id AND t.company_id=ti.company_id
+                    JOIN (SELECT source_warehouse_id FROM stock_transfers WHERE id=NEW.transfer_id) x
+                      ON t.source_warehouse_id=x.source_warehouse_id OR t.destination_warehouse_id=x.source_warehouse_id
+                    WHERE ti.company_id=NEW.company_id AND ti.stock_item_id=NEW.stock_item_id
+                      AND t.status='posted'
+                ),0)
+            ) THEN RAISE(ABORT,'insufficient available stock for warehouse transfer') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_item_update
+        BEFORE UPDATE ON stock_transfer_items
+        BEGIN
+            SELECT RAISE(ABORT,'posted stock transfer items are immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_item_delete
+        BEFORE DELETE ON stock_transfer_items
+        BEGIN
+            SELECT RAISE(ABORT,'posted stock transfer items are immutable');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS prevent_quality_reclassification_after_transfer
+        BEFORE UPDATE OF quality_status ON purchase_order_receipt_items
+        WHEN OLD.quality_status='accepted' AND NEW.quality_status IN ('quarantined','rejected')
+        AND EXISTS (
+            SELECT 1 FROM purchase_order_receipts r
+            JOIN purchase_order_items oi ON oi.order_id=r.order_id
+            JOIN stock_transfers t ON t.source_warehouse_id=r.warehouse_id
+               AND t.company_id=(SELECT company_id FROM stock_items WHERE id=oi.stock_item_id)
+               AND t.status='posted'
+            JOIN stock_transfer_items ti ON ti.transfer_id=t.id AND ti.company_id=t.company_id
+               AND ti.stock_item_id=oi.stock_item_id
+            WHERE r.id=OLD.receipt_id AND r.order_id=OLD.order_id
+              AND oi.id=OLD.order_item_id AND oi.stock_item_id IS NOT NULL
+        )
+        BEGIN
+            SELECT RAISE(ABORT,'accepted stock cannot be reclassified after transfer without lot traceability');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS validate_return_item_available_stock
+        BEFORE INSERT ON purchase_order_return_items
+        WHEN EXISTS (
+            SELECT 1
+            FROM purchase_order_receipt_items ri
+            JOIN purchase_order_receipts r ON r.id=ri.receipt_id AND r.order_id=ri.order_id
+            JOIN purchase_order_items oi ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+            LEFT JOIN stock_item_units iu ON iu.id=oi.stock_item_unit_id
+                 AND iu.company_id=oi.company_id AND iu.stock_item_id=oi.stock_item_id
+            WHERE ri.id=NEW.receipt_item_id AND ri.order_id=NEW.order_id
+              AND ri.quality_status='accepted' AND oi.stock_item_id IS NOT NULL
+              AND CAST(ROUND(1.0*NEW.quantity_milli*COALESCE(iu.to_base_numerator,1)
+                             /COALESCE(iu.to_base_denominator,1)) AS INTEGER) > (
+                COALESCE((
+                    SELECT SUM(CASE WHEN accepted.quality_status='accepted' THEN
+                        (CASE WHEN unit_link.id IS NULL THEN accepted.quantity_milli
+                              ELSE CAST(ROUND(1.0*accepted.quantity_milli*unit_link.to_base_numerator/unit_link.to_base_denominator) AS INTEGER) END)
+                        -(CASE WHEN unit_link.id IS NULL THEN COALESCE(ret.returned_quantity_milli,0)
+                               ELSE CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)*unit_link.to_base_numerator/unit_link.to_base_denominator) AS INTEGER) END)
+                        ELSE 0 END)
+                    FROM purchase_order_receipt_items accepted
+                    JOIN purchase_order_receipts accepted_receipt
+                      ON accepted_receipt.id=accepted.receipt_id AND accepted_receipt.order_id=accepted.order_id
+                    JOIN purchase_order_items accepted_order_item
+                      ON accepted_order_item.id=accepted.order_item_id AND accepted_order_item.order_id=accepted.order_id
+                    LEFT JOIN stock_item_units unit_link ON unit_link.id=accepted_order_item.stock_item_unit_id
+                         AND unit_link.company_id=accepted_order_item.company_id
+                         AND unit_link.stock_item_id=accepted_order_item.stock_item_id
+                    LEFT JOIN (
+                        SELECT receipt_item_id,SUM(quantity_milli) AS returned_quantity_milli
+                        FROM purchase_order_return_items GROUP BY receipt_item_id
+                    ) ret ON ret.receipt_item_id=accepted.id
+                    WHERE accepted_receipt.warehouse_id=r.warehouse_id
+                      AND accepted_order_item.stock_item_id=oi.stock_item_id
+                ),0)
+                + COALESCE((
+                    SELECT SUM(CASE WHEN t.destination_warehouse_id=r.warehouse_id
+                                    THEN ti.quantity_milli ELSE -ti.quantity_milli END)
+                    FROM stock_transfer_items ti JOIN stock_transfers t
+                      ON t.id=ti.transfer_id AND t.company_id=ti.company_id
+                    WHERE t.company_id=oi.company_id AND t.status='posted'
+                      AND ti.stock_item_id=oi.stock_item_id
+                      AND (t.source_warehouse_id=r.warehouse_id OR t.destination_warehouse_id=r.warehouse_id)
+                ),0)
+              )
+        )
+        BEGIN
+            SELECT RAISE(ABORT,'supplier return exceeds accepted stock remaining in receipt warehouse');
+        END;
+        """)
 
 
 class SupplierCreate(BaseModel):
@@ -315,10 +658,12 @@ class PurchaseOrderCreate(BaseModel):
 class PurchaseOrderItemCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
     item_number: str = Field(min_length=1, max_length=80)
-    description: str = Field(min_length=1, max_length=500)
+    description: str = Field(default="", max_length=500)
     quantity_milli: int = Field(gt=0)
-    unit: str = Field(min_length=1, max_length=40)
+    unit: str = Field(default="", max_length=40)
     unit_price_minor: int = Field(ge=0)
+    stock_item_id: int | None = Field(default=None, gt=0)
+    stock_item_unit_id: int | None = Field(default=None, gt=0)
 
 
 def _line_total_minor(quantity_milli: int, unit_price_minor: int) -> int:
@@ -327,7 +672,10 @@ def _line_total_minor(quantity_milli: int, unit_price_minor: int) -> int:
 
 
 def _unique_error(exc: Exception, message: str):
-    if "UNIQUE constraint failed" in str(exc):
+    detail = str(exc).lower()
+    if ("unique constraint failed" in detail
+            or "duplicate key value violates unique constraint" in detail
+            or getattr(exc, "sqlstate", None) == "23505"):
         raise HTTPException(409, message) from exc
     raise exc
 
@@ -735,6 +1083,43 @@ def add_purchase_order_item(
             raise HTTPException(404, "سفارش خرید یافت نشد")
         if order["status"] != "draft":
             raise HTTPException(409, "اقلام فقط پیش از صدور سفارش قابل افزودن هستند")
+
+        description = payload.description
+        unit = payload.unit
+        stock_item_unit_id = payload.stock_item_unit_id
+        if payload.stock_item_id is not None:
+            if stock_item_unit_id is None:
+                base_unit = db.execute(
+                    """SELECT iu.id FROM stock_item_units iu
+                       JOIN stock_items i ON i.id=iu.stock_item_id AND i.company_id=iu.company_id
+                       WHERE i.id=? AND i.company_id=? AND i.is_active=1
+                         AND iu.unit_id=i.base_unit_id AND iu.is_active=1""",
+                    (payload.stock_item_id, payload.company_id),
+                ).fetchone()
+                if base_unit is None:
+                    raise HTTPException(404, "کالای فعال یا واحد پایهٔ آن یافت نشد")
+                stock_item_unit_id = int(base_unit["id"])
+            master = db.execute(
+                """SELECT i.id,i.name,i.is_active,iu.id AS stock_item_unit_id,
+                          iu.is_active AS unit_is_active,u.code AS unit_code
+                   FROM stock_items i
+                   JOIN stock_item_units iu
+                     ON iu.company_id=i.company_id AND iu.stock_item_id=i.id
+                   JOIN stock_units u ON u.company_id=iu.company_id AND u.id=iu.unit_id
+                   WHERE i.id=? AND i.company_id=? AND iu.id=?""",
+                (payload.stock_item_id, payload.company_id, stock_item_unit_id),
+            ).fetchone()
+            if master is None:
+                raise HTTPException(404, "واحد انتخاب‌شده متعلق به این کالا و شرکت نیست")
+            if not master["is_active"] or not master["unit_is_active"]:
+                raise HTTPException(409, "کالا یا واحد انتخاب‌شده غیرفعال است")
+            description = master["name"]
+            unit = master["unit_code"]
+        elif stock_item_unit_id is not None:
+            raise HTTPException(422, "انتخاب واحد کالایی بدون انتخاب کالا مجاز نیست")
+        elif not description.strip() or not unit.strip():
+            raise HTTPException(422, "برای قلم آزاد، شرح و واحد الزامی است")
+
         line_total = _line_total_minor(payload.quantity_milli, payload.unit_price_minor)
         current_total = db.execute(
             "SELECT COALESCE(SUM(line_total_minor),0) AS total FROM purchase_order_items WHERE order_id=?",
@@ -745,12 +1130,13 @@ def add_purchase_order_item(
         try:
             cur = db.execute(
                 """INSERT INTO purchase_order_items(
-                       order_id,item_number,description,quantity_milli,unit,
+                       order_id,company_id,stock_item_id,stock_item_unit_id,
+                       item_number,description,quantity_milli,unit,
                        unit_price_minor,line_total_minor
-                   ) VALUES(?,?,?,?,?,?,?)""",
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    order_id, payload.item_number, payload.description,
-                    payload.quantity_milli, payload.unit,
+                    order_id, payload.company_id, payload.stock_item_id, stock_item_unit_id,
+                    payload.item_number, description, payload.quantity_milli, unit,
                     payload.unit_price_minor, line_total,
                 ),
             )
@@ -763,7 +1149,8 @@ def add_purchase_order_item(
             details={
                 "order_id": order_id, "item_number": payload.item_number,
                 "quantity_milli": payload.quantity_milli,
-                "unit": payload.unit, "line_total_minor": line_total,
+                "unit": unit, "line_total_minor": line_total,
+                "stock_item_id": payload.stock_item_id,
             },
         )
         return dict(
@@ -859,6 +1246,51 @@ class WarehouseCreate(BaseModel):
     is_default: bool = False
 
 
+class StockUnitCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    code: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
+    name: str = Field(min_length=1, max_length=120)
+    dimension: str = Field(pattern=r"^(count|mass|volume|length|area|time|other)$")
+
+
+class StockItemCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    sku: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=240)
+    description: str = Field(default="", max_length=2000)
+    category: str = Field(default="", max_length=120)
+    base_unit_id: int = Field(gt=0)
+
+
+class StockItemPatch(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    name: str | None = Field(default=None, min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=2000)
+    category: str | None = Field(default=None, max_length=120)
+    is_active: bool | None = None
+
+
+class StockItemUnitCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    unit_id: int = Field(gt=0)
+    to_base_numerator: int = Field(gt=0, le=1000000000)
+    to_base_denominator: int = Field(gt=0, le=1000000000)
+
+
+class StockTransferItemCreate(BaseModel):
+    stock_item_id: int = Field(gt=0)
+    quantity_milli: int = Field(gt=0, le=9000000000000000)
+
+
+class StockTransferCreate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    transfer_number: str = Field(min_length=1, max_length=100)
+    source_warehouse_id: int = Field(gt=0)
+    destination_warehouse_id: int = Field(gt=0)
+    notes: str = Field(default="", max_length=4000)
+    items: list[StockTransferItemCreate] = Field(min_length=1, max_length=200)
+
+
 class PurchaseReceiptItemCreate(BaseModel):
     order_item_id: int = Field(gt=0)
     quantity_milli: int = Field(gt=0)
@@ -873,9 +1305,15 @@ class PurchaseReceiptCreate(BaseModel):
     items: list[PurchaseReceiptItemCreate] = Field(min_length=1)
 
 
+class ReceiptQualityUpdate(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    quality_status: str = Field(pattern=r"^(accepted|quarantined|rejected)$")
+    note: str = Field(default="", max_length=2000)
+
+
 class PurchaseReturnItemCreate(BaseModel):
     receipt_item_id: int = Field(gt=0)
-    quantity_milli: int = Field(gt=0)
+    quantity_milli: int = Field(gt=0, le=9000000000000000)
 
 
 class PurchaseReturnCreate(BaseModel):
@@ -884,6 +1322,219 @@ class PurchaseReturnCreate(BaseModel):
     amount_minor: int = Field(gt=0)
     reason: str = Field(min_length=1, max_length=4000)
     items: list[PurchaseReturnItemCreate] = Field(min_length=1)
+
+
+@router.post("/stock-units", status_code=201)
+def create_stock_unit(payload: StockUnitCreate, actor: dict | None = Depends(current_actor_optional)):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "manager")
+        try:
+            cur = db.execute(
+                "INSERT INTO stock_units(company_id,code,name,dimension) VALUES(?,?,?,?)",
+                (payload.company_id, payload.code.strip().upper(), payload.name.strip(), payload.dimension),
+            )
+        except Exception as exc:
+            _unique_error(exc, "کد واحد اندازه‌گیری در این شرکت تکراری است")
+        unit = dict(db.execute("SELECT * FROM stock_units WHERE id=?", (cur.lastrowid,)).fetchone())
+        write_audit(
+            db, company_id=payload.company_id, actor=actor, entity_type="stock_unit",
+            entity_id=cur.lastrowid, action="stock_unit.created",
+            details={"code": unit["code"], "dimension": unit["dimension"]},
+        )
+        return unit
+
+
+@router.get("/stock-units")
+def list_stock_units(
+    company_id: str, active_only: bool = True, actor: dict | None = Depends(current_actor_optional)
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        where = " AND is_active=1" if active_only else ""
+        rows = db.execute(
+            f"SELECT * FROM stock_units WHERE company_id=?{where} ORDER BY code,id",
+            (company_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@router.post("/stock-items", status_code=201)
+def create_stock_item(payload: StockItemCreate, actor: dict | None = Depends(current_actor_optional)):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        unit = db.execute(
+            "SELECT id FROM stock_units WHERE id=? AND company_id=? AND is_active=1",
+            (payload.base_unit_id, payload.company_id),
+        ).fetchone()
+        if unit is None:
+            raise HTTPException(404, "واحد پایه در شرکت انتخاب‌شده یافت نشد یا غیرفعال است")
+        try:
+            cur = db.execute(
+                """INSERT INTO stock_items(company_id,sku,name,description,category,base_unit_id)
+                   VALUES(?,?,?,?,?,?)""",
+                (payload.company_id, payload.sku.strip().upper(), payload.name.strip(),
+                 payload.description, payload.category, payload.base_unit_id),
+            )
+        except Exception as exc:
+            _unique_error(exc, "شناسه کالا (SKU) در این شرکت تکراری است")
+        stock_item_id = cur.lastrowid
+        # Capture the product identity before any subsequent insert changes PostgreSQL LASTVAL().
+        db.execute(
+            """INSERT INTO stock_item_units(
+                   company_id,stock_item_id,unit_id,to_base_numerator,to_base_denominator,is_active
+               ) VALUES(?,?,?,1,1,1)""",
+            (payload.company_id, stock_item_id, payload.base_unit_id),
+        )
+        item = db.execute(
+            """SELECT i.*,u.code AS base_unit_code,u.name AS base_unit_name
+               FROM stock_items i JOIN stock_units u
+                 ON u.id=i.base_unit_id AND u.company_id=i.company_id
+               WHERE i.id=? AND i.company_id=?""",
+            (stock_item_id, payload.company_id),
+        ).fetchone()
+        write_audit(
+            db, company_id=payload.company_id, actor=actor, entity_type="stock_item",
+            entity_id=stock_item_id, action="stock_item.created",
+            details={"sku": payload.sku.strip().upper(), "base_unit_id": payload.base_unit_id},
+        )
+        return dict(item)
+
+
+@router.get("/stock-items")
+def list_stock_items(
+    company_id: str, active_only: bool = True, actor: dict | None = Depends(current_actor_optional)
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        where = " AND i.is_active=1" if active_only else ""
+        rows = db.execute(
+            f"""SELECT i.*,u.code AS base_unit_code,u.name AS base_unit_name,u.dimension AS base_unit_dimension
+                FROM stock_items i JOIN stock_units u
+                  ON u.id=i.base_unit_id AND u.company_id=i.company_id
+                WHERE i.company_id=?{where} ORDER BY i.sku,i.id""",
+            (company_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+@router.patch("/stock-items/{stock_item_id}")
+def update_stock_item(
+    stock_item_id: int, payload: StockItemPatch, actor: dict | None = Depends(current_actor_optional)
+):
+    changes = payload.model_dump(exclude={"company_id"}, exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "حداقل یک فیلد برای تغییر لازم است")
+    allowed = {"name", "description", "category", "is_active"}
+    if set(changes) - allowed:
+        raise HTTPException(422, "فیلد غیرمجاز برای ویرایش کالا")
+    if "is_active" in changes:
+        changes["is_active"] = 1 if changes["is_active"] else 0
+    assignments = ",".join(f"{column}=?" for column in changes)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        existing = db.execute(
+            "SELECT id,sku FROM stock_items WHERE id=? AND company_id=?",
+            (stock_item_id, payload.company_id),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(404, "کالا در شرکت انتخاب‌شده یافت نشد")
+        params = [*changes.values(), stock_item_id, payload.company_id]
+        db.execute(
+            f"UPDATE stock_items SET {assignments} WHERE id=? AND company_id=?", params
+        )
+        write_audit(
+            db, company_id=payload.company_id, actor=actor, entity_type="stock_item",
+            entity_id=stock_item_id, action="stock_item.updated",
+            details={"changed_fields": sorted(changes), "is_active": changes.get("is_active")},
+        )
+        return dict(db.execute(
+            """SELECT i.*,u.code AS base_unit_code,u.name AS base_unit_name
+               FROM stock_items i JOIN stock_units u
+                 ON u.id=i.base_unit_id AND u.company_id=i.company_id
+               WHERE i.id=? AND i.company_id=?""",
+            (stock_item_id, payload.company_id),
+        ).fetchone())
+
+
+@router.post("/stock-items/{stock_item_id}/units", status_code=201)
+def add_stock_item_unit(
+    stock_item_id: int, payload: StockItemUnitCreate, actor: dict | None = Depends(current_actor_optional)
+):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        item = db.execute(
+            """SELECT i.id,i.is_active,base_u.dimension AS base_dimension
+               FROM stock_items i JOIN stock_units base_u
+                 ON base_u.id=i.base_unit_id AND base_u.company_id=i.company_id
+               WHERE i.id=? AND i.company_id=?""",
+            (stock_item_id, payload.company_id),
+        ).fetchone()
+        unit = db.execute(
+            "SELECT id,code,dimension,is_active FROM stock_units WHERE id=? AND company_id=?",
+            (payload.unit_id, payload.company_id),
+        ).fetchone()
+        if item is None or unit is None:
+            raise HTTPException(404, "کالا یا واحد در شرکت انتخاب‌شده یافت نشد")
+        if not item["is_active"] or not unit["is_active"]:
+            raise HTTPException(409, "کالا و واحد باید فعال باشند")
+        if item["base_dimension"] != unit["dimension"]:
+            raise HTTPException(422, "واحد انتخاب‌شده با بُعد واحد پایه هم‌خوانی ندارد")
+        try:
+            cur = db.execute(
+                """INSERT INTO stock_item_units(
+                       company_id,stock_item_id,unit_id,to_base_numerator,to_base_denominator
+                   ) VALUES(?,?,?,?,?)""",
+                (payload.company_id, stock_item_id, payload.unit_id,
+                 payload.to_base_numerator, payload.to_base_denominator),
+            )
+        except Exception as exc:
+            _unique_error(exc, "این واحد برای کالا قبلاً تعریف شده است")
+        row = db.execute(
+            """SELECT iu.*,u.code AS unit_code,u.name AS unit_name,u.dimension
+               FROM stock_item_units iu JOIN stock_units u
+                 ON u.id=iu.unit_id AND u.company_id=iu.company_id
+               WHERE iu.id=? AND iu.company_id=?""",
+            (cur.lastrowid, payload.company_id),
+        ).fetchone()
+        write_audit(
+            db, company_id=payload.company_id, actor=actor, entity_type="stock_item_unit",
+            entity_id=cur.lastrowid, action="stock_item.unit_added",
+            details={"stock_item_id": stock_item_id, "unit_id": payload.unit_id,
+                     "to_base_numerator": payload.to_base_numerator,
+                     "to_base_denominator": payload.to_base_denominator},
+        )
+        return dict(row)
+
+
+@router.get("/stock-items/{stock_item_id}/units")
+def list_stock_item_units(
+    stock_item_id: int, company_id: str, active_only: bool = True,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        item = db.execute(
+            "SELECT id,base_unit_id FROM stock_items WHERE id=? AND company_id=?",
+            (stock_item_id, company_id),
+        ).fetchone()
+        if item is None:
+            raise HTTPException(404, "کالا در شرکت انتخاب‌شده یافت نشد")
+        where = " AND iu.is_active=1 AND u.is_active=1" if active_only else ""
+        rows = db.execute(
+            f"""SELECT iu.id,iu.stock_item_id,iu.unit_id,iu.to_base_numerator,iu.to_base_denominator,
+                       iu.is_active,u.code AS unit_code,u.name AS unit_name,u.dimension,
+                       CASE WHEN iu.unit_id=? THEN 1 ELSE 0 END AS is_base
+                FROM stock_item_units iu JOIN stock_units u
+                  ON u.id=iu.unit_id AND u.company_id=iu.company_id
+                WHERE iu.company_id=? AND iu.stock_item_id=?{where}
+                ORDER BY is_base DESC,u.code,iu.id""",
+            (item["base_unit_id"], company_id, stock_item_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 
 @router.post("/warehouses", status_code=201)
@@ -928,42 +1579,308 @@ def list_warehouses(company_id: str, actor: dict | None = Depends(current_actor_
         return [dict(row) for row in rows]
 
 
+def _warehouse_inventory_rows(db, company_id: str, warehouse_id: int | None = None) -> list[dict]:
+    parameters: list[object] = [company_id]
+    warehouse_filter = ""
+    if warehouse_id is not None:
+        warehouse_filter = " AND w.id=?"
+        parameters.append(warehouse_id)
+    base_rows = db.execute(
+        f"""SELECT w.id AS warehouse_id,w.warehouse_code,w.name AS warehouse_name,
+                   si.id AS stock_item_id,
+                   COALESCE(si.sku,oi.item_number) AS item_number,
+                   COALESCE(si.name,oi.description) AS description,
+                   COALESCE(base_u.code,oi.unit) AS unit,
+                   SUM(CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                            /item_u.to_base_denominator) AS BIGINT) END)
+                       AS received_quantity_milli,
+                   SUM(CASE WHEN item_u.id IS NULL THEN COALESCE(ret.returned_quantity_milli,0)
+                            ELSE CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)
+                                            *item_u.to_base_numerator/item_u.to_base_denominator) AS BIGINT) END)
+                       AS returned_quantity_milli,
+                   SUM(CASE WHEN ri.quality_status='accepted' THEN
+                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                            /item_u.to_base_denominator) AS BIGINT) END
+                       ELSE 0 END) AS accepted_quantity_milli,
+                   SUM(CASE WHEN ri.quality_status='pending' THEN
+                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                            /item_u.to_base_denominator) AS BIGINT) END
+                       ELSE 0 END) AS pending_quality_quantity_milli,
+                   SUM(CASE WHEN ri.quality_status='quarantined' THEN
+                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                            /item_u.to_base_denominator) AS BIGINT) END
+                       ELSE 0 END) AS quarantined_quantity_milli,
+                   SUM(CASE WHEN ri.quality_status='rejected' THEN
+                       CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
+                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                         /item_u.to_base_denominator) AS BIGINT) END
+                       ELSE 0 END) AS rejected_quantity_milli,
+                   SUM(CASE WHEN ri.quality_status='accepted' THEN
+                       CASE WHEN item_u.id IS NULL
+                            THEN ri.quantity_milli-COALESCE(ret.returned_quantity_milli,0)
+                            ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
+                                           /item_u.to_base_denominator) AS BIGINT)
+                               - CAST(ROUND(1.0*COALESCE(ret.returned_quantity_milli,0)
+                                           *item_u.to_base_numerator/item_u.to_base_denominator) AS BIGINT) END
+                       ELSE 0 END) AS on_hand_quantity_milli
+            FROM warehouses w
+            JOIN purchase_orders p ON p.company_id=w.company_id
+            JOIN purchase_order_receipts r ON r.order_id=p.id AND r.warehouse_id=w.id
+            JOIN purchase_order_receipt_items ri ON ri.order_id=p.id AND ri.receipt_id=r.id
+            JOIN purchase_order_items oi ON oi.order_id=p.id AND oi.id=ri.order_item_id
+            LEFT JOIN stock_items si ON si.id=oi.stock_item_id AND si.company_id=oi.company_id
+            LEFT JOIN stock_item_units item_u ON item_u.id=oi.stock_item_unit_id
+                 AND item_u.company_id=oi.company_id AND item_u.stock_item_id=oi.stock_item_id
+            LEFT JOIN stock_units base_u ON base_u.id=si.base_unit_id AND base_u.company_id=si.company_id
+            LEFT JOIN (
+                SELECT receipt_item_id,SUM(quantity_milli) AS returned_quantity_milli
+                FROM purchase_order_return_items GROUP BY receipt_item_id
+            ) ret ON ret.receipt_item_id=ri.id
+            WHERE w.company_id=?{warehouse_filter}
+            GROUP BY w.id,w.warehouse_code,w.name,si.id,si.sku,si.name,base_u.code,
+                     CASE WHEN si.id IS NULL THEN oi.id ELSE 0 END,
+                     CASE WHEN si.id IS NULL THEN oi.item_number ELSE '' END,
+                     CASE WHEN si.id IS NULL THEN oi.description ELSE '' END,
+                     CASE WHEN si.id IS NULL THEN oi.unit ELSE '' END
+            ORDER BY w.warehouse_code,COALESCE(si.sku,oi.item_number),si.id""",
+        parameters,
+    ).fetchall()
+    rows = [dict(row) for row in base_rows]
+
+    transfer_parameters: list[object] = [company_id, company_id]
+    transfer_warehouse_filter = ""
+    if warehouse_id is not None:
+        transfer_warehouse_filter = " AND movement.warehouse_id=?"
+        transfer_parameters.append(warehouse_id)
+    movement_rows = db.execute(
+        f"""SELECT movement.warehouse_id,movement.stock_item_id,
+                   SUM(movement.transferred_in) AS transferred_in_quantity_milli,
+                   SUM(movement.transferred_out) AS transferred_out_quantity_milli,
+                   w.warehouse_code,w.name AS warehouse_name,
+                   i.sku AS item_number,i.name AS description,u.code AS unit
+            FROM (
+                SELECT t.destination_warehouse_id AS warehouse_id,ti.stock_item_id,
+                       ti.quantity_milli AS transferred_in,0 AS transferred_out
+                FROM stock_transfer_items ti JOIN stock_transfers t
+                  ON t.id=ti.transfer_id AND t.company_id=ti.company_id
+                WHERE t.company_id=? AND t.status='posted'
+                UNION ALL
+                SELECT t.source_warehouse_id AS warehouse_id,ti.stock_item_id,
+                       0 AS transferred_in,ti.quantity_milli AS transferred_out
+                FROM stock_transfer_items ti JOIN stock_transfers t
+                  ON t.id=ti.transfer_id AND t.company_id=ti.company_id
+                WHERE t.company_id=? AND t.status='posted'
+            ) movement
+            JOIN warehouses w ON w.id=movement.warehouse_id AND w.company_id=?
+            JOIN stock_items i ON i.id=movement.stock_item_id AND i.company_id=w.company_id
+            JOIN stock_units u ON u.id=i.base_unit_id AND u.company_id=i.company_id
+            WHERE 1=1{transfer_warehouse_filter}
+            GROUP BY movement.warehouse_id,movement.stock_item_id,w.warehouse_code,w.name,
+                     i.sku,i.name,u.code""",
+        [*transfer_parameters[:2], company_id, *transfer_parameters[2:]],
+    ).fetchall()
+
+    by_key: dict[tuple[int, int], dict] = {}
+    for row in rows:
+        row.setdefault("transferred_in_quantity_milli", 0)
+        row.setdefault("transferred_out_quantity_milli", 0)
+        if row["stock_item_id"] is not None:
+            by_key[(int(row["warehouse_id"]), int(row["stock_item_id"]))] = row
+    for movement in movement_rows:
+        key = (int(movement["warehouse_id"]), int(movement["stock_item_id"]))
+        target = by_key.get(key)
+        if target is None:
+            target = {
+                "warehouse_id": int(movement["warehouse_id"]),
+                "warehouse_code": movement["warehouse_code"],
+                "warehouse_name": movement["warehouse_name"],
+                "stock_item_id": int(movement["stock_item_id"]),
+                "item_number": movement["item_number"],
+                "description": movement["description"],
+                "unit": movement["unit"],
+                "received_quantity_milli": 0,
+                "returned_quantity_milli": 0,
+                "accepted_quantity_milli": 0,
+                "pending_quality_quantity_milli": 0,
+                "quarantined_quantity_milli": 0,
+                "rejected_quantity_milli": 0,
+                "on_hand_quantity_milli": 0,
+                "transferred_in_quantity_milli": 0,
+                "transferred_out_quantity_milli": 0,
+            }
+            rows.append(target)
+            by_key[key] = target
+        target["transferred_in_quantity_milli"] += int(movement["transferred_in_quantity_milli"] or 0)
+        target["transferred_out_quantity_milli"] += int(movement["transferred_out_quantity_milli"] or 0)
+        target["on_hand_quantity_milli"] = (
+            int(target["on_hand_quantity_milli"] or 0)
+            + int(movement["transferred_in_quantity_milli"] or 0)
+            - int(movement["transferred_out_quantity_milli"] or 0)
+        )
+    return rows
+
+
 @router.get("/inventory")
 def list_inventory(
     company_id: str,
     warehouse_id: int | None = Query(default=None, gt=0),
     actor: dict | None = Depends(current_actor_optional),
 ):
-    """Net stock by warehouse and purchase-order item, after supplier returns."""
+    """Net stock by warehouse, after supplier returns and immutable internal transfers."""
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
-        parameters: list[object] = [company_id]
-        warehouse_filter = ""
-        if warehouse_id is not None:
-            warehouse_filter = " AND w.id=?"
-            parameters.append(warehouse_id)
-        rows = db.execute(
-            f"""SELECT w.id AS warehouse_id,w.warehouse_code,w.name AS warehouse_name,
-                       oi.id AS order_item_id,oi.item_number,oi.description,oi.unit,
-                       SUM(ri.quantity_milli) AS received_quantity_milli,
-                       SUM(COALESCE(ret.returned_quantity_milli,0)) AS returned_quantity_milli,
-                       SUM(ri.quantity_milli-COALESCE(ret.returned_quantity_milli,0))
-                           AS on_hand_quantity_milli
-                FROM warehouses w
-                JOIN purchase_orders p ON p.company_id=w.company_id
-                JOIN purchase_order_receipts r ON r.order_id=p.id AND r.warehouse_id=w.id
-                JOIN purchase_order_receipt_items ri ON ri.order_id=p.id AND ri.receipt_id=r.id
-                JOIN purchase_order_items oi ON oi.order_id=p.id AND oi.id=ri.order_item_id
-                LEFT JOIN (
-                    SELECT receipt_item_id,SUM(quantity_milli) AS returned_quantity_milli
-                    FROM purchase_order_return_items GROUP BY receipt_item_id
-                ) ret ON ret.receipt_item_id=ri.id
-                WHERE w.company_id=?{warehouse_filter}
-                GROUP BY w.id,w.warehouse_code,w.name,oi.id,oi.item_number,oi.description,oi.unit
-                ORDER BY w.warehouse_code,oi.item_number,oi.id""",
-            parameters,
+        if warehouse_id is not None and db.execute(
+            "SELECT 1 FROM warehouses WHERE id=? AND company_id=?", (warehouse_id, company_id)
+        ).fetchone() is None:
+            raise HTTPException(404, "انبار متعلق به شرکت انتخاب‌شده یافت نشد")
+        return _warehouse_inventory_rows(db, company_id, warehouse_id)
+
+
+def _lock_inventory_warehouses(db, company_id: str, warehouse_ids: list[int]) -> None:
+    if not is_postgres():
+        return
+    for warehouse_id in sorted(set(warehouse_ids)):
+        row = db.execute(
+            "SELECT id FROM warehouses WHERE id=? AND company_id=? FOR UPDATE",
+            (warehouse_id, company_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "انبار متعلق به شرکت انتخاب‌شده یافت نشد")
+
+
+@router.post("/stock-transfers", status_code=201)
+def create_stock_transfer(
+    payload: StockTransferCreate, actor: dict | None = Depends(current_actor_optional)
+):
+    """Post an atomic catalog-item transfer using base-unit quantities."""
+    if payload.source_warehouse_id == payload.destination_warehouse_id:
+        raise HTTPException(422, "انبار مبدأ و مقصد باید متفاوت باشند")
+    item_ids = [item.stock_item_id for item in payload.items]
+    if not _unique_ints(item_ids):
+        raise HTTPException(422, "هر کالا در یک حواله انتقال فقط یک بار ثبت شود")
+
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        _lock_inventory_warehouses(
+            db, payload.company_id, [payload.source_warehouse_id, payload.destination_warehouse_id]
+        )
+        warehouses = db.execute(
+            """SELECT id,warehouse_code,name,is_active FROM warehouses
+               WHERE company_id=? AND id IN (?,?)""",
+            (payload.company_id, payload.source_warehouse_id, payload.destination_warehouse_id),
         ).fetchall()
-        return [dict(row) for row in rows]
+        by_warehouse = {int(row["id"]): row for row in warehouses}
+        if len(by_warehouse) != 2 or any(int(by_warehouse[w]["is_active"]) != 1 for w in by_warehouse):
+            raise HTTPException(404, "هر دو انبار باید فعال و متعلق به همین شرکت باشند")
+        products = db.execute(
+            f"""SELECT i.id,i.sku,i.name,i.is_active,u.code AS base_unit_code
+                FROM stock_items i JOIN stock_units u
+                  ON u.id=i.base_unit_id AND u.company_id=i.company_id
+                WHERE i.company_id=? AND i.id IN ({','.join('?' for _ in item_ids)})""",
+            [payload.company_id, *item_ids],
+        ).fetchall()
+        by_product = {int(row["id"]): row for row in products}
+        if len(by_product) != len(item_ids):
+            raise HTTPException(404, "یک یا چند کالا در کاتالوگ همین شرکت یافت نشد")
+        if any(not int(by_product[item_id]["is_active"]) for item_id in item_ids):
+            raise HTTPException(409, "انتقال کالای غیرفعال مجاز نیست")
+
+        source_balances = {
+            int(row["stock_item_id"]): int(row["on_hand_quantity_milli"] or 0)
+            for row in _warehouse_inventory_rows(db, payload.company_id, payload.source_warehouse_id)
+            if row["stock_item_id"] is not None
+        }
+        for item in payload.items:
+            available = source_balances.get(item.stock_item_id, 0)
+            if item.quantity_milli > available:
+                product = by_product[item.stock_item_id]
+                raise HTTPException(
+                    409,
+                    f"موجودی قابل انتقال کالای {product['sku']} کافی نیست؛ موجودی قابل مصرف: {available} هزارم {product['base_unit_code']}",
+                )
+
+        try:
+            cur = db.execute(
+                """INSERT INTO stock_transfers(
+                       company_id,transfer_number,source_warehouse_id,destination_warehouse_id,notes,status
+                   ) VALUES(?,?,?,?,?,'posted')""",
+                (payload.company_id,payload.transfer_number,payload.source_warehouse_id,
+                 payload.destination_warehouse_id,payload.notes.strip()),
+            )
+        except Exception as exc:
+            _unique_error(exc, "شماره حواله انتقال در این شرکت تکراری است")
+        transfer_id = cur.lastrowid
+        for item in payload.items:
+            product = by_product[item.stock_item_id]
+            try:
+                db.execute(
+                    """INSERT INTO stock_transfer_items(
+                           company_id,transfer_id,stock_item_id,sku_snapshot,name_snapshot,unit_snapshot,quantity_milli
+                       ) VALUES(?,?,?,?,?,?,?)""",
+                    (payload.company_id,transfer_id,item.stock_item_id,product["sku"],
+                     product["name"],product["base_unit_code"],item.quantity_milli),
+                )
+            except Exception as exc:
+                if "insufficient available stock" in str(exc):
+                    raise HTTPException(409, "موجودی قابل مصرف برای انتقال کافی نیست") from exc
+                raise
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="stock_transfer", entity_id=transfer_id,
+            action="stock_transfer.posted",
+            details={
+                "transfer_number": payload.transfer_number,
+                "source_warehouse_id": payload.source_warehouse_id,
+                "destination_warehouse_id": payload.destination_warehouse_id,
+                "item_count": len(payload.items),
+                "total_quantity_milli": sum(item.quantity_milli for item in payload.items),
+            },
+        )
+        result = dict(db.execute(
+            "SELECT * FROM stock_transfers WHERE id=? AND company_id=?",
+            (transfer_id,payload.company_id),
+        ).fetchone())
+        result["items"] = [dict(row) for row in db.execute(
+            """SELECT * FROM stock_transfer_items
+               WHERE transfer_id=? AND company_id=? ORDER BY id""",
+            (transfer_id,payload.company_id),
+        ).fetchall()]
+        result["source_warehouse_code"] = by_warehouse[payload.source_warehouse_id]["warehouse_code"]
+        result["destination_warehouse_code"] = by_warehouse[payload.destination_warehouse_id]["warehouse_code"]
+        return result
+
+
+@router.get("/stock-transfers")
+def list_stock_transfers(
+    company_id: str, limit: int = Query(default=100, ge=1, le=500),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        headers = db.execute(
+            """SELECT t.*,src.warehouse_code AS source_warehouse_code,src.name AS source_warehouse_name,
+                      dst.warehouse_code AS destination_warehouse_code,dst.name AS destination_warehouse_name
+               FROM stock_transfers t
+               JOIN warehouses src ON src.id=t.source_warehouse_id AND src.company_id=t.company_id
+               JOIN warehouses dst ON dst.id=t.destination_warehouse_id AND dst.company_id=t.company_id
+               WHERE t.company_id=? ORDER BY t.id DESC LIMIT ?""",
+            (company_id,limit),
+        ).fetchall()
+        results = []
+        for header in headers:
+            transfer = dict(header)
+            transfer["items"] = [dict(row) for row in db.execute(
+                """SELECT id,stock_item_id,sku_snapshot,name_snapshot,unit_snapshot,quantity_milli
+                   FROM stock_transfer_items WHERE company_id=? AND transfer_id=? ORDER BY id""",
+                (company_id,transfer["id"]),
+            ).fetchall()]
+            results.append(transfer)
+        return results
 
 
 def _unique_ints(values: list[int]) -> bool:
@@ -1066,8 +1983,8 @@ def record_purchase_receipt(
         for item in allocated:
             db.execute(
                 """INSERT INTO purchase_order_receipt_items(
-                       order_id,receipt_id,order_item_id,quantity_milli,amount_minor
-                   ) VALUES(?,?,?,?,?)""",
+                       order_id,receipt_id,order_item_id,quantity_milli,amount_minor,quality_status
+                   ) VALUES(?,?,?,?,?,'pending')""",
                 (
                     order_id, receipt_id, item["order_item_id"],
                     item["quantity_milli"], item["amount_minor"],
@@ -1158,6 +2075,99 @@ def list_purchase_receipts(
         return result
 
 
+@router.patch("/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality")
+def update_receipt_item_quality(
+    order_id: int,
+    receipt_id: int,
+    receipt_item_id: int,
+    payload: ReceiptQualityUpdate,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Record inspection disposition before receipt stock becomes available."""
+    status = payload.quality_status
+    note = payload.note.strip()
+    if status in ("quarantined", "rejected") and not note:
+        raise HTTPException(422, "برای قرنطینه یا رد کالا، ثبت علت بازرسی الزامی است")
+
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        order = db.execute(
+            "SELECT id FROM purchase_orders WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (order_id, payload.company_id),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, "سفارش خرید یافت نشد")
+        item = db.execute(
+            """SELECT ri.id,ri.quality_status,ri.quality_note,ri.quantity_milli,
+                      r.receipt_number,r.warehouse_id,oi.item_number,oi.stock_item_id
+               FROM purchase_order_receipt_items ri
+               JOIN purchase_order_receipts r ON r.id=ri.receipt_id AND r.order_id=ri.order_id
+               JOIN purchase_order_items oi ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
+               WHERE ri.id=? AND ri.order_id=? AND ri.receipt_id=?""" +
+            (" FOR UPDATE OF ri" if is_postgres() else ""),
+            (receipt_item_id, order_id, receipt_id),
+        ).fetchone()
+        if item is None:
+            raise HTTPException(404, "قلم رسید در سفارش انتخاب‌شده یافت نشد")
+        # Match the database trigger's lock order: receipt item, then warehouse.
+        # The transfer path locks the warehouse and only reads receipt items, so
+        # this serializes quality disposition without a row/warehouse deadlock.
+        if item["warehouse_id"] is not None:
+            _lock_inventory_warehouses(db, payload.company_id, [int(item["warehouse_id"])])
+        current = item["quality_status"]
+        if current == "accepted" and status in ("quarantined", "rejected") and item["stock_item_id"] is not None:
+            transferred_out = db.execute(
+                """SELECT COALESCE(SUM(ti.quantity_milli),0) AS total
+                   FROM stock_transfer_items ti JOIN stock_transfers t
+                     ON t.id=ti.transfer_id AND t.company_id=ti.company_id
+                   WHERE t.company_id=? AND t.source_warehouse_id=?
+                     AND t.status='posted' AND ti.stock_item_id=?""",
+                (payload.company_id,item["warehouse_id"],item["stock_item_id"]),
+            ).fetchone()["total"]
+            if transferred_out:
+                raise HTTPException(
+                    409,
+                    "پس از انتقال موجودی این کالا، تغییر نتیجهٔ تأیید آن به قرنطینه/مردود بدون ردیابی بچ و سریال مجاز نیست",
+                )
+        allowed = {
+            "pending": {"accepted", "quarantined", "rejected"},
+            "quarantined": {"accepted", "rejected"},
+            "accepted": {"quarantined", "rejected"},
+            "rejected": set(),
+        }
+        if status not in allowed.get(current, set()):
+            raise HTTPException(409, "تغییر وضعیت کنترل کیفیت از وضعیت فعلی مجاز نیست")
+        inspected_by = actor.get("email") if actor else "anonymous-development"
+        db.execute(
+            """UPDATE purchase_order_receipt_items
+               SET quality_status=?,quality_note=?,quality_inspected_by=?,
+                   quality_inspected_at=CURRENT_TIMESTAMP
+               WHERE id=? AND order_id=? AND receipt_id=?""",
+            (status, note, inspected_by, receipt_item_id, order_id, receipt_id),
+        )
+        write_audit(
+            db, company_id=payload.company_id, actor=actor,
+            entity_type="purchase_order_receipt_item", entity_id=receipt_item_id,
+            action="purchase_order.receipt_item_quality_updated",
+            details={
+                "order_id": order_id, "receipt_id": receipt_id,
+                "receipt_number": item["receipt_number"],
+                "item_number": item["item_number"],
+                "previous_status": current, "quality_status": status,
+                "quantity_milli": item["quantity_milli"], "note": note,
+            },
+        )
+        updated = db.execute(
+            """SELECT id,quality_status,quality_note,quality_inspected_by,quality_inspected_at
+               FROM purchase_order_receipt_items
+               WHERE id=? AND order_id=? AND receipt_id=?""",
+            (receipt_item_id, order_id, receipt_id),
+        ).fetchone()
+        return dict(updated)
+
+
 @router.post("/purchase-orders/{order_id}/receipts/{receipt_id}/returns", status_code=201)
 def record_purchase_return(
     order_id: int,
@@ -1189,24 +2199,39 @@ def record_purchase_return(
         ).fetchone()
         if receipt is None:
             raise HTTPException(404, "رسید متعلق به سفارش موردنظر یافت نشد")
-
         placeholders = ",".join("?" for _ in receipt_item_ids)
         receipt_items = db.execute(
-            f"""SELECT ri.*,oi.item_number,oi.description,oi.unit,oi.unit_price_minor
+            f"""SELECT ri.*,oi.item_number,oi.description,oi.unit,oi.unit_price_minor,
+                       oi.stock_item_id,oi.stock_item_unit_id,
+                       COALESCE(iu.to_base_numerator,1) AS to_base_numerator,
+                       COALESCE(iu.to_base_denominator,1) AS to_base_denominator
                 FROM purchase_order_receipt_items ri
                 JOIN purchase_order_items oi
                   ON oi.id=ri.order_item_id AND oi.order_id=ri.order_id
-                WHERE ri.order_id=? AND ri.receipt_id=? AND ri.id IN ({placeholders})""",
+                LEFT JOIN stock_item_units iu ON iu.id=oi.stock_item_unit_id
+                     AND iu.company_id=oi.company_id AND iu.stock_item_id=oi.stock_item_id
+                WHERE ri.order_id=? AND ri.receipt_id=? AND ri.id IN ({placeholders})""" +
+            (" FOR UPDATE OF ri" if is_postgres() else ""),
             [order_id, receipt_id, *receipt_item_ids],
         ).fetchall()
         by_id = {row["id"]: row for row in receipt_items}
         if len(by_id) != len(receipt_item_ids):
             raise HTTPException(404, "یک یا چند قلم به این رسید تعلق ندارد")
+        # Match quality reclassification and database-trigger lock order:
+        # receipt-item row first, then its warehouse row.
+        if receipt["warehouse_id"] is not None:
+            _lock_inventory_warehouses(db, payload.company_id, [int(receipt["warehouse_id"])])
 
         allocated: list[dict] = []
         calculated_amount = 0
+        accepted_return_base_by_item: dict[int, int] = {}
         for request_item in payload.items:
             receipt_item = by_id[request_item.receipt_item_id]
+            if receipt_item["quality_status"] not in ("accepted", "rejected"):
+                raise HTTPException(
+                    409,
+                    "مرجوعی تأمین‌کننده فقط پس از تعیین تکلیف کنترل کیفیت (تأیید یا رد) مجاز است",
+                )
             already_returned = db.execute(
                 """SELECT COALESCE(SUM(quantity_milli),0) AS total
                    FROM purchase_order_return_items WHERE receipt_item_id=?""",
@@ -1217,6 +2242,14 @@ def record_purchase_return(
                     409,
                     f"مقدار مرجوعی قلم {receipt_item['item_number']} از مقدار تحویل‌شده بیشتر است",
                 )
+            if receipt_item["quality_status"] == "accepted" and receipt_item["stock_item_id"] is not None:
+                stock_item_id = int(receipt_item["stock_item_id"])
+                numerator = int(receipt_item["to_base_numerator"])
+                denominator = int(receipt_item["to_base_denominator"])
+                base_quantity = (request_item.quantity_milli * numerator + denominator // 2) // denominator
+                accepted_return_base_by_item[stock_item_id] = (
+                    accepted_return_base_by_item.get(stock_item_id, 0) + base_quantity
+                )
             line_amount = _line_total_minor(
                 request_item.quantity_milli, receipt_item["unit_price_minor"]
             )
@@ -1226,6 +2259,19 @@ def record_purchase_return(
                 "quantity_milli": request_item.quantity_milli,
                 "amount_minor": line_amount,
             })
+
+        if accepted_return_base_by_item:
+            source_balances = {
+                int(row["stock_item_id"]): int(row["on_hand_quantity_milli"] or 0)
+                for row in _warehouse_inventory_rows(db, payload.company_id, int(receipt["warehouse_id"]))
+                if row["stock_item_id"] is not None
+            }
+            for stock_item_id, return_quantity in accepted_return_base_by_item.items():
+                if return_quantity > source_balances.get(stock_item_id, 0):
+                    raise HTTPException(
+                        409,
+                        "مقدار مرجوعی از موجودی تأییدشدهٔ باقی‌مانده در انبار رسید بیشتر است؛ ابتدا موجودی منتقل‌شده را به این انبار بازگردانید",
+                    )
 
         if calculated_amount <= 0:
             raise HTTPException(422, "مبلغ مرجوعی باید بزرگ‌تر از صفر باشد")
