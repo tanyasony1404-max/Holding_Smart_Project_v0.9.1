@@ -116,6 +116,18 @@ class PostgresConnection:
             "Runtime schema creation is disabled for PostgreSQL; apply versioned migrations."
         )
 
+    def commit(self) -> None:
+        """Commit the current transaction using the DB-API connection contract."""
+        self._connection.commit()
+
+    def rollback(self) -> None:
+        """Roll back the current transaction using the DB-API connection contract."""
+        self._connection.rollback()
+
+    def close(self) -> None:
+        """Close the underlying PostgreSQL connection."""
+        self._connection.close()
+
     def __enter__(self) -> "PostgresConnection":
         return self
 
