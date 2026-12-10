@@ -1786,7 +1786,7 @@ def _warehouse_inventory_ctes(
         JOIN warehouses w ON w.id=movement.warehouse_id AND w.company_id=?
         JOIN stock_items i ON i.id=movement.stock_item_id AND i.company_id=w.company_id
         JOIN stock_units u ON u.id=i.base_unit_id AND u.company_id=i.company_id
-        WHERE w.company_id=?{transfer_filter}
+        WHERE 1=1{transfer_filter}
         GROUP BY movement.warehouse_id,w.warehouse_code,w.name,movement.stock_item_id,
                  i.sku,i.name,u.code
     ),
