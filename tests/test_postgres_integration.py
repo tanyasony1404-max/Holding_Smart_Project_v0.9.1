@@ -2515,6 +2515,61 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         )
         assert over_return.status_code == 409, over_return.text
 
+        # Two concurrent supplier returns each request 3.6 base units while
+        # only 7.0 base units remain in the receipt warehouse. The row and
+        # warehouse locks must serialize the requests: one succeeds and the
+        # other observes the reduced balance and is rejected.
+        return_barrier = Barrier(2)
+        return_payloads = [
+            {
+                "company_id": company,
+                "return_number": "STOCK-RETURN-RACE-A-" + suffix,
+                "amount_minor": 180,
+                "reason": "Concurrent return balance guard",
+                "items": [{"receipt_item_id": quality_item_id, "quantity_milli": 150}],
+            },
+            {
+                "company_id": company,
+                "return_number": "STOCK-RETURN-RACE-B-" + suffix,
+                "amount_minor": 180,
+                "reason": "Concurrent return balance guard",
+                "items": [{"receipt_item_id": quality_item_id, "quantity_milli": 150}],
+            },
+        ]
+        return_url = (
+            f"/api/commercial/purchase-orders/{order.json()['id']}"
+            f"/receipts/{receipt.json()['receipt']['id']}/returns"
+        )
+
+        def post_racing_return(payload):
+            return_barrier.wait(timeout=10)
+            return client.post(return_url, headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return_futures = [
+                executor.submit(post_racing_return, payload)
+                for payload in return_payloads
+            ]
+            return_responses = [future.result(timeout=30) for future in return_futures]
+
+        return_statuses = sorted(response.status_code for response in return_responses)
+        assert return_statuses == [201, 409], [
+            (response.status_code, response.text) for response in return_responses
+        ]
+
+        after_return = client.get(
+            f"/api/commercial/inventory?company_id={company}", headers=headers
+        )
+        assert after_return.status_code == 200, after_return.text
+        after_return_by_warehouse = {
+            row["warehouse_id"]: row for row in after_return.json()
+        }
+        # Quantities are stored in thousandths: 7,000 - 3,600 = 3,400.
+        assert (
+            after_return_by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"]
+            == 3400
+        )
+
         with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
             rls = admin.execute(
                 """SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class

@@ -2058,14 +2058,27 @@ function renderContractArchiveReadiness(readiness){
   archiveButton.dataset.contractId=String(readiness.contract_id);
   archiveButton.dataset.companyId=String(readiness.company_id);
 }
+let contractArchiveReadinessRequestVersion=0;
+function currentContractArchiveReadinessSelection(){
+  const form=$("#contract-signature-form");
+  return {
+    company:(form?.elements.company_id.value||activeCompanyId||"").trim(),
+    contractId:Number(form?.elements.contract_id.value||0)
+  };
+}
+function isCurrentContractArchiveReadinessSelection(company,contractId){
+  const current=currentContractArchiveReadinessSelection();
+  return current.company===String(company||"").trim() &&
+    current.contractId===Number(contractId||0);
+}
 async function loadContractArchiveReadiness(){
+  const requestVersion=++contractArchiveReadinessRequestVersion;
   const form=$("#contract-signature-form");
   const summary=$("#contract-archive-readiness-summary");
   const blockers=$("#contract-archive-readiness-blockers");
   const archiveButton=$("#archive-contract-from-readiness");
   if(!form||!summary||!blockers||!archiveButton)return null;
-  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
-  const contractId=Number(form.elements.contract_id.value||0);
+  const {company,contractId}=currentContractArchiveReadinessSelection();
   archiveButton.classList.add("hidden");
   archiveButton.disabled=true;
   blockers.innerHTML="";
@@ -2076,9 +2089,15 @@ async function loadContractArchiveReadiness(){
   summary.textContent="در حال بررسی مراحل تأیید، نسخه جاری و شواهد امضا…";
   try{
     const readiness=await fetchContractArchiveReadiness(contractId,company);
+    // A later selection or refresh owns the panel now. Never render an older response.
+    if(requestVersion!==contractArchiveReadinessRequestVersion ||
+       !isCurrentContractArchiveReadinessSelection(company,contractId) ||
+       Number(readiness.contract_id)!==contractId)return null;
     renderContractArchiveReadiness(readiness);
     return readiness;
   }catch(err){
+    if(requestVersion!==contractArchiveReadinessRequestVersion ||
+       !isCurrentContractArchiveReadinessSelection(company,contractId))return null;
     summary.textContent=err.message;
     return null;
   }
@@ -2184,10 +2203,19 @@ $("#archive-contract-from-readiness").addEventListener("click",async e=>{
   if(button.disabled)return;
   const company=button.dataset.companyId||"";
   const contractId=Number(button.dataset.contractId||0);
+  const requestVersion=contractArchiveReadinessRequestVersion;
+  if(!isCurrentContractArchiveReadinessSelection(company,contractId)){
+    button.classList.add("hidden");
+    button.disabled=true;
+    return;
+  }
   button.disabled=true;
   try{
     // Re-check immediately before the write; the server and DB trigger also enforce the gate.
     const readiness=await fetchContractArchiveReadiness(contractId,company);
+    if(requestVersion!==contractArchiveReadinessRequestVersion ||
+       !isCurrentContractArchiveReadinessSelection(company,contractId) ||
+       Number(readiness.contract_id)!==contractId)return;
     if(!readiness.ready){
       renderContractArchiveReadiness(readiness);
       toast("شرایط بایگانی تغییر کرده است؛ موانع دوباره بررسی شدند.");
@@ -2199,10 +2227,16 @@ $("#archive-contract-from-readiness").addEventListener("click",async e=>{
     await Promise.all([loadContractArchiveReadiness(),loadContracts(),loadContractSignatures()]);
     toast("قرارداد با موفقیت بایگانی شد.");
   }catch(err){
-    $("#contract-archive-readiness-summary").textContent=err.message;
-    toast(err.message);
+    if(requestVersion===contractArchiveReadinessRequestVersion &&
+       isCurrentContractArchiveReadinessSelection(company,contractId)){
+      $("#contract-archive-readiness-summary").textContent=err.message;
+      toast(err.message);
+    }
   }finally{
-    button.disabled=false;
+    if(requestVersion===contractArchiveReadinessRequestVersion &&
+       isCurrentContractArchiveReadinessSelection(company,contractId)){
+      button.disabled=false;
+    }
   }
 });
 
