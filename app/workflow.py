@@ -6,7 +6,7 @@ server-side and the approver identity is derived from the authenticated session.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database import connect, is_postgres
@@ -393,10 +393,19 @@ def create_template(payload: TemplateCreate, actor: dict | None = Depends(curren
 
 @router.get("/templates")
 def list_templates(
-    company_id: str,
+    response: Response,
+    company_id: str = Query(min_length=1, max_length=80),
     category: str | None = Query(default=None, min_length=1, max_length=80),
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1000000),
     actor: dict | None = Depends(current_actor_optional),
 ):
+    """List a bounded, tenant-scoped catalog page without changing the array API.
+
+    Specialists may inspect current working versions. Ordinary members receive
+    only official, published company templates and their exact immutable
+    published snapshot. Personal templates remain owner-only.
+    """
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         filters = ["t.company_id=?", "t.active=1"]
@@ -406,6 +415,7 @@ def list_templates(
         else:
             filters.append("(t.scope='company' OR (t.scope='personal' AND t.owner_user_id=?))")
             parameters.append(int(actor["user_id"]))
+
         privileged_catalog = _template_catalog_is_privileged(db, actor, company_id)
         if not privileged_catalog:
             filters.append(
@@ -413,15 +423,30 @@ def list_templates(
                 "OR (t.scope='personal' AND t.owner_user_id=? AND t.published_version IS NOT NULL))"
             )
             parameters.append(int(actor["user_id"]))
+
         if category is not None:
             category_column = "t.category" if privileged_catalog else "p.category_snapshot"
             filters.append(category_column + "=?")
             parameters.append(category.strip())
+
         order_by = (
             "t.category,t.name,t.id"
             if privileged_catalog
             else "p.category_snapshot,p.name_snapshot,t.id"
         )
+        from_clause = (
+            " FROM contract_templates t "
+            "LEFT JOIN contract_template_versions p "
+            "ON p.template_id=t.id AND p.version_number=t.published_version "
+            "AND p.status='PUBLISHED' "
+            "WHERE " + " AND ".join(filters)
+        )
+        total_row = db.execute(
+            "SELECT COUNT(*) AS total" + from_clause,
+            parameters,
+        ).fetchone()
+        total_count = int(total_row["total"])
+
         rows = db.execute(
             """SELECT t.*,v.status AS current_version_status,
                       v.created_by AS current_version_created_by,
@@ -434,9 +459,39 @@ def list_templates(
                LEFT JOIN contract_template_versions p
                  ON p.template_id=t.id AND p.version_number=t.published_version
                     AND p.status='PUBLISHED'
-               WHERE """ + " AND ".join(filters) + " ORDER BY " + order_by,
-            parameters,
+               WHERE """ + " AND ".join(filters) + " ORDER BY " + order_by +
+            " LIMIT ? OFFSET ?",
+            [*parameters, limit, offset],
         ).fetchall()
+
+        has_more = offset + len(rows) < total_count
+        response.headers["X-Total-Count"] = str(total_count)
+        response.headers["X-Page-Limit"] = str(limit)
+        response.headers["X-Page-Offset"] = str(offset)
+        response.headers["X-Has-More"] = "true" if has_more else "false"
+
+        # Reads that expose unpublished or in-review working catalog metadata
+        # are auditable. Ordinary published-snapshot reads do not create noisy
+        # audit events; no template body or user-supplied search text is logged.
+        if actor is not None and privileged_catalog:
+            write_audit(
+                db,
+                company_id=company_id,
+                actor=actor,
+                entity_type="contract_template_catalog",
+                entity_id="list",
+                action="template.catalog_read",
+                details={
+                    "category": category.strip() if category is not None else None,
+                    "limit": limit,
+                    "offset": offset,
+                    "result_count": len(rows),
+                    "total_count": total_count,
+                    "has_more": has_more,
+                    "includes_working_versions": True,
+                },
+            )
+
         if privileged_catalog:
             return [dict(row) for row in rows]
 
