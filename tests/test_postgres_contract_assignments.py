@@ -137,10 +137,15 @@ def test_postgres_assignment_directory_inbox_and_database_guard(monkeypatch):
     # Bypass the API and prove that the trigger itself rejects a cross-tenant ID.
     with connect() as db:
         _set_business_context(db, company, assigner_id)
-        with pytest.raises(psycopg.errors.CheckViolation):
-            with db.transaction():
+        db.execute("SAVEPOINT assignment_guard")
+        try:
+            with pytest.raises(psycopg.errors.CheckViolation):
                 db.execute(
                     "UPDATE contract_obligations SET assigned_user_id=? "
                     "WHERE id=? AND company_id=?",
                     (foreign_id, obligation_id, company),
                 )
+        finally:
+            # The adapter exposes DB-API commit/rollback rather than psycopg.transaction().
+            db.execute("ROLLBACK TO SAVEPOINT assignment_guard")
+            db.execute("RELEASE SAVEPOINT assignment_guard")
