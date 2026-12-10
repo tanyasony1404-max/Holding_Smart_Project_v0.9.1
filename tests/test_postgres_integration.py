@@ -2965,3 +2965,87 @@ def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_
         assert '"total_count":3' in audit_row[4]
         assert "Published body A" not in audit_row[4]
         assert "Draft body that must not leak" not in audit_row[4]
+
+
+def test_postgres_commercial_catalog_pagination_and_company_scope(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-commercial-catalog-" + uuid.uuid4().hex[:12]
+    other_company = company + "-other"
+    email = f"commercial-catalog-{uuid.uuid4().hex[:8]}@example.com"
+    password = "Commercial-Catalog-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(email, "Commercial Catalog Manager", password, company, "manager")
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        supplier_ids = []
+        rfq_ids = []
+        order_ids = []
+        for index in range(3):
+            supplier = client.post("/api/commercial/suppliers", headers=headers, json={
+                "company_id": company,
+                "supplier_code": f"PG-CAT-{index:02d}-" + uuid.uuid4().hex[:4],
+                "name": f"PG Commercial Catalog Supplier {index:02d}",
+            })
+            assert supplier.status_code == 201, supplier.text
+            supplier_id = supplier.json()["id"]
+            supplier_ids.append(supplier_id)
+
+            rfq = client.post("/api/commercial/rfqs", headers=headers, json={
+                "company_id": company,
+                "rfq_number": f"PG-RFQ-{index:02d}-" + uuid.uuid4().hex[:4],
+                "title": f"PG Commercial Catalog RFQ {index:02d}",
+                "supplier_ids": [supplier_id],
+            })
+            assert rfq.status_code == 201, rfq.text
+            rfq_id = rfq.json()["id"]
+            rfq_ids.append(rfq_id)
+
+            quotation = client.post(
+                f"/api/commercial/rfqs/{rfq_id}/quotations?company_id={company}",
+                headers=headers,
+                json={
+                    "supplier_id": supplier_id,
+                    "amount_minor": 2000 + index,
+                    "currency": "IRR",
+                    "delivery_days": 7 + index,
+                },
+            )
+            assert quotation.status_code == 201, quotation.text
+            order = client.post("/api/commercial/purchase-orders", headers=headers, json={
+                "company_id": company,
+                "po_number": f"PG-CAT-PO-{index:02d}-" + uuid.uuid4().hex[:4],
+                "quotation_id": quotation.json()["id"],
+            })
+            assert order.status_code == 201, order.text
+            order_ids.append(order.json()["id"])
+
+        for path, expected_ids in (
+            ("suppliers", sorted(supplier_ids)[1:]),
+            ("rfqs", sorted(rfq_ids, reverse=True)[1:]),
+            ("purchase-orders", sorted(order_ids, reverse=True)[1:]),
+        ):
+            page = client.get(
+                f"/api/commercial/{path}?company_id={company}&limit=1&offset=1",
+                headers=headers,
+            )
+            assert page.status_code == 200, page.text
+            assert page.headers["x-total-count"] == "3"
+            assert page.headers["x-page-limit"] == "1"
+            assert page.headers["x-page-offset"] == "1"
+            assert page.headers["x-has-more"] == "true"
+            assert [row["id"] for row in page.json()] == expected_ids[:1]
+
+            invalid = client.get(
+                f"/api/commercial/{path}?company_id={company}&limit=0",
+                headers=headers,
+            )
+            assert invalid.status_code == 422
+
+            foreign = client.get(
+                f"/api/commercial/{path}?company_id={other_company}&limit=1",
+                headers=headers,
+            )
+            assert foreign.status_code == 403
