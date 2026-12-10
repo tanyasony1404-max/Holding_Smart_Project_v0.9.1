@@ -246,4 +246,4 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - `docs/SECURITY_AND_RELEASE_GATES.md`
 
 ### Release status
-- Candidate only; a pull request and CI validation are still required. Do not merge until Linux, PostgreSQL 16 and Windows checks pass on the final head.
+- PR #59 is open from `fix/commercial-catalog-pagination-2026-12-11` against `main` at `2c928425092d101eb7d7aa698f90dc744de59b28`. CI run #739 (`48652343604`) is queued. Local tests are not claimed for this candidate; do not merge until Linux, PostgreSQL 16 and Windows checks pass on the final head.
