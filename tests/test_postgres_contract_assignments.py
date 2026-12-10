@@ -79,6 +79,7 @@ def test_postgres_assignment_directory_inbox_and_database_guard(monkeypatch):
             headers=manager_headers,
             json={
                 "title": "پیگیری تحویل مستندات",
+                "responsible_person": "مسئولیت قدیمی",
                 "due_date": (date.today() + timedelta(days=9)).isoformat(),
             },
         )
@@ -104,7 +105,7 @@ def test_postgres_assignment_directory_inbox_and_database_guard(monkeypatch):
             headers=manager_headers, json={"assigned_user_id": assignee_id},
         )
         assert assigned.status_code == 200, assigned.text
-        assert assigned.json()["responsible_person"] == "PG Assigned Member"
+        assert assigned.json()["responsible_person"] == "مسئولیت قدیمی"
 
         assignee_headers = _login(client, assignee_email, "Assign-Member-Password-2026")
         mine = client.get(
@@ -131,6 +132,7 @@ def test_postgres_assignment_directory_inbox_and_database_guard(monkeypatch):
         )
         assert unassigned.status_code == 200, unassigned.text
         assert unassigned.json()["assigned_user_id"] is None
+        assert unassigned.json()["responsible_person"] == "مسئولیت قدیمی"
 
     # Bypass the API and prove that the trigger itself rejects a cross-tenant ID.
     with connect() as db:
