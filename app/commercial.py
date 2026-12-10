@@ -1588,9 +1588,9 @@ def _warehouse_inventory_rows(db, company_id: str, warehouse_id: int | None = No
     base_rows = db.execute(
         f"""SELECT w.id AS warehouse_id,w.warehouse_code,w.name AS warehouse_name,
                    si.id AS stock_item_id,
-                   COALESCE(si.sku,oi.item_number) AS item_number,
-                   COALESCE(si.name,oi.description) AS description,
-                   COALESCE(base_u.code,oi.unit) AS unit,
+                   CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END AS item_number,
+                   CASE WHEN si.id IS NULL THEN oi.description ELSE si.name END AS description,
+                   CASE WHEN si.id IS NULL THEN oi.unit ELSE base_u.code END AS unit,
                    SUM(CASE WHEN item_u.id IS NULL THEN ri.quantity_milli
                             ELSE CAST(ROUND(1.0*ri.quantity_milli*item_u.to_base_numerator
                                             /item_u.to_base_denominator) AS BIGINT) END)
@@ -1643,10 +1643,11 @@ def _warehouse_inventory_rows(db, company_id: str, warehouse_id: int | None = No
             WHERE w.company_id=?{warehouse_filter}
             GROUP BY w.id,w.warehouse_code,w.name,si.id,si.sku,si.name,base_u.code,
                      CASE WHEN si.id IS NULL THEN oi.id ELSE 0 END,
-                     CASE WHEN si.id IS NULL THEN oi.item_number ELSE '' END,
-                     CASE WHEN si.id IS NULL THEN oi.description ELSE '' END,
-                     CASE WHEN si.id IS NULL THEN oi.unit ELSE '' END
-            ORDER BY w.warehouse_code,COALESCE(si.sku,oi.item_number),si.id""",
+                     CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END,
+                     CASE WHEN si.id IS NULL THEN oi.description ELSE si.name END,
+                     CASE WHEN si.id IS NULL THEN oi.unit ELSE base_u.code END
+            ORDER BY w.warehouse_code,
+                     CASE WHEN si.id IS NULL THEN oi.item_number ELSE si.sku END,si.id""",
         parameters,
     ).fetchall()
     rows = [dict(row) for row in base_rows]
