@@ -9,8 +9,6 @@
 - Current Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
-## Historical status — previous verification before main 2c928425
-
 ## Open release gates
 
 1. Add and execute concurrency tests for receipt/return/quality disposition races, plus deadlock and serialization-retry behavior. The transfer-vs-transfer race is covered by PR #51; it does not prove all stock-movement races.
