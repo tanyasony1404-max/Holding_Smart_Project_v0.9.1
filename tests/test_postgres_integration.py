@@ -1334,12 +1334,13 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert restored_migration_names[-5:] == [
+            assert restored_migration_names[-6:] == [
                 "026_stock_item_catalog_and_uom.sql",
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
+                "031_restrict_obligation_lookup_privileges.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
