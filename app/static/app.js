@@ -349,9 +349,63 @@ async function loadContracts(){
       const amount=x.amount_minor===null||x.amount_minor===undefined?"—":Number(x.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(x.currency||"IRR");
       const hasApprovedBase=x.status==="approved"&&x.approved_version!==null&&Number(x.approved_version)===Number(x.current_version);
       const amendmentAction=hasApprovedBase?" <button type='button' data-contract-amendments='"+escapeHtml(x.id)+"'>ایجاد الحاقیه</button>":"";
-      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button>${amendmentAction}</td></tr>`;
+      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button><button type="button" data-contract-procurement="${x.id}">پیوندهای بازرگانی</button>${amendmentAction}</td></tr>`;
     }).join(""):'<tr><td colspan="10">قراردادی با این مشخصات یافت نشد.</td></tr>';
   }catch(e){toast(e.message)}
+}
+
+let contractProcurementTraceRequest=0;
+async function loadContractProcurementTrace(contractId){
+  const company=($("#contract-form [name=company_id]")?.value||"").trim();
+  const contract=contractRows.find(row=>Number(row.id)===Number(contractId));
+  const panel=$("#contract-procurement-trace-panel");
+  if(!company||!contract||!panel){
+    toast("پرونده قرارداد در شرکت فعال یافت نشد");
+    return;
+  }
+  const requestId=++contractProcurementTraceRequest;
+  $("#contract-procurement-trace-context").textContent=
+    contract.contract_number+" · "+contract.title;
+  $("#contract-procurement-trace-summary").textContent="در حال بارگذاری پیوندهای بازرگانی…";
+  $("#contract-procurement-rfqs").innerHTML='<tr><td colspan="6">در حال بارگذاری…</td></tr>';
+  $("#contract-procurement-orders").innerHTML='<tr><td colspan="9">در حال بارگذاری…</td></tr>';
+  panel.classList.remove("hidden");
+  panel.scrollIntoView({behavior:"smooth",block:"start"});
+  try{
+    const result=await request(
+      "/api/commercial/contracts/"+Number(contractId)+"/procurement-trace?company_id="+encodeURIComponent(company)
+    );
+    if(requestId!==contractProcurementTraceRequest||
+       company!==($("#contract-form [name=company_id]")?.value||"").trim())return;
+    const money=(value,currency)=>Number(value||0).toLocaleString("fa-IR")+" "+escapeHtml(currency||"IRR");
+    const statusLabels={draft:"پیش‌نویس",issued:"صادرشده",received:"دریافت‌شده",cancelled:"لغوشده"};
+    $("#contract-procurement-trace-summary").textContent=
+      Number(result.rfq_count||0).toLocaleString("fa-IR")+" استعلام مرتبط · "+
+      Number(result.purchase_order_count||0).toLocaleString("fa-IR")+" سفارش خرید مرتبط";
+    $("#contract-procurement-rfqs").innerHTML=result.rfqs.length?result.rfqs.map(row=>
+      "<tr><td>"+escapeHtml(row.rfq_number)+"</td><td>"+escapeHtml(row.title)+"</td>"+
+      "<td>"+escapeHtml(row.response_due_date||"—")+"</td>"+
+      "<td>"+escapeHtml(row.status)+"</td>"+
+      "<td>"+Number(row.invited_supplier_count||0).toLocaleString("fa-IR")+"</td>"+
+      "<td>"+Number(row.quotation_count||0).toLocaleString("fa-IR")+"</td></tr>"
+    ).join(""):"<tr><td colspan='6'>استعلامی به این قرارداد پیوند نخورده است.</td></tr>";
+    $("#contract-procurement-orders").innerHTML=result.purchase_orders.length?result.purchase_orders.map(row=>
+      "<tr><td>"+escapeHtml(row.po_number)+"</td><td>"+escapeHtml(row.rfq_number)+"</td>"+
+      "<td>"+escapeHtml(row.supplier_name)+"</td>"+
+      "<td>"+escapeHtml(statusLabels[row.status]||row.status)+"</td>"+
+      "<td>"+money(row.amount_minor,row.currency)+"</td>"+
+      "<td>"+money(row.received_amount_minor,row.currency)+"</td>"+
+      "<td>"+money(row.returned_amount_minor,row.currency)+"</td>"+
+      "<td>"+money(row.net_received_amount_minor,row.currency)+"</td>"+
+      "<td>"+money(row.remaining_amount_minor,row.currency)+"</td></tr>"
+    ).join(""):"<tr><td colspan='9'>سفارش خرید برنده‌ای برای این قرارداد ثبت نشده است.</td></tr>";
+  }catch(err){
+    if(requestId!==contractProcurementTraceRequest)return;
+    $("#contract-procurement-trace-summary").textContent=err.message;
+    $("#contract-procurement-rfqs").innerHTML="<tr><td colspan='6'>اطلاعات استعلام بارگذاری نشد.</td></tr>";
+    $("#contract-procurement-orders").innerHTML="<tr><td colspan='9'>اطلاعات سفارش بارگذاری نشد.</td></tr>";
+    toast(err.message);
+  }
 }
 const obligationStatusLabels={open:"باز",in_progress:"در حال انجام",completed:"انجام‌شده",waived:"صرف‌نظرشده"};
 const obligationDueLabels={overdue:"معوق",due_today:"سررسید امروز",reminder_due:"زمان یادآوری",upcoming:"در آینده",resolved:"مختومه"};
@@ -473,6 +527,8 @@ $("#contract-obligation-reminder-due-only").addEventListener("change",loadContra
 $("#contract-obligation-search").addEventListener("change",loadContractObligationRegister);
 $("#contract-form [name=company_id]").addEventListener("change",async()=>{
   selectedObligationContract=null;
+  contractProcurementTraceRequest++;
+  $("#contract-procurement-trace-panel").classList.add("hidden");
   $("#contract-obligation-selected-panel").classList.add("hidden");
   await loadContracts();
   await loadContractObligationRegister();
@@ -578,6 +634,10 @@ async function loadContractVersions(){
   }catch(e){$("#contract-versions-table").innerHTML=`<tr><td colspan="4">${escapeHtml(e.message)}</td></tr>`;toast(e.message)}
 }
 $("#refresh-contract-versions").addEventListener("click",loadContractVersions);
+$("#close-contract-procurement-trace").addEventListener("click",()=>{
+  contractProcurementTraceRequest++;
+  $("#contract-procurement-trace-panel").classList.add("hidden");
+});
 $("#contracts-search").addEventListener("change",loadContracts);
 $("#contracts-status-filter").addEventListener("change",loadContracts);
 $("#contracts-type-filter").addEventListener("change",loadContracts);
@@ -669,6 +729,12 @@ $("#contract-amendment-form").addEventListener("submit",async e=>{
   }
 });
 $("#contracts-table").addEventListener("click",async e=>{
+  const procurementButton=e.target.closest("[data-contract-procurement]");
+  if(procurementButton){
+    try{await loadContractProcurementTrace(Number(procurementButton.dataset.contractProcurement))}
+    catch(err){toast(err.message)}
+    return;
+  }
   const amendmentButton=e.target.closest("[data-contract-amendments]");
   if(amendmentButton){
     const parent=contractRows.find(row=>Number(row.id)===Number(amendmentButton.dataset.contractAmendments));
