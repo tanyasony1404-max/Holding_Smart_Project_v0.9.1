@@ -2721,3 +2721,169 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
                     "UPDATE purchase_order_items SET company_id=%s WHERE id=%s",
                     (other_company, line.json()["id"]),
                 )
+
+def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_read_audit(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-template-catalog-" + uuid.uuid4().hex[:12]
+    suffix = uuid.uuid4().hex[:8]
+    accounts = {
+        "author": (f"catalog-author-{suffix}@example.com", "Catalog-Author-Password-2026!", "specialist"),
+        "approver": (f"catalog-approver-{suffix}@example.com", "Catalog-Approver-Password-2026!", "manager"),
+        "publisher": (f"catalog-publisher-{suffix}@example.com", "Catalog-Publisher-Password-2026!", "senior_manager"),
+        "viewer": (f"catalog-viewer-{suffix}@example.com", "Catalog-Viewer-Password-2026!", "user"),
+    }
+
+    with TestClient(app) as client:
+        tokens = {}
+        for role, (email, password, membership_role) in accounts.items():
+            create_user_membership(email, role.title(), password, company, membership_role)
+            login = client.post("/api/auth/login", json={"email": email, "password": password})
+            assert login.status_code == 200, login.text
+            tokens[role] = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        def create_published_template(code, name, body):
+            created = client.post(
+                "/api/templates",
+                headers=tokens["author"],
+                json={
+                    "company_id": company,
+                    "code": code,
+                    "name": name,
+                    "body": body,
+                    "category": "خدمات",
+                },
+            )
+            assert created.status_code == 201, created.text
+            template_id = created.json()["id"]
+            submitted = client.post(
+                f"/api/templates/{template_id}/submit?company_id={company}",
+                headers=tokens["author"],
+            )
+            assert submitted.status_code == 200, submitted.text
+            approved = client.post(
+                f"/api/templates/{template_id}/approve?company_id={company}",
+                headers=tokens["approver"],
+            )
+            assert approved.status_code == 200, approved.text
+            published = client.post(
+                f"/api/templates/{template_id}/publish?company_id={company}",
+                headers=tokens["publisher"],
+            )
+            assert published.status_code == 200, published.text
+            return template_id
+
+        first_id = create_published_template(
+            "PG-CATALOG-SRV-A-" + suffix,
+            "Published service A",
+            "Published body A",
+        )
+        second_id = create_published_template(
+            "PG-CATALOG-SRV-B-" + suffix,
+            "Published service B",
+            "Published body B",
+        )
+
+        revision = client.post(
+            f"/api/templates/{first_id}/revisions?company_id={company}",
+            headers=tokens["author"],
+            json={
+                "name": "Unpublished working revision A",
+                "body": "Draft body that must not leak",
+                "category": "پیش‌نویس",
+            },
+        )
+        assert revision.status_code == 201, revision.text
+
+        draft = client.post(
+            "/api/templates",
+            headers=tokens["author"],
+            json={
+                "company_id": company,
+                "code": "PG-CATALOG-DRAFT-" + suffix,
+                "name": "Unpublished draft",
+                "body": "Unpublished draft body",
+                "category": "خدمات",
+            },
+        )
+        assert draft.status_code == 201, draft.text
+
+        first_page = client.get(
+            f"/api/templates?company_id={company}&limit=1&offset=0",
+            headers=tokens["viewer"],
+        )
+        assert first_page.status_code == 200, first_page.text
+        assert first_page.headers["x-total-count"] == "2"
+        assert first_page.headers["x-page-limit"] == "1"
+        assert first_page.headers["x-page-offset"] == "0"
+        assert first_page.headers["x-has-more"] == "true"
+        assert len(first_page.json()) == 1
+        first = first_page.json()[0]
+        assert first["id"] == first_id
+        assert first["name"] == "Published service A"
+        assert first["body"] == "Published body A"
+        assert first["current_version"] == 1
+        assert first["current_version_status"] == "PUBLISHED"
+        assert "Draft body that must not leak" not in str(first)
+        assert "Unpublished working revision A" not in str(first)
+        assert "Unpublished draft" not in str(first)
+
+        second_page = client.get(
+            f"/api/templates?company_id={company}&limit=1&offset=1",
+            headers=tokens["viewer"],
+        )
+        assert second_page.status_code == 200, second_page.text
+        assert second_page.headers["x-total-count"] == "2"
+        assert second_page.headers["x-has-more"] == "false"
+        assert len(second_page.json()) == 1
+        assert second_page.json()[0]["id"] == second_id
+        assert second_page.json()[0]["body"] == "Published body B"
+
+        assert client.get(
+            f"/api/templates?company_id={company}&limit=0",
+            headers=tokens["viewer"],
+        ).status_code == 422
+        assert client.get(
+            f"/api/templates?company_id={company}&limit=1001",
+            headers=tokens["viewer"],
+        ).status_code == 422
+        assert client.get(
+            f"/api/templates?company_id={company}&offset=-1",
+            headers=tokens["viewer"],
+        ).status_code == 422
+        assert client.get(
+            "/api/templates?company_id=pg-another-company",
+            headers=tokens["viewer"],
+        ).status_code == 403
+
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            viewer_events = admin.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=%s AND action='template.catalog_read' AND actor_id=%s""",
+                (company, accounts["viewer"][0]),
+            ).fetchone()["total"]
+        assert viewer_events == 0
+
+        privileged_page = client.get(
+            f"/api/templates?company_id={company}&limit=1&offset=0",
+            headers=tokens["author"],
+        )
+        assert privileged_page.status_code == 200, privileged_page.text
+        assert privileged_page.headers["x-total-count"] == "3"
+        assert privileged_page.headers["x-has-more"] == "true"
+
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            audit_row = admin.execute(
+                """SELECT actor_id,entity_type,entity_id,action,details_json
+                   FROM audit_events
+                   WHERE company_id=%s AND action='template.catalog_read'
+                   ORDER BY id DESC LIMIT 1""",
+                (company,),
+            ).fetchone()
+        assert audit_row["actor_id"] == accounts["author"][0]
+        assert audit_row["entity_type"] == "contract_template_catalog"
+        assert audit_row["entity_id"] == "list"
+        assert audit_row["action"] == "template.catalog_read"
+        assert '"includes_working_versions":true' in audit_row["details_json"]
+        assert '"total_count":3' in audit_row["details_json"]
+        assert "Published body A" not in audit_row["details_json"]
+        assert "Draft body that must not leak" not in audit_row["details_json"]
