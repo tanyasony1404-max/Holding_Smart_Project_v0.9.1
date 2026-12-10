@@ -278,7 +278,9 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - `docs/SECURITY_AND_RELEASE_GATES.md`
 
 ### Candidate verification
-- Targeted local tests are pending in this environment; the PR Linux and PostgreSQL 16 CI jobs are the required runtime gate.
+- Local test suites covering `tests/test_commercial.py`, `tests/test_dashboard.py`, `tests/test_supplier_lifecycle.py`, `tests/test_contracts.py`, `tests/test_contract_master_data.py`, `tests/test_auth.py`, `tests/test_workflow.py`, `tests/test_contract_requests.py`, `tests/test_contract_amendments.py`, `tests/test_contract_assignments.py` and `tests/test_contract_signatures.py`: **92 passed**.
+- `python -m compileall -q app migrations tests` and `node --check app/static/app.js` passed on the candidate workspace.
+- PostgreSQL 16 integration has a dedicated tenant-scope and pagination regression test; it must pass in the PR CI job before merge.
 - No production approval is implied. Windows portable must be rebuilt from the merged main and all three CI jobs must pass before delivery.
 - This candidate is separate from main until its PR is merged.
 
