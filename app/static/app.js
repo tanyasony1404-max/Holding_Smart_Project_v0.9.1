@@ -1,4 +1,40 @@
-const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function request(path,options={}){const multipart=typeof FormData!=="undefined"&&options.body instanceof FormData;const headers=multipart?{}:{"Content-Type":"application/json"};if(sessionToken)headers.Authorization="Bearer "+sessionToken;Object.assign(headers,options.headers||{});const response=await fetch(API+path,{...options,headers});const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");return body}function formData(form){return Object.fromEntries(new FormData(form).entries())}
+const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...document.querySelectorAll(selector)];const API="";let sessionToken=null;let authRequired=false;function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3200)}async function requestWithMetadata(path,options={}){
+  const multipart=typeof FormData!=="undefined"&&options.body instanceof FormData;
+  const headers=multipart?{}:{"Content-Type":"application/json"};
+  if(sessionToken)headers.Authorization="Bearer "+sessionToken;
+  Object.assign(headers,options.headers||{});
+  const response=await fetch(API+path,{...options,headers});
+  const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));
+  if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");
+  return {body,headers:response.headers};
+}
+async function request(path,options={}){
+  const result=await requestWithMetadata(path,options);
+  return result.body;
+}
+async function requestAllTemplates(companyId,category=null){
+  const rows=[];
+  const pageSize=250;
+  const maximumRows=10000;
+  let offset=0;
+  while(true){
+    const params=new URLSearchParams({
+      company_id:String(companyId),
+      limit:String(pageSize),
+      offset:String(offset)
+    });
+    if(category)params.set("category",String(category));
+    const page=await requestWithMetadata("/api/templates?"+params.toString());
+    if(!Array.isArray(page.body))throw new Error("ساختار پاسخ فهرست الگوها معتبر نیست.");
+    rows.push(...page.body);
+    const hasMore=page.headers.get("X-Has-More")==="true";
+    if(!hasMore)return rows;
+    if(page.body.length===0)throw new Error("صفحه‌بندی کاتالوگ الگوها پیشرفت نکرد.");
+    offset+=page.body.length;
+    if(offset>=maximumRows)throw new Error("تعداد الگوها از سقف بارگذاری یکپارچه بیشتر است؛ فیلتر دسته‌بندی را محدود کنید.");
+  }
+}
+function formData(form){return Object.fromEntries(new FormData(form).entries())}
 function contractPayload(data){
   const amountText=String(data.amount_minor??"").trim();
   const amount=amountText===""?null:Number(amountText);
@@ -100,7 +136,7 @@ $("#contract-requests-table").addEventListener("click",async e=>{
     const row=contractRequestRows.find(item=>item.id===Number(convert.dataset.requestConvert));
     if(!row||row.status!=="approved"||row.contract_id)return;
     try{
-      const templates=await request("/api/templates?company_id="+encodeURIComponent(company));
+      const templates=await requestAllTemplates(company);
       const publishedTemplates=templates.filter(item=>item.published_version!==null&&item.published_version!==undefined);
       const selector=$("#request-conversion-template");
       selector.innerHTML=publishedTemplates.length?'<option value="">انتخاب الگوی منتشرشده</option>'+publishedTemplates.map(item=>"<option value='"+item.id+"'>"+escapeHtml(item.published_category||item.category||"عمومی")+" — "+escapeHtml(item.published_name||item.name)+" — "+escapeHtml(item.code)+" (نسخه "+item.published_version+")</option>").join(""):'<option value="">برای این شرکت الگوی منتشرشده‌ای موجود نیست</option>';
@@ -248,7 +284,7 @@ async function loadAmendmentTemplateOptions(companyId){
   select.innerHTML="<option value=''>در حال بارگذاری…</option>";
   amendmentTemplateRows=[];
   try{
-    const rows=await request("/api/templates?company_id="+encodeURIComponent(companyId));
+    const rows=await requestAllTemplates(companyId);
     amendmentTemplateRows=rows.filter(row=>row.active!==0&&row.published_version!==null&&row.published_version!==undefined);
     select.innerHTML=amendmentTemplateRows.length
       ?"<option value=''>انتخاب الگوی منتشرشده</option>"+amendmentTemplateRows.map(row=>"<option value='"+escapeHtml(row.id)+"'>"+escapeHtml(row.published_name||row.name)+" · نسخه "+escapeHtml(row.published_version)+" · "+escapeHtml(row.published_category||row.category||"عمومی")+"</option>").join("")
@@ -802,7 +838,7 @@ const templateScopeLabels={company:"شرکتی",personal:"شخصی"};
 async function loadTemplates(){
   const company=($("#template-contract-form [name=company_id]")?.value||$("#template-form [name=company_id]")?.value||"company-demo").trim();
   try{
-    const rows=await request("/api/templates?company_id="+encodeURIComponent(company));
+    const rows=await requestAllTemplates(company);
     contractTemplateRows=rows;
     const filter=$("#template-category-filter");
     const previous=filter?.value||"";
