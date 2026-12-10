@@ -115,6 +115,28 @@ def test_obligation_export_applies_due_filters_and_company_scope():
         assert rows[1][10] == "overdue"
         assert rows[1][11] == "-1"  # Numeric lateness stays numeric in spreadsheet imports.
 
+        future_due = date.today() + timedelta(days=7)
+        reminder = date.today() - timedelta(days=1)
+        reminder_obligation = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id=obligation-report-a",
+            json={
+                "title": "یادآوری موعدشده",
+                "obligation_type": "report",
+                "due_date": future_due.isoformat(),
+                "reminder_date": reminder.isoformat(),
+            },
+        )
+        assert reminder_obligation.status_code == 201, reminder_obligation.text
+        reminder_export = client.get(
+            "/api/reports/contract-obligations.csv"
+            "?company_id=obligation-report-a&reminder_due_only=true"
+        )
+        reminder_rows = parse_csv_response(reminder_export)
+        assert len(reminder_rows) == 2
+        assert reminder_rows[1][3] == "یادآوری موعدشده"
+        assert reminder_rows[1][10] == "reminder_due"
+        assert reminder_rows[1][11] == str((future_due - date.today()).days)
+
 
 def test_export_rejects_invalid_date_range_and_caps_rows():
     with TestClient(app) as client:
