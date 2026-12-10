@@ -6,6 +6,7 @@ bytes, authentication secrets and audit-chain payloads are not part of these fil
 from __future__ import annotations
 
 import csv
+import unicodedata
 from datetime import date
 from io import StringIO
 from typing import Any, Iterable, Sequence
@@ -22,16 +23,32 @@ MAX_EXPORT_ROWS = 20_000
 
 
 def _csv_cell(value: Any) -> str:
-    """Neutralize spreadsheet formula prefixes without altering ordinary text."""
+    """Neutralize spreadsheet formulas, including those hidden by Unicode prefixes."""
     if value is None:
         return ""
     if isinstance(value, bool):
         return "1" if value else "0"
     if isinstance(value, (int, float)):
         return str(value)
+
     text = str(value)
-    probe = text.lstrip(" \t\r\n")
-    if probe.startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
+    formula_prefixes = ("=", "+", "-", "@")
+
+    # Excel may ignore leading Unicode separators and control/format characters
+    # when deciding whether a cell begins with a formula. Walk those characters
+    # explicitly instead of relying on str.lstrip's small ASCII character set.
+    index = 0
+    while index < len(text):
+        char = text[index]
+        category = unicodedata.category(char)
+        if char.isspace() or category in {"Cc", "Cf", "Zs", "Zl", "Zp"}:
+            index += 1
+            continue
+        break
+
+    # Only add a text marker when a formula character follows the ignored
+    # prefix. Preserve the legacy handling of fields beginning with tab/CR/LF.
+    if text[index:index + 1] in formula_prefixes or text.startswith(("\t", "\r", "\n")):
         return "'" + text
     return text
 

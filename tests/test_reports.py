@@ -1,10 +1,13 @@
 import csv
 from io import StringIO
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
 from app.main import app
+from app.reports import _csv_cell
 
 
 def setup_function():
@@ -181,3 +184,41 @@ def test_export_rejects_cross_company_membership_for_authenticated_user():
         )
         assert allowed.status_code == 200
         assert denied.status_code == 403
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "\v=1+1",
+        "\f+SUM(1,1)",
+        "\x00@SUM(A1:A2)",
+        "\u00a0=1+1",
+        "\u2003-1+2",
+        "\u0085=1+1",
+        "\ufeff=1+1",
+        "\u200b=1+1",
+    ],
+)
+def test_csv_cell_neutralizes_formula_after_unicode_or_control_prefix(value):
+    assert _csv_cell(value) == "'" + value
+
+
+def test_csv_cell_keeps_ordinary_whitespace_and_numeric_values():
+    assert _csv_cell("  ordinary text") == "  ordinary text"
+    assert _csv_cell("ordinary text") == "ordinary text"
+    assert _csv_cell("\u200fordinary text") == "\u200fordinary text"
+    assert _csv_cell("\x00ordinary text") == "\x00ordinary text"
+    # Preserve the pre-existing treatment of literal leading tab/CR/LF.
+    assert _csv_cell("\tordinary text") == "'\tordinary text"
+    assert _csv_cell(-1) == "-1"
+    assert _csv_cell(12.5) == "12.5"
+    assert _csv_cell(True) == "1"
+    assert _csv_cell(None) == ""
+
+@pytest.mark.parametrize("value", ["\u200fordinary text", "\u200eNormal text"])
+def test_csv_cell_preserves_format_prefix_before_ordinary_text(value):
+    assert _csv_cell(value) == value
+
+
+@pytest.mark.parametrize("value", ["\tordinary text", "\rordinary text", "\nordinary text"])
+def test_csv_cell_preserves_legacy_leading_control_prefix_handling(value):
+    assert _csv_cell(value) == "'" + value
