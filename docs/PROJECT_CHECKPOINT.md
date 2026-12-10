@@ -247,3 +247,42 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 ### Release status
 - PR #59 is open from `fix/commercial-catalog-pagination-2026-12-11` against `main` at `2c928425092d101eb7d7aa698f90dc744de59b28`. CI run #739 (`48652343604`) is queued. Local tests are not claimed for this candidate; do not merge until Linux, PostgreSQL 16 and Windows checks pass on the final head.
+
+
+## Candidate 034 — صفحه‌بندی کاتالوگ بازرگانی و فعال‌سازی UI تأمین‌کنندگان — 2026-12-11
+
+### Baseline
+- Based on main commit `2c928425092d101eb7d7aa698f90dc744de59b28` after PR #58.
+- The supplier, RFQ and purchase-order list APIs returned unbounded company catalogues. Dashboard metrics, RFQ/quotation pickers and supplier lifecycle UI consumed entire arrays in one request.
+- Audit found the existing `supplier-lifecycle.js` and `supplier-lifecycle.css` files were not included by `index.html`; the supplier lifecycle editor/status controls therefore were not actually loaded by the dashboard.
+
+### Implementation in candidate branch
+- Added bounded `limit`/`offset` to `GET /api/commercial/suppliers`, `GET /api/commercial/rfqs` and `GET /api/commercial/purchase-orders`: default limit 250, valid range 1..1000, offset 0..1,000,000.
+- Preserved the existing JSON array shape and added page headers `X-Total-Count`, `X-Page-Limit`, `X-Page-Offset`, and `X-Has-More`.
+- Count and page queries retain the exact company filter; page ordering is deterministic (`name,id` for suppliers; `created_at,id` for RFQs; `id DESC` for purchase orders).
+- Added shared dashboard loader `requestAllCommercial` with bearer-token preservation, 250-row pages, non-progress guard and a 10,000-row cap.
+- Updated supplier list, supplier lifecycle module, RFQ picker/list, quotation picker, purchase-order list and commercial metrics to follow all pages.
+- Added the missing supplier lifecycle stylesheet and script to the dashboard HTML in deferred order after `app.js`.
+- Added SQLite, PostgreSQL 16, dashboard-loader and static-asset regression tests.
+
+### Files changed
+- `app/commercial.py`
+- `app/static/app.js`
+- `app/static/supplier-lifecycle.js`
+- `app/static/index.html`
+- `tests/test_commercial.py`
+- `tests/test_dashboard.py`
+- `tests/test_postgres_integration.py`
+- `README.md`
+- `docs/PROJECT_CHECKPOINT.md`
+- `docs/SECURITY_AND_RELEASE_GATES.md`
+
+### Candidate verification
+- Targeted local tests are pending in this environment; the PR Linux and PostgreSQL 16 CI jobs are the required runtime gate.
+- No production approval is implied. Windows portable must be rebuilt from the merged main and all three CI jobs must pass before delivery.
+- This candidate is separate from main until its PR is merged.
+
+### Next release gates
+- Verify Linux pytest, PostgreSQL 16 tenant-scope and pagination tests, and Windows SQLite/launcher/portable smoke.
+- Verify that the lifecycle JS/CSS are served and the feature is present in the browser page.
+- Only after green CI, merge and rebuild source/manifest/portable deliverables. Binary uploads to Dropbox remain separate from this text checkpoint.
