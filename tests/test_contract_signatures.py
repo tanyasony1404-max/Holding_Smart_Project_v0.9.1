@@ -272,6 +272,130 @@ def test_signature_evidence_rejects_unapproved_wrong_contract_and_archived_case(
         assert cannot_register_after_archive.status_code == 409
 
 
+
+def test_archive_readiness_reports_blockers_and_recomputes_after_independent_review(
+    monkeypatch, tmp_path
+):
+    """Readiness is tenant-scoped and tracks the latest independent review."""
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "archive-readiness-company"
+
+    with TestClient(app) as client:
+        draft = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "ARCHIVE-READINESS-001",
+            "title": "قرارداد کنترل آمادگی بایگانی",
+        })
+        assert draft.status_code == 201, draft.text
+        draft_id = draft.json()["id"]
+        draft_readiness = client.get(
+            f"/api/contracts/{draft_id}/archive-readiness?company_id={company}"
+        )
+        assert draft_readiness.status_code == 200
+        assert {item["code"] for item in draft_readiness.json()["blockers"]} == {
+            "contract_not_approved",
+            "approved_version_not_current",
+            "signature_evidence_missing",
+        }
+
+        contract = create_approved_contract(client, company, "ARCHIVE-READINESS-002")
+        contract_id = contract["id"]
+
+        specialist_email = "archive-readiness-specialist@example.com"
+        specialist_password = "Archive-Readiness-Specialist-Password"
+        create_user_membership(
+            specialist_email, "Archive Readiness Specialist",
+            specialist_password, company, "specialist"
+        )
+        specialist_login = client.post("/api/auth/login", json={
+            "email": specialist_email, "password": specialist_password
+        })
+        assert specialist_login.status_code == 200
+        denied = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}",
+            headers={"Authorization": "Bearer " + specialist_login.json()["access_token"]},
+        )
+        assert denied.status_code == 403
+        wrong_company = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id=other-company"
+        )
+        assert wrong_company.status_code == 404
+
+        missing = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        ).json()
+        assert missing["ready"] is False
+        assert "signature_evidence_missing" in {item["code"] for item in missing["blockers"]}
+
+        signed_copy = upload_signed_copy(client, contract_id, company)
+        evidence = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            json=signature_payload(signed_copy["id"]),
+        )
+        assert evidence.status_code == 201, evidence.text
+        pending = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        ).json()
+        assert pending["ready"] is False
+        assert pending["pending_count"] == 1
+        assert "signature_review_pending" in {item["code"] for item in pending["blockers"]}
+
+        reviewers = []
+        for number in (1, 2):
+            email = f"archive-readiness-reviewer-{number}@example.com"
+            password = f"Archive-Readiness-Password-{number}"
+            create_user_membership(
+                email, f"Archive Readiness Reviewer {number}", password,
+                company, "manager"
+            )
+            login = client.post("/api/auth/login", json={
+                "email": email, "password": password
+            })
+            assert login.status_code == 200
+            reviewers.append({"Authorization": "Bearer " + login.json()["access_token"]})
+
+        evidence_id = evidence.json()["id"]
+        rejected = client.post(
+            f"/api/contracts/{contract_id}/signatures/{evidence_id}/review?company_id={company}",
+            headers=reviewers[0],
+            json={"decision": "rejected", "review_note": "نیازمند رسیدگی مجدد"},
+        )
+        assert rejected.status_code == 200, rejected.text
+        rejected_state = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        ).json()
+        assert rejected_state["rejected_count"] == 1
+        assert "signature_review_rejected" in {
+            item["code"] for item in rejected_state["blockers"]
+        }
+
+        accepted = client.post(
+            f"/api/contracts/{contract_id}/signatures/{evidence_id}/review?company_id={company}",
+            headers=reviewers[1],
+            json={"decision": "accepted", "review_note": "مدرک و نسخه تطبیق داده شد"},
+        )
+        assert accepted.status_code == 200, accepted.text
+        ready = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        ).json()
+        assert ready["ready"] is True
+        assert ready["blockers"] == []
+        assert ready["accepted_count"] == 1
+        assert ready["signature_evidence"][0]["review_status"] == "accepted"
+
+        archived = client.post(
+            f"/api/contracts/{contract_id}/transition?target=archived&company_id={company}"
+        )
+        assert archived.status_code == 200, archived.text
+        after_archive = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        ).json()
+        assert after_archive["ready"] is False
+        assert "already_archived" in {
+            item["code"] for item in after_archive["blockers"]
+        }
+
+
 def test_signature_evidence_requires_timezone_and_rejects_non_pdf_or_image(monkeypatch, tmp_path):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
     company = "signature-validation"
