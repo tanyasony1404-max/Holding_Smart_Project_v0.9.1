@@ -237,7 +237,7 @@ bindCsvExport("export-orders-csv","/api/reports/purchase-orders.csv","purchase-o
   status:$("#orders-export-status")?.value||""
 }));
 
-function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();loadContractExpiryWatch();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions();loadPurchaseStockItems($("#purchase-order-item-form [name=company_id]")?.value||"company-demo");const quotationForm=$("#quotation-form");const quotationCompany=String(quotationForm?.elements.company_id.value||activeCompanyId||"").trim();if(quotationForm&&(quotationOptionsCompanyId!==quotationCompany||!quotationForm.elements.rfq_id.value))loadQuotationOptions(quotationCompany)}if(view==="inventory"){loadWarehouses();loadStockCatalog()};if(view==="rfqs"){loadRfqs();loadRfqSupplierOptions()};if(view==="audit"){loadAudit();loadCompanySessions()}}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
+function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();loadContractExpiryWatch();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions();loadPurchaseStockItems($("#purchase-order-item-form [name=company_id]")?.value||"company-demo");const quotationForm=$("#quotation-form");const quotationCompany=String(quotationForm?.elements.company_id.value||activeCompanyId||"").trim();if(quotationForm&&(quotationOptionsCompanyId!==quotationCompany||!quotationForm.elements.rfq_id.value))loadQuotationOptions(quotationCompany)}if(view==="inventory"){loadWarehouses();loadStockCatalog()};if(view==="rfqs"){loadRfqs();loadRfqSupplierOptions();loadRfqContractOptions()};if(view==="audit"){loadAudit();loadCompanySessions()}}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
 const amendmentTypeLabels={
   supplemental:"تکمیلی",modifying:"اصلاح مفاد",replacement:"جایگزینی مفاد",
   termination:"خاتمه / فسخ توافقی",other:"سایر"
@@ -1037,10 +1037,41 @@ async function loadRfqSupplierOptions(){
   }
 }
 $("#refresh-rfq-suppliers").addEventListener("click",loadRfqSupplierOptions);
-$("#rfq-form [name=company_id]").addEventListener("change",()=>{loadRfqSupplierOptions();loadRfqs()});
+$("#rfq-form [name=company_id]").addEventListener("change",()=>{loadRfqSupplierOptions();loadRfqContractOptions();loadRfqs()});
 $("#rfq-supplier-options").addEventListener("change",e=>{
   if(e.target.matches("input[data-rfq-supplier]"))updateRfqSupplierSummary();
 });
+let rfqContractOptionsRequestId=0;
+async function loadRfqContractOptions(){
+  const company=($("#rfq-form [name=company_id]")?.value||"").trim();
+  const selector=$("#rfq-form [name=contract_id]");
+  if(!selector)return;
+  const requestId=++rfqContractOptionsRequestId;
+  if(!company){
+    selector.innerHTML='<option value="">ابتدا شرکت را مشخص کنید</option>';
+    selector.disabled=true;
+    return;
+  }
+  const selectedValue=selector.value;
+  selector.disabled=true;
+  selector.innerHTML='<option value="">در حال بارگذاری قراردادها…</option>';
+  try{
+    const rows=await request("/api/contracts?company_id="+encodeURIComponent(company));
+    if(requestId!==rfqContractOptionsRequestId||
+       company!==($("#rfq-form [name=company_id]")?.value||"").trim())return;
+    const activeRows=rows.filter(row=>row.archive_status!=="archived"&&row.status!=="archived");
+    selector.innerHTML='<option value="">بدون پیوند به قرارداد</option>'+activeRows.map(row=>
+      '<option value="'+Number(row.id)+'">'+escapeHtml(row.contract_number)+' — '+escapeHtml(row.title)+' ('+escapeHtml(row.status)+')</option>'
+    ).join("");
+    selector.disabled=false;
+    if(activeRows.some(row=>String(row.id)===selectedValue))selector.value=selectedValue;
+  }catch(err){
+    if(requestId!==rfqContractOptionsRequestId)return;
+    selector.innerHTML='<option value="">بارگذاری قراردادها ناموفق بود</option>';
+    selector.disabled=true;
+    toast(err.message);
+  }
+}
 async function loadRfqs(){
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
   if(!company)return;
@@ -1071,8 +1102,11 @@ async function loadRfqs(){
       const deadline=r.response_due_date
         ?`${escapeHtml(r.response_due_date)} — ${escapeHtml(deadlineLabels[r.deadline_state]||"—")}`
         :"بدون مهلت";
-      return `<tr><td>${escapeHtml(r.rfq_number)}</td><td>${escapeHtml(r.title)}</td><td>${deadline}</td><td>${escapeHtml(statusLabels[r.status]||r.status)}</td><td>${Number(r.invited_supplier_count).toLocaleString("fa-IR")}</td><td>${Number(r.quotation_count).toLocaleString("fa-IR")}</td><td>${actions}</td></tr>`;
-    }).join(""):'<tr><td colspan="7">استعلامی برای این شرکت ثبت نشده است.</td></tr>';
+      const contractReference=r.contract_number
+        ?escapeHtml(r.contract_number)+(r.contract_title?" — "+escapeHtml(r.contract_title):"")
+        :"بدون پیوند";
+      return `<tr><td>${escapeHtml(r.rfq_number)}</td><td>${escapeHtml(r.title)}</td><td>${contractReference}</td><td>${deadline}</td><td>${escapeHtml(statusLabels[r.status]||r.status)}</td><td>${Number(r.invited_supplier_count).toLocaleString("fa-IR")}</td><td>${Number(r.quotation_count).toLocaleString("fa-IR")}</td><td>${actions}</td></tr>`;
+    }).join(""):'<tr><td colspan="8">استعلامی برای این شرکت ثبت نشده است.</td></tr>';
   }catch(err){$("#rfqs-table").innerHTML=`<tr><td colspan="7">${escapeHtml(err.message)}</td></tr>`;toast(err.message)}
 }
 async function loadRfqComparison(rfqId,rfqNumber,status){
@@ -1130,6 +1164,7 @@ $("#rfq-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const data=formData(e.currentTarget);
   data.supplier_ids=selectedRfqSupplierIds();
+  data.contract_id=data.contract_id?Number(data.contract_id):null;
   data.response_due_date=data.response_due_date||null;
   if(!data.supplier_ids.length){
     $("#rfq-supplier-error").textContent="برای ایجاد استعلام، دست‌کم یک تأمین‌کننده فعال را انتخاب کنید.";
@@ -1261,7 +1296,7 @@ async function loadOrders(){
   const company=($("#order-company")?.value||"company-demo").trim();
   try{
     const rows=await request("/api/commercial/purchase-orders?company_id="+encodeURIComponent(company));
-    $("#orders-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.po_number)}</td><td>${escapeHtml(x.supplier_name)}</td><td>${escapeHtml(x.status)}</td><td>${Number(x.amount_minor).toLocaleString("fa-IR")}</td><td>${Number(x.received_amount_minor).toLocaleString("fa-IR")}</td><td>${Number(x.outstanding_amount_minor).toLocaleString("fa-IR")}</td></tr>`).join(""):'<tr><td colspan="6">سفارشی برای این شرکت ثبت نشده است.</td></tr>';
+    $("#orders-table").innerHTML=rows.length?rows.map(x=>`<tr><td>${escapeHtml(x.po_number)}</td><td>${x.contract_number?escapeHtml(x.contract_number)+(x.contract_title?" — "+escapeHtml(x.contract_title):""):"بدون پیوند"}</td><td>${escapeHtml(x.supplier_name)}</td><td>${escapeHtml(x.status)}</td><td>${Number(x.amount_minor).toLocaleString("fa-IR")}</td><td>${Number(x.received_amount_minor).toLocaleString("fa-IR")}</td><td>${Number(x.outstanding_amount_minor).toLocaleString("fa-IR")}</td></tr>`).join(""):'<tr><td colspan="7">سفارشی برای این شرکت ثبت نشده است.</td></tr>';
   }catch(e){toast(e.message)}
 }
 $("#quotation-form [name=company_id]").addEventListener("change",e=>{
