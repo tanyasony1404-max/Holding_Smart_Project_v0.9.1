@@ -461,3 +461,133 @@ def test_windows_portable_first_manager_provisioning(monkeypatch, tmp_path, caps
     assert "is ready with role 'senior_manager'" in output.out.lower()
     assert password not in output.out
     assert password not in output.err
+
+def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monkeypatch):
+    import json
+    from app.database import connect
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-session-admin"
+    admin_password = "Senior-Manager-Strong-Password-2026"
+    target_password = "Target-Member-Strong-Password-2026"
+    multi_password = "Multi-Company-Strong-Password-2026"
+    other_password = "Other-Company-Strong-Password-2026"
+    manager_password = "Manager-Only-Strong-Password-2026"
+
+    with TestClient(app) as client:
+        admin_id = create_user_membership(
+            "senior-session-admin@example.com", "Senior Manager",
+            admin_password, company, "senior_manager"
+        )
+        target_id = create_user_membership(
+            "single-company-member@example.com", "Single Company Member",
+            target_password, company, "user"
+        )
+        create_user_membership(
+            "single-company-member@example.com", "Single Company Member",
+            target_password, company, "specialist"
+        )
+        multi_id = create_user_membership(
+            "multi-company-member@example.com", "Multi Company Member",
+            multi_password, company, "user"
+        )
+        create_user_membership(
+            "multi-company-member@example.com", "Multi Company Member",
+            multi_password, "company-session-other", "specialist"
+        )
+        other_id = create_user_membership(
+            "other-company-member@example.com", "Other Company Member",
+            other_password, "company-session-other", "user"
+        )
+        manager_id = create_user_membership(
+            "company-manager-only@example.com", "Company Manager",
+            manager_password, company, "manager"
+        )
+
+        admin_token = login(client, "senior-session-admin@example.com", admin_password)
+        target_token_a = login(client, "single-company-member@example.com", target_password)
+        target_token_b = login(client, "single-company-member@example.com", target_password)
+        multi_token = login(client, "multi-company-member@example.com", multi_password)
+        other_token = login(client, "other-company-member@example.com", other_password)
+        manager_token = login(client, "company-manager-only@example.com", manager_password)
+        unauthenticated = client.get(
+            "/api/auth/company-members", params={"company_id": company}
+        )
+        assert unauthenticated.status_code == 401
+
+        admin_headers = {"Authorization": f"Bearer {admin_token}"}
+        manager_headers = {"Authorization": f"Bearer {manager_token}"}
+        target_headers_a = {"Authorization": f"Bearer {target_token_a}"}
+        target_headers_b = {"Authorization": f"Bearer {target_token_b}"}
+        multi_headers = {"Authorization": f"Bearer {multi_token}"}
+        other_headers = {"Authorization": f"Bearer {other_token}"}
+
+        register = client.get(
+            "/api/auth/company-members",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert register.status_code == 200
+        by_id = {int(row["user_id"]): row for row in register.json()}
+        assert set(by_id) == {admin_id, target_id, multi_id, manager_id}
+        assert by_id[target_id]["roles"] == ["specialist", "user"]
+        assert by_id[target_id]["active_session_count"] == 2
+        assert "is_multi_company" not in by_id[target_id]
+        assert "membership_company_count" not in by_id[target_id]
+        assert by_id[target_id]["can_revoke_sessions"] is True
+        assert "is_multi_company" not in by_id[multi_id]
+        assert by_id[multi_id]["active_session_count"] is None
+        assert "membership_company_count" not in by_id[multi_id]
+        assert by_id[multi_id]["can_revoke_sessions"] is False
+        assert by_id[admin_id]["can_revoke_sessions"] is False
+        assert other_id not in by_id
+
+        assert client.get(
+            "/api/auth/company-members",
+            params={"company_id": company},
+            headers=manager_headers,
+        ).status_code == 403
+        assert client.get(
+            "/api/auth/company-members",
+            params={"company_id": "company-session-other"},
+            headers=admin_headers,
+        ).status_code == 403
+
+        # Self-revocation is reserved for the existing account-owned logout-all route.
+        self_revoke = client.post(
+            f"/api/auth/company-members/{admin_id}/revoke-sessions",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert self_revoke.status_code == 409
+        # A subsidiary manager cannot revoke a shared account across company boundaries.
+        multi_revoke = client.post(
+            f"/api/auth/company-members/{multi_id}/revoke-sessions",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert multi_revoke.status_code == 409
+        assert client.get("/api/auth/me", headers=multi_headers).status_code == 200
+
+        revoked = client.post(
+            f"/api/auth/company-members/{target_id}/revoke-sessions",
+            params={"company_id": company},
+            headers=admin_headers,
+        )
+        assert revoked.status_code == 200
+        assert revoked.json()["revoked_sessions"] == 2
+        assert client.get("/api/auth/me", headers=target_headers_a).status_code == 401
+        assert client.get("/api/auth/me", headers=target_headers_b).status_code == 401
+        assert client.get("/api/auth/me", headers=admin_headers).status_code == 200
+        assert client.get("/api/auth/me", headers=other_headers).status_code == 200
+
+        with connect() as db:
+            event = db.execute(
+                """SELECT action,details_json FROM audit_events
+                   WHERE company_id=? AND entity_type='auth_user_session'
+                     AND entity_id=? ORDER BY id DESC LIMIT 1""",
+                (company, str(target_id)),
+            ).fetchone()
+        assert event is not None
+        assert event["action"] == "auth.admin_sessions_revoked"
+        assert json.loads(event["details_json"]) == {"revoked_sessions": 2}
