@@ -91,9 +91,9 @@ def test_dashboard_and_static_assets_are_served():
         assert 'status:$("#orders-export-status")?.value||""' in js.text
         assert "/api/commercial/suppliers" in js.text
         assert "/api/commercial/purchase-orders" in js.text
-        assert '"/api/commercial/purchase-orders?company_id="' in js.text
-        assert '"/api/commercial/rfqs?company_id="' in js.text
-        assert "/api/commercial/rfqs?company_id=" in js.text
+        assert 'requestAllCommercial("/api/commercial/purchase-orders",company)' in js.text
+        assert 'requestAllCommercial("/api/commercial/rfqs",company)' in js.text
+        assert 'company_id:String(companyId)' in js.text
         assert 'data-rfq-action="close"' in js.text
         assert "/comparison?company_id=" in js.text
         assert "loadRfqComparison" in js.text
@@ -410,9 +410,9 @@ const context = {
     if(selector==="#rfq-supplier-error")return error;
     throw new Error("Unexpected selector: "+selector);
   },
-  async request(path) {
-    calls.push(path);
-    const key=path.split("company_id=")[1];
+  async requestAllCommercial(path,companyId) {
+    calls.push(path+"?company_id="+encodeURIComponent(companyId));
+    const key=companyId;
     if(deferOneRequest){
       deferOneRequest=false;
       return new Promise(resolve=>{releaseOldResponse=()=>resolve(responses[key]||[]);});
