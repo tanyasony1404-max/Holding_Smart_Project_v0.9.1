@@ -30,24 +30,6 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
-    -- Serialize this operation with every insert/update/delete on
-    -- company_memberships for both actor and target. Lock IDs in a stable
-    -- order so concurrent reciprocal revocations cannot deadlock.
-    PERFORM pg_advisory_xact_lock(
-        hashtextextended(
-            'holding-smart:user-membership:' || LEAST(v_actor_id, p_target_user_id)::TEXT,
-            0
-        )
-    );
-    IF v_actor_id <> p_target_user_id THEN
-        PERFORM pg_advisory_xact_lock(
-            hashtextextended(
-                'holding-smart:user-membership:' || GREATEST(v_actor_id, p_target_user_id)::TEXT,
-                0
-            )
-        );
-    END IF;
-
     IF NOT EXISTS (
         SELECT 1 FROM public.company_memberships m
         WHERE m.user_id = v_actor_id
@@ -103,13 +85,7 @@ BEGIN
     v_actor_id := holding_private.current_authenticated_user_id();
     v_context_company := holding_private.current_company_id();
 
-    IF v_actor_id IS NULL OR v_context_company IS DISTINCT FROM p_company_id
-       OR NOT EXISTS (
-            SELECT 1 FROM public.company_memberships m
-            WHERE m.user_id = v_actor_id
-              AND m.company_id = p_company_id
-              AND m.role = 'senior_manager'
-       ) THEN
+    IF v_actor_id IS NULL OR v_context_company IS DISTINCT FROM p_company_id THEN
         RAISE EXCEPTION 'senior-manager company context required'
             USING ERRCODE = '42501';
     END IF;
@@ -123,6 +99,33 @@ BEGIN
     IF p_target_user_id = v_actor_id THEN
         RAISE EXCEPTION 'self-revocation must use the account-owned logout endpoint'
             USING ERRCODE = '22023';
+    END IF;
+
+    -- Serialize against every membership mutation for both the actor and target.
+    -- Locks are acquired in stable ID order to avoid reciprocal-revocation deadlocks.
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(
+            'holding-smart:user-membership:' || LEAST(v_actor_id, p_target_user_id)::TEXT,
+            0
+        )
+    );
+    IF v_actor_id <> p_target_user_id THEN
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended(
+                'holding-smart:user-membership:' || GREATEST(v_actor_id, p_target_user_id)::TEXT,
+                0
+            )
+        );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM public.company_memberships m
+        WHERE m.user_id = v_actor_id
+          AND m.company_id = p_company_id
+          AND m.role = 'senior_manager'
+    ) THEN
+        RAISE EXCEPTION 'senior-manager company context required'
+            USING ERRCODE = '42501';
     END IF;
 
     IF NOT EXISTS (
