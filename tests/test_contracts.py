@@ -28,6 +28,55 @@ def test_contract_creation_listing_and_company_scope():
         assert client.get("/api/contracts?company_id=company-b").json() == []
 
 
+def test_contract_catalog_pagination_keeps_filters_and_company_scope_consistent():
+    company = "company-contract-catalog"
+    with TestClient(app) as client:
+        created_ids = []
+        for index in range(5):
+            created = client.post("/api/contracts", json={
+                "company_id": company,
+                "contract_number": f"CATALOG-{index:03d}",
+                "title": f"قرارداد کاتالوگ {index}",
+                "contract_type": "service" if index < 3 else "goods_purchase",
+                "counterparty_name": "پیمانکار نمونه" if index % 2 == 0 else "تأمین‌کننده نمونه",
+            })
+            assert created.status_code == 201, created.text
+            created_ids.append(created.json()["id"])
+
+        first = client.get(f"/api/contracts?company_id={company}&limit=2&offset=0")
+        assert first.status_code == 200, first.text
+        assert first.headers["x-total-count"] == "5"
+        assert first.headers["x-page-limit"] == "2"
+        assert first.headers["x-page-offset"] == "0"
+        assert first.headers["x-has-more"] == "true"
+        assert [row["id"] for row in first.json()] == sorted(created_ids, reverse=True)[:2]
+
+        second = client.get(f"/api/contracts?company_id={company}&limit=2&offset=2")
+        assert second.status_code == 200, second.text
+        assert second.headers["x-total-count"] == "5"
+        assert second.headers["x-has-more"] == "true"
+        assert [row["id"] for row in second.json()] == sorted(created_ids, reverse=True)[2:4]
+
+        final = client.get(f"/api/contracts?company_id={company}&limit=2&offset=4")
+        assert final.status_code == 200, final.text
+        assert final.headers["x-has-more"] == "false"
+        assert len(final.json()) == 1
+
+        filtered = client.get(
+            f"/api/contracts?company_id={company}&contract_type=service&q=CATALOG-00&limit=1"
+        )
+        assert filtered.status_code == 200, filtered.text
+        assert filtered.headers["x-total-count"] == "3"
+        assert filtered.headers["x-has-more"] == "true"
+        assert all(row["contract_type"] == "service" for row in filtered.json())
+
+        assert client.get(f"/api/contracts?company_id={company}&limit=0").status_code == 422
+        assert client.get(f"/api/contracts?company_id={company}&limit=1001").status_code == 422
+        assert client.get(f"/api/contracts?company_id={company}&offset=-1").status_code == 422
+        assert client.get(f"/api/contracts?company_id={company}&offset=1000001").status_code == 422
+        assert client.get("/api/contracts?company_id=another-company&limit=1").json() == []
+
+
 def test_archive_is_blocked_until_current_version_approved_and_signature_reviewed(monkeypatch, tmp_path):
     with TestClient(app) as client:
         item = client.post("/api/contracts", json={
