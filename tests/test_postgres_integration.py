@@ -7,6 +7,7 @@ import hmac
 import io
 import os
 import time
+from threading import Barrier
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -2461,13 +2462,48 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
             "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 16000}],
         })
         assert insufficient.status_code == 409, insufficient.text
+
+        # Two requests race for the same remaining 6,000 units. Each requests
+        # 4,000; row locking must allow exactly one post and reject the other.
+        race_barrier = Barrier(2)
+        race_payloads = [
+            {
+                **transfer_payload,
+                "transfer_number": "STOCK-TRANSFER-RACE-A-" + suffix,
+                "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 4000}],
+            },
+            {
+                **transfer_payload,
+                "transfer_number": "STOCK-TRANSFER-RACE-B-" + suffix,
+                "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 4000}],
+            },
+        ]
+
+        def post_racing_transfer(payload):
+            race_barrier.wait(timeout=10)
+            return client.post(
+                "/api/commercial/stock-transfers", headers=headers, json=payload
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            race_futures = [
+                executor.submit(post_racing_transfer, payload)
+                for payload in race_payloads
+            ]
+            race_responses = [future.result(timeout=30) for future in race_futures]
+
+        race_statuses = sorted(response.status_code for response in race_responses)
+        assert race_statuses == [201, 409], [
+            (response.status_code, response.text) for response in race_responses
+        ]
+
         moved = client.get(f"/api/commercial/inventory?company_id={company}", headers=headers)
         assert moved.status_code == 200, moved.text
         by_warehouse = {row["warehouse_id"]: row for row in moved.json()}
-        assert by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"] == 15000
-        assert by_warehouse[warehouse.json()["id"]]["transferred_out_quantity_milli"] == 9000
-        assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 9000
-        assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 9000
+        assert by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"] == 11000
+        assert by_warehouse[warehouse.json()["id"]]["transferred_out_quantity_milli"] == 13000
+        assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 13000
+        assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 13000
 
         over_return = client.post(
             f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
