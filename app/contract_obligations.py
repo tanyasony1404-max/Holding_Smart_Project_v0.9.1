@@ -259,7 +259,12 @@ def list_contract_expiry_watch(
                  AND c.end_date>=? AND c.end_date<=?
                ORDER BY c.end_date ASC,c.id ASC
                LIMIT ?""",
-            (company_id, window_start, window_end, limit),
+            (
+                company_id,
+                window_start if is_postgres() else window_start.isoformat(),
+                window_end if is_postgres() else window_end.isoformat(),
+                limit,
+            ),
         ).fetchall()
         results = []
         for row in rows:
