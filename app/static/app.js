@@ -215,7 +215,7 @@ bindCsvExport("export-contracts-csv","/api/reports/contracts.csv","contracts.csv
 bindCsvExport("export-contract-obligations-csv","/api/reports/contract-obligations.csv","contract-obligations.csv");
 bindCsvExport("export-orders-csv","/api/reports/purchase-orders.csv","purchase-orders.csv");
 
-function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
+function navigate(view){Array.from(document.querySelectorAll(".view")).forEach(el=>el.classList.toggle("hidden",el.id!==`view-${view}`));Array.from(document.querySelectorAll(".nav-item")).forEach(el=>el.classList.toggle("active",el.dataset.view===view));if(view==="contracts"){loadContracts();loadContractObligationRegister();loadContractSignatures();loadContractExpiryWatch();}if(view==="requests")loadContractRequests();if(view==="templates")loadTemplates();if(view==="suppliers")loadSuppliers();if(view==="overview")loadMetrics();if(view==="orders"){loadOrders();loadWarehouseOptions()}if(view==="inventory")loadWarehouses();if(view==="rfqs")loadRfqs();if(view==="audit")loadAudit()}$$(".nav-item").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.view)));$$("[data-go]").forEach(el=>el.addEventListener("click",()=>navigate(el.dataset.go)));let contractRows=[];
 const amendmentTypeLabels={
   supplemental:"تکمیلی",modifying:"اصلاح مفاد",replacement:"جایگزینی مفاد",
   termination:"خاتمه / فسخ توافقی",other:"سایر"
@@ -362,6 +362,34 @@ async function loadContractObligationRegister(){
     toast(err.message);
   }
 }
+
+const contractExpiryLabels={expired:"منقضی‌شده",ends_today:"پایان امروز",ending_soon:"نزدیک به پایان"};
+async function loadContractExpiryWatch(){
+  const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  const aheadValue=Number($("#contract-expiry-days-ahead")?.value||90);
+  const expiredValue=Number($("#contract-expiry-expired-days")?.value||30);
+  if(!Number.isInteger(aheadValue)||aheadValue<0||aheadValue>730||!Number.isInteger(expiredValue)||expiredValue<0||expiredValue>730){
+    toast("بازه نمایش پایان قرارداد باید بین صفر تا ۷۳۰ روز باشد");
+    return;
+  }
+  const params=new URLSearchParams({company_id:company,days_ahead:String(aheadValue),expired_days:String(expiredValue)});
+  try{
+    const rows=await request("/api/contracts/expiry-watch?"+params.toString());
+    $("#contract-expiry-watch-table").innerHTML=rows.length?rows.map(row=>{
+      const renewal=row.has_open_renewal_obligation
+        ?"دارای "+row.open_renewal_obligation_count+" تعهد تمدید باز"
+        :"نیازمند بررسی تمدید";
+      const stateClass=row.expiry_state==="expired"?"danger":row.expiry_state==="ends_today"?"warning":"";
+      const renewalAction=row.renewal_action_required
+        ?"<button type='button' data-expiry-renewal='"+row.id+"' data-expiry-number='"+escapeHtml(row.contract_number)+"' data-expiry-date='"+escapeHtml(row.end_date)+"'>ثبت پیگیری تمدید</button>"
+        :"<span class='muted'>پیگیری تمدید باز ثبت شده</span>";
+      return "<tr><td>"+escapeHtml(row.contract_number)+"</td><td>"+escapeHtml(row.title)+"</td><td>"+escapeHtml(row.counterparty_name||"—")+"</td><td>"+escapeHtml(row.end_date)+"</td><td>"+row.days_to_end+"</td><td><strong class='"+stateClass+"'>"+escapeHtml(contractExpiryLabels[row.expiry_state]||row.expiry_state)+"</strong></td><td>"+escapeHtml(renewal)+"</td><td>"+renewalAction+"</td></tr>";
+    }).join(""):"<tr><td colspan='8'>در بازه انتخابی قرارداد تأییدشده‌ای نزدیک به پایان یا منقضی‌شده وجود ندارد.</td></tr>";
+  }catch(err){
+    $("#contract-expiry-watch-table").innerHTML="<tr><td colspan='8'>"+escapeHtml(err.message)+"</td></tr>";
+    toast(err.message);
+  }
+}
 async function loadSelectedContractObligations(){
   if(!selectedObligationContract)return;
   const company=selectedObligationContract.companyId;
@@ -389,6 +417,33 @@ async function selectObligationContract(contractId){
   $("#contract-obligation-selected-panel").scrollIntoView({behavior:"smooth",block:"start"});
 }
 $("#refresh-contract-obligations").addEventListener("click",loadContractObligationRegister);
+
+$("#refresh-contract-expiry-watch").addEventListener("click",loadContractExpiryWatch);
+$("#contract-expiry-days-ahead").addEventListener("change",loadContractExpiryWatch);
+$("#contract-expiry-expired-days").addEventListener("change",loadContractExpiryWatch);
+$("#contract-expiry-watch-table").addEventListener("click",async e=>{
+  const button=e.target.closest("[data-expiry-renewal]");
+  if(!button)return;
+  try{
+    await selectObligationContract(Number(button.dataset.expiryRenewal));
+    const form=$("#contract-obligation-form");
+    form.elements.title.value="پیگیری تمدید قرارداد "+button.dataset.expiryNumber;
+    form.elements.obligation_type.value="renewal";
+    form.elements.due_date.value=button.dataset.expiryDate;
+    form.elements.reminder_date.value="";
+    const [year,month,day]=button.dataset.expiryDate.split("-").map(Number);
+    const endDate=new Date(year,month-1,day);
+    const today=new Date();
+    today.setHours(0,0,0,0);
+    if(endDate>=today){
+      let reminder=new Date(year,month-1,day-30);
+      if(reminder<today)reminder=today;
+      form.elements.reminder_date.value=[reminder.getFullYear(),String(reminder.getMonth()+1).padStart(2,"0"),String(reminder.getDate()).padStart(2,"0")].join("-");
+    }
+    $("#contract-obligation-result").textContent="تعهد تمدید برای قرارداد "+button.dataset.expiryNumber+" آماده ثبت است؛ مسئول و تاریخ‌ها را بررسی کنید.";
+    form.scrollIntoView({behavior:"smooth",block:"start"});
+  }catch(err){toast(err.message)}
+});
 $("#contract-obligation-status").addEventListener("change",loadContractObligationRegister);
 $("#contract-obligation-overdue-only").addEventListener("change",loadContractObligationRegister);
 $("#contract-obligation-search").addEventListener("change",loadContractObligationRegister);
@@ -397,6 +452,7 @@ $("#contract-form [name=company_id]").addEventListener("change",async()=>{
   $("#contract-obligation-selected-panel").classList.add("hidden");
   await loadContracts();
   await loadContractObligationRegister();
+  await loadContractExpiryWatch();
 });
 function closeContractObligationEditor(){
   $("#contract-obligation-edit-panel").classList.add("hidden");
@@ -456,6 +512,7 @@ $("#contract-obligation-form").addEventListener("submit",async e=>{
     e.currentTarget.elements.contract_id.value=String(contractId);
     await loadSelectedContractObligations();
     await loadContractObligationRegister();
+    await loadContractExpiryWatch();
     toast("تعهد و سررسید ثبت شد");
   }catch(err){$("#contract-obligation-result").textContent=err.message;toast(err.message)}
 });
@@ -483,6 +540,7 @@ $("#contract-obligations-table").addEventListener("click",async e=>{
     });
     await loadContractObligationRegister();
     if(selectedObligationContract&&selectedObligationContract.contractId===contractId)await loadSelectedContractObligations();
+    await loadContractExpiryWatch();
     toast(target==="completed"?"تعهد تکمیل و نتیجه ثبت شد":"پیگیری تعهد آغاز شد");
   }catch(err){toast(err.message)}
 });
@@ -797,7 +855,7 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
       result=await request(`/api/contracts/${id}/approvals${companyQuery}`,{method:"POST",body:JSON.stringify({stage:data.stage,approver_id:data.approver_id||"local-approver",decision:data.action==="reject"?"rejected":"approved",comment:data.comment||""})});
       $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
     }
-    toast("عملیات گردش قرارداد ثبت شد");loadContracts();
+    toast("عملیات گردش قرارداد ثبت شد");loadContracts();loadContractExpiryWatch();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
 });$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);async function loadRfqs(){
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();

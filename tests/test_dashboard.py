@@ -163,6 +163,7 @@ const context = {
   loadContracts: () => calls.push("contracts"),
   loadContractObligationRegister: () => calls.push("obligations"),
   loadContractSignatures: () => calls.push("signatures"),
+  loadContractExpiryWatch: () => calls.push("expiry-watch"),
   loadTemplates: () => calls.push("templates"),
   loadSuppliers: () => calls.push("suppliers"),
   loadMetrics: () => calls.push("metrics"),
@@ -180,6 +181,7 @@ assert.equal(navItems.find(item => item.dataset.view === "contracts").classList.
 assert.equal(calls.includes("contracts"), true);
 assert.equal(calls.includes("obligations"), true);
 assert.equal(calls.includes("signatures"), true);
+assert.equal(calls.includes("expiry-watch"), true);
 navigate("overview");
 assert.equal(views.find(view => view.id === "view-overview").classList.contains("hidden"), false);
 assert.equal(navItems.find(item => item.dataset.view === "overview").classList.contains("active"), true);
@@ -282,3 +284,37 @@ def test_contract_amendment_workbench_is_present_and_calls_parent_linked_api():
     assert '"/api/contracts/"+parentId+"/amendments?company_id="' in script
     assert 'data-amendment-open-child' in script
     assert 'amendment_contract_id' in script
+
+
+def test_expiry_watch_hides_duplicate_renewal_action_and_refreshes_after_changes():
+    root = Path(__file__).parents[1]
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    markup = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+
+    assert 'id="contract-expiry-watch"' in markup
+    assert 'id="contract-expiry-watch-table"' in markup
+    render_start = script.index("async function loadContractExpiryWatch()")
+    render_end = script.index("async function loadSelectedContractObligations()", render_start)
+    renderer = script[render_start:render_end]
+    assert "const renewalAction=row.renewal_action_required" in renderer
+    assert "پیگیری تمدید باز ثبت شده" in renderer
+    assert "data-expiry-renewal=" in renderer
+
+    submit_start = script.index('$("#contract-obligation-form").addEventListener("submit"')
+    submit_end = script.index('$("#contract-obligations-table").addEventListener("click"', submit_start)
+    submit_handler = script[submit_start:submit_end]
+    assert "await loadContractExpiryWatch();" in submit_handler
+
+    transition_start = script.index('$("#contract-obligations-table").addEventListener("click"')
+    transition_end = script.index("async function loadContractVersions()", transition_start)
+    transition_handler = script[transition_start:transition_end]
+    assert "await loadContractExpiryWatch();" in transition_handler
+
+
+def test_contract_workflow_refreshes_expiry_watch():
+    root = Path(__file__).parents[1]
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    start = script.index('#contract-workflow-form").addEventListener("submit"')
+    end = script.index('#supplier-form").addEventListener("submit"', start)
+    handler = script[start:end]
+    assert "loadContracts();loadContractExpiryWatch();" in handler

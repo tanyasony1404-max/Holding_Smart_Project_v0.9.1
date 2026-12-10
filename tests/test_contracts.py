@@ -310,3 +310,80 @@ def test_contract_obligation_database_prevents_cross_contract_reassignment():
                     "UPDATE contract_obligations SET contract_id=? WHERE id=?",
                     (second["id"], created.json()["id"]),
                 )
+
+
+def _approve_contract_for_expiry_test(client, company_id, contract_id):
+    assert client.post(
+        f"/api/contracts/{contract_id}/submit?company_id={company_id}"
+    ).status_code == 200
+    for stage in ("legal", "finance", "executive"):
+        response = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company_id}",
+            json={"stage": stage, "approver_id": stage + "-expiry-test", "decision": "approved"},
+        )
+        assert response.status_code == 200
+
+
+def test_contract_expiry_watch_shows_active_end_dates_and_renewal_follow_up():
+    with TestClient(app) as client:
+        company_id = "company-expiry-watch"
+        past_end = date.today() - timedelta(days=5)
+        future_end = date.today() + timedelta(days=20)
+
+        expired = client.post("/api/contracts", json={
+            "company_id": company_id, "contract_number": "EXP-001",
+            "title": "قرارداد منقضی‌شده", "end_date": past_end.isoformat(),
+        })
+        assert expired.status_code == 201
+        _approve_contract_for_expiry_test(client, company_id, expired.json()["id"])
+
+        ending = client.post("/api/contracts", json={
+            "company_id": company_id, "contract_number": "EXP-002",
+            "title": "قرارداد نزدیک به پایان", "end_date": future_end.isoformat(),
+        })
+        assert ending.status_code == 201
+        _approve_contract_for_expiry_test(client, company_id, ending.json()["id"])
+
+        draft = client.post("/api/contracts", json={
+            "company_id": company_id, "contract_number": "EXP-DRAFT",
+            "title": "پیش‌نویس خارج از پایش", "end_date": (date.today() + timedelta(days=8)).isoformat(),
+        })
+        assert draft.status_code == 201
+
+        renewal = client.post(
+            f"/api/contracts/{ending.json()['id']}/obligations?company_id={company_id}",
+            json={"title": "بررسی و مذاکره تمدید", "obligation_type": "renewal", "due_date": future_end.isoformat()},
+        )
+        assert renewal.status_code == 201
+
+        response = client.get(
+            f"/api/contracts/expiry-watch?company_id={company_id}&expired_days=30&days_ahead=60"
+        )
+        assert response.status_code == 200
+        rows = response.json()
+        assert {row["contract_number"] for row in rows} == {"EXP-001", "EXP-002"}
+        by_number = {row["contract_number"]: row for row in rows}
+        assert by_number["EXP-001"]["expiry_state"] == "expired"
+        assert by_number["EXP-001"]["renewal_action_required"] is True
+        assert by_number["EXP-002"]["expiry_state"] == "ending_soon"
+        assert by_number["EXP-002"]["has_open_renewal_obligation"] is True
+        assert by_number["EXP-002"]["open_renewal_obligation_count"] == 1
+        assert by_number["EXP-002"]["renewal_action_required"] is False
+
+        too_small = client.get(
+            f"/api/contracts/expiry-watch?company_id={company_id}&expired_days=0&days_ahead=10"
+        )
+        assert too_small.status_code == 200
+        assert [row["contract_number"] for row in too_small.json()] == []
+
+        other_company = client.get("/api/contracts/expiry-watch?company_id=another-expiry-company")
+        assert other_company.status_code == 200
+        assert other_company.json() == []
+
+
+def test_contract_expiry_watch_rejects_invalid_windows():
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/contracts/expiry-watch?company_id=company-expiry-invalid&days_ahead=731"
+        )
+        assert response.status_code == 422
