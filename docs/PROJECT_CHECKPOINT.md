@@ -136,3 +136,32 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 9. تکمیل انبارداری در صورت نیاز عملیاتی: SKU، تبدیل واحد، سری/بچ، بازرسی، حواله، انتقال، تعدیل، انبارگردانی و ارزش‌گذاری.
 
 **نتیجه:** نسخه سورس و بسته portable قابل اجرا و در محیط‌های CI/آزمون ایزوله بررسی شده‌اند. مسیر PostgreSQL و Compose نیز در CI آزمون شده است. این شواهد جایگزین استقرار در زیرساخت کاربر یا تأییدیه امنیتی/عملیاتی تولید نیستند.
+## Checkpoint — PR #52: Contract archive readiness and SQLite date adapter — 2026-12-10
+
+### Source baseline
+- The feature branch `feature/contract-archive-readiness-0.1.0` is based on canonical main commit `a2fb5b65ca4ad60658e05fbbd732546540aefddf`.
+- Pull request #52 is open and targets `main`: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/52
+- The feature has not been merged. Main remains unchanged.
+
+### Implemented in the branch
+- Added manager-authorized, company-scoped `GET /api/contracts/{contract_id}/archive-readiness?company_id=...`.
+- The API reports approval/version/archive blockers, current-version signature evidence and latest independent review decisions.
+- Added RTL workspace UI for readiness, explicit blocker display, and a guarded archive action. The client re-checks immediately before posting; the existing server transition and database trigger remain authoritative.
+- Added tests for draft, missing evidence, pending/rejected/accepted signature review, reviewer separation, insufficient role, cross-company access and already-archived state.
+- Added the SQLite ISO date parameter fix for the contract expiry-watch query and a regression test. PostgreSQL retains native date parameters.
+- Updated inventory/release documentation to distinguish migrations 026–031 already shipped in main from remaining inventory capabilities.
+- Added `docs/CONTRACT_ARCHIVE_READINESS.md`, including API fields, blocker codes and legal/security boundaries.
+
+### Local verification before CI
+- `tests/test_contract_signatures.py` and `tests/test_contracts.py`: **14 passed** with `-W error::DeprecationWarning`.
+- `python -m compileall -q app migrations tests`: passed.
+- `node --check app/static/app.js` and `node --check app/static/contract_assignments.js`: passed.
+- PostgreSQL-specific tests were not run locally. CI on PR #52, especially PostgreSQL 16 and Windows smoke, remains a mandatory gate. The wider non-PostgreSQL split run was previously green (128 passed, 1 skipped), but a repeat aggregate execution in this checkpoint session exceeded the local command time limit.
+
+### Release boundaries still open
+- CI/review for PR #52 and any required corrections.
+- Additional concurrency coverage for receiving, return and quality-disposition operations; transfer-vs-transfer concurrency is already covered by merged PR #51.
+- Representative load/soak testing for 500+ users, independent security review and penetration testing, browser E2E and UAT.
+- SSO/MFA and recovery integration, independent WORM/off-site audit retention, backup key rotation/escrow and disaster-recovery drills.
+- Serial/lot/batch/expiry tracking, issue/consumption, adjustments, stocktaking, reservations and valuation remain future inventory work.
+- Passing CI is not production approval; the product remains development/pre-pilot until deployment and business acceptance gates pass.
