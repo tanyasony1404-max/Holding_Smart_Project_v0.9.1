@@ -285,6 +285,7 @@ def list_company_contract_obligations(
     due_from: date | None = None,
     due_to: date | None = None,
     overdue_only: bool = False,
+    reminder_due_only: bool = False,
     q: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=200, ge=1, le=500),
     actor: dict | None = Depends(current_actor_optional),
@@ -306,6 +307,10 @@ def list_company_contract_obligations(
             params.append(due_to.isoformat())
         if overdue_only:
             filters.append("o.due_date<?")
+            params.append(date.today().isoformat())
+            filters.append("o.status IN ('open','in_progress')")
+        if reminder_due_only:
+            filters.append("o.reminder_date IS NOT NULL AND o.reminder_date<=?")
             params.append(date.today().isoformat())
             filters.append("o.status IN ('open','in_progress')")
         if q and q.strip():
