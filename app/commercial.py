@@ -6,7 +6,7 @@ for local sample data only.
 """
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from typing import Literal
 
@@ -15,6 +15,13 @@ from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 
 router = APIRouter(prefix="/api/commercial", tags=["commercial-affairs"])
+
+
+def _set_catalog_page_headers(response: Response, total: int, limit: int, offset: int) -> None:
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Page-Limit"] = str(limit)
+    response.headers["X-Page-Offset"] = str(offset)
+    response.headers["X-Has-More"] = "true" if offset + 0 < total else "false"
 
 
 def initialize_commercial() -> None:
@@ -815,12 +822,24 @@ def update_supplier(
 
 
 @router.get("/suppliers")
-def list_suppliers(company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def list_suppliers(
+    response: Response,
+    company_id: str,
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM suppliers WHERE company_id=?", (company_id,)
+        ).fetchone()["total"]
         rows = db.execute(
-            "SELECT * FROM suppliers WHERE company_id=? ORDER BY name", (company_id,)
+            "SELECT * FROM suppliers WHERE company_id=? ORDER BY name,id LIMIT ? OFFSET ?",
+            (company_id, limit, offset),
         ).fetchall()
+        _set_catalog_page_headers(response, total, limit, offset + len(rows))
+        response.headers["X-Page-Offset"] = str(offset)
         return [dict(row) for row in rows]
 
 
@@ -986,9 +1005,18 @@ def list_rfq_invitees(
 
 
 @router.get("/rfqs")
-def list_rfqs(company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def list_rfqs(
+    response: Response,
+    company_id: str,
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM rfqs WHERE company_id=?", (company_id,)
+        ).fetchone()["total"]
         rows = db.execute(
             """SELECT r.*,c.contract_number,c.title AS contract_title,
                       (SELECT COUNT(*) FROM rfq_invitations i WHERE i.rfq_id=r.id)
@@ -998,9 +1026,11 @@ def list_rfqs(company_id: str, actor: dict | None = Depends(current_actor_option
                FROM rfqs r
                LEFT JOIN contracts c ON c.id=r.contract_id AND c.company_id=r.company_id
                WHERE r.company_id=?
-               ORDER BY r.created_at DESC,r.id DESC""",
-            (company_id,),
+               ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?""",
+            (company_id, limit, offset),
         ).fetchall()
+        _set_catalog_page_headers(response, total, limit, offset + len(rows))
+        response.headers["X-Page-Offset"] = str(offset)
         return [_decorate_rfq(row) for row in rows]
 
 
@@ -2443,9 +2473,18 @@ def list_purchase_returns(
 
 
 @router.get("/purchase-orders")
-def list_purchase_orders(company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def list_purchase_orders(
+    response: Response,
+    company_id: str,
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    actor: dict | None = Depends(current_actor_optional),
+):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM purchase_orders WHERE company_id=?", (company_id,)
+        ).fetchone()["total"]
         rows = db.execute(
             """SELECT p.*,r.contract_id,c.contract_number,c.title AS contract_title,
                       COALESCE((SELECT SUM(receipt.amount_minor) FROM purchase_order_receipts receipt
@@ -2460,9 +2499,11 @@ def list_purchase_orders(company_id: str, actor: dict | None = Depends(current_a
                LEFT JOIN rfqs r ON r.id=p.rfq_id AND r.company_id=p.company_id
                LEFT JOIN contracts c ON c.id=r.contract_id AND c.company_id=r.company_id
                WHERE p.company_id=?
-               ORDER BY p.id DESC""",
-            (company_id,),
+               ORDER BY p.id DESC LIMIT ? OFFSET ?""",
+            (company_id, limit, offset),
         ).fetchall()
+        _set_catalog_page_headers(response, total, limit, offset + len(rows))
+        response.headers["X-Page-Offset"] = str(offset)
         result = []
         for row in rows:
             item = dict(row)
