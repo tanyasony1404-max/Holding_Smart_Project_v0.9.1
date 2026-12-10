@@ -48,7 +48,7 @@ def _csv_cell(value: Any) -> str:
 
     # Only add a text marker when a formula character follows the ignored
     # prefix. Preserve the legacy handling of fields beginning with tab/CR/LF.
-    if text[index:index + 1] in formula_prefixes or text.startswith(("\\t", "\\r", "\\n")):
+    if text[index:index + 1] in formula_prefixes or text.startswith(("\t", "\r", "\n")):
         return "'" + text
     return text
 
