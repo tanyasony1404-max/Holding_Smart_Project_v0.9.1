@@ -134,6 +134,25 @@ def test_rfq_contract_link_is_company_scoped_and_inherited_to_purchase_order():
         assert register.json()[0]["contract_id"] == contract.json()["id"]
         assert register.json()[0]["contract_title"] == "قرارداد مرجع خرید"
 
+        trace = client.get(
+            f"/api/commercial/contracts/{contract.json()['id']}/procurement-trace?company_id=co-link"
+        )
+        assert trace.status_code == 200, trace.text
+        assert trace.json()["contract_id"] == contract.json()["id"]
+        assert trace.json()["rfq_count"] == 1
+        assert trace.json()["purchase_order_count"] == 1
+        assert trace.json()["rfqs"][0]["rfq_number"] == "RFQ-LINK-001"
+        assert trace.json()["purchase_orders"][0]["po_number"] == "PO-LINK-001"
+        assert trace.json()["purchase_orders"][0]["supplier_name"] == "تأمین‌کننده پیوند"
+        assert trace.json()["purchase_orders"][0]["received_amount_minor"] == 0
+        assert trace.json()["purchase_orders"][0]["net_received_amount_minor"] == 0
+        assert trace.json()["purchase_orders"][0]["remaining_amount_minor"] == 125000
+
+        hidden_from_other_company = client.get(
+            f"/api/commercial/contracts/{contract.json()['id']}/procurement-trace?company_id=co-other"
+        )
+        assert hidden_from_other_company.status_code == 404
+
 
 def test_non_invited_supplier_cannot_quote():
     with TestClient(app) as client:

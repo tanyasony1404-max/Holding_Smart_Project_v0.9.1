@@ -71,6 +71,21 @@
           </div>
           <div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شماره</th><th>عنوان</th><th>طرف قرارداد</th><th>نوع</th><th>مبلغ</th><th>پایان</th><th>وضعیت</th><th>نسخه</th><th>اقدام</th></tr></thead><tbody id="contracts-table"><tr><td colspan="10">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div>
         </div>
+        <div id="contract-procurement-trace-panel" class="panel hidden">
+          <div class="panel-heading">
+            <div>
+              <h2>پیوندهای بازرگانی پرونده قرارداد</h2>
+              <p id="contract-procurement-trace-context" class="muted"></p>
+            </div>
+            <button type="button" id="close-contract-procurement-trace">بستن</button>
+          </div>
+          <div id="contract-procurement-trace-summary" class="result" aria-live="polite"></div>
+          <h3>استعلام‌های مرتبط (RFQ)</h3>
+          <div class="table-wrap"><table><thead><tr><th>شماره استعلام</th><th>عنوان</th><th>مهلت پیشنهاد</th><th>وضعیت</th><th>دعوت‌شده</th><th>پیشنهاد ثبت‌شده</th></tr></thead><tbody id="contract-procurement-rfqs"><tr><td colspan="6">هنوز اطلاعاتی بارگذاری نشده است.</td></tr></tbody></table></div>
+          <h3>سفارش‌های خرید برنده</h3>
+          <div class="table-wrap"><table><thead><tr><th>شماره سفارش</th><th>شماره استعلام</th><th>تأمین‌کننده</th><th>وضعیت</th><th>مبلغ</th><th>دریافت ناخالص</th><th>مرجوعی</th><th>دریافت خالص</th><th>مانده</th></tr></thead><tbody id="contract-procurement-orders"><tr><td colspan="9">هنوز اطلاعاتی بارگذاری نشده است.</td></tr></tbody></table></div>
+          <p class="muted">این نما فقط‌خواندنی است. سفارش خرید از رابطه موجود با استعلام به قرارداد متصل می‌شود؛ پیوند نمایشی، تأیید حقوقی قرارداد یا مجوز هزینه/خرید ایجاد نمی‌کند.</p>
+        </div>
         <div id="contract-amendment-panel" class="panel hidden">
           <div class="panel-heading">
             <div>
