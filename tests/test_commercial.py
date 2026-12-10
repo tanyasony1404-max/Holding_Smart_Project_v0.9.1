@@ -825,6 +825,16 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
         assert client.get(
             f"/api/commercial/inventory?company_id={company}&offset=-1"
         ).status_code == 422
+        assert client.get(
+            f"/api/commercial/inventory?company_id={company}&offset=1000001"
+        ).status_code == 422
+        no_stock = client.get(
+            "/api/commercial/inventory?company_id=empty-inventory-company&limit=1"
+        )
+        assert no_stock.status_code == 200
+        assert no_stock.json() == []
+        assert no_stock.headers["x-total-count"] == "0"
+        assert no_stock.headers["x-has-more"] == "false"
 
         late_return = client.post(
             f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
