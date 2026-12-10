@@ -2352,7 +2352,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
                                        'public.stock_transfer_items'::regclass])"""
             ).fetchall()
             assert len(rls) == 5
-            assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in rls)
+            assert all(row[1] and row[2] for row in rls)
             with pytest.raises(psycopg.errors.CheckViolation):
                 with admin.transaction():
                     admin.execute(
