@@ -86,11 +86,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             ]
             assert migration_names == sorted(migration_names)
             assert migration_names[-5:] == [
-                "025_admin_managed_sessions.sql",
                 "026_stock_item_catalog_and_uom.sql",
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
+                "030_rfq_contract_link.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -104,6 +104,22 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "end_date", "notes", "source_template_id", "source_template_version",
                 "archive_status", "archived_at", "archived_by",
             }.issubset(contract_columns)
+
+            rfq_columns = {
+                row["column_name"] for row in db.execute(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='rfqs'"""
+                ).fetchall()
+            }
+            assert "contract_id" in rfq_columns
+            rfq_contract_fk = db.execute(
+                """SELECT EXISTS(
+                       SELECT 1 FROM pg_constraint
+                       WHERE conname='fk_rfq_company_contract'
+                         AND contype='f'
+                   ) AS present"""
+            ).fetchone()
+            assert rfq_contract_fk["present"] is True
 
             receipt_quality_columns = {
                 row["column_name"] for row in db.execute(
@@ -316,6 +332,64 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert request_conversion.json()["request"]["contract_id"] == converted_contract["id"]
         assert converted_contract["source_template_id"] == template_id
         assert converted_contract["source_template_version"] == 1
+
+        # The native commercial workflow can reference the same-company contract.
+        # The relationship is optional and is inherited by the awarded PO via its RFQ.
+        commercial_supplier = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={
+                "company_id": company,
+                "supplier_code": "PG-LINK-" + uuid.uuid4().hex[:8],
+                "name": "تأمین‌کننده پیوند PostgreSQL",
+            },
+        )
+        assert commercial_supplier.status_code == 201, commercial_supplier.text
+        linked_rfq = client.post(
+            "/api/commercial/rfqs",
+            headers=headers,
+            json={
+                "company_id": company,
+                "rfq_number": "PG-RFQ-LINK-" + uuid.uuid4().hex[:8],
+                "title": "استعلام مرتبط با قرارداد PostgreSQL",
+                "contract_id": converted_contract["id"],
+                "supplier_ids": [commercial_supplier.json()["id"]],
+            },
+        )
+        assert linked_rfq.status_code == 201, linked_rfq.text
+        assert linked_rfq.json()["contract_id"] == converted_contract["id"]
+        linked_quote = client.post(
+            f"/api/commercial/rfqs/{linked_rfq.json()['id']}/quotations?company_id={company}",
+            headers=headers,
+            json={
+                "supplier_id": commercial_supplier.json()["id"],
+                "amount_minor": 125000,
+                "currency": "IRR",
+                "delivery_days": 5,
+            },
+        )
+        assert linked_quote.status_code == 201, linked_quote.text
+        linked_order = client.post(
+            "/api/commercial/purchase-orders",
+            headers=headers,
+            json={
+                "company_id": company,
+                "po_number": "PG-PO-LINK-" + uuid.uuid4().hex[:8],
+                "quotation_id": linked_quote.json()["id"],
+            },
+        )
+        assert linked_order.status_code == 201, linked_order.text
+        assert linked_order.json()["contract_id"] == converted_contract["id"]
+        linked_order_register = client.get(
+            f"/api/commercial/purchase-orders?company_id={company}",
+            headers=headers,
+        )
+        assert linked_order_register.status_code == 200
+        assert any(
+            item["id"] == linked_order.json()["id"]
+            and item["contract_number"] == converted_contract["contract_number"]
+            for item in linked_order_register.json()
+        )
 
         # Generate a Word draft from the exact published template snapshot and
         # exercise the PostgreSQL tenant context plus encrypted document store.
