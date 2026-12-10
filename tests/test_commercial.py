@@ -954,3 +954,85 @@ def test_database_trigger_blocks_supplier_return_until_quality_disposition():
             json={"company_id": "co-quality-guard", "quality_status": "accepted", "note": "تأیید شد"},
         )
         assert accepted.status_code == 200
+
+
+def test_commercial_catalog_pagination_for_suppliers_rfqs_and_purchase_orders():
+    company = "co-catalog-pages"
+    with TestClient(app) as client:
+        supplier_ids = []
+        rfq_ids = []
+        order_ids = []
+        for index in range(5):
+            supplier = client.post("/api/commercial/suppliers", json={
+                "company_id": company,
+                "supplier_code": f"CAT-SUP-{index:02d}",
+                "name": f"Catalog supplier {index:02d}",
+            })
+            assert supplier.status_code == 201, supplier.text
+            supplier_id = supplier.json()["id"]
+            supplier_ids.append(supplier_id)
+
+            rfq = client.post("/api/commercial/rfqs", json={
+                "company_id": company,
+                "rfq_number": f"CAT-RFQ-{index:02d}",
+                "title": f"Catalog RFQ {index:02d}",
+                "supplier_ids": [supplier_id],
+            })
+            assert rfq.status_code == 201, rfq.text
+            rfq_id = rfq.json()["id"]
+            rfq_ids.append(rfq_id)
+
+            quotation = client.post(
+                f"/api/commercial/rfqs/{rfq_id}/quotations?company_id={company}",
+                json={
+                    "supplier_id": supplier_id,
+                    "amount_minor": 1000 + index,
+                    "currency": "IRR",
+                    "delivery_days": 5 + index,
+                },
+            )
+            assert quotation.status_code == 201, quotation.text
+            order = client.post("/api/commercial/purchase-orders", json={
+                "company_id": company,
+                "po_number": f"CAT-PO-{index:02d}",
+                "quotation_id": quotation.json()["id"],
+            })
+            assert order.status_code == 201, order.text
+            order_ids.append(order.json()["id"])
+
+        supplier_page = client.get(
+            f"/api/commercial/suppliers?company_id={company}&limit=2&offset=2"
+        )
+        assert supplier_page.status_code == 200, supplier_page.text
+        assert supplier_page.headers["x-total-count"] == "5"
+        assert supplier_page.headers["x-page-limit"] == "2"
+        assert supplier_page.headers["x-page-offset"] == "2"
+        assert supplier_page.headers["x-has-more"] == "true"
+        assert [row["id"] for row in supplier_page.json()] == sorted(supplier_ids)[2:4]
+
+        rfq_page = client.get(
+            f"/api/commercial/rfqs?company_id={company}&limit=2&offset=2"
+        )
+        assert rfq_page.status_code == 200, rfq_page.text
+        assert rfq_page.headers["x-total-count"] == "5"
+        assert rfq_page.headers["x-has-more"] == "true"
+        assert [row["id"] for row in rfq_page.json()] == sorted(rfq_ids, reverse=True)[2:4]
+
+        order_page = client.get(
+            f"/api/commercial/purchase-orders?company_id={company}&limit=2&offset=2"
+        )
+        assert order_page.status_code == 200, order_page.text
+        assert order_page.headers["x-total-count"] == "5"
+        assert order_page.headers["x-has-more"] == "true"
+        assert [row["id"] for row in order_page.json()] == sorted(order_ids, reverse=True)[2:4]
+
+        for path in ("suppliers", "rfqs", "purchase-orders"):
+            assert client.get(
+                f"/api/commercial/{path}?company_id={company}&limit=0"
+            ).status_code == 422
+            assert client.get(
+                f"/api/commercial/{path}?company_id={company}&offset=-1"
+            ).status_code == 422
+            assert client.get(
+                f"/api/commercial/{path}?company_id=other-company&limit=2"
+            ).json() == []
