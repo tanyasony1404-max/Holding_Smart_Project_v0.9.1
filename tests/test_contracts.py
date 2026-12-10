@@ -1,4 +1,5 @@
 import base64
+import json
 from datetime import date, timedelta
 
 from app.auth import create_user_membership
@@ -232,15 +233,22 @@ def test_contract_obligation_partial_update_validates_scope_dates_and_terminal_s
         assert created.status_code == 201, created.text
         obligation_id = created.json()["id"]
 
+        new_due_date = (date.today() + timedelta(days=25)).isoformat()
         edited = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
-            json={"title": "عنوان اصلاح‌شده", "responsible_person": "مسئول جدید"},
+            json={
+                "title": "عنوان اصلاح‌شده",
+                "responsible_person": "مسئول جدید",
+                "due_date": new_due_date,
+                "reminder_date": None,
+            },
         )
         assert edited.status_code == 200, edited.text
         assert edited.json()["title"] == "عنوان اصلاح‌شده"
         assert edited.json()["responsible_person"] == "مسئول جدید"
         assert edited.json()["description"] == "شرح اولیه"
-        assert edited.json()["due_date"] == created.json()["due_date"]
+        assert edited.json()["due_date"] == new_due_date
+        assert edited.json()["reminder_date"] is None
 
         no_op = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
@@ -259,6 +267,17 @@ def test_contract_obligation_partial_update_validates_scope_dates_and_terminal_s
         ]
         assert "عنوان اصلاح‌شده" not in audit[-1]["details_json"]
         assert "responsible_person" in audit[-1]["details_json"]
+        audit_details = json.loads(audit[-1]["details_json"])
+        assert audit_details["date_changes"] == {
+            "due_date": {
+                "before": created.json()["due_date"],
+                "after": new_due_date,
+            },
+            "reminder_date": {
+                "before": created.json()["reminder_date"],
+                "after": None,
+            },
+        }
 
         invalid_reminder = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id=company-obligation-edit",
