@@ -55,8 +55,17 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="metric-orders"' in page.text
         assert 'id="rfqs-table"' in page.text
         assert 'id="refresh-rfqs"' in page.text
+        assert 'id="rfq-supplier-options"' in page.text
+        assert 'id="refresh-rfq-suppliers"' in page.text
+        assert 'id="rfq-supplier-summary"' in page.text
+        assert 'id="rfq-supplier-error"' in page.text
+        assert "شناسه تأمین‌کنندگان دعوت‌شده" not in page.text
         assert 'id="rfq-comparison-panel"' in page.text
         assert 'id="rfq-comparison-table"' in page.text
+        assert '<select name="rfq_id" required>' in page.text
+        assert '<select name="supplier_id" required disabled>' in page.text
+        assert 'id="quotation-option-status"' in page.text
+        assert 'id="quotation-form"' in page.text
         css = client.get("/static/styles.css")
         js = client.get("/static/app.js")
         assert css.status_code == 200
@@ -70,6 +79,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'data-rfq-action="close"' in js.text
         assert "/comparison?company_id=" in js.text
         assert "loadRfqComparison" in js.text
+        assert "/invitees?company_id=" in js.text
+        assert "function loadQuotationOptions" in js.text
+        assert "function loadQuotationInvitees" in js.text
+        assert "quotationOptionsRequestId" in js.text
         assert "data-quotation-award" in js.text
         assert "rfq.awarded" not in js.text
         assert "#receipt-form" in js.text
@@ -318,3 +331,166 @@ def test_contract_workflow_refreshes_expiry_watch():
     end = script.index('#supplier-form").addEventListener("submit"', start)
     handler = script[start:end]
     assert "loadContracts();loadContractExpiryWatch();" in handler
+
+
+
+def test_rfq_supplier_picker_only_submits_active_suppliers_for_the_selected_company():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the RFQ supplier picker behavior test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("let rfqSupplierLoadToken=0;");
+const end = source.indexOf("async function loadRfqs()", start);
+assert.ok(start >= 0 && end > start, "RFQ supplier picker functions were not found");
+
+let company = "co-a";
+let checkedInputs = [];
+let deferOneRequest = false;
+let releaseOldResponse = null;
+const container = {
+  innerHTML: "",
+  querySelectorAll(selector) {
+    assert.equal(selector, 'input[data-rfq-supplier]:checked');
+    return checkedInputs.filter(input => input.checked);
+  },
+  addEventListener() {}
+};
+const summary = {textContent:""};
+const error = {textContent:""};
+const companyField = {get value(){return company;},addEventListener(){}};
+const refreshButton = {addEventListener(){}};
+const responses = {
+  "co-a":[
+    {id:11,name:"تأمین‌کننده فعال",supplier_code:"A-11",contact_name:"رابط الف",status:"active"},
+    {id:12,name:"تأمین‌کننده غیرفعال",supplier_code:"A-12",status:"inactive"},
+    {id:13,name:"<script>alert(1)</script>",supplier_code:"A-13",status:"active"}
+  ],
+  "co-b":[
+    {id:11,name:"تأمین‌کننده شرکت دوم",supplier_code:"B-11",status:"active"}
+  ]
+};
+const calls=[];
+const context = {
+  $(selector) {
+    if(selector==="#rfq-form [name=company_id]")return companyField;
+    if(selector==="#rfq-supplier-options")return container;
+    if(selector==="#refresh-rfq-suppliers")return refreshButton;
+    if(selector==="#rfq-supplier-summary")return summary;
+    if(selector==="#rfq-supplier-error")return error;
+    throw new Error("Unexpected selector: "+selector);
+  },
+  async request(path) {
+    calls.push(path);
+    const key=path.split("company_id=")[1];
+    if(deferOneRequest){
+      deferOneRequest=false;
+      return new Promise(resolve=>{releaseOldResponse=()=>resolve(responses[key]||[]);});
+    }
+    return responses[key]||[];
+  },
+  escapeHtml(value) {
+    return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  },
+  toast(message) { throw new Error("Unexpected toast: "+message); }
+};
+const api=vm.runInNewContext(source.slice(start,end)+
+  ";({loadRfqSupplierOptions,selectedRfqSupplierIds,updateRfqSupplierSummary})",context);
+
+(async()=>{
+  await api.loadRfqSupplierOptions();
+  assert.ok(container.innerHTML.includes("تأمین‌کننده فعال"));
+  assert.ok(!container.innerHTML.includes("تأمین‌کننده غیرفعال"));
+  assert.ok(container.innerHTML.includes("&lt;script&gt;alert(1)&lt;/script&gt;"),"supplier names must be HTML-escaped");
+  assert.equal(summary.textContent,"۰ تأمین‌کننده انتخاب شده");
+
+  checkedInputs=[
+    {value:"11",checked:true},
+    {value:"bad",checked:true},
+    {value:"12",checked:false},
+    {value:"-4",checked:true}
+  ];
+  assert.deepEqual(Array.from(api.selectedRfqSupplierIds()),[11]);
+  api.updateRfqSupplierSummary();
+  assert.equal(summary.textContent,"۱ تأمین‌کننده انتخاب شده");
+
+  await api.loadRfqSupplierOptions();
+  assert.ok(container.innerHTML.includes('value="11" checked'),"same-company refresh should retain the user's selection");
+
+  deferOneRequest=true;
+  const olderRefresh=api.loadRfqSupplierOptions();
+  assert.ok(container.innerHTML.includes("در حال بارگذاری"));
+  const newerRefresh=api.loadRfqSupplierOptions();
+  await newerRefresh;
+  assert.ok(container.innerHTML.includes('value="11" checked'),"overlapping refresh must preserve the selected supplier");
+  releaseOldResponse();
+  await olderRefresh;
+  assert.ok(container.innerHTML.includes('value="11" checked'),"stale response must not erase the winning selection");
+
+  company="co-b";
+  checkedInputs=[];
+  await api.loadRfqSupplierOptions();
+  assert.ok(container.innerHTML.includes("تأمین‌کننده شرکت دوم"));
+  assert.ok(!container.innerHTML.includes("checked"),"selection from a different company must not carry over");
+  assert.equal(calls.length,5);
+  assert.ok(calls.every(path=>path.startsWith("/api/commercial/suppliers?company_id=")));
+  console.log("RFQ supplier picker behavior passed");
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_company_switch_reloads_company_scoped_quotation_options():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the company-switch behavior test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("function setActiveCompanyContext(companyId){");
+const end = source.indexOf("\nfunction applyCompanyContext", start);
+assert.ok(start >= 0 && end > start, "company context function was not found");
+const selector = {value:"co-new"};
+const roleLabel = {textContent:""};
+const calls = [];
+const context = {
+  activeCompanyId:"co-old",
+  activeCompanyRoles:new Map([["co-new","manager"]]),
+  roleOrder:{user:0,specialist:1,manager:2,senior_manager:3},
+  roleNames:{manager:"مدیر"},
+  syncCompanyFields:company=>calls.push("sync:"+company),
+  updateSignatureEvidenceAccess:()=>calls.push("permissions"),
+  loadQuotationOptions:company=>calls.push("quotation:"+company),
+  $:name=>name==="#company-switcher"?selector:roleLabel
+};
+const fn = vm.runInNewContext("(function(){"+source.slice(start,end)+"; return setActiveCompanyContext;})()", context);
+fn("co-new");
+assert.equal(context.activeCompanyId,"co-new");
+assert.equal(selector.value,"co-new");
+assert.equal(roleLabel.textContent,"نقش دسترسی: مدیر");
+assert.ok(calls.includes("quotation:co-new"), "changing company must refresh quotation options");
+const count = calls.filter(value=>value==="quotation:co-new").length;
+fn("co-new");
+assert.equal(calls.filter(value=>value==="quotation:co-new").length,count,
+  "selecting the already active company must not trigger an unnecessary reload");
+""";
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
