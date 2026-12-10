@@ -2397,6 +2397,51 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
                   "to_base_numerator": 24, "to_base_denominator": 1},
         )
         assert conversion.status_code == 201, conversion.text
+
+        extra_items = []
+        for index in range(2):
+            extra = client.post("/api/commercial/stock-items", headers=headers, json={
+                "company_id": company,
+                "sku": f"PG-STOCK-PAGE-{suffix}-{index}",
+                "name": f"کالای صفحه PostgreSQL {index}",
+                "base_unit_id": pieces.json()["id"],
+            })
+            assert extra.status_code == 201, extra.text
+            extra_items.append(extra.json())
+        inactive_item = client.patch(
+            f"/api/commercial/stock-items/{extra_items[1]['id']}",
+            headers=headers,
+            json={"company_id": company, "is_active": False},
+        )
+        assert inactive_item.status_code == 200, inactive_item.text
+
+        first_catalog_page = client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=1&offset=0",
+            headers=headers,
+        )
+        second_catalog_page = client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=1&offset=1",
+            headers=headers,
+        )
+        assert first_catalog_page.status_code == second_catalog_page.status_code == 200
+        assert first_catalog_page.headers["x-total-count"] == "2"
+        assert first_catalog_page.headers["x-has-more"] == "true"
+        assert second_catalog_page.headers["x-total-count"] == "2"
+        assert second_catalog_page.headers["x-has-more"] == "false"
+
+        include_inactive = client.get(
+            f"/api/commercial/stock-items?company_id={company}&active_only=false&limit=1&offset=2",
+            headers=headers,
+        )
+        assert include_inactive.status_code == 200, include_inactive.text
+        assert include_inactive.headers["x-total-count"] == "3"
+        assert include_inactive.headers["x-has-more"] == "false"
+        assert include_inactive.json()[0]["id"] == extra_items[1]["id"]
+        assert client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=0",
+            headers=headers,
+        ).status_code == 422
+
         denied = client.get(
             f"/api/commercial/stock-items?company_id={other_company}", headers=headers
         )
@@ -2522,6 +2567,37 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
 
         moved = client.get(f"/api/commercial/inventory?company_id={company}", headers=headers)
         assert moved.status_code == 200, moved.text
+        assert moved.headers["x-total-count"] == "2"
+
+        inventory_page_one = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=0",
+            headers=headers,
+        )
+        inventory_page_two = client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=1&offset=1",
+            headers=headers,
+        )
+        assert inventory_page_one.status_code == inventory_page_two.status_code == 200
+        assert inventory_page_one.headers["x-total-count"] == "2"
+        assert inventory_page_one.headers["x-has-more"] == "true"
+        assert inventory_page_two.headers["x-total-count"] == "2"
+        assert inventory_page_two.headers["x-has-more"] == "false"
+        assert [
+            row["warehouse_id"] for row in inventory_page_one.json() + inventory_page_two.json()
+        ] == [row["warehouse_id"] for row in moved.json()]
+
+        warehouse_page = client.get(
+            f"/api/commercial/inventory?company_id={company}&warehouse_id={warehouse.json()['id']}&limit=1",
+            headers=headers,
+        )
+        assert warehouse_page.status_code == 200
+        assert warehouse_page.headers["x-total-count"] == "1"
+        assert warehouse_page.headers["x-has-more"] == "false"
+        assert client.get(
+            f"/api/commercial/inventory?company_id={company}&limit=0",
+            headers=headers,
+        ).status_code == 422
+
         by_warehouse = {row["warehouse_id"]: row for row in moved.json()}
         assert by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"] == 7000
         assert by_warehouse[warehouse.json()["id"]]["transferred_out_quantity_milli"] == 17000
