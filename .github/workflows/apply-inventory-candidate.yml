@@ -46,6 +46,7 @@ jobs:
           git rm -f .github/workflows/apply-inventory-candidate.yml
           git rm -f .candidate/inventory-catalog-uom-r2.patch.gz.b64.part-*
 
+          python scripts/release_manifest.py create --root .
           python scripts/release_manifest.py verify --root .
           python -m compileall -q app migrations scripts tests
           node --check app/static/app.js
