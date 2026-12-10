@@ -590,7 +590,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
 const start = source.indexOf("let contractArchiveReadinessRequestVersion=0;");
-const end = source.indexOf("\\nconst signatureReviewLabels", start);
+const end = source.indexOf("\nconst signatureReviewLabels", start);
 assert.ok(start >= 0 && end > start, "archive readiness loader was not found");
 const code = source.slice(start, end);
 
@@ -637,7 +637,7 @@ const payload = (company, contract) => ({
   const currentContractResult = await currentContractRequest;
   assert.equal(currentContractResult.contract_id,202);
   assert.equal(button.dataset.contractId,"202");
-  assert.ok(summary.textContent.includes("۳"));
+  assert.ok(summary.textContent.includes("نسخه 3 آماده"));
 
   pending[0].resolve(payload("co-a",101));
   assert.equal(await olderContractRequest,null);
