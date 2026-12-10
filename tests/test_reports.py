@@ -205,6 +205,10 @@ def test_csv_cell_neutralizes_formula_after_unicode_or_control_prefix(value):
 def test_csv_cell_keeps_ordinary_whitespace_and_numeric_values():
     assert _csv_cell("  ordinary text") == "  ordinary text"
     assert _csv_cell("ordinary text") == "ordinary text"
+    assert _csv_cell("\\u200fordinary text") == "\\u200fordinary text"
+    assert _csv_cell("\\x00ordinary text") == "\\x00ordinary text"
+    # Preserve the pre-existing treatment of literal leading tab/CR/LF.
+    assert _csv_cell("\\tordinary text") == "'\\tordinary text"
     assert _csv_cell(-1) == "-1"
     assert _csv_cell(12.5) == "12.5"
     assert _csv_cell(True) == "1"
