@@ -822,10 +822,10 @@ const api=vm.runInNewContext(
   "(function(){"+code+";return {requestAllCommercial};})()",context
 );
 (async()=>{
-  const rows=await api.requestAllCommercial("/api/commercial/suppliers","co-commercial-ui");
+  const rows=await api.requestAllCommercial("/api/commercial/stock-items","co-stock-ui",{active_only:false});
   assert.equal(JSON.stringify(rows.map(row=>row.id)),"[12,11,10]");
   assert.equal(urls.length,2);
-  for(const key of ["/api/commercial/suppliers?","company_id=co-commercial-ui","limit=250","offset=0"])assert.ok(urls[0].includes(key),key);
+  for(const key of ["/api/commercial/stock-items?","company_id=co-stock-ui","active_only=false","limit=250","offset=0"])assert.ok(urls[0].includes(key),key);
   assert.ok(urls[1].includes("offset=2"));
   assert.deepEqual(authHeaders,["Bearer test-commercial-session-token","Bearer test-commercial-session-token"]);
   console.log("Commercial catalog UI pagination behavior passed");
