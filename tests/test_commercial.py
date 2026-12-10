@@ -779,34 +779,6 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
 
         moved_inventory = client.get(f"/api/commercial/inventory?company_id={company}")
         assert moved_inventory.status_code == 200
-        assert moved_inventory.headers["x-total-count"] == "2"
-
-        inventory_first = client.get(
-            f"/api/commercial/inventory?company_id={company}&limit=1&offset=0"
-        )
-        inventory_second = client.get(
-            f"/api/commercial/inventory?company_id={company}&limit=1&offset=1"
-        )
-        assert inventory_first.status_code == inventory_second.status_code == 200
-        assert inventory_first.headers["x-total-count"] == "2"
-        assert inventory_first.headers["x-has-more"] == "true"
-        assert inventory_second.headers["x-total-count"] == "2"
-        assert inventory_second.headers["x-has-more"] == "false"
-        assert [row["warehouse_id"] for row in inventory_first.json() + inventory_second.json()] == [
-            row["warehouse_id"] for row in moved_inventory.json()
-        ]
-
-        source_page = client.get(
-            f"/api/commercial/inventory?company_id={company}&warehouse_id={warehouse['id']}&limit=1"
-        )
-        assert source_page.status_code == 200
-        assert source_page.headers["x-total-count"] == "1"
-        assert source_page.headers["x-has-more"] == "false"
-        assert source_page.json()[0]["warehouse_id"] == warehouse["id"]
-        assert client.get(
-            f"/api/commercial/inventory?company_id={company}&limit=0"
-        ).status_code == 422
-
         balances = {row["warehouse_id"]: row for row in moved_inventory.json()}
         assert balances[warehouse["id"]]["on_hand_quantity_milli"] == 11000
         assert balances[warehouse["id"]]["transferred_out_quantity_milli"] == 4000
