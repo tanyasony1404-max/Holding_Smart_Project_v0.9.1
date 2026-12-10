@@ -1,4 +1,4 @@
-# Internal Warehouse Transfers — Candidate 0.9.1
+# Internal Warehouse Transfers — 0.9.1
 
 ## Scope
 
@@ -21,7 +21,7 @@ On PostgreSQL, the service locks source and destination warehouse rows in ascend
 
 Receipt quality reclassification also serializes with transfers. The API and database trigger take the receipt-line lock first and then the associated warehouse lock; while holding the warehouse lock, the trigger rejects changing accepted stock to quarantined/rejected when any quantity of that product has already been transferred out of that warehouse. This conservative guard is in place until lot/batch/serial traceability can attribute moved quantities to individual receipt lines.
 
-SQLite initialization creates additive company-scoped tables, composite foreign keys, stock sufficiency triggers, and update/delete guards. SQLite serializes write transactions; this is a development/runtime fallback, not a substitute for PostgreSQL 16 validation at the intended deployment scale.
+SQLite initialization creates additive company-scoped tables, composite foreign keys, stock sufficiency triggers, and update/delete guards. SQLite serializes write transactions, but it is a development/runtime fallback and does not replace PostgreSQL 16 validation or concurrency/load testing for the target deployment scale.
 
 ## API
 
@@ -34,7 +34,8 @@ SQLite initialization creates additive company-scoped tables, composite foreign 
 - PostgreSQL migration: `migrations/versions/029_stock_warehouse_transfers.sql`.
 - SQLite schema/trigger setup: additive initialization in `app/commercial.py`.
 - Automated tests: `tests/test_commercial.py`, `tests/test_dashboard.py`, `tests/test_postgres_integration.py`.
-- PostgreSQL 16 execution, RLS behavior and concurrency validation remain open release gates until the candidate is run in the PostgreSQL CI workflow.
+- Verified PostgreSQL 16 evidence: GitHub Actions CI run #638 at commit `35ec2fbb85b0984d9743109a4fbe149b22034d52` completed successfully. Its `postgres-integration` job runs `tests/test_postgres_integration.py`, including an authenticated warehouse-transfer flow, cross-company access denial, insufficient-stock rejection, inventory balance checks, and database checks for forced RLS and transfer/quality guards.
+- Remaining validation: dedicated parallel-transaction race tests and representative load/performance testing for the target deployment scale are still open release gates; a successful integration run is not evidence of a 500+ user load test.
 
 ## Known limitations
 
