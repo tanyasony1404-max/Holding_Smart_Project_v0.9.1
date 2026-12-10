@@ -40,7 +40,7 @@
     const generation = ++supplierLoadGeneration;
     const company = (supplierForm.elements.company_id.value || "company-demo").trim();
     try {
-      const rows = await request("/api/commercial/suppliers?company_id=" + encodeURIComponent(company));
+      const rows = await window.requestAllCommercial("/api/commercial/suppliers", company);
       if (generation !== supplierLoadGeneration) return;
       supplierRows = rows;
       supplierList.innerHTML = rows.length ? rows.map((supplier) => `
