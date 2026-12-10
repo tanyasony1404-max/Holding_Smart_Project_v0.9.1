@@ -1,5 +1,6 @@
 import base64
 import json
+import sqlite3
 from datetime import date, timedelta
 
 from app.auth import create_user_membership
@@ -87,6 +88,24 @@ def test_archive_is_blocked_until_current_version_approved_and_signature_reviewe
         )
         assert reviewed.status_code == 200, reviewed.text
         assert reviewed.json()["review_status"] == "accepted"
+
+        # A direct database caller must not archive a contract after its lifecycle
+        # status has been moved away from approved, even when signature reviews exist.
+        with pytest.raises(sqlite3.IntegrityError, match="currently approved"):
+            with connect() as db:
+                db.execute("UPDATE contracts SET status='draft' WHERE id=?", (item["id"],))
+                db.execute(
+                    "UPDATE contracts SET archive_status='archived' WHERE id=?",
+                    (item["id"],),
+                )
+        with connect() as db:
+            unchanged = db.execute(
+                "SELECT status,approved_version,current_version,archive_status FROM contracts WHERE id=?",
+                (item["id"],),
+            ).fetchone()
+        assert unchanged["status"] == "approved"
+        assert unchanged["approved_version"] == unchanged["current_version"]
+        assert unchanged["archive_status"] == "active"
 
         archived = client.post(f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a")
         assert archived.status_code == 200

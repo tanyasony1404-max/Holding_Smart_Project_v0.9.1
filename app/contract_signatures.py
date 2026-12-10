@@ -219,6 +219,18 @@ def initialize_contract_signatures() -> None:
             SELECT RAISE(ABORT, 'legacy status-based archive is disabled; use archive_status');
         END;
 
+        CREATE TRIGGER IF NOT EXISTS trg_contracts_archive_approval_gate
+        BEFORE UPDATE OF archive_status ON contracts
+        WHEN NEW.archive_status='archived' AND OLD.archive_status<>'archived'
+         AND (
+            NEW.status <> 'approved'
+            OR NEW.approved_version IS NULL
+            OR NEW.approved_version <> NEW.current_version
+         )
+        BEGIN
+            SELECT RAISE(ABORT, 'contract archive requires the currently approved contract version');
+        END;
+
         CREATE TRIGGER IF NOT EXISTS trg_contracts_archive_signature_gate
         BEFORE UPDATE OF archive_status ON contracts
         WHEN NEW.archive_status='archived' AND OLD.archive_status<>'archived'

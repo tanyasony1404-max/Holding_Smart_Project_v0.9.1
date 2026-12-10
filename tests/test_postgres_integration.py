@@ -88,12 +88,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             ]
             assert migration_names == sorted(migration_names)
             assert migration_names[-6:] == [
-                "026_stock_item_catalog_and_uom.sql",
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
+                "032_contract_archive_approval_gate.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -1178,12 +1178,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
             assert restored_migration_names[-6:] == [
-                "026_stock_item_catalog_and_uom.sql",
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
+                "032_contract_archive_approval_gate.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1337,12 +1337,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
             assert restored_migration_names[-6:] == [
-                "026_stock_item_catalog_and_uom.sql",
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
+                "032_contract_archive_approval_gate.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1816,6 +1816,28 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         )
         assert second_review.status_code == 200, second_review.text
         assert second_review.json()["review_status"] == "accepted"
+
+        # Even an administrative SQL path must not archive once the lifecycle
+        # status has been changed away from approved. The failed transaction rolls
+        # back both writes, preserving the valid state for the normal API archive.
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+                admin.execute(
+                    "UPDATE contracts SET status='draft' WHERE company_id=%s AND id=%s",
+                    (company, contract_id),
+                )
+                admin.execute(
+                    "UPDATE contracts SET archive_status='archived' WHERE company_id=%s AND id=%s",
+                    (company, contract_id),
+                )
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            preserved = admin.execute(
+                "SELECT status,approved_version,current_version,archive_status FROM contracts WHERE company_id=%s AND id=%s",
+                (company, contract_id),
+            ).fetchone()
+        assert preserved[0] == "approved"
+        assert preserved[1] == preserved[2]
+        assert preserved[3] == "active"
 
         archived = client.post(
             f"/api/contracts/{contract_id}/transition?company_id={company}&target=archived",
