@@ -53,6 +53,7 @@ def _csv_cell(value: Any) -> str:
         return "'" + text
     return text
 
+
 def _csv_response(
     headers: Sequence[str],
     rows: Iterable[Sequence[Any]],
