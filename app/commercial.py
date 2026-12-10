@@ -54,6 +54,7 @@ def initialize_commercial() -> None:
             rfq_number TEXT NOT NULL,
             title TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
+            contract_id INTEGER REFERENCES contracts(id) ON DELETE RESTRICT,
             response_due_date TEXT,
             status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed','awarded','cancelled')),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -248,8 +249,34 @@ def initialize_commercial() -> None:
 
         # Forward-compatible SQLite schema adjustments for existing local databases.
         rfq_columns = {row["name"] for row in db.execute("PRAGMA table_info(rfqs)")}
+        if "contract_id" not in rfq_columns:
+            db.execute(
+                "ALTER TABLE rfqs ADD COLUMN contract_id INTEGER REFERENCES contracts(id) ON DELETE RESTRICT"
+            )
         if "response_due_date" not in rfq_columns:
             db.execute("ALTER TABLE rfqs ADD COLUMN response_due_date TEXT")
+        db.executescript("""
+        CREATE INDEX IF NOT EXISTS ix_rfqs_company_contract
+            ON rfqs(company_id,contract_id) WHERE contract_id IS NOT NULL;
+        CREATE TRIGGER IF NOT EXISTS validate_rfq_contract_company_insert
+        BEFORE INSERT ON rfqs
+        WHEN NEW.contract_id IS NOT NULL
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1 FROM contracts c
+                WHERE c.id=NEW.contract_id AND c.company_id=NEW.company_id
+            ) THEN RAISE(ABORT,'RFQ contract/company association is invalid') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS validate_rfq_contract_company_update
+        BEFORE UPDATE OF company_id,contract_id ON rfqs
+        WHEN NEW.contract_id IS NOT NULL
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1 FROM contracts c
+                WHERE c.id=NEW.contract_id AND c.company_id=NEW.company_id
+            ) THEN RAISE(ABORT,'RFQ contract/company association is invalid') END;
+        END;
+        """)
         receipt_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(purchase_order_receipts)")
         }
@@ -637,6 +664,7 @@ class RfqCreate(BaseModel):
     rfq_number: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=240)
     description: str = Field(default="", max_length=10000)
+    contract_id: int | None = Field(default=None, gt=0)
     response_due_date: date | None = None
     supplier_ids: list[int] = Field(min_length=1)
 
@@ -804,6 +832,15 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
         raise HTTPException(422, "تأمین‌کننده تکراری در فهرست دعوت وجود دارد")
     with connect() as db:
         authorize_company(db, actor, payload.company_id, "specialist")
+        if payload.contract_id is not None:
+            parent_contract = db.execute(
+                "SELECT id FROM contracts WHERE id=? AND company_id=?",
+                (payload.contract_id, payload.company_id),
+            ).fetchone()
+            if parent_contract is None:
+                raise HTTPException(
+                    422, "قرارداد مرجع باید وجود داشته و متعلق به همین شرکت باشد"
+                )
         placeholders = ",".join("?" for _ in payload.supplier_ids)
         suppliers = db.execute(
             f"SELECT id FROM suppliers WHERE company_id=? AND status='active' AND id IN ({placeholders})" +
@@ -815,9 +852,10 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
         try:
             cur = db.execute(
                 """INSERT INTO rfqs(
-                       company_id,rfq_number,title,description,response_due_date
-                   ) VALUES(?,?,?,?,?)""",
+                       company_id,rfq_number,title,description,contract_id,response_due_date
+                   ) VALUES(?,?,?,?,?,?)""",
                 (payload.company_id,payload.rfq_number,payload.title,payload.description,
+                 payload.contract_id,
                  payload.response_due_date.isoformat() if payload.response_due_date else None),
             )
         except Exception as exc:
@@ -830,11 +868,18 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
         write_audit(db, company_id=payload.company_id, actor=actor,
                     entity_type="rfq", entity_id=rfq_id, action="rfq.created",
                     details={"rfq_number": payload.rfq_number,
+                             "contract_id": payload.contract_id,
                              "response_due_date": payload.response_due_date.isoformat()
                                  if payload.response_due_date else None,
                              "invited_supplier_count": len(payload.supplier_ids)})
         return _decorate_rfq(
-            db.execute("SELECT * FROM rfqs WHERE id=?", (rfq_id,)).fetchone()
+            db.execute(
+                """SELECT r.*,c.contract_number,c.title AS contract_title
+                   FROM rfqs r LEFT JOIN contracts c
+                     ON c.id=r.contract_id AND c.company_id=r.company_id
+                   WHERE r.id=?""",
+                (rfq_id,),
+            ).fetchone()
         )
 
 
@@ -945,12 +990,13 @@ def list_rfqs(company_id: str, actor: dict | None = Depends(current_actor_option
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         rows = db.execute(
-            """SELECT r.*,
+            """SELECT r.*,c.contract_number,c.title AS contract_title,
                       (SELECT COUNT(*) FROM rfq_invitations i WHERE i.rfq_id=r.id)
                           AS invited_supplier_count,
                       (SELECT COUNT(*) FROM quotations q WHERE q.rfq_id=r.id
                        AND q.status='submitted') AS quotation_count
                FROM rfqs r
+               LEFT JOIN contracts c ON c.id=r.contract_id AND c.company_id=r.company_id
                WHERE r.company_id=?
                ORDER BY r.created_at DESC,r.id DESC""",
             (company_id,),
@@ -1012,8 +1058,11 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "manager")
         quotation = db.execute(
-            """SELECT q.*,r.company_id,r.status AS rfq_status,s.status AS supplier_status
+            """SELECT q.*,r.company_id,r.status AS rfq_status,r.contract_id,
+                          c.contract_number,c.title AS contract_title,
+                          s.status AS supplier_status
                FROM quotations q JOIN rfqs r ON r.id=q.rfq_id
+               LEFT JOIN contracts c ON c.id=r.contract_id AND c.company_id=r.company_id
                JOIN suppliers s ON s.id=q.supplier_id AND s.company_id=r.company_id
                WHERE q.id=? AND r.company_id=?""" +
                (" FOR UPDATE OF r,s" if is_postgres() else ""),
@@ -1060,9 +1109,19 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
                     action="purchase_order.created",
                     details={"po_number": payload.po_number,
                              "quotation_id": payload.quotation_id,
+                             "contract_id": quotation["contract_id"],
                              "amount_minor": quotation["amount_minor"],
                              "currency": quotation["currency"]})
-        return dict(db.execute("SELECT * FROM purchase_orders WHERE id=?", (cur.lastrowid,)).fetchone())
+        return dict(
+            db.execute(
+                """SELECT p.*,r.contract_id,c.contract_number,c.title AS contract_title
+                   FROM purchase_orders p
+                   LEFT JOIN rfqs r ON r.id=p.rfq_id AND r.company_id=p.company_id
+                   LEFT JOIN contracts c ON c.id=r.contract_id AND c.company_id=r.company_id
+                   WHERE p.id=?""",
+                (cur.lastrowid,),
+            ).fetchone()
+        )
 
 
 @router.post("/purchase-orders/{order_id}/items", status_code=201)
@@ -2388,9 +2447,9 @@ def list_purchase_orders(company_id: str, actor: dict | None = Depends(current_a
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         rows = db.execute(
-            """SELECT p.*,
-                      COALESCE((SELECT SUM(r.amount_minor) FROM purchase_order_receipts r
-                                WHERE r.order_id=p.id),0) AS received_amount_minor,
+            """SELECT p.*,r.contract_id,c.contract_number,c.title AS contract_title,
+                      COALESCE((SELECT SUM(receipt.amount_minor) FROM purchase_order_receipts receipt
+                                WHERE receipt.order_id=p.id),0) AS received_amount_minor,
                       COALESCE((SELECT SUM(x.amount_minor)
                                 FROM purchase_order_returns x
                                 JOIN purchase_order_receipts r ON r.id=x.receipt_id
@@ -2398,6 +2457,8 @@ def list_purchase_orders(company_id: str, actor: dict | None = Depends(current_a
                       s.name AS supplier_name
                FROM purchase_orders p
                JOIN suppliers s ON s.id=p.supplier_id
+               LEFT JOIN rfqs r ON r.id=p.rfq_id AND r.company_id=p.company_id
+               LEFT JOIN contracts c ON c.id=r.contract_id AND c.company_id=r.company_id
                WHERE p.company_id=?
                ORDER BY p.id DESC""",
             (company_id,),
