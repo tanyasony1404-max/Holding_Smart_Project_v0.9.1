@@ -71,6 +71,70 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         assert issued.json()["status"] == "issued"
 
 
+def test_rfq_contract_link_is_company_scoped_and_inherited_to_purchase_order():
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": "co-link",
+            "contract_number": "CTR-LINK-001",
+            "title": "قرارداد مرجع خرید",
+        })
+        foreign_contract = client.post("/api/contracts", json={
+            "company_id": "co-other",
+            "contract_number": "CTR-FOREIGN-001",
+            "title": "قرارداد شرکت دیگر",
+        })
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-link",
+            "supplier_code": "SUP-LINK",
+            "name": "تأمین‌کننده پیوند",
+        })
+        assert contract.status_code == foreign_contract.status_code == supplier.status_code == 201
+
+        foreign_link = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-link",
+            "rfq_number": "RFQ-FOREIGN-LINK",
+            "title": "استعلام با قرارداد شرکت دیگر",
+            "contract_id": foreign_contract.json()["id"],
+            "supplier_ids": [supplier.json()["id"]],
+        })
+        assert foreign_link.status_code == 422
+
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-link",
+            "rfq_number": "RFQ-LINK-001",
+            "title": "استعلام مرتبط با قرارداد",
+            "contract_id": contract.json()["id"],
+            "supplier_ids": [supplier.json()["id"]],
+        })
+        assert rfq.status_code == 201, rfq.text
+        assert rfq.json()["contract_id"] == contract.json()["id"]
+        assert rfq.json()["contract_number"] == "CTR-LINK-001"
+
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-link",
+            json={
+                "supplier_id": supplier.json()["id"],
+                "amount_minor": 125000,
+                "currency": "IRR",
+                "delivery_days": 5,
+            },
+        )
+        assert quotation.status_code == 201, quotation.text
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-link",
+            "po_number": "PO-LINK-001",
+            "quotation_id": quotation.json()["id"],
+        })
+        assert order.status_code == 201, order.text
+        assert order.json()["contract_id"] == contract.json()["id"]
+        assert order.json()["contract_number"] == "CTR-LINK-001"
+
+        register = client.get("/api/commercial/purchase-orders?company_id=co-link")
+        assert register.status_code == 200
+        assert register.json()[0]["contract_id"] == contract.json()["id"]
+        assert register.json()[0]["contract_title"] == "قرارداد مرجع خرید"
+
+
 def test_non_invited_supplier_cannot_quote():
     with TestClient(app) as client:
         supplier = client.post("/api/commercial/suppliers", json={
