@@ -246,4 +246,30 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - `docs/SECURITY_AND_RELEASE_GATES.md`
 
 ### Release status
-- PR #59 is open from `fix/commercial-catalog-pagination-2026-12-11` against `main` at `2c928425092d101eb7d7aa698f90dc744de59b28`. CI run #739 (`48652343604`) is queued. Local tests are not claimed for this candidate; do not merge until Linux, PostgreSQL 16 and Windows checks pass on the final head.
+- PR #59 was squash-merged as `2e6ae122448d22abf3366f543f5c2de777671835`. PR CI #744 (`48652886992`) and post-merge main CI #745 (`48653609916`) both completed successfully on Linux, PostgreSQL 16 and Windows; source/portable manifests were verified at 121/121 and 1,510/1,510 files.
+
+
+## Candidate 035 — bounded stock item catalogue — 2026-12-11
+
+### Verified main baseline and finding
+- Based on main commit `2e6ae122448d22abf3366f543f5c2de777671835`; post-merge CI #745 (`48653609916`) passed Linux, PostgreSQL 16 and Windows.
+- `GET /api/commercial/stock-items` returned the complete company catalogue without a row bound. Stock catalog, purchase-order item selector and stock-transfer selectors loaded the full response, including the inactive catalogue view.
+
+### Implementation in candidate branch
+- Add `limit` default 250 (1..1000) and `offset` (0..1,000,000) with the existing JSON array shape and page metadata headers.
+- Keep company scope and `active_only` filter identical in count and page queries; retain stable `sku,id` ordering and joined base-unit fields.
+- Extend `requestAllCommercial` to preserve optional query filters across pages. Update stock catalog, transfer selector, and purchase-order item selector to use the page-aware loader.
+- Keep the current inventory aggregate endpoint unchanged. It merges receipt/return balances with posted stock transfers in Python; adding response-only pagination would recompute the full aggregate on every page request. A later inventory pagination phase must move the aggregation/key selection into SQL before paging.
+- Add SQLite and PostgreSQL 16 catalogue paging coverage, including inactive items, invalid limits/offsets and company-bound queries; extend the Node helper test for query-filter preservation.
+
+### Files changed
+- `app/commercial.py`
+- `app/static/app.js`
+- `tests/test_commercial.py`
+- `tests/test_dashboard.py`
+- `tests/test_postgres_integration.py`
+- `docs/PROJECT_CHECKPOINT.md`
+- `docs/SECURITY_AND_RELEASE_GATES.md`
+
+### Release status
+- Candidate only; a PR and CI are still required. No local test result is claimed for this branch. Do not merge until Linux, PostgreSQL 16 and Windows checks pass on the final PR head.

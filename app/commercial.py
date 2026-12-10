@@ -1493,18 +1493,29 @@ def create_stock_item(payload: StockItemCreate, actor: dict | None = Depends(cur
 
 @router.get("/stock-items")
 def list_stock_items(
-    company_id: str, active_only: bool = True, actor: dict | None = Depends(current_actor_optional)
+    response: Response,
+    company_id: str,
+    active_only: bool = True,
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    actor: dict | None = Depends(current_actor_optional),
 ):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         where = " AND i.is_active=1" if active_only else ""
+        parameters: list[object] = [company_id]
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM stock_items i WHERE i.company_id=?" + where,
+            parameters,
+        ).fetchone()["total"]
         rows = db.execute(
             f"""SELECT i.*,u.code AS base_unit_code,u.name AS base_unit_name,u.dimension AS base_unit_dimension
                 FROM stock_items i JOIN stock_units u
                   ON u.id=i.base_unit_id AND u.company_id=i.company_id
-                WHERE i.company_id=?{where} ORDER BY i.sku,i.id""",
-            (company_id,),
+                WHERE i.company_id=?{where} ORDER BY i.sku,i.id LIMIT ? OFFSET ?""",
+            [*parameters, limit, offset],
         ).fetchall()
+        _set_catalog_page_headers(response, total, limit, offset, len(rows))
         return [dict(row) for row in rows]
 
 

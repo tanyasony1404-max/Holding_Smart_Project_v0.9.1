@@ -2,10 +2,11 @@
 
 ## Latest verified status — 2026-12-11
 
-- Canonical main commit: `2c928425092d101eb7d7aa698f90dc744de59b28` (PR #58).
-- Main post-merge CI run #724 (`48650411752`) completed successfully on all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
+- Canonical main commit: `2e6ae122448d22abf3366f543f5c2de777671835` (PR #59; PRs #57 and #58 are also merged).
+- Main post-merge CI run #745 (`48653609916`) completed successfully on all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
 - Post-merge source, manifest and Windows portable artifacts passed ZIP integrity and checksum verification: 121/121 source files and 1,510/1,510 Windows portable files matched their manifests.
-- PR #57 enforces current approved-version state at the database archival gate; PR #58 introduced bounded contract catalogue pagination while preserving the previous JSON response.
+- PR #57 enforces current approved-version state at the database archival gate; PR #58 added bounded contract catalogue pagination; PR #59 added bounded supplier/RFQ/purchase-order catalog pagination.
+- Candidate 035 adds stock-item catalogue pagination. The aggregated inventory endpoint remains unpaged until receipt/return/transfer aggregation and row-key selection can be moved into SQL safely.
 - Current Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 

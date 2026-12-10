@@ -2397,6 +2397,52 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
                   "to_base_numerator": 24, "to_base_denominator": 1},
         )
         assert conversion.status_code == 201, conversion.text
+
+        extra_items = []
+        for index in range(2):
+            extra = client.post("/api/commercial/stock-items", headers=headers, json={
+                "company_id": company,
+                "sku": f"PG-STOCK-PAGE-{suffix}-{index}",
+                "name": f"کالای صفحه PostgreSQL {index}",
+                "base_unit_id": pieces.json()["id"],
+            })
+            assert extra.status_code == 201, extra.text
+            extra_items.append(extra.json())
+        inactive_item = client.patch(
+            f"/api/commercial/stock-items/{extra_items[1]['id']}",
+            headers=headers,
+            json={"company_id": company, "is_active": False},
+        )
+        assert inactive_item.status_code == 200, inactive_item.text
+
+        first_catalog_page = client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=1&offset=0",
+            headers=headers,
+        )
+        second_catalog_page = client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=1&offset=1",
+            headers=headers,
+        )
+        assert first_catalog_page.status_code == second_catalog_page.status_code == 200
+        assert first_catalog_page.headers["x-total-count"] == "2"
+        assert first_catalog_page.headers["x-has-more"] == "true"
+        assert second_catalog_page.headers["x-total-count"] == "2"
+        assert second_catalog_page.headers["x-has-more"] == "false"
+
+        include_inactive = client.get(
+            f"/api/commercial/stock-items?company_id={company}&active_only=false&limit=3&offset=0",
+            headers=headers,
+        )
+        assert include_inactive.status_code == 200, include_inactive.text
+        assert include_inactive.headers["x-total-count"] == "3"
+        assert include_inactive.headers["x-has-more"] == "false"
+        assert len(include_inactive.json()) == 3
+        assert extra_items[1]["id"] in {row["id"] for row in include_inactive.json()}
+        assert client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=0",
+            headers=headers,
+        ).status_code == 422
+
         denied = client.get(
             f"/api/commercial/stock-items?company_id={other_company}", headers=headers
         )
