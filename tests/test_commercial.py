@@ -1,5 +1,8 @@
 from datetime import date, timedelta
 
+import sqlite3
+
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.database import DB_PATH, connect
@@ -165,6 +168,47 @@ def test_partial_receipts_full_receipt_and_return_limits():
 
         receipt_id = first.json()["receipt"]["id"]
         receipt_item_id = first.json()["items"][0]["id"]
+        second_receipt_item_id = second.json()["items"][0]["id"]
+        assert first.json()["items"][0]["quality_status"] == "pending"
+        pending_return = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns",
+            json={"company_id": "co-receipt", "return_number": "RET-PENDING",
+                  "amount_minor": 100, "reason": "تلاش پیش از بازرسی",
+                  "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 100}]}
+        )
+        assert pending_return.status_code == 409
+        missing_quality_reason = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality",
+            json={"company_id": "co-receipt", "quality_status": "quarantined"},
+        )
+        assert missing_quality_reason.status_code == 422
+        quarantined = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality",
+            json={"company_id": "co-receipt", "quality_status": "quarantined", "note": "نیازمند بررسی"},
+        )
+        assert quarantined.status_code == 200
+        assert quarantined.json()["quality_status"] == "quarantined"
+        quarantined_return = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns",
+            json={"company_id": "co-receipt", "return_number": "RET-QUARANTINED",
+                  "amount_minor": 100, "reason": "تلاش در زمان قرنطینه",
+                  "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 100}]}
+        )
+        assert quarantined_return.status_code == 409
+        held_inventory = client.get("/api/commercial/inventory?company_id=co-receipt").json()[0]
+        assert held_inventory["quarantined_quantity_milli"] == 400
+        assert held_inventory["pending_quality_quantity_milli"] == 600
+        assert held_inventory["on_hand_quantity_milli"] == 0
+        released = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality",
+            json={"company_id": "co-receipt", "quality_status": "accepted", "note": "تأیید کنترل کیفیت"},
+        )
+        assert released.status_code == 200
+        accepted_second = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{second.json()['receipt']['id']}/items/{second_receipt_item_id}/quality",
+            json={"company_id": "co-receipt", "quality_status": "accepted", "note": "تأیید کنترل کیفیت"},
+        )
+        assert accepted_second.status_code == 200
         returned = client.post(
             f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns",
             json={"company_id": "co-receipt", "return_number": "RET-1",
@@ -218,6 +262,21 @@ def test_partial_receipts_full_receipt_and_return_limits():
         )
         assert scoped_inventory.status_code == 200
         assert len(scoped_inventory.json()) == 1
+
+        rejected = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality",
+            json={"company_id": "co-receipt", "quality_status": "rejected", "note": "رد نهایی پس از آزمون"},
+        )
+        assert rejected.status_code == 200
+        assert rejected.json()["quality_status"] == "rejected"
+        rejected_terminal = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality",
+            json={"company_id": "co-receipt", "quality_status": "accepted", "note": "تلاش برای بازگشایی"},
+        )
+        assert rejected_terminal.status_code == 409
+        final_inventory = client.get("/api/commercial/inventory?company_id=co-receipt").json()[0]
+        assert final_inventory["rejected_quantity_milli"] == 400
+        assert final_inventory["on_hand_quantity_milli"] == 600
 
 
 def test_receipt_and_return_queries_enforce_company_scope():
@@ -470,3 +529,345 @@ def test_rfqs_without_deadline_remain_open_for_quotations():
         assert rfq.status_code == 201
         assert rfq.json()["deadline_state"] == "not_set"
         assert rfq.json()["accepts_quotations"] is True
+
+
+def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances():
+    with TestClient(app) as client:
+        company = "co-stock-catalog"
+        pcs = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count"
+        })
+        box = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "BOX", "name": "جعبه", "dimension": "count"
+        })
+        kg = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "KG", "name": "کیلوگرم", "dimension": "mass"
+        })
+        assert pcs.status_code == box.status_code == kg.status_code == 201
+
+        product = client.post("/api/commercial/stock-items", json={
+            "company_id": company, "sku": "SKU-001", "name": "پیچ صنعتی",
+            "description": "پیچ فولادی", "category": "اتصالات", "base_unit_id": pcs.json()["id"]
+        })
+        assert product.status_code == 201, product.text
+        product_id = product.json()["id"]
+        assert product.json()["base_unit_code"] == "PCS"
+        duplicate = client.post("/api/commercial/stock-items", json={
+            "company_id": company, "sku": "SKU-001", "name": "کالای تکراری",
+            "base_unit_id": pcs.json()["id"]
+        })
+        assert duplicate.status_code == 409
+
+        base_units = client.get(
+            f"/api/commercial/stock-items/{product_id}/units?company_id={company}"
+        )
+        assert base_units.status_code == 200
+        assert len(base_units.json()) == 1
+        assert base_units.json()[0]["is_base"] == 1
+        assert base_units.json()[0]["to_base_numerator"] == 1
+        assert base_units.json()[0]["to_base_denominator"] == 1
+
+        box_conversion = client.post(
+            f"/api/commercial/stock-items/{product_id}/units",
+            json={"company_id": company, "unit_id": box.json()["id"],
+                  "to_base_numerator": 12, "to_base_denominator": 1},
+        )
+        assert box_conversion.status_code == 201, box_conversion.text
+        assert box_conversion.json()["unit_code"] == "BOX"
+        mismatch = client.post(
+            f"/api/commercial/stock-items/{product_id}/units",
+            json={"company_id": company, "unit_id": kg.json()["id"],
+                  "to_base_numerator": 1, "to_base_denominator": 1},
+        )
+        assert mismatch.status_code == 422
+        other_company_unit = client.post("/api/commercial/stock-units", json={
+            "company_id": "co-other-stock", "code": "PCS", "name": "عدد", "dimension": "count"
+        }).json()
+        foreign_company_item = client.post("/api/commercial/stock-items", json={
+            "company_id": "co-other-stock", "sku": "FOREIGN-1", "name": "کالای دیگر",
+            "base_unit_id": pcs.json()["id"]
+        })
+        assert foreign_company_item.status_code == 404
+        assert other_company_unit["company_id"] == "co-other-stock"
+
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": company, "supplier_code": "SUP-1", "name": "تأمین‌کننده"
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": company, "rfq_number": "RFQ-STOCK-1", "title": "خرید پیچ",
+            "supplier_ids": [supplier["id"]]
+        }).json()
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id={company}",
+            json={"supplier_id": supplier["id"], "amount_minor": 1000,
+                  "currency": "IRR", "delivery_days": 5},
+        ).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": company, "po_number": "PO-STOCK-1", "quotation_id": quotation["id"]
+        }).json()
+        line = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
+            "company_id": company, "item_number": "10", "quantity_milli": 2000,
+            "unit_price_minor": 500, "stock_item_id": product_id,
+            "stock_item_unit_id": box_conversion.json()["id"]
+        })
+        assert line.status_code == 201, line.text
+        assert line.json()["description"] == "پیچ صنعتی"
+        assert line.json()["unit"] == "BOX"
+        assert line.json()["stock_item_id"] == product_id
+        assert line.json()["line_total_minor"] == 1000
+
+        warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": company, "warehouse_code": "MAIN", "name": "انبار اصلی"
+        }).json()
+        assert client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/issue?company_id={company}"
+        ).status_code == 200
+        receipt = client.post(f"/api/commercial/purchase-orders/{order['id']}/receipts", json={
+            "company_id": company, "warehouse_id": warehouse["id"],
+            "receipt_number": "GRN-STOCK-1", "amount_minor": 750,
+            "items": [{"order_item_id": line.json()["id"], "quantity_milli": 1500}],
+        })
+        assert receipt.status_code == 201, receipt.text
+        receipt_item_id = receipt.json()["items"][0]["id"]
+        quality = client.patch(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/items/{receipt_item_id}/quality",
+            json={"company_id": company, "quality_status": "accepted", "note": "کنترل اولیه تأیید شد"},
+        )
+        assert quality.status_code == 200, quality.text
+        returned = client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
+            json={"company_id": company, "return_number": "RET-STOCK-1", "amount_minor": 125,
+                  "reason": "مرجوعی نمونه", "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 250}]},
+        )
+        assert returned.status_code == 201, returned.text
+
+        inventory = client.get(f"/api/commercial/inventory?company_id={company}")
+        assert inventory.status_code == 200
+        assert len(inventory.json()) == 1
+        stock = inventory.json()[0]
+        assert stock["stock_item_id"] == product_id
+        assert stock["item_number"] == "SKU-001"
+        assert stock["unit"] == "PCS"
+        assert stock["received_quantity_milli"] == 18000
+        assert stock["returned_quantity_milli"] == 3000
+        assert stock["on_hand_quantity_milli"] == 15000
+
+        destination = client.post("/api/commercial/warehouses", json={
+            "company_id": company, "warehouse_code": "BRANCH", "name": "انبار شعبه"
+        })
+        assert destination.status_code == 201, destination.text
+        foreign_warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": "co-transfer-other", "warehouse_code": "OTHER", "name": "انبار شرکت دیگر"
+        }).json()
+        transfer_payload = {
+            "company_id": company, "transfer_number": "TR-STOCK-1",
+            "source_warehouse_id": warehouse["id"],
+            "destination_warehouse_id": destination.json()["id"],
+            "notes": "انتقال آزمایشی", "items": [{"stock_item_id": product_id, "quantity_milli": 4000}],
+        }
+        same_warehouse = client.post("/api/commercial/stock-transfers", json={
+            **transfer_payload, "destination_warehouse_id": warehouse["id"]
+        })
+        assert same_warehouse.status_code == 422
+        foreign_target = client.post("/api/commercial/stock-transfers", json={
+            **transfer_payload, "destination_warehouse_id": foreign_warehouse["id"]
+        })
+        assert foreign_target.status_code == 404
+        duplicate_lines = client.post("/api/commercial/stock-transfers", json={
+            **transfer_payload, "items": [
+                {"stock_item_id": product_id, "quantity_milli": 1000},
+                {"stock_item_id": product_id, "quantity_milli": 1000},
+            ]
+        })
+        assert duplicate_lines.status_code == 422
+        overdraw = client.post("/api/commercial/stock-transfers", json={
+            **transfer_payload, "transfer_number": "TR-OVER", "items": [{"stock_item_id": product_id, "quantity_milli": 16000}]
+        })
+        assert overdraw.status_code == 409
+
+        transfer = client.post("/api/commercial/stock-transfers", json=transfer_payload)
+        assert transfer.status_code == 201, transfer.text
+        assert transfer.json()["status"] == "posted"
+        assert transfer.json()["items"][0]["unit_snapshot"] == "PCS"
+        assert transfer.json()["items"][0]["quantity_milli"] == 4000
+        transfer_list = client.get(f"/api/commercial/stock-transfers?company_id={company}")
+        assert transfer_list.status_code == 200
+        assert len(transfer_list.json()) == 1
+
+        moved_inventory = client.get(f"/api/commercial/inventory?company_id={company}")
+        assert moved_inventory.status_code == 200
+        balances = {row["warehouse_id"]: row for row in moved_inventory.json()}
+        assert balances[warehouse["id"]]["on_hand_quantity_milli"] == 11000
+        assert balances[warehouse["id"]]["transferred_out_quantity_milli"] == 4000
+        assert balances[destination.json()["id"]]["on_hand_quantity_milli"] == 4000
+        assert balances[destination.json()["id"]]["transferred_in_quantity_milli"] == 4000
+        assert balances[warehouse["id"]]["on_hand_quantity_milli"] + balances[destination.json()["id"]]["on_hand_quantity_milli"] == 15000
+
+        late_return = client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
+            json={"company_id": company, "return_number": "RET-AFTER-TRANSFER", "amount_minor": 500,
+                  "reason": "آزمون منع مرجوعی بیش از موجودی در انبار", "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 1000}]},
+        )
+        assert late_return.status_code == 409
+        late_quarantine = client.patch(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/items/{receipt_item_id}/quality",
+            json={"company_id": company, "quality_status": "quarantined", "note": "آزمون پس از انتقال"},
+        )
+        assert late_quarantine.status_code == 409
+
+        with connect() as db:
+            db.execute("SAVEPOINT raw_quality_reclassification")
+            with pytest.raises(sqlite3.IntegrityError, match="accepted stock cannot be reclassified"):
+                db.execute(
+                    """UPDATE purchase_order_receipt_items
+                       SET quality_status='quarantined',quality_note='raw SQL guard',
+                           quality_inspected_by='test',quality_inspected_at=CURRENT_TIMESTAMP
+                       WHERE id=?""",
+                    (receipt_item_id,),
+                )
+            db.execute("ROLLBACK TO raw_quality_reclassification")
+            db.execute("RELEASE raw_quality_reclassification")
+            db.execute("SAVEPOINT overdraw_transfer")
+            raw_transfer = db.execute(
+                """INSERT INTO stock_transfers(
+                       company_id,transfer_number,source_warehouse_id,destination_warehouse_id,status
+                   ) VALUES(?,?,?,?, 'posted') RETURNING id""",
+                (company,"TR-RAW-OVER",warehouse["id"],destination.json()["id"]),
+            ).fetchone()["id"]
+            with pytest.raises(sqlite3.IntegrityError, match="insufficient available stock"):
+                db.execute(
+                    """INSERT INTO stock_transfer_items(
+                           company_id,transfer_id,stock_item_id,sku_snapshot,name_snapshot,unit_snapshot,quantity_milli
+                       ) VALUES(?,?,?,?,?,?,?)""",
+                    (company,raw_transfer,product_id,"SKU-001","پیچ صنعتی","PCS",11001),
+                )
+            db.execute("ROLLBACK TO overdraw_transfer")
+            db.execute("RELEASE overdraw_transfer")
+            with pytest.raises(sqlite3.IntegrityError, match="posted stock transfers are immutable"):
+                db.execute("UPDATE stock_transfers SET notes='tampered' WHERE transfer_number='TR-STOCK-1'")
+            with pytest.raises(sqlite3.IntegrityError, match="posted stock transfer items are immutable"):
+                db.execute("UPDATE stock_transfer_items SET quantity_milli=1 WHERE transfer_id=?", (transfer.json()["id"],))
+
+
+def test_catalog_linked_purchase_order_item_rejects_inactive_item_or_unpaired_uom():
+    with TestClient(app) as client:
+        company = "co-stock-inactive"
+        unit = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count"
+        }).json()
+        product = client.post("/api/commercial/stock-items", json={
+            "company_id": company, "sku": "SKU-INACTIVE", "name": "کالای غیرفعال",
+            "base_unit_id": unit["id"]
+        }).json()
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": company, "supplier_code": "SUP", "name": "تأمین‌کننده"
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": company, "rfq_number": "RFQ-INACTIVE", "title": "استعلام",
+            "supplier_ids": [supplier["id"]]
+        }).json()
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id={company}",
+            json={"supplier_id": supplier["id"], "amount_minor": 100,
+                  "currency": "IRR", "delivery_days": 1},
+        ).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": company, "po_number": "PO-INACTIVE", "quotation_id": quotation["id"]
+        }).json()
+        unit_link = client.get(
+            f"/api/commercial/stock-items/{product['id']}/units?company_id={company}"
+        ).json()[0]
+        unpaired = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
+            "company_id": company, "item_number": "1", "stock_item_unit_id": unit_link["id"],
+            "quantity_milli": 1000, "unit_price_minor": 100,
+        })
+        assert unpaired.status_code == 422
+        inactive = client.patch(f"/api/commercial/stock-items/{product['id']}", json={
+            "company_id": company, "is_active": False
+        })
+        assert inactive.status_code == 200
+        blocked = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
+            "company_id": company, "item_number": "2", "stock_item_id": product["id"],
+            "stock_item_unit_id": unit_link["id"], "quantity_milli": 1000,
+            "unit_price_minor": 100,
+        })
+        assert blocked.status_code == 409
+
+        source = client.post("/api/commercial/warehouses", json={
+            "company_id": company, "warehouse_code": "SRC", "name": "مبدأ"
+        }).json()
+        destination = client.post("/api/commercial/warehouses", json={
+            "company_id": company, "warehouse_code": "DST", "name": "مقصد"
+        }).json()
+        with connect() as db:
+            transfer_id = db.execute(
+                """INSERT INTO stock_transfers(
+                       company_id,transfer_number,source_warehouse_id,destination_warehouse_id,status
+                   ) VALUES(?,?,?,?, 'posted') RETURNING id""",
+                (company,"TR-INACTIVE",source["id"],destination["id"]),
+            ).fetchone()["id"]
+            with pytest.raises(sqlite3.IntegrityError, match="transfer item/company/catalog mismatch"):
+                db.execute(
+                    """INSERT INTO stock_transfer_items(
+                           company_id,transfer_id,stock_item_id,sku_snapshot,name_snapshot,unit_snapshot,quantity_milli
+                       ) VALUES(?,?,?,?,?,?,?)""",
+                    (company,transfer_id,product["id"],product["sku"],product["name"],"PCS",1000),
+                )
+
+
+def test_database_trigger_blocks_supplier_return_until_quality_disposition():
+    with TestClient(app) as client:
+        warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": "co-quality-guard", "warehouse_code": "MAIN", "name": "انبار اصلی"
+        }).json()
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-quality-guard", "supplier_code": "SUP", "name": "تأمین‌کننده"
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-quality-guard", "rfq_number": "RFQ", "title": "کالا",
+            "supplier_ids": [supplier["id"]],
+        }).json()
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-quality-guard",
+            json={"supplier_id": supplier["id"], "amount_minor": 1000,
+                  "currency": "IRR", "delivery_days": 1},
+        ).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-quality-guard", "po_number": "PO", "quotation_id": quotation["id"]
+        }).json()
+        item = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
+            "company_id": "co-quality-guard", "item_number": "1", "description": "قلم",
+            "quantity_milli": 1000, "unit": "عدد", "unit_price_minor": 1000,
+        }).json()
+        assert client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/issue?company_id=co-quality-guard"
+        ).status_code == 200
+        receipt = client.post(f"/api/commercial/purchase-orders/{order['id']}/receipts", json={
+            "company_id": "co-quality-guard", "warehouse_id": warehouse["id"],
+            "receipt_number": "GRN", "amount_minor": 1000,
+            "items": [{"order_item_id": item["id"], "quantity_milli": 1000}],
+        }).json()
+        receipt_item_id = receipt["items"][0]["id"]
+        receipt_id = receipt["receipt"]["id"]
+
+        with connect() as db:
+            return_header = db.execute(
+                """INSERT INTO purchase_order_returns(
+                       order_id,receipt_id,return_number,amount_minor,reason
+                   ) VALUES(?,?,?,?,?)""",
+                (order["id"], receipt_id, "RAW-PENDING", 100, "trigger test"),
+            )
+            with pytest.raises(sqlite3.IntegrityError, match="quality disposition"):
+                db.execute(
+                    """INSERT INTO purchase_order_return_items(
+                           order_id,return_id,receipt_item_id,quantity_milli,amount_minor
+                       ) VALUES(?,?,?,?,?)""",
+                    (order["id"], return_header.lastrowid, receipt_item_id, 100, 100),
+                )
+            db.execute("DELETE FROM purchase_order_returns WHERE id=?", (return_header.lastrowid,))
+
+        accepted = client.patch(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt_id}/items/{receipt_item_id}/quality",
+            json={"company_id": "co-quality-guard", "quality_status": "accepted", "note": "تأیید شد"},
+        )
+        assert accepted.status_code == 200

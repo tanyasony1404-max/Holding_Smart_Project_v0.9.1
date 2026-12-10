@@ -85,9 +85,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert migration_names[-2:] == [
-                "024_rfq_response_deadline.sql",
+            assert migration_names[-5:] == [
                 "025_admin_managed_sessions.sql",
+                "026_stock_item_catalog_and_uom.sql",
+                "027_receipt_quality_inspection.sql",
+                "028_receipt_return_quality_guard.sql",
+                "029_stock_warehouse_transfers.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -102,6 +105,26 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "archive_status", "archived_at", "archived_by",
             }.issubset(contract_columns)
 
+            receipt_quality_columns = {
+                row["column_name"] for row in db.execute(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='purchase_order_receipt_items'"""
+                ).fetchall()
+            }
+            assert {
+                "quality_status", "quality_note", "quality_inspected_by", "quality_inspected_at"
+            }.issubset(receipt_quality_columns)
+            return_quality_trigger = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_trigger t
+                       JOIN pg_class c ON c.oid=t.tgrelid
+                       WHERE c.relname='purchase_order_return_items'
+                         AND t.tgname='trg_validate_purchase_order_return_quality_disposition'
+                         AND NOT t.tgisinternal
+                   ) AS present"""
+            ).fetchone()
+            assert return_quality_trigger["present"] is True
+
             protected_tables = db.execute(
                 """SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
                    FROM pg_class c
@@ -114,11 +137,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'purchase_order_return_items','auth_users',
                      'company_memberships','auth_sessions','contract_documents','warehouses',
                      'contract_requests','contract_template_versions','contract_obligations',
-                     'contract_signatures','contract_signature_reviews'
+                     'contract_signatures','contract_signature_reviews','stock_units',
+                     'stock_items','stock_item_units','stock_transfers','stock_transfer_items'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 25
+            assert len(protected_tables) == 30
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
             throttle_privileges = db.execute(
                 """SELECT
@@ -630,6 +654,36 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         )
         assert receipt.status_code == 201
         assert receipt.json()["order_status"] == "received"
+        quality_item_id = receipt.json()["items"][0]["id"]
+        quarantined = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt.json()['receipt']['id']}/items/{quality_item_id}/quality",
+            headers=headers,
+            json={"company_id": company, "quality_status": "quarantined", "note": "PG inspection hold"},
+        )
+        assert quarantined.status_code == 200, quarantined.text
+        blocked_quarantined_return = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt.json()['receipt']['id']}/returns",
+            headers=headers,
+            json={
+                "company_id": company,
+                "return_number": "PG-RET-QUARANTINED",
+                "amount_minor": 5000,
+                "reason": "Return attempted before disposition release",
+                "items": [{"receipt_item_id": receipt.json()["items"][0]["id"], "quantity_milli": 40}],
+            },
+        )
+        assert blocked_quarantined_return.status_code == 409
+        quarantined_inventory = client.get(
+            "/api/commercial/inventory?company_id=" + company, headers=headers
+        )
+        assert quarantined_inventory.json()[0]["on_hand_quantity_milli"] == 0
+        assert quarantined_inventory.json()[0]["quarantined_quantity_milli"] == 1000
+        accepted = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt.json()['receipt']['id']}/items/{quality_item_id}/quality",
+            headers=headers,
+            json={"company_id": company, "quality_status": "accepted", "note": "PG inspection released"},
+        )
+        assert accepted.status_code == 200, accepted.text
 
         returned = client.post(
             f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt.json()['receipt']['id']}/returns",
@@ -1005,9 +1059,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert restored_migration_names[-2:] == [
-                "024_rfq_response_deadline.sql",
+            assert restored_migration_names[-5:] == [
                 "025_admin_managed_sessions.sql",
+                "026_stock_item_catalog_and_uom.sql",
+                "027_receipt_quality_inspection.sql",
+                "028_receipt_return_quality_guard.sql",
+                "029_stock_warehouse_transfers.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1160,9 +1217,12 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert restored_migration_names[-2:] == [
-                "024_rfq_response_deadline.sql",
+            assert restored_migration_names[-5:] == [
                 "025_admin_managed_sessions.sql",
+                "026_stock_item_catalog_and_uom.sql",
+                "027_receipt_quality_inspection.sql",
+                "028_receipt_return_quality_guard.sql",
+                "029_stock_warehouse_transfers.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -2141,3 +2201,198 @@ def test_postgres_membership_changes_serialize_with_administrative_session_revoc
         else:
             assert revoke_result == ("membership_guard", 0)
             assert session_status == 200
+
+
+
+def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-stock-" + uuid.uuid4().hex[:12]
+    other_company = "pg-stock-other-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"stock-manager-{suffix}@example.com"
+    password = "Postgres-Stock-Catalog-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(email, "Stock Catalog Manager", password, company, "manager")
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        pieces = client.post("/api/commercial/stock-units", headers=headers, json={
+            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count"
+        })
+        cartons = client.post("/api/commercial/stock-units", headers=headers, json={
+            "company_id": company, "code": "CTN", "name": "کارتن", "dimension": "count"
+        })
+        assert pieces.status_code == cartons.status_code == 201
+        item = client.post("/api/commercial/stock-items", headers=headers, json={
+            "company_id": company, "sku": "PG-STOCK-" + suffix,
+            "name": "قطعه PostgreSQL", "category": "آزمون", "base_unit_id": pieces.json()["id"]
+        })
+        assert item.status_code == 201, item.text
+        conversion = client.post(
+            f"/api/commercial/stock-items/{item.json()['id']}/units",
+            headers=headers,
+            json={"company_id": company, "unit_id": cartons.json()["id"],
+                  "to_base_numerator": 24, "to_base_denominator": 1},
+        )
+        assert conversion.status_code == 201, conversion.text
+        denied = client.get(
+            f"/api/commercial/stock-items?company_id={other_company}", headers=headers
+        )
+        assert denied.status_code == 403
+
+        supplier = client.post("/api/commercial/suppliers", headers=headers, json={
+            "company_id": company, "supplier_code": "STOCK-SUP-" + suffix, "name": "تأمین‌کننده"
+        })
+        assert supplier.status_code == 201, supplier.text
+        rfq = client.post("/api/commercial/rfqs", headers=headers, json={
+            "company_id": company, "rfq_number": "STOCK-RFQ-" + suffix,
+            "title": "استعلام قطعه", "supplier_ids": [supplier.json()["id"]]
+        })
+        assert rfq.status_code == 201, rfq.text
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
+            headers=headers,
+            json={"supplier_id": supplier.json()["id"], "amount_minor": 1200,
+                  "currency": "IRR", "delivery_days": 3},
+        )
+        assert quotation.status_code == 201, quotation.text
+        order = client.post("/api/commercial/purchase-orders", headers=headers, json={
+            "company_id": company, "po_number": "STOCK-PO-" + suffix,
+            "quotation_id": quotation.json()["id"]
+        })
+        assert order.status_code == 201, order.text
+        line = client.post(
+            f"/api/commercial/purchase-orders/{order.json()['id']}/items",
+            headers=headers,
+            json={"company_id": company, "item_number": "1", "quantity_milli": 1000,
+                  "unit_price_minor": 1200, "stock_item_id": item.json()["id"],
+                  "stock_item_unit_id": conversion.json()["id"]},
+        )
+        assert line.status_code == 201, line.text
+        assert line.json()["unit"] == "CTN"
+        assert line.json()["company_id"] == company
+        warehouse = client.post("/api/commercial/warehouses", headers=headers, json={
+            "company_id": company, "warehouse_code": "STOCK-MAIN", "name": "انبار اصلی"
+        })
+        assert warehouse.status_code == 201, warehouse.text
+        issue = client.post(
+            f"/api/commercial/purchase-orders/{order.json()['id']}/issue?company_id={company}",
+            headers=headers,
+        )
+        assert issue.status_code == 200, issue.text
+        receipt = client.post(
+            f"/api/commercial/purchase-orders/{order.json()['id']}/receipts",
+            headers=headers,
+            json={"company_id": company, "warehouse_id": warehouse.json()["id"],
+                  "receipt_number": "STOCK-GRN-" + suffix, "amount_minor": 1200,
+                  "items": [{"order_item_id": line.json()["id"], "quantity_milli": 1000}]},
+        )
+        assert receipt.status_code == 201, receipt.text
+        quality_item_id = receipt.json()["items"][0]["id"]
+        quality = client.patch(
+            f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/{receipt.json()['receipt']['id']}/items/{quality_item_id}/quality",
+            headers=headers,
+            json={"company_id": company, "quality_status": "accepted", "note": "Catalog receipt approved"},
+        )
+        assert quality.status_code == 200, quality.text
+        inventory = client.get(f"/api/commercial/inventory?company_id={company}", headers=headers)
+        assert inventory.status_code == 200, inventory.text
+        assert len(inventory.json()) == 1
+        assert inventory.json()[0]["stock_item_id"] == item.json()["id"]
+        assert inventory.json()[0]["unit"] == "PCS"
+        assert inventory.json()[0]["on_hand_quantity_milli"] == 24000
+
+        destination = client.post("/api/commercial/warehouses", headers=headers, json={
+            "company_id": company, "warehouse_code": "STOCK-BRANCH", "name": "انبار شعبه"
+        })
+        assert destination.status_code == 201, destination.text
+        transfer_payload = {
+            "company_id": company, "transfer_number": "STOCK-TRANSFER-" + suffix,
+            "source_warehouse_id": warehouse.json()["id"],
+            "destination_warehouse_id": destination.json()["id"],
+            "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 9000}],
+        }
+        transfer = client.post("/api/commercial/stock-transfers", headers=headers, json=transfer_payload)
+        assert transfer.status_code == 201, transfer.text
+        assert transfer.json()["items"][0]["unit_snapshot"] == "PCS"
+        assert client.get(
+            f"/api/commercial/stock-transfers?company_id={other_company}", headers=headers
+        ).status_code == 403
+        insufficient = client.post("/api/commercial/stock-transfers", headers=headers, json={
+            **transfer_payload, "transfer_number": "STOCK-TRANSFER-OVER-" + suffix,
+            "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 16000}],
+        })
+        assert insufficient.status_code == 409, insufficient.text
+        moved = client.get(f"/api/commercial/inventory?company_id={company}", headers=headers)
+        assert moved.status_code == 200, moved.text
+        by_warehouse = {row["warehouse_id"]: row for row in moved.json()}
+        assert by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"] == 15000
+        assert by_warehouse[warehouse.json()["id"]]["transferred_out_quantity_milli"] == 9000
+        assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 9000
+        assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 9000
+
+        over_return = client.post(
+            f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
+            headers=headers,
+            json={"company_id": company, "return_number": "STOCK-RETURN-OVER-" + suffix,
+                  "amount_minor": 840, "reason": "Return cannot exceed stock remaining in receipt warehouse",
+                  "items": [{"receipt_item_id": quality_item_id, "quantity_milli": 700}]},
+        )
+        assert over_return.status_code == 409, over_return.text
+
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            rls = admin.execute(
+                """SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class
+                   WHERE oid=ANY(ARRAY['public.stock_units'::regclass,
+                                       'public.stock_items'::regclass,
+                                       'public.stock_item_units'::regclass,
+                                       'public.stock_transfers'::regclass,
+                                       'public.stock_transfer_items'::regclass])"""
+            ).fetchall()
+            assert len(rls) == 5
+            assert all(row[1] and row[2] for row in rls)
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with admin.transaction():
+                    admin.execute(
+                        """UPDATE purchase_order_receipt_items
+                           SET quality_status='rejected',quality_note='direct SQL reclassification',
+                               quality_inspected_by='postgres-test',quality_inspected_at=CURRENT_TIMESTAMP
+                           WHERE id=%s""",
+                        (quality_item_id,),
+                    )
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with admin.transaction():
+                    raw_return = admin.execute(
+                        """INSERT INTO purchase_order_returns(
+                               order_id,receipt_id,return_number,amount_minor,reason
+                           ) VALUES(%s,%s,%s,%s,%s) RETURNING id""",
+                        (order.json()["id"],receipt.json()["receipt"]["id"],
+                         "RAW-RETURN-OVER-" + suffix,840,"direct SQL over-return guard"),
+                    ).fetchone()[0]
+                    admin.execute(
+                        """INSERT INTO purchase_order_return_items(
+                               order_id,return_id,receipt_item_id,quantity_milli,amount_minor
+                           ) VALUES(%s,%s,%s,%s,%s)""",
+                        (order.json()["id"],raw_return,quality_item_id,700,840),
+                    )
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with admin.transaction():
+                    raw_transfer = admin.execute(
+                        """INSERT INTO stock_transfers(
+                               company_id,transfer_number,source_warehouse_id,destination_warehouse_id
+                           ) VALUES(%s,%s,%s,%s) RETURNING id""",
+                        (company,"RAW-OVER-"+suffix,warehouse.json()["id"],destination.json()["id"]),
+                    ).fetchone()[0]
+                    admin.execute(
+                        """INSERT INTO stock_transfer_items(
+                               company_id,transfer_id,stock_item_id,sku_snapshot,name_snapshot,unit_snapshot,quantity_milli
+                           ) VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+                        (company,raw_transfer,item.json()["id"],item.json()["sku"],item.json()["name"],"PCS",15001),
+                    )
+            with pytest.raises(psycopg.errors.CheckViolation):
+                admin.execute(
+                    "UPDATE purchase_order_items SET company_id=%s WHERE id=%s",
+                    (other_company, line.json()["id"]),
+                )
