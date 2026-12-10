@@ -78,11 +78,19 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="orders-export-search"' in page.text
         assert 'id="orders-export-status"' in page.text
         assert "این فیلترها فقط بر خروجی CSV اعمال می‌شوند" in page.text
+        assert '<link rel="stylesheet" href="/static/supplier-lifecycle.css">' in page.text
+        assert '<script src="/static/supplier-lifecycle.js" defer></script>' in page.text
         css = client.get("/static/styles.css")
+        supplier_css = client.get("/static/supplier-lifecycle.css")
         js = client.get("/static/app.js")
+        supplier_js = client.get("/static/supplier-lifecycle.js")
         assert css.status_code == 200
         assert "grid-template-columns" in css.text
+        assert supplier_css.status_code == 200
+        assert ".supplier-card" in supplier_css.text
         assert js.status_code == 200
+        assert supplier_js.status_code == 200
+        assert "window.requestAllCommercial" in supplier_js.text
         assert "function buildCsvReportUrl" in js.text
         assert 'q:$("#contracts-search")?.value||""' in js.text
         assert 'q:$("#contract-obligation-search")?.value||""' in js.text
