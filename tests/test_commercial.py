@@ -1036,3 +1036,67 @@ def test_commercial_catalog_pagination_for_suppliers_rfqs_and_purchase_orders():
             assert client.get(
                 f"/api/commercial/{path}?company_id=other-company&limit=2"
             ).json() == []
+
+
+def test_stock_item_catalog_pagination_filters_inactive_rows_and_scopes_company():
+    company = "co-stock-item-pages"
+    with TestClient(app) as client:
+        unit = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count"
+        })
+        assert unit.status_code == 201, unit.text
+
+        created = []
+        for index in range(5):
+            item = client.post("/api/commercial/stock-items", json={
+                "company_id": company,
+                "sku": f"PAGE-SKU-{index:03d}",
+                "name": f"کالای صفحه {index:03d}",
+                "base_unit_id": unit.json()["id"],
+            })
+            assert item.status_code == 201, item.text
+            created.append(item.json())
+
+        inactive = client.patch(
+            f"/api/commercial/stock-items/{created[1]['id']}",
+            json={"company_id": company, "is_active": False},
+        )
+        assert inactive.status_code == 200, inactive.text
+
+        first = client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=2&offset=0"
+        )
+        assert first.status_code == 200, first.text
+        assert first.headers["x-total-count"] == "4"
+        assert first.headers["x-page-limit"] == "2"
+        assert first.headers["x-page-offset"] == "0"
+        assert first.headers["x-has-more"] == "true"
+        assert [row["sku"] for row in first.json()] == ["PAGE-SKU-000", "PAGE-SKU-002"]
+
+        second = client.get(
+            f"/api/commercial/stock-items?company_id={company}&limit=2&offset=2"
+        )
+        assert second.status_code == 200, second.text
+        assert second.headers["x-total-count"] == "4"
+        assert second.headers["x-has-more"] == "false"
+        assert [row["sku"] for row in second.json()] == ["PAGE-SKU-003", "PAGE-SKU-004"]
+
+        include_inactive = client.get(
+            f"/api/commercial/stock-items?company_id={company}&active_only=false&limit=1&offset=4"
+        )
+        assert include_inactive.status_code == 200, include_inactive.text
+        assert include_inactive.headers["x-total-count"] == "5"
+        assert include_inactive.headers["x-has-more"] == "false"
+        assert include_inactive.json()[0]["id"] == created[4]["id"]
+
+        for params in ("limit=0", "limit=1001", "offset=-1", "offset=1000001"):
+            invalid = client.get(f"/api/commercial/stock-items?company_id={company}&{params}")
+            assert invalid.status_code == 422, (params, invalid.text)
+
+        foreign = client.get(
+            "/api/commercial/stock-items?company_id=another-stock-company&limit=1"
+        )
+        assert foreign.status_code == 200
+        assert foreign.json() == []
+        assert foreign.headers["x-total-count"] == "0"
+        assert foreign.headers["x-has-more"] == "false"
