@@ -1493,18 +1493,29 @@ def create_stock_item(payload: StockItemCreate, actor: dict | None = Depends(cur
 
 @router.get("/stock-items")
 def list_stock_items(
-    company_id: str, active_only: bool = True, actor: dict | None = Depends(current_actor_optional)
+    response: Response,
+    company_id: str,
+    active_only: bool = True,
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    actor: dict | None = Depends(current_actor_optional),
 ):
     with connect() as db:
         authorize_company(db, actor, company_id, "user")
         where = " AND i.is_active=1" if active_only else ""
+        parameters: list[object] = [company_id]
+        total = db.execute(
+            "SELECT COUNT(*) AS total FROM stock_items i WHERE i.company_id=?" + where,
+            parameters,
+        ).fetchone()["total"]
         rows = db.execute(
             f"""SELECT i.*,u.code AS base_unit_code,u.name AS base_unit_name,u.dimension AS base_unit_dimension
                 FROM stock_items i JOIN stock_units u
                   ON u.id=i.base_unit_id AND u.company_id=i.company_id
-                WHERE i.company_id=?{where} ORDER BY i.sku,i.id""",
-            (company_id,),
+                WHERE i.company_id=?{where} ORDER BY i.sku,i.id LIMIT ? OFFSET ?""",
+            [*parameters, limit, offset],
         ).fetchall()
+        _set_catalog_page_headers(response, total, limit, offset, len(rows))
         return [dict(row) for row in rows]
 
 
@@ -1816,8 +1827,11 @@ def _warehouse_inventory_rows(db, company_id: str, warehouse_id: int | None = No
 
 @router.get("/inventory")
 def list_inventory(
+    response: Response,
     company_id: str,
     warehouse_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=250, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: dict | None = Depends(current_actor_optional),
 ):
     """Net stock by warehouse, after supplier returns and immutable internal transfers."""
@@ -1827,7 +1841,21 @@ def list_inventory(
             "SELECT 1 FROM warehouses WHERE id=? AND company_id=?", (warehouse_id, company_id)
         ).fetchone() is None:
             raise HTTPException(404, "انبار متعلق به شرکت انتخاب‌شده یافت نشد")
-        return _warehouse_inventory_rows(db, company_id, warehouse_id)
+        rows = _warehouse_inventory_rows(db, company_id, warehouse_id)
+        # Transfers may add inventory rows without a receipt row. Sort the merged
+        # result only after both sources have been combined so paging cannot split
+        # or omit transferred stock.
+        rows.sort(key=lambda row: (
+            str(row.get("warehouse_code") or "").casefold(),
+            str(row.get("item_number") or "").casefold(),
+            int(row.get("stock_item_id") or 0),
+            str(row.get("description") or "").casefold(),
+            str(row.get("unit") or "").casefold(),
+        ))
+        total = len(rows)
+        page = rows[offset:offset + limit]
+        _set_catalog_page_headers(response, total, limit, offset, len(page))
+        return page
 
 
 def _lock_inventory_warehouses(db, company_id: str, warehouse_ids: list[int]) -> None:
