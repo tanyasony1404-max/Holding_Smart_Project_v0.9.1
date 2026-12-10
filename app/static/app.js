@@ -396,13 +396,9 @@ async function openAmendmentChildContract(contractId){
 }
 async function loadContracts(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
-  const params=new URLSearchParams({company_id:company});
   const search=$("#contracts-search")?.value?.trim()||"";
   const status=$("#contracts-status-filter")?.value||"";
   const contractType=$("#contracts-type-filter")?.value||"";
-  if(search)params.set("q",search);
-  if(status)params.set("status",status);
-  if(contractType)params.set("contract_type",contractType);
   try{
     const rows=await requestAllContracts(company,{q:search,status,contract_type:contractType});
     contractRows=rows;
