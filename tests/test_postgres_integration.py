@@ -2464,14 +2464,14 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         })
         assert insufficient.status_code == 409, insufficient.text
 
-        # Two requests race for the same remaining 6,000 units. Each requests
-        # 4,000; row locking must allow exactly one post and reject the other.
+        # Two requests race for the same remaining 15,000 units. Each requests
+        # 8,000; row locking must allow exactly one post and reject the other.
         race_barrier = Barrier(2)
         race_payloads = [
             {
                 **transfer_payload,
                 "transfer_number": "STOCK-TRANSFER-RACE-A-" + suffix,
-                "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 4000}],
+                "items": [{"stock_item_id": item.json()["id"], "quantity_milli": 8000}],
             },
             {
                 **transfer_payload,
@@ -2501,8 +2501,8 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         moved = client.get(f"/api/commercial/inventory?company_id={company}", headers=headers)
         assert moved.status_code == 200, moved.text
         by_warehouse = {row["warehouse_id"]: row for row in moved.json()}
-        assert by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"] == 11000
-        assert by_warehouse[warehouse.json()["id"]]["transferred_out_quantity_milli"] == 13000
+        assert by_warehouse[warehouse.json()["id"]]["on_hand_quantity_milli"] == 7000
+        assert by_warehouse[warehouse.json()["id"]]["transferred_out_quantity_milli"] == 17000
         assert by_warehouse[destination.json()["id"]]["on_hand_quantity_milli"] == 13000
         assert by_warehouse[destination.json()["id"]]["transferred_in_quantity_milli"] == 13000
 
