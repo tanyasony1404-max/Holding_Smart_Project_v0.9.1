@@ -431,11 +431,25 @@ def update_contract_obligation(
                WHERE o.id=? AND o.company_id=?""",
             (obligation_id, company_id),
         ).fetchone()
+        date_changes = {
+            key: {
+                "before": str(row[key])[:10] if row[key] is not None else None,
+                "after": str(changed[key])[:10] if changed[key] is not None else None,
+            }
+            for key in ("due_date", "reminder_date")
+            if key in changed
+        }
+        audit_details = {
+            "changed_fields": sorted(changed),
+            "status": row["status"],
+        }
+        if date_changes:
+            audit_details["date_changes"] = date_changes
         write_audit(
             db, company_id=company_id, actor=actor,
             entity_type="contract_obligation", entity_id=obligation_id,
             action="contract_obligation.updated",
-            details={"changed_fields": sorted(changed), "status": row["status"]},
+            details=audit_details,
         )
         return _decorate_obligation(updated)
 

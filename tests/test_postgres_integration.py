@@ -1505,18 +1505,36 @@ def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypa
         created = client.post(
             f"/api/contracts/{contract_id}/obligations?company_id={company}",
             headers=headers,
-            json={"title": "تعهد اولیه", "due_date": (date.today()+timedelta(days=20)).isoformat()},
+            json={
+                "title": "تعهد اولیه",
+                "due_date": (date.today()+timedelta(days=20)).isoformat(),
+                "reminder_date": (date.today()+timedelta(days=10)).isoformat(),
+            },
         )
         assert created.status_code == 201, created.text
         obligation_id = created.json()["id"]
+        new_due_date = (date.today()+timedelta(days=25)).isoformat()
         updated = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
             headers=headers,
-            json={"title": "تعهد ویرایش‌شده", "responsible_person": "مسئول جدید"},
+            json={
+                "title": "تعهد ویرایش‌شده",
+                "responsible_person": "مسئول جدید",
+                "due_date": new_due_date,
+                "reminder_date": None,
+            },
         )
         assert updated.status_code == 200, updated.text
         assert updated.json()["title"] == "تعهد ویرایش‌شده"
         assert updated.json()["responsible_person"] == "مسئول جدید"
+        assert updated.json()["due_date"] == new_due_date
+        assert updated.json()["reminder_date"] is None
+        invalid_reminder = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
+            headers=headers,
+            json={"reminder_date": (date.today()+timedelta(days=30)).isoformat()},
+        )
+        assert invalid_reminder.status_code == 422
         no_op = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
             headers=headers, json={"title": "تعهد ویرایش‌شده"},
