@@ -1,19 +1,20 @@
 # Security and release gates
 
-## Current verified status — 2026-12-11 (after PR #69)
+## Current verified status — 2026-12-11 (after PR #70)
 
-- Latest code merge on `main`: `1e63d07d2ac3ff783ea49a553389bc4343479af1` (PR #69).
-- PR #67 inventory cross-operation concurrency regression and PR #68 contract-obligation pagination are merged and CI-verified on their PR and post-merge main commits.
-- PR #69 / Candidate 039 maps PostgreSQL `40P01` deadlock and `40001` serialization failures to a typed transient transaction error, rolls back failed commits, and responds with HTTP 503 plus a stable error code. It intentionally does not auto-replay the business request; the response declares `automatic_retry=false`.
-- PR-head CI run #800 passed Linux, PostgreSQL 16 and Windows. PostgreSQL logs show the expected deadlock test event; Windows launcher and standalone portable smoke tests passed.
-- Post-merge main CI run #801 completed successfully on the exact PR #69 merge commit: Linux, PostgreSQL 16 and Windows all passed.
-- Local Candidate 039 checks: 12 database adapter tests passed, compileall and both dashboard JS syntax checks passed. PR #800 Linux full suite: 165 passed, 19 skipped, 1 warning.
-- Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
+- Latest code merge on `main`: `90b027159367129a651b337fbc2f8adb660bb128` (PR #70).
+- PR #70 / Candidate 040 adds transaction-scoped, tenant- and user-scoped idempotency for `POST /api/commercial/stock-transfers` only. The idempotency record, stock movement, audit event and stored response are committed atomically. Same key/body replays the original response; same key/different body returns 409.
+- PR-head CI #809 passed Linux, PostgreSQL 16 and Windows. Post-merge main CI #810 also completed successfully on the exact merge commit across all three jobs.
+- PostgreSQL uses migration 033 and RLS scoped to both signed tenant context and authenticated user. Tests cover two concurrent requests with the same key and payload; exactly one transfer is posted and the other response is replayed.
+- Scope boundary: other write routes are not yet idempotent and must be onboarded individually. The current feature does not imply blanket idempotency across procurement or contract endpoints.
+- PR #809 handover artifacts were checked: source manifest 122/122; Windows Portable SHA manifest 1,510/1,510.
+- Release bundle SHA-256: `13c4a6308a0c5aeb010976e4f03173696b0a8e609b8dd442632c40cdd6e96e3f`; source ZIP SHA-256: `01673ee00866d2d7c5f3947b7067667498ece1d6a4db755a99066ef976fb8f1c`; Windows ZIP SHA-256: `f241eb16f5a824a425a49ece2b6bf78d3ced11ec6e323d18452772bb54e36f54`.
+- Windows Portable remains a single-machine SQLite/loopback package, not a multi-user production deployment.
 - **Release decision:** development/pre-pilot only. CI success is not security certification or approval for confidential production data.
 
 ## Open release gates
 
-1. PR #67's return/transfer and quality-disposition/transfer races passed PostgreSQL 16 CI; PR #69 adds tested deadlock/serialization error translation and a real PostgreSQL deadlock integration test. Automatic transaction replay remains intentionally disabled. If safe automatic retry is required, first implement and verify idempotency keys / deduplication and side-effect-safe outbox boundaries; do not blindly retry non-idempotent endpoints.
+1. PR #67's cross-operation inventory races and PR #69's PostgreSQL deadlock/serialization boundary are merged and CI-tested. PR #70 adds idempotency for warehouse stock transfer only. Extend it to other critical write operations one route at a time with route-specific request fingerprints, response semantics, concurrency tests and RLS. Add a transactional outbox only for workflows that emit external side effects; do not blindly retry non-idempotent operations.
 2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
