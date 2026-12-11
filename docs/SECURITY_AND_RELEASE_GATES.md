@@ -1,19 +1,19 @@
 # Security and release gates
 
-## Current verified status — 2026-12-11 (after PR #68)
+## Current verified status — 2026-12-11 (after PR #69)
 
-- Canonical main merge commit: `1d42ea4d0bf7ceb86cacb116dba665c80746797c` (PR #68).
-- PR #67's cross-operation inventory concurrency regression is merged; PR-head CI #784 and post-merge main runs #785 and #786 passed Linux, PostgreSQL 16 and Windows.
-- PR #68 merged bounded contract-obligation pagination, deterministic ordering, page metadata, PostgreSQL-native date binding, dashboard page aggregation and regression tests.
-- PR-head CI run #795 passed Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
-- Post-merge main CI run #796 was queued at the time of this documentation update; verify its final result before treating the exact merge commit as post-merge CI validated.
-- Local Candidate 038 verification: 41 focused tests passed, compileall and JavaScript syntax checks passed, and the 121-file source manifest verified. PostgreSQL-specific execution is evidenced by the passing PostgreSQL 16 CI job, not local execution.
-- The Windows Portable remains a single-machine SQLite/loopback package, not a multi-user production deployment.
-- **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
+- Latest code merge on `main`: `1e63d07d2ac3ff783ea49a553389bc4343479af1` (PR #69).
+- PR #67 inventory cross-operation concurrency regression and PR #68 contract-obligation pagination are merged and CI-verified on their PR and post-merge main commits.
+- PR #69 / Candidate 039 maps PostgreSQL `40P01` deadlock and `40001` serialization failures to a typed transient transaction error, rolls back failed commits, and responds with HTTP 503 plus a stable error code. It intentionally does not auto-replay the business request; the response declares `automatic_retry=false`.
+- PR-head CI run #800 passed Linux, PostgreSQL 16 and Windows. PostgreSQL logs show the expected deadlock test event; Windows launcher and standalone portable smoke tests passed.
+- Post-merge main CI run #801 was in progress at the time of this documentation update; recheck it before calling the exact current main commit post-merge CI-verified.
+- Local Candidate 039 checks: 12 database adapter tests passed, compileall and both dashboard JS syntax checks passed. PR #800 Linux full suite: 165 passed, 19 skipped, 1 warning.
+- Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
+- **Release decision:** development/pre-pilot only. CI success is not security certification or approval for confidential production data.
 
 ## Open release gates
 
-1. PR #67's return/transfer and quality-disposition/transfer race tests passed PostgreSQL 16 CI #784; post-merge main runs #785 and #786 passed. PR #68's contract-obligation pagination passed all three PR-head CI jobs in run #795 and is merged. Explicit deadlock and serialization-retry coverage remains open; post-merge main CI #796 was queued at the last verification and must be checked.
+1. PR #67's return/transfer and quality-disposition/transfer races passed PostgreSQL 16 CI; PR #69 adds tested deadlock/serialization error translation and a real PostgreSQL deadlock integration test. Automatic transaction replay remains intentionally disabled. If safe automatic retry is required, first implement and verify idempotency keys / deduplication and side-effect-safe outbox boundaries; do not blindly retry non-idempotent endpoints.
 2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
