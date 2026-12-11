@@ -3636,7 +3636,7 @@ def test_postgres_rfq_creation_idempotency_serializes_concurrent_same_key_reques
     password = "Postgres-RFQ-Idempotency-Password-2026!"
 
     with TestClient(app) as client:
-        create_user_membership(
+        user_id = create_user_membership(
             email, "RFQ Idempotency Specialist", password, company, "specialist"
         )
         login = client.post(
@@ -3710,6 +3710,8 @@ def test_postgres_rfq_creation_idempotency_serializes_concurrent_same_key_reques
             for row in register.json()
         ) == 1
         with connect() as db:
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
             invitation_count = db.execute(
                 """SELECT COUNT(*) AS total FROM rfq_invitations i
                    JOIN rfqs r ON r.id=i.rfq_id
