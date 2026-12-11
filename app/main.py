@@ -61,7 +61,8 @@ async def transient_transaction_error_handler(_request, _exc: TransientTransacti
                 "وضعیت عملیات را بررسی کنید و پیش از تلاش مجدد از ثبت تکراری جلوگیری کنید."
             ),
             "code": "transient_transaction_conflict",
-            "retryable": True,
+            "transient": True,
+            "automatic_retry": False,
         },
         headers={"Retry-After": "1"},
     )
