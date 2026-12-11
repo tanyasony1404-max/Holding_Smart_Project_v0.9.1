@@ -336,3 +336,26 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - ACT-013 / GO-LIVE remains NO-GO until the outstanding operational, security, recovery, independent review, load/performance, browser E2E and UAT gates are evidenced and approved.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED; do not infer a percentage from document or test counts.
 - This checkpoint is based on GitHub commit/CI/API evidence. Run #779 artifacts are GitHub Actions artifacts, not Dropbox binaries; Dropbox binary upload/read-back has not been performed for these artifacts.
+
+
+## Current implementation checkpoint — 2026-12-11 (after PR #67)
+
+### Canonical source and verified concurrency regression
+- Main merge commit: `74b16bec8f09521fe9ea53b52b8b33829af953f8` (PR #67).
+- PR #67 adds `test_postgres_stock_movement_races_serialize_return_transfer_and_quality_transfer` to `tests/test_postgres_integration.py`; no runtime code, API route or database migration changed in that PR.
+- The test covers supplier-return vs warehouse-transfer and accepted-to-rejected quality disposition vs warehouse-transfer, with exact post-race source/destination/rejected/return balance assertions.
+- PR-head CI run #784 completed successfully on Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
+- Post-merge main runs #785 and #786 were still in progress at the time of this checkpoint; they are not counted as successful here.
+
+### Candidate 038 — contract-obligation register pagination
+- PR #68: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/68
+- Implements bounded `offset` pagination for `GET /api/contract-obligations`, stable due-date/ID ordering, count and page metadata headers, and database-native PostgreSQL date parameters.
+- The dashboard now consumes every page through the existing guarded `requestAllCommercial` helper and preserves status, text, overdue and reminder filters.
+- Regression tests cover three-page concatenation, ordering, empty out-of-range pages, total/page headers, due-date and overdue filters, validation bounds, company separation, and PostgreSQL date binding.
+- Local verification: **41 passed** across `tests/test_contracts.py`, `tests/test_dashboard.py`, and `tests/test_commercial.py`; Python compileall and both JavaScript syntax checks passed; the 121-file SHA-256 manifest was regenerated and verified.
+- PostgreSQL was not available locally. PR CI run #791 had passed the PostgreSQL 16 job but Linux and Windows jobs were still running at the time of this checkpoint. PR #68 is open and must not be merged until all three jobs pass on its final head.
+
+### Release and governance boundary
+- Development/pre-pilot only. No production deployment, confidentiality approval, security certification or organizational go-live is claimed.
+- ACT-013 / GO-LIVE remains NO-GO. Load/soak for 500+ users, independent security review and penetration test, SSO/MFA and recovery, TLS/reverse proxy and secrets, external WORM/checkpoint retention, off-site backup/key escrow/DR drills, browser E2E, UAT, monitoring/runbooks and deployment rehearsal remain release gates.
+- Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
