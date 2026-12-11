@@ -588,3 +588,87 @@ def test_contract_obligation_register_filters_due_reminders_only_for_open_items(
         )
         assert other_company.status_code == 200
         assert other_company.json() == []
+def test_contract_obligation_register_pagination_and_filter_metadata():
+    company = "company-obligation-page"
+    today = date.today()
+    offsets = [2, -2, 0, 1, -1, 4, 0]
+
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "OBL-PAGE-001",
+            "title": "قرارداد آزمون صفحه‌بندی تعهدات",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        created = []
+        for index, day_offset in enumerate(offsets):
+            due = today + timedelta(days=day_offset)
+            item = client.post(
+                f"/api/contracts/{contract_id}/obligations?company_id={company}",
+                json={
+                    "title": f"OBL-PAGE-{index:02d}",
+                    "obligation_type": "report",
+                    "due_date": due.isoformat(),
+                    "reminder_date": (due - timedelta(days=1)).isoformat(),
+                },
+            )
+            assert item.status_code == 201, item.text
+            created.append(item.json())
+
+        expected_ids = [row["id"] for row in sorted(
+            created, key=lambda row: (row["due_date"], row["id"])
+        )]
+        collected = []
+        for offset in (0, 3, 6):
+            page = client.get(
+                f"/api/contract-obligations?company_id={company}&limit=3&offset={offset}"
+            )
+            assert page.status_code == 200, page.text
+            assert page.headers["x-total-count"] == "7"
+            assert page.headers["x-page-limit"] == "3"
+            assert page.headers["x-page-offset"] == str(offset)
+            assert page.headers["x-has-more"] == ("true" if offset < 6 else "false")
+            collected.extend(row["id"] for row in page.json())
+        assert collected == expected_ids
+
+        empty_page = client.get(
+            f"/api/contract-obligations?company_id={company}&limit=3&offset=99"
+        )
+        assert empty_page.status_code == 200
+        assert empty_page.json() == []
+        assert empty_page.headers["x-total-count"] == "7"
+        assert empty_page.headers["x-has-more"] == "false"
+
+        due_today_or_tomorrow = client.get(
+            f"/api/contract-obligations?company_id={company}"
+            f"&due_from={today.isoformat()}&due_to={(today + timedelta(days=1)).isoformat()}"
+        )
+        assert due_today_or_tomorrow.status_code == 200
+        assert len(due_today_or_tomorrow.json()) == 3
+
+        overdue = client.get(
+            f"/api/contract-obligations?company_id={company}&overdue_only=true"
+        )
+        assert overdue.status_code == 200
+        assert len(overdue.json()) == 2
+        closed_id = overdue.json()[0]["id"]
+        closed = client.post(
+            f"/api/contracts/{contract_id}/obligations/{closed_id}/transition"
+            f"?company_id={company}&target=completed",
+            json={"resolution_note": "انجام شد"},
+        )
+        assert closed.status_code == 200, closed.text
+        overdue_after_close = client.get(
+            f"/api/contract-obligations?company_id={company}&overdue_only=true"
+        )
+        assert overdue_after_close.status_code == 200
+        assert len(overdue_after_close.json()) == 1
+
+        assert client.get(
+            f"/api/contract-obligations?company_id={company}&limit=0"
+        ).status_code == 422
+        assert client.get(
+            f"/api/contract-obligations?company_id={company}&offset=-1"
+        ).status_code == 422
+        assert client.get("/api/contract-obligations?company_id=other-obligation-company").json() == []
