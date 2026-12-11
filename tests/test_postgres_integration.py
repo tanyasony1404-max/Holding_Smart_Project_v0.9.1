@@ -87,7 +87,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert migration_names[-7:] == [
+            assert len(migration_names) == 34
+            assert migration_names[-8:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
@@ -95,6 +96,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "031_restrict_obligation_lookup_privileges.sql",
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
+                "034_self_service_password_change.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -182,6 +184,29 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                    ) AS can_revoke_own_sessions"""
             ).fetchone()
             assert own_session_revoke["can_revoke_own_sessions"] is True
+            password_change_privileges = db.execute(
+                """SELECT
+                     has_function_privilege(
+                       current_user,
+                       'holding_private.lock_user_for_session_issue(bigint,text)',
+                       'EXECUTE'
+                     ) AS can_lock_account_for_login,
+                     has_function_privilege(
+                       current_user,
+                       'holding_private.change_own_password_and_revoke_sessions(bigint,text,text,text,bigint,bigint)',
+                       'EXECUTE'
+                     ) AS can_change_own_password,
+                     has_column_privilege(
+                       current_user,'public.auth_users','password_hash','UPDATE'
+                     ) AS can_update_password_hash_directly,
+                     has_column_privilege(
+                       'holding_auth_lookup','public.auth_users','password_hash','UPDATE'
+                     ) AS lookup_role_can_update_password_hash"""
+            ).fetchone()
+            assert password_change_privileges["can_lock_account_for_login"] is True
+            assert password_change_privileges["can_change_own_password"] is True
+            assert password_change_privileges["can_update_password_hash_directly"] is False
+            assert password_change_privileges["lookup_role_can_update_password_hash"] is True
             managed_session_privileges = db.execute(
                 """SELECT
                      has_table_privilege(current_user,'auth_sessions','SELECT') AS can_read_sessions,
@@ -1246,7 +1271,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert restored_migration_names[-7:] == [
+            assert len(restored_migration_names) == 34
+            assert restored_migration_names[-8:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
@@ -1254,6 +1280,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "031_restrict_obligation_lookup_privileges.sql",
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
+                "034_self_service_password_change.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1406,7 +1433,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert restored_migration_names[-7:] == [
+            assert len(restored_migration_names) == 34
+            assert restored_migration_names[-8:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
@@ -1414,6 +1442,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "031_restrict_obligation_lookup_privileges.sql",
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
+                "034_self_service_password_change.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -3719,4 +3748,102 @@ def test_postgres_rfq_creation_idempotency_serializes_concurrent_same_key_reques
                 (company, payload["rfq_number"]),
             ).fetchone()["total"]
         assert invitation_count == 1
+
+
+def test_postgres_authenticated_account_can_change_password_and_revoke_all_sessions(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company_a = "pg-password-a-" + uuid.uuid4().hex[:8]
+    company_b = "pg-password-b-" + uuid.uuid4().hex[:8]
+    email = "pg-password-change-" + uuid.uuid4().hex[:8] + "@example.com"
+    other_email = "pg-password-other-" + uuid.uuid4().hex[:8] + "@example.com"
+    password = "Postgres-Original-Password-2026!"
+    new_password = "Postgres-New-Password-2026!"
+
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            email, "PostgreSQL Password User", password, company_a, "manager"
+        )
+        assert create_user_membership(
+            email, "PostgreSQL Password User", password, company_b, "specialist"
+        ) == user_id
+        create_user_membership(
+            other_email,
+            "Independent PostgreSQL User",
+            "Independent-Postgres-Password-2026!",
+            company_a,
+            "user",
+        )
+
+        first = client.post("/api/auth/login", json={"email": email, "password": password})
+        second = client.post("/api/auth/login", json={"email": email, "password": password})
+        other = client.post(
+            "/api/auth/login",
+            json={
+                "email": other_email,
+                "password": "Independent-Postgres-Password-2026!",
+            },
+        )
+        assert first.status_code == second.status_code == other.status_code == 200
+        headers = {"Authorization": "Bearer " + first.json()["access_token"]}
+        second_headers = {"Authorization": "Bearer " + second.json()["access_token"]}
+        other_headers = {"Authorization": "Bearer " + other.json()["access_token"]}
+
+        wrong = client.post(
+            "/api/auth/change-password",
+            headers=headers,
+            json={
+                "current_password": "Wrong-Postgres-Current-Password",
+                "new_password": new_password,
+            },
+        )
+        assert wrong.status_code == 401
+        assert client.get("/api/auth/me", headers=second_headers).status_code == 200
+
+        changed = client.post(
+            "/api/auth/change-password",
+            headers=headers,
+            json={"current_password": password, "new_password": new_password},
+        )
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["revoked_sessions"] == 2
+        assert changed.json()["relogin_required"] is True
+        assert client.get("/api/auth/me", headers=headers).status_code == 401
+        assert client.get("/api/auth/me", headers=second_headers).status_code == 401
+        assert client.get("/api/auth/me", headers=other_headers).status_code == 200
+        assert client.post(
+            "/api/auth/login",
+            json={"email": email, "password": password},
+        ).status_code == 401
+
+        fresh = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": new_password},
+        )
+        assert fresh.status_code == 200, fresh.text
+        fresh_headers = {"Authorization": "Bearer " + fresh.json()["access_token"]}
+
+        audit_a = client.get(
+            f"/api/audit?company_id={company_a}&limit=200",
+            headers=fresh_headers,
+        )
+        audit_b = client.get(
+            f"/api/audit?company_id={company_b}&limit=200",
+            headers=fresh_headers,
+        )
+        assert audit_a.status_code == audit_b.status_code == 200
+        rows = [
+            event
+            for event in audit_a.json() + audit_b.json()
+            if event["entity_type"] == "user"
+            and event["entity_id"] == str(user_id)
+            and event["action"] == "auth.password_changed"
+        ]
+        assert sorted(row["company_id"] for row in rows) == sorted(
+            [company_a, company_b]
+        )
+        assert len({row["correlation_id"] for row in rows}) == 1
+        for row in rows:
+            assert row["details"]["revoked_sessions"] == 2
+            assert password not in str(row["details"])
+            assert new_password not in str(row["details"])
 
