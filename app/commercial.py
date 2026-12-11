@@ -2488,6 +2488,7 @@ def record_purchase_return(
     receipt_id: int,
     payload: PurchaseReturnCreate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=16, max_length=128),
 ):
     """Record returns against delivered order items with per-receipt quantity limits."""
     receipt_item_ids = [item.receipt_item_id for item in payload.items]
@@ -2497,6 +2498,20 @@ def record_purchase_return(
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.supplier-return.create:{order_id}:{receipt_id}",
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         order = db.execute(
             "SELECT id FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -2635,7 +2650,7 @@ def record_purchase_return(
                 "amount_minor": calculated_amount, "items": allocated,
             },
         )
-        return {
+        result = {
             "return": dict(db.execute(
                 "SELECT * FROM purchase_order_returns WHERE id=?", (return_id,)
             ).fetchone()),
@@ -2654,6 +2669,16 @@ def record_purchase_return(
             "returned_amount_minor": total_returned,
             "remaining_returnable_minor": receipt["amount_minor"] - total_returned,
         }
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.supplier-return.create:{order_id}:{receipt_id}",
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/purchase-orders/{order_id}/returns")

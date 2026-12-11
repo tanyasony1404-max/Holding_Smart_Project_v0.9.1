@@ -717,12 +717,40 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
             json={"company_id": company, "quality_status": "accepted", "note": "کنترل اولیه تأیید شد"},
         )
         assert quality.status_code == 200, quality.text
+        return_payload = {
+            "company_id": company,
+            "return_number": "RET-STOCK-1",
+            "amount_minor": 125,
+            "reason": "مرجوعی نمونه",
+            "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 250}],
+        }
+        return_headers = {"Idempotency-Key": "supplier-return-stock-2026-01"}
         returned = client.post(
             f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
-            json={"company_id": company, "return_number": "RET-STOCK-1", "amount_minor": 125,
-                  "reason": "مرجوعی نمونه", "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 250}]},
+            headers=return_headers,
+            json=return_payload,
         )
         assert returned.status_code == 201, returned.text
+        replayed_return = client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
+            headers=return_headers,
+            json=return_payload,
+        )
+        assert replayed_return.status_code == 201, replayed_return.text
+        assert replayed_return.headers["idempotency-replayed"] == "true"
+        assert replayed_return.json() == returned.json()
+        mismatch_return = client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/returns",
+            headers=return_headers,
+            json={**return_payload, "reason": "شرح متفاوت"},
+        )
+        assert mismatch_return.status_code == 409
+        with connect() as db:
+            saved_return_count = db.execute(
+                "SELECT COUNT(*) AS total FROM purchase_order_returns WHERE return_number=?",
+                ("RET-STOCK-1",),
+            ).fetchone()["total"]
+        assert saved_return_count == 1
 
         inventory = client.get(f"/api/commercial/inventory?company_id={company}")
         assert inventory.status_code == 200
