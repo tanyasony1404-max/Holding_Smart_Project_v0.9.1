@@ -250,6 +250,7 @@ def test_transient_transaction_http_handler_returns_retry_after_without_sqlstate
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "1"
     assert body["code"] == "transient_transaction_conflict"
-    assert body["retryable"] is True
+    assert body["transient"] is True
+    assert body["automatic_retry"] is False
     assert "sqlstate" not in body
     assert "40P01" not in response.body.decode("utf-8")
