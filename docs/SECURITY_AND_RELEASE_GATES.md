@@ -1,19 +1,19 @@
 # Security and release gates
 
-## Current verified status — 2026-12-11 (after PR #71)
+## Current verified status — 2026-12-11 (after PR #72)
 
-- Latest code merge on `main`: `3c0ce30c076a9bc7f9aa97b9b3c2846c9dcab071` (PR #71).
+- Latest code merge on `main`: `229071753137cf596d6aae18e318bee84d826608` (PR #72).
 - PR #70 / Candidate 040 adds transaction-scoped idempotency for stock transfer creation.
-- PR #71 / Candidate 041 adds transaction-scoped idempotency for supplier return creation, scoped to tenant, authenticated actor, operation, order ID and receipt ID. The key and stored response commit atomically with the return rows, inventory effect and audit event.
-- PR-head CI #814 passed Linux, PostgreSQL 16 and Windows. PostgreSQL integration exercises concurrent same-key returns; one return is persisted and the other response is replayed.
-- Post-merge main CI #815 completed successfully on exact Candidate 041 merge commit `3c0ce30c076a9bc7f9aa97b9b3c2846c9dcab071`: Linux, PostgreSQL 16 and Windows all passed.
-- Idempotency is currently enabled only for stock transfers and supplier returns. Other procurement and contract write routes are not implicitly protected.
-- Candidate 042 / PR #72 proposes idempotency for purchase-receipt creation; CI run #818 is in progress on head `ee4c2d829d2934bf8cd6b39fcff8077c2d05fc61`. It is not merged and is not included in the currently released main build.
+- PR #71 / Candidate 041 adds transaction-scoped idempotency for supplier return creation, scoped by tenant, authenticated actor, operation, order ID and receipt ID.
+- PR #72 / Candidate 042 adds transaction-scoped idempotency for purchase receipt creation, scoped by tenant, authenticated actor, operation and purchase-order ID. Receipt rows, purchase-order status, audit event and stored response are committed atomically.
+- PR-head CI #818 passed Linux, PostgreSQL 16 and Windows. The PostgreSQL integration test verifies concurrent duplicate receipt submissions produce one persisted receipt and one replayed response. Windows Portable build and smoke-test passed.
+- Post-merge main CI #821 was in progress when this document was updated. Verify all three jobs before calling the exact merge commit post-merge CI-verified.
+- Idempotency is enabled for stock transfer creation, supplier return creation and purchase receipt creation only. Purchase-order creation/issue, contract requests, amendments, assignments, and other writes are not implicitly protected.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates
 
-1. PR #67's inventory concurrency coverage and PR #69's PostgreSQL deadlock/serialization handling are merged. PR #70 adds idempotency for stock transfer creation; PR #71 adds idempotency for supplier return creation. Extend idempotency to other critical write routes individually with route-specific fingerprints, replay semantics, concurrency tests and RLS. Use a transactional outbox where external side effects require it; do not blindly retry non-idempotent operations.
+1. PR #67's inventory concurrency coverage and PR #69's PostgreSQL deadlock/serialization handling are merged. PRs #70–#72 add idempotency for stock transfer creation, supplier return creation, and purchase receipt creation. Extend idempotency to remaining critical write routes individually with route-specific fingerprints, replay semantics, concurrency tests and RLS. Use a transactional outbox where external side effects require it; do not blindly retry non-idempotent operations.
 2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
