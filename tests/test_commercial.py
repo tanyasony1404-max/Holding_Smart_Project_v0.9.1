@@ -705,12 +705,33 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
         assert client.post(
             f"/api/commercial/purchase-orders/{order['id']}/issue?company_id={company}"
         ).status_code == 200
-        receipt = client.post(f"/api/commercial/purchase-orders/{order['id']}/receipts", json={
-            "company_id": company, "warehouse_id": warehouse["id"],
-            "receipt_number": "GRN-STOCK-1", "amount_minor": 750,
+        receipt_payload = {
+            "company_id": company,
+            "warehouse_id": warehouse["id"],
+            "receipt_number": "GRN-STOCK-1",
+            "amount_minor": 750,
+            "notes": "رسید آزمایشی",
             "items": [{"order_item_id": line.json()["id"], "quantity_milli": 1500}],
-        })
+        }
+        receipt_headers = {"Idempotency-Key": "purchase-receipt-stock-2026-01"}
+        receipt_url = f"/api/commercial/purchase-orders/{order['id']}/receipts"
+        receipt = client.post(receipt_url, headers=receipt_headers, json=receipt_payload)
         assert receipt.status_code == 201, receipt.text
+        replayed_receipt = client.post(receipt_url, headers=receipt_headers, json=receipt_payload)
+        assert replayed_receipt.status_code == 201, replayed_receipt.text
+        assert replayed_receipt.headers["idempotency-replayed"] == "true"
+        assert replayed_receipt.json() == receipt.json()
+        mismatch_receipt = client.post(
+            receipt_url,
+            headers=receipt_headers,
+            json={**receipt_payload, "notes": "شرح متفاوت"},
+        )
+        assert mismatch_receipt.status_code == 409
+        receipt_register = client.get(
+            f"/api/commercial/purchase-orders/{order['id']}/receipts?company_id={company}"
+        )
+        assert receipt_register.status_code == 200
+        assert sum(item["receipt_number"] == "GRN-STOCK-1" for item in receipt_register.json()) == 1
         receipt_item_id = receipt.json()["items"][0]["id"]
         quality = client.patch(
             f"/api/commercial/purchase-orders/{order['id']}/receipts/{receipt.json()['receipt']['id']}/items/{receipt_item_id}/quality",
