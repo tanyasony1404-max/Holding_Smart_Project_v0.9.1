@@ -1098,7 +1098,8 @@ def submit_quotation(
     ),
 ):
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
         rfq = db.execute(
             "SELECT * FROM rfqs WHERE id=? AND company_id=?" +
