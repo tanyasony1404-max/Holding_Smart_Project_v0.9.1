@@ -1302,6 +1302,47 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchone()
             assert function_owner["owner"] == "holding_auth_lookup"
 
+            password_function_owners = restored.execute(
+                """SELECT p.proname,pg_get_userbyid(p.proowner) AS owner
+                   FROM pg_proc p
+                   JOIN pg_namespace n ON n.oid=p.pronamespace
+                   WHERE n.nspname='holding_private'
+                     AND p.proname IN (
+                       'lock_user_for_session_issue',
+                       'change_own_password_and_revoke_sessions'
+                     )
+                   ORDER BY p.proname"""
+            ).fetchall()
+            assert {
+                row["proname"]: row["owner"] for row in password_function_owners
+            } == {
+                "change_own_password_and_revoke_sessions": "holding_auth_lookup",
+                "lock_user_for_session_issue": "holding_auth_lookup",
+            }
+            restored_password_privileges = restored.execute(
+                """SELECT
+                     has_function_privilege(
+                       'holding_app',
+                       'holding_private.lock_user_for_session_issue(bigint,text)',
+                       'EXECUTE'
+                     ) AS can_lock_account,
+                     has_function_privilege(
+                       'holding_app',
+                       'holding_private.change_own_password_and_revoke_sessions(bigint,text,text,text,bigint,bigint)',
+                       'EXECUTE'
+                     ) AS can_change_password,
+                     has_column_privilege(
+                       'holding_app','public.auth_users','password_hash','UPDATE'
+                     ) AS app_can_update_hash,
+                     has_column_privilege(
+                       'holding_auth_lookup','public.auth_users','password_hash','UPDATE'
+                     ) AS lookup_can_update_hash"""
+            ).fetchone()
+            assert restored_password_privileges["can_lock_account"] is True
+            assert restored_password_privileges["can_change_password"] is True
+            assert restored_password_privileges["app_can_update_hash"] is False
+            assert restored_password_privileges["lookup_can_update_hash"] is True
+
             session_rls = restored.execute(
                 """SELECT relrowsecurity,relforcerowsecurity
                    FROM pg_class WHERE oid='public.auth_sessions'::regclass"""
@@ -1463,6 +1504,47 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                      AND p.proname='revoke_user_sessions'"""
             ).fetchone()
             assert function_owner["owner"] == "holding_auth_lookup"
+
+            password_function_owners = restored.execute(
+                """SELECT p.proname,pg_get_userbyid(p.proowner) AS owner
+                   FROM pg_proc p
+                   JOIN pg_namespace n ON n.oid=p.pronamespace
+                   WHERE n.nspname='holding_private'
+                     AND p.proname IN (
+                       'lock_user_for_session_issue',
+                       'change_own_password_and_revoke_sessions'
+                     )
+                   ORDER BY p.proname"""
+            ).fetchall()
+            assert {
+                row["proname"]: row["owner"] for row in password_function_owners
+            } == {
+                "change_own_password_and_revoke_sessions": "holding_auth_lookup",
+                "lock_user_for_session_issue": "holding_auth_lookup",
+            }
+            restored_password_privileges = restored.execute(
+                """SELECT
+                     has_function_privilege(
+                       'holding_app',
+                       'holding_private.lock_user_for_session_issue(bigint,text)',
+                       'EXECUTE'
+                     ) AS can_lock_account,
+                     has_function_privilege(
+                       'holding_app',
+                       'holding_private.change_own_password_and_revoke_sessions(bigint,text,text,text,bigint,bigint)',
+                       'EXECUTE'
+                     ) AS can_change_password,
+                     has_column_privilege(
+                       'holding_app','public.auth_users','password_hash','UPDATE'
+                     ) AS app_can_update_hash,
+                     has_column_privilege(
+                       'holding_auth_lookup','public.auth_users','password_hash','UPDATE'
+                     ) AS lookup_can_update_hash"""
+            ).fetchone()
+            assert restored_password_privileges["can_lock_account"] is True
+            assert restored_password_privileges["can_change_password"] is True
+            assert restored_password_privileges["app_can_update_hash"] is False
+            assert restored_password_privileges["lookup_can_update_hash"] is True
 
             session_rls = restored.execute(
                 """SELECT relrowsecurity,relforcerowsecurity
