@@ -799,11 +799,33 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert items.status_code == 200
         assert items.json()["items_total_minor"] == 125000
 
-        issued = client.post(
-            f"/api/commercial/purchase-orders/{order_id}/issue?company_id={company}",
-            headers=headers,
-        )
-        assert issued.status_code == 200
+        issue_url = f"/api/commercial/purchase-orders/{order_id}/issue?company_id={company}"
+        issue_headers = {
+            **headers,
+            "Idempotency-Key": "postgres-purchase-order-issue-" + uuid.uuid4().hex,
+        }
+        issue_barrier = Barrier(2)
+
+        def post_purchase_order_issue_idempotently():
+            issue_barrier.wait(timeout=10)
+            return client.post(issue_url, headers=issue_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            issue_futures = [
+                executor.submit(post_purchase_order_issue_idempotently),
+                executor.submit(post_purchase_order_issue_idempotently),
+            ]
+            issue_responses = [future.result(timeout=30) for future in issue_futures]
+
+        assert [response.status_code for response in issue_responses] == [200, 200], [
+            (response.status_code, response.text) for response in issue_responses
+        ]
+        assert issue_responses[0].json() == issue_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in issue_responses
+        ) == 1
+        issued = issue_responses[0]
 
         receipt = client.post(
             f"/api/commercial/purchase-orders/{order_id}/receipts",
