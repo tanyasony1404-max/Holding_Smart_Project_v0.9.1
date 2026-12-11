@@ -3720,3 +3720,97 @@ def test_postgres_rfq_creation_idempotency_serializes_concurrent_same_key_reques
             ).fetchone()["total"]
         assert invitation_count == 1
 
+def test_postgres_rfq_quotation_idempotency_serializes_concurrent_same_key_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-quote-idempotency-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"quote-idempotency-{suffix}@example.com"
+    password = "Postgres-Quote-Idempotency-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            email, "RFQ Quotation Specialist", password, company, "specialist"
+        )
+        login = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        supplier = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={
+                "company_id": company,
+                "supplier_code": "QUOTE-IDEM-" + suffix,
+                "name": "تأمین‌کننده آزمون هم‌زمانی پیشنهاد",
+            },
+        )
+        assert supplier.status_code == 201, supplier.text
+        rfq = client.post(
+            "/api/commercial/rfqs",
+            headers=headers,
+            json={
+                "company_id": company,
+                "rfq_number": "QUOTE-IDEM-RFQ-" + suffix,
+                "title": "استعلام برای آزمون هم‌زمانی پیشنهاد",
+                "supplier_ids": [supplier.json()["id"]],
+            },
+        )
+        assert rfq.status_code == 201, rfq.text
+
+        quote_url = (
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations"
+            f"?company_id={company}"
+        )
+        payload = {
+            "supplier_id": supplier.json()["id"],
+            "amount_minor": 175000,
+            "currency": "IRR",
+            "delivery_days": 7,
+            "notes": "Concurrent same-key supplier quotation",
+        }
+        request_headers = {
+            **headers,
+            "Idempotency-Key": "postgres-quotation-idempotency-" + suffix,
+        }
+        barrier = Barrier(2)
+
+        def submit_same_quotation():
+            barrier.wait(timeout=10)
+            return client.post(quote_url, headers=request_headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(submit_same_quotation),
+                executor.submit(submit_same_quotation),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            quote_url,
+            headers=request_headers,
+            json={**payload, "amount_minor": payload["amount_minor"] + 1},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        comparison = client.get(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/comparison?company_id={company}",
+            headers=headers,
+        )
+        assert comparison.status_code == 200, comparison.text
+        quotations = comparison.json()["quotations"]
+        assert len(quotations) == 1
+        assert quotations[0]["supplier_id"] == supplier.json()["id"]
+        assert quotations[0]["amount_minor"] == payload["amount_minor"]
+
