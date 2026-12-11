@@ -2406,20 +2406,6 @@ def update_receipt_item_quality(
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
-        replay = _claim_idempotency(
-            db,
-            company_id=payload.company_id,
-            actor=actor,
-            operation=f"commercial.supplier-return.create:{order_id}:{receipt_id}",
-            key=idempotency_key,
-            payload=payload,
-        )
-        if replay is not None:
-            return JSONResponse(
-                status_code=replay.status_code,
-                content=replay.body,
-                headers={"Idempotency-Replayed": "true"},
-            )
         order = db.execute(
             "SELECT id FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -2512,6 +2498,20 @@ def record_purchase_return(
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.supplier-return.create:{order_id}:{receipt_id}",
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         order = db.execute(
             "SELECT id FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
