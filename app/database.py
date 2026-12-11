@@ -18,6 +18,18 @@ def is_postgres() -> bool:
     return url.startswith("postgresql://") or url.startswith("postgres://")
 
 
+class TransientTransactionError(RuntimeError):
+    """A PostgreSQL transaction was aborted by a transient concurrency conflict."""
+
+    RETRYABLE_SQLSTATES = frozenset({"40001", "40P01"})
+
+    def __init__(self, sqlstate: str):
+        if sqlstate not in self.RETRYABLE_SQLSTATES:
+            raise ValueError("Unsupported transient transaction SQLSTATE")
+        self.sqlstate = sqlstate
+        super().__init__("PostgreSQL transaction aborted by a concurrency conflict")
+
+
 class SQLiteConnection(sqlite3.Connection):
     """SQLite connection with the same commit/rollback/close lifecycle as PostgreSQL.
 
@@ -88,6 +100,14 @@ class PostgresConnection:
         # Application statements do not contain literal question marks.
         return statement.replace("?", "%s")
 
+    @staticmethod
+    def _raise_if_transient(exc: BaseException) -> None:
+        sqlstate = getattr(exc, "sqlstate", None)
+        if sqlstate in TransientTransactionError.RETRYABLE_SQLSTATES:
+            # Never replay an endpoint body here: the adapter cannot know
+            # whether its business operation is idempotent.
+            raise TransientTransactionError(sqlstate) from exc
+
     def execute(self, statement: str, parameters: Iterable[Any] | None = None):
         normalized = statement.strip().upper()
         if normalized == "BEGIN IMMEDIATE":
@@ -102,6 +122,9 @@ class PostgresConnection:
             return PostgresCursor(self, cursor)
         except self._psycopg.errors.UniqueViolation as exc:
             raise sqlite3.IntegrityError("UNIQUE constraint failed") from exc
+        except self._psycopg.Error as exc:
+            self._raise_if_transient(exc)
+            raise
 
     def executemany(self, statement: str, parameters: Iterable[Iterable[Any]]):
         try:
@@ -110,6 +133,9 @@ class PostgresConnection:
             return PostgresCursor(self, cursor)
         except self._psycopg.errors.UniqueViolation as exc:
             raise sqlite3.IntegrityError("UNIQUE constraint failed") from exc
+        except self._psycopg.Error as exc:
+            self._raise_if_transient(exc)
+            raise
 
     def executescript(self, _script: str):
         raise RuntimeError(
@@ -117,8 +143,17 @@ class PostgresConnection:
         )
 
     def commit(self) -> None:
-        """Commit the current transaction using the DB-API connection contract."""
-        self._connection.commit()
+        """Commit the current transaction and translate aborted concurrency commits."""
+        try:
+            self._connection.commit()
+        except self._psycopg.Error as exc:
+            # A failed COMMIT must still leave the connection clean before close.
+            try:
+                self._connection.rollback()
+            except Exception:
+                pass
+            self._raise_if_transient(exc)
+            raise
 
     def rollback(self) -> None:
         """Roll back the current transaction using the DB-API connection contract."""
@@ -134,9 +169,16 @@ class PostgresConnection:
     def __exit__(self, exc_type, exc_value, traceback) -> bool:
         try:
             if exc_type is None:
-                self._connection.commit()
+                self.commit()
             else:
-                self._connection.rollback()
+                try:
+                    self._connection.rollback()
+                except Exception:
+                    # Preserve the original transaction failure; closing below
+                    # remains the final cleanup boundary.
+                    pass
+                if isinstance(exc_value, self._psycopg.Error):
+                    self._raise_if_transient(exc_value)
         finally:
             self._connection.close()
         return False
