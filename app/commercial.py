@@ -989,13 +989,38 @@ def list_suppliers(
 
 
 @router.post("/rfqs", status_code=201)
-def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_rfq(
+    payload: RfqCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     if payload.response_due_date and payload.response_due_date < date.today():
         raise HTTPException(422, "مهلت دریافت پیشنهاد نمی‌تواند در گذشته باشد")
     if len(set(payload.supplier_ids)) != len(payload.supplier_ids):
         raise HTTPException(422, "تأمین‌کننده تکراری در فهرست دعوت وجود دارد")
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        operation = "commercial.rfq.create"
+        # Supplier invitations are a set, so their JSON order must not change
+        # the semantic request fingerprint used for idempotent replay.
+        fingerprint = payload.model_copy(update={"supplier_ids": sorted(payload.supplier_ids)})
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if payload.contract_id is not None:
             parent_contract = db.execute(
                 "SELECT id FROM contracts WHERE id=? AND company_id=?",
@@ -1036,7 +1061,7 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
                              "response_due_date": payload.response_due_date.isoformat()
                                  if payload.response_due_date else None,
                              "invited_supplier_count": len(payload.supplier_ids)})
-        return _decorate_rfq(
+        result = _decorate_rfq(
             db.execute(
                 """SELECT r.*,c.contract_number,c.title AS contract_title
                    FROM rfqs r LEFT JOIN contracts c
@@ -1045,6 +1070,16 @@ def create_rfq(payload: RfqCreate, actor: dict | None = Depends(current_actor_op
                 (rfq_id,),
             ).fetchone()
         )
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.post("/rfqs/{rfq_id}/quotations", status_code=201)
