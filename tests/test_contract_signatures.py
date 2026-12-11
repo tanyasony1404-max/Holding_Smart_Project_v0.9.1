@@ -420,3 +420,135 @@ def test_signature_evidence_requires_timezone_and_rejects_non_pdf_or_image(monke
             json=signature_payload(png_copy.json()["id"]),
         )
         assert valid.status_code == 201
+
+
+def test_archive_requires_latest_independent_review_for_every_signature_evidence_item(
+    monkeypatch, tmp_path
+):
+    """Every signed-copy evidence item must have a latest accepted independent review."""
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "archive-all-signature-evidence"
+
+    with TestClient(app) as client:
+        contract = create_approved_contract(client, company, "ARCHIVE-ALL-001")
+
+        signed_copies = []
+        for number in (1, 2):
+            response = client.post(
+                f"/api/contracts/{contract['id']}/documents?company_id={company}",
+                files={
+                    "file": (
+                        f"signed-copy-{number}.pdf",
+                        f"%PDF-1.7\\nSigned agreement evidence {number}\\n".encode(),
+                        "application/pdf",
+                    )
+                },
+            )
+            assert response.status_code == 201, response.text
+            signed_copies.append(response.json())
+
+        evidence_items = []
+        for number, document in enumerate(signed_copies, start=1):
+            payload = signature_payload(document["id"])
+            payload["signer_name"] = f"نماینده امضاکننده {number}"
+            payload["authority_reference"] = f"مصوبه-اختیار-ARCHIVE-{number:03d}"
+            response = client.post(
+                f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+                json=payload,
+            )
+            assert response.status_code == 201, response.text
+            evidence_items.append(response.json())
+
+        def reviewer_headers(number: int):
+            email = f"archive-evidence-reviewer-{number}@example.com"
+            password = f"Archive-Evidence-Password-{number}-2026"
+            create_user_membership(
+                email, f"Archive Evidence Reviewer {number}", password,
+                company, "manager"
+            )
+            login = client.post(
+                "/api/auth/login",
+                json={"email": email, "password": password},
+            )
+            assert login.status_code == 200, login.text
+            return {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        first_reviewer = reviewer_headers(1)
+        first_review = client.post(
+            f"/api/contracts/{contract['id']}/signatures/{evidence_items[0]['id']}/review"
+            f"?company_id={company}",
+            headers=first_reviewer,
+            json={"decision": "accepted", "review_note": "مدرک اول با نسخه مصوب تطبیق شد"},
+        )
+        assert first_review.status_code == 200, first_review.text
+
+        partially_reviewed = client.get(
+            f"/api/contracts/{contract['id']}/archive-readiness?company_id={company}"
+        )
+        assert partially_reviewed.status_code == 200
+        partial_state = partially_reviewed.json()
+        assert partial_state["ready"] is False
+        assert partial_state["accepted_count"] == 1
+        assert partial_state["pending_count"] == 1
+        blocked = client.post(
+            f"/api/contracts/{contract['id']}/transition?target=archived&company_id={company}"
+        )
+        assert blocked.status_code == 409
+
+        second_reviewer = reviewer_headers(2)
+        second_review = client.post(
+            f"/api/contracts/{contract['id']}/signatures/{evidence_items[1]['id']}/review"
+            f"?company_id={company}",
+            headers=second_reviewer,
+            json={"decision": "accepted", "review_note": "مدرک دوم با نسخه مصوب تطبیق شد"},
+        )
+        assert second_review.status_code == 200, second_review.text
+        ready = client.get(
+            f"/api/contracts/{contract['id']}/archive-readiness?company_id={company}"
+        ).json()
+        assert ready["ready"] is True
+        assert ready["accepted_count"] == 2
+        assert ready["pending_count"] == 0
+        assert ready["rejected_count"] == 0
+
+        # A newer independent rejection supersedes an older acceptance and closes the gate.
+        third_reviewer = reviewer_headers(3)
+        superseding_rejection = client.post(
+            f"/api/contracts/{contract['id']}/signatures/{evidence_items[0]['id']}/review"
+            f"?company_id={company}",
+            headers=third_reviewer,
+            json={"decision": "rejected", "review_note": "مدرک اول نیازمند اصلاح است"},
+        )
+        assert superseding_rejection.status_code == 200, superseding_rejection.text
+        rejected_state = client.get(
+            f"/api/contracts/{contract['id']}/archive-readiness?company_id={company}"
+        ).json()
+        assert rejected_state["ready"] is False
+        assert rejected_state["accepted_count"] == 1
+        assert rejected_state["rejected_count"] == 1
+        rejected_archive = client.post(
+            f"/api/contracts/{contract['id']}/transition?target=archived&company_id={company}"
+        )
+        assert rejected_archive.status_code == 409
+
+        fourth_reviewer = reviewer_headers(4)
+        final_acceptance = client.post(
+            f"/api/contracts/{contract['id']}/signatures/{evidence_items[0]['id']}/review"
+            f"?company_id={company}",
+            headers=fourth_reviewer,
+            json={"decision": "accepted", "review_note": "مدرک اصلاح و مجدداً تأیید شد"},
+        )
+        assert final_acceptance.status_code == 200, final_acceptance.text
+        final_state = client.get(
+            f"/api/contracts/{contract['id']}/archive-readiness?company_id={company}"
+        ).json()
+        assert final_state["ready"] is True
+        assert final_state["accepted_count"] == 2
+        assert final_state["pending_count"] == 0
+        assert final_state["rejected_count"] == 0
+
+        archived = client.post(
+            f"/api/contracts/{contract['id']}/transition?target=archived&company_id={company}"
+        )
+        assert archived.status_code == 200, archived.text
+        assert archived.json()["archive_status"] == "archived"
