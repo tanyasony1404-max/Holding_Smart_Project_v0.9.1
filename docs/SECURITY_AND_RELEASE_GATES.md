@@ -6,8 +6,9 @@
 - PR #70 / Candidate 040 adds transaction-scoped idempotency for stock transfer creation.
 - PR #71 / Candidate 041 adds transaction-scoped idempotency for supplier return creation, scoped to tenant, authenticated actor, operation, order ID and receipt ID. The key and stored response commit atomically with the return rows, inventory effect and audit event.
 - PR-head CI #814 passed Linux, PostgreSQL 16 and Windows. PostgreSQL integration exercises concurrent same-key returns; one return is persisted and the other response is replayed.
-- Post-merge main CI #815 was queued when this note was prepared. Verify all three jobs before marking the merge commit post-merge CI-verified.
+- Post-merge main CI #815 completed successfully on exact Candidate 041 merge commit `3c0ce30c076a9bc7f9aa97b9b3c2846c9dcab071`: Linux, PostgreSQL 16 and Windows all passed.
 - Idempotency is currently enabled only for stock transfers and supplier returns. Other procurement and contract write routes are not implicitly protected.
+- Candidate 042 / PR #72 proposes idempotency for purchase-receipt creation; CI run #818 is in progress on head `ee4c2d829d2934bf8cd6b39fcff8077c2d05fc61`. It is not merged and is not included in the currently released main build.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates
