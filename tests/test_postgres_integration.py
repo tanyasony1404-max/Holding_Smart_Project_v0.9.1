@@ -21,7 +21,7 @@ import psycopg
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership, set_authenticated_user_context
-from app.database import connect, is_postgres
+from app.database import connect, is_postgres, TransientTransactionError
 from app.main import app
 from scripts.pg_maintenance import create_encrypted_backup, restore_encrypted_backup
 
@@ -3376,3 +3376,28 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             assert quality_rows[source.json()["id"]]["transferred_out_quantity_milli"] == 7000
             assert quality_rows[destination.json()["id"]]["on_hand_quantity_milli"] == 7000
 
+def test_postgres_deadlock_is_detected_and_translated_without_transaction_replay():
+    """Opposing advisory locks produce one deadlock victim, translated after rollback."""
+    lock_a = int(uuid.uuid4().int & ((1 << 63) - 1))
+    lock_b = (lock_a + 1) & ((1 << 63) - 1)
+    barrier = Barrier(2)
+
+    def acquire_in_opposite_order(first_lock: int, second_lock: int):
+        try:
+            with connect() as db:
+                db.execute("SET LOCAL statement_timeout = '12s'")
+                db.execute("SELECT pg_advisory_xact_lock(?)", (first_lock,))
+                barrier.wait(timeout=10)
+                db.execute("SELECT pg_advisory_xact_lock(?)", (second_lock,))
+            return ("committed", None)
+        except TransientTransactionError as exc:
+            return ("aborted", exc.sqlstate)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(acquire_in_opposite_order, lock_a, lock_b)
+        second = executor.submit(acquire_in_opposite_order, lock_b, lock_a)
+        outcomes = [first.result(timeout=20), second.result(timeout=20)]
+
+    assert sorted(outcome[0] for outcome in outcomes) == ["aborted", "committed"]
+    aborted = next(outcome for outcome in outcomes if outcome[0] == "aborted")
+    assert aborted[1] == "40P01"
