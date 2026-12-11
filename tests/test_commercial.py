@@ -768,14 +768,44 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
         })
         assert overdraw.status_code == 409
 
-        transfer = client.post("/api/commercial/stock-transfers", json=transfer_payload)
+        transfer_key = "stock-transfer-idempotency-2026-01"
+        transfer_headers = {"Idempotency-Key": transfer_key}
+        invalid_key = client.post(
+            "/api/commercial/stock-transfers",
+            headers={"Idempotency-Key": "too-short"},
+            json={**transfer_payload, "transfer_number": "TR-SHORT-KEY"},
+        )
+        assert invalid_key.status_code == 422
+
+        transfer = client.post(
+            "/api/commercial/stock-transfers",
+            headers=transfer_headers,
+            json=transfer_payload,
+        )
         assert transfer.status_code == 201, transfer.text
         assert transfer.json()["status"] == "posted"
         assert transfer.json()["items"][0]["unit_snapshot"] == "PCS"
         assert transfer.json()["items"][0]["quantity_milli"] == 4000
+
+        replayed_transfer = client.post(
+            "/api/commercial/stock-transfers",
+            headers=transfer_headers,
+            json=transfer_payload,
+        )
+        assert replayed_transfer.status_code == 201, replayed_transfer.text
+        assert replayed_transfer.headers["idempotency-replayed"] == "true"
+        assert replayed_transfer.json() == transfer.json()
+
+        mismatched_replay = client.post(
+            "/api/commercial/stock-transfers",
+            headers=transfer_headers,
+            json={**transfer_payload, "notes": "محتوای متفاوت با همان کلید"},
+        )
+        assert mismatched_replay.status_code == 409
         transfer_list = client.get(f"/api/commercial/stock-transfers?company_id={company}")
         assert transfer_list.status_code == 200
         assert len(transfer_list.json()) == 1
+        assert transfer_list.json()[0]["id"] == transfer.json()["id"]
 
         moved_inventory = client.get(f"/api/commercial/inventory?company_id={company}")
         assert moved_inventory.status_code == 200
