@@ -3314,6 +3314,63 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
         assert saved_returns.status_code == 200, saved_returns.text
         assert len(saved_returns.json()) == (1 if return_response.status_code == 201 else 0)
 
+        # Reuse of the same key and payload under concurrent delivery must create
+        # only one transfer; the second caller receives the committed first response.
+        idempotent_transfer_payload = {
+            "company_id": company,
+            "transfer_number": "CROSS-RACE-IDEMPOTENT-" + suffix,
+            "source_warehouse_id": source.json()["id"],
+            "destination_warehouse_id": destination.json()["id"],
+            "notes": "Concurrent idempotency regression",
+            "items": [{
+                "stock_item_id": returned_stock["stock_item"]["id"],
+                "quantity_milli": 1000,
+            }],
+        }
+        idempotency_headers = {
+            **headers,
+            "Idempotency-Key": "postgres-stock-transfer-" + suffix,
+        }
+        idempotency_barrier = Barrier(2)
+
+        def post_idempotent_transfer():
+            idempotency_barrier.wait(timeout=10)
+            return client.post(
+                "/api/commercial/stock-transfers",
+                headers=idempotency_headers,
+                json=idempotent_transfer_payload,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            idempotency_results = [
+                executor.submit(post_idempotent_transfer),
+                executor.submit(post_idempotent_transfer),
+            ]
+            idempotency_responses = [future.result(timeout=30) for future in idempotency_results]
+
+        assert [response.status_code for response in idempotency_responses] == [201, 201], [
+            (response.status_code, response.text) for response in idempotency_responses
+        ]
+        assert idempotency_responses[0].json() == idempotency_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in idempotency_responses
+        ) == 1
+        transfer_register = client.get(
+            f"/api/commercial/stock-transfers?company_id={company}", headers=headers
+        )
+        assert transfer_register.status_code == 200, transfer_register.text
+        assert sum(
+            row["transfer_number"] == idempotent_transfer_payload["transfer_number"]
+            for row in transfer_register.json()
+        ) == 1
+        mismatched_transfer = client.post(
+            "/api/commercial/stock-transfers",
+            headers=idempotency_headers,
+            json={**idempotent_transfer_payload, "notes": "different request body"},
+        )
+        assert mismatched_transfer.status_code == 409, mismatched_transfer.text
+
         # Race B: an accepted receipt line is reclassified as rejected while a
         # transfer tries to remove 7,000 units. The shared warehouse lock must
         # make the result all-or-nothing in either order.
