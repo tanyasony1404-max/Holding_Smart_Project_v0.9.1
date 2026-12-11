@@ -459,12 +459,25 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 ## Current implementation checkpoint — 2026-12-11 (after PR #72 / Candidate 042)
 
-- Canonical code branch `main` now includes Candidate 042, merge commit `229071753137cf596d6aae18e318bee84d826608` (PR #72).
-- Candidate 040: transaction-scoped idempotency for `POST /api/commercial/stock-transfers`.
-- Candidate 041: transaction-scoped idempotency for supplier return creation, scoped by tenant, user, operation, order ID and receipt ID.
-- Candidate 042: transaction-scoped idempotency for purchase receipt creation, scoped by tenant, user, operation and order ID. The receipt header/items, purchase-order status update, audit event and replay body are committed in one database transaction.
-- Repeating the same key and payload replays the original HTTP 201 response; changing the payload with the same key returns HTTP 409. The feature remains optional, so callers without the header retain the existing behaviour.
-- Candidate 042 PR-head CI #818 passed Linux, PostgreSQL 16 and Windows. The PostgreSQL integration test races two same-key receipt submissions; only one receipt is committed and one response is replayed. Windows Portable build and smoke-test passed.
-- Post-merge main CI #821 was queued when this checkpoint was written. Recheck all three jobs before calling the exact merge commit post-merge CI-verified.
-- Idempotency is still not blanket-enabled: purchase-order creation/issue, contract requests, amendments, assignments, and other writes need route-specific implementation and tests.
-- Release remains Development/Pre-pilot; ACT-013 / GO-LIVE is NO-GO. Weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+### Canonical source and verified CI
+- Latest verified code merge on `main`: Candidate 042 commit `229071753137cf596d6aae18e318bee84d826608` (PR #72).
+- PR-head CI #818 passed Linux, PostgreSQL 16 and Windows. Post-merge main CI #821 also passed all three jobs on the exact merge commit.
+- Documentation commits for this checkpoint and security gates (#822/#823) also passed the full three-job CI matrix.
+
+### Implemented transaction-scoped idempotency
+- Candidate 040: `POST /api/commercial/stock-transfers`.
+- Candidate 041: supplier returns via `POST /api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns`; key scope includes tenant, authenticated user, operation, order ID and receipt ID.
+- Candidate 042: purchase receipt creation via `POST /api/commercial/purchase-orders/{order_id}/receipts`; key scope includes tenant, authenticated user, operation and order ID.
+- For each enabled endpoint, the reservation and serialized response commit in the same transaction as the business record, inventory/financial effects and audit event. Same key + same request replays the original HTTP 201 response with `Idempotency-Replayed: true`; same key + changed request returns HTTP 409. The header is optional, preserving current behavior for callers that do not send it.
+- SQLite and PostgreSQL coverage includes repeat-response equality, preventing duplicate records, changed-payload conflicts and real concurrent same-key requests. PostgreSQL uses migration 033 and tenant/user-scoped RLS.
+
+### Candidate 043 — purchase-order award idempotency (in review)
+- PR #73: [feat(commercial): prevent duplicate purchase order awards](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/73).
+- Branch: `feat/purchase-order-idempotency-2026-12-11`; current PR head: `46f1bc52cc8cc78f59388260f096964c5b07b971`.
+- Adds `Idempotency-Key` to `POST /api/commercial/purchase-orders`. The key and stored HTTP 201 response share the transaction with the purchase-order row, RFQ award status and audit events. Concurrent same-key award tests assert exactly one order and one replayed response; changed PO number with the same key returns 409.
+- CI #824 is in progress on the final PR head. Candidate 043 is not merged and is not included in `main`.
+
+### Release and governance boundary
+- Development/pre-pilot only. ACT-013 / GO-LIVE remains NO-GO. Remaining gates include idempotency for other critical write routes, transactional outbox where external side effects require it, load/soak for 500+ users, SSO/MFA and recovery, production TLS/reverse proxy/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR, browser E2E, UAT, monitoring/runbooks and deployment rehearsal.
+- Windows Portable remains a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
+- Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
