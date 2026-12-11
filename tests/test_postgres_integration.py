@@ -698,13 +698,59 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert comparison.json()["quotations"][0]["supplier_name"] == "PostgreSQL Integration Supplier"
         assert comparison.json()["quotations"][0]["amount_minor"] == 125000
 
-        purchase_order = client.post("/api/commercial/purchase-orders", headers=headers, json={
+        purchase_order_payload = {
             "company_id": company,
             "po_number": "PG-PO-001",
             "quotation_id": quotation.json()["id"],
-        })
-        assert purchase_order.status_code == 201
+        }
+        purchase_order_headers = {
+            **headers,
+            "Idempotency-Key": "postgres-purchase-order-" + uuid.uuid4().hex,
+        }
+        purchase_order_barrier = Barrier(2)
+
+        def post_purchase_order_idempotently():
+            purchase_order_barrier.wait(timeout=10)
+            return client.post(
+                "/api/commercial/purchase-orders",
+                headers=purchase_order_headers,
+                json=purchase_order_payload,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            purchase_order_futures = [
+                executor.submit(post_purchase_order_idempotently),
+                executor.submit(post_purchase_order_idempotently),
+            ]
+            purchase_order_responses = [
+                future.result(timeout=30) for future in purchase_order_futures
+            ]
+
+        assert [response.status_code for response in purchase_order_responses] == [201, 201], [
+            (response.status_code, response.text) for response in purchase_order_responses
+        ]
+        assert purchase_order_responses[0].json() == purchase_order_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in purchase_order_responses
+        ) == 1
+        purchase_order = purchase_order_responses[0]
         order_id = purchase_order.json()["id"]
+        mismatch_purchase_order = client.post(
+            "/api/commercial/purchase-orders",
+            headers=purchase_order_headers,
+            json={**purchase_order_payload, "po_number": "PG-PO-MISMATCH"},
+        )
+        assert mismatch_purchase_order.status_code == 409, mismatch_purchase_order.text
+        order_register = client.get(
+            "/api/commercial/purchase-orders?company_id=" + company,
+            headers=headers,
+        )
+        assert order_register.status_code == 200, order_register.text
+        assert sum(
+            row["po_number"] == purchase_order_payload["po_number"]
+            for row in order_register.json()
+        ) == 1
 
         warehouse = client.post("/api/commercial/warehouses", headers=headers, json={
             "company_id": company, "warehouse_code": "PG-MAIN",
