@@ -1221,11 +1221,29 @@ def cancel_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(curren
 
 
 @router.post("/purchase-orders", status_code=201)
-def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_purchase_order(
+    payload: PurchaseOrderCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=16, max_length=128),
+):
     """Award one RFQ quotation and create its draft purchase order atomically."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "manager")
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation="commercial.purchase-order.create",
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         quotation = db.execute(
             """SELECT q.*,r.company_id,r.status AS rfq_status,r.contract_id,
                           c.contract_number,c.title AS contract_title,
@@ -1281,7 +1299,7 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
                              "contract_id": quotation["contract_id"],
                              "amount_minor": quotation["amount_minor"],
                              "currency": quotation["currency"]})
-        return dict(
+        result = dict(
             db.execute(
                 """SELECT p.*,r.contract_id,c.contract_number,c.title AS contract_title
                    FROM purchase_orders p
@@ -1291,6 +1309,16 @@ def create_purchase_order(payload: PurchaseOrderCreate, actor: dict | None = Dep
                 (cur.lastrowid,),
             ).fetchone()
         )
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation="commercial.purchase-order.create",
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.post("/purchase-orders/{order_id}/items", status_code=201)
