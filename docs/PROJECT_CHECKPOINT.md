@@ -380,3 +380,27 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Development/pre-pilot only. No production deployment, security certification, confidential-data approval or organizational go-live is claimed.
 - ACT-013 / GO-LIVE remains NO-GO. Deadlock/serialization-retry tests, 500+ user load/soak testing, SSO/MFA and recovery, production TLS/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR exercises, browser E2E, UAT, monitoring/runbooks and deployment rehearsal remain release gates.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+
+## Current implementation checkpoint — 2026-12-11 (after PR #69)
+
+### Canonical source and verified implementation
+- Canonical branch: `main`; latest code merge commit: `1e63d07d2ac3ff783ea49a553389bc4343479af1` (PR #69).
+- PR #67 / Candidate 037: cross-operation inventory return/transfer and quality/transfer race test merged; PR CI #784 and main runs #785/#786 passed.
+- PR #68 / Candidate 038: contract-obligation pagination merged as `1d42ea4d0bf7ceb86cacb116dba665c80746797c`; PR CI #795 and post-merge main CI #796 passed. Documentation-only main runs #797/#798 also passed.
+- PR #69 / Candidate 039: transient PostgreSQL transaction errors merged as `1e63d07d2ac3ff783ea49a553389bc4343479af1`.
+- PR-head CI run #800 passed all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`. PostgreSQL logs show the expected test-generated deadlock victim; the integration job passed. Windows launcher, standalone EXE smoke test and portable archive creation passed.
+- Post-merge main CI run #801 was in progress when this checkpoint was written. Recheck all three jobs before stating the exact merged commit has post-merge CI success.
+
+### Candidate 039 — PostgreSQL deadlock / serialization error boundary
+- `app/database.py` maps PostgreSQL SQLSTATE `40P01` (deadlock detected) and `40001` (serialization failure) to a typed `TransientTransactionError` on query, executemany and commit boundaries. Failed commits are rolled back before the connection is closed; unique violations retain their existing integrity-error mapping.
+- `app/main.py` returns a controlled HTTP 503 with a stable error code and `Retry-After: 1`; it explicitly marks the condition as transient and `automatic_retry=false`, without exposing database SQLSTATE.
+- No automatic whole-request retry is implemented: endpoint business actions are not all proven idempotent and can include external side effects. Callers must inspect operation status and avoid duplicate submissions.
+- Unit coverage exercises 40001/40P01 in execute, executemany and commit, rollback/close lifecycle, unique violation compatibility, unrelated SQLSTATE passthrough and response fields.
+- PostgreSQL integration test deliberately forms an advisory-lock cycle; the expected one deadlock abort / one commit was observed on PostgreSQL 16 CI.
+- Local candidate-focused validation: `tests/test_database.py` **12 passed**; `compileall`, `node --check app/static/app.js`, and `node --check app/static/contract_assignments.js` passed. Full Linux suite on PR #800 reported **165 passed, 19 skipped, 1 warning**.
+
+### Release and governance boundary
+- Development/pre-pilot only. No production deployment, security certification, confidential-data approval or organizational go-live is claimed.
+- ACT-013 / GO-LIVE remains NO-GO. Remaining release gates: idempotency keys/outbox and safe application-level retry policy if required; representative 500+ user load/soak; SSO/MFA and recovery; production TLS/reverse proxy/secrets; independent security review and penetration test; immutable off-site audit retention; backup/restore/DR; browser E2E; UAT; monitoring/runbooks; and deployment rehearsal.
+- Windows Portable remains a single-machine SQLite/loopback package; its successful CI smoke test does not make it a multi-user production deployment.
+- Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
