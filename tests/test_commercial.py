@@ -40,10 +40,32 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         comparison = client.get(f"/api/commercial/rfqs/{rid}/comparison?company_id=co-a")
         assert comparison.status_code == 200
         assert comparison.json()["quotations"][0]["amount_minor"] == 100000
-        order = client.post("/api/commercial/purchase-orders", json={
-            "company_id": "co-a", "po_number": "PO-1", "quotation_id": q2.json()["id"]
-        })
-        assert order.status_code == 201
+        purchase_order_payload = {
+            "company_id": "co-a",
+            "po_number": "PO-1",
+            "quotation_id": q2.json()["id"],
+        }
+        purchase_order_headers = {"Idempotency-Key": "purchase-order-award-idempotency-2026"}
+        order = client.post(
+            "/api/commercial/purchase-orders",
+            headers=purchase_order_headers,
+            json=purchase_order_payload,
+        )
+        assert order.status_code == 201, order.text
+        replayed_order = client.post(
+            "/api/commercial/purchase-orders",
+            headers=purchase_order_headers,
+            json=purchase_order_payload,
+        )
+        assert replayed_order.status_code == 201, replayed_order.text
+        assert replayed_order.headers["idempotency-replayed"] == "true"
+        assert replayed_order.json() == order.json()
+        mismatch_order = client.post(
+            "/api/commercial/purchase-orders",
+            headers=purchase_order_headers,
+            json={**purchase_order_payload, "po_number": "PO-CHANGED"},
+        )
+        assert mismatch_order.status_code == 409
         order_id = order.json()["id"]
         rfq_register = client.get("/api/commercial/rfqs?company_id=co-a")
         assert rfq_register.status_code == 200
