@@ -456,3 +456,12 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - ACT-013 / GO-LIVE remains NO-GO. Remaining gates include idempotency for other critical writes using route-specific semantics, a transactional outbox where external side effects require it, load/soak for 500+ users, SSO/MFA and recovery, production TLS/reverse proxy/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR, browser E2E, UAT, monitoring/runbooks, and deployment rehearsal.
 - Windows Portable remains a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+
+## Current implementation checkpoint — 2026-12-11 (Candidate 041 verified; Candidate 042 in review)
+
+- Post-merge main CI #815 completed successfully on exact Candidate 041 merge commit `3c0ce30c076a9bc7f9aa97b9b3c2846c9dcab071`: Linux, PostgreSQL 16 and Windows all passed.
+- Candidate 042 is under review in PR #72: `feat/purchase-receipt-idempotency-2026-12-11`; current PR head is `ee4c2d829d2934bf8cd6b39fcff8077c2d05fc61`. CI run #818 is in progress.
+- Candidate 042 adds optional `Idempotency-Key` to `POST /api/commercial/purchase-orders/{order_id}/receipts`, scoped by company, authenticated actor, operation and order ID. The key reservation, receipt rows, purchase-order status update, audit event and stored response commit within the same transaction.
+- Same key + same request replays the original HTTP 201 response; same key + changed request returns 409. SQLite tests cover replay, duplicate prevention and changed notes. PostgreSQL integration tests race two same-key receipt submissions and verify one receipt row and one replayed response.
+- Candidate 042 has not been merged. Do not treat it as available on main until PR #72 passes Linux, PostgreSQL 16 and Windows CI and is merged.
+- Release remains Development/Pre-pilot; ACT-013 / GO-LIVE is NO-GO. Weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
