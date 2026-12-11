@@ -3135,3 +3135,232 @@ def test_postgres_commercial_catalog_pagination_and_company_scope(monkeypatch):
                 headers=headers,
             )
             assert foreign.status_code == 403
+
+def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_transfer(monkeypatch):
+    """Return/transfer and quality/transfer races must share the warehouse lock."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-stock-cross-race-" + uuid.uuid4().hex[:12]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"stock-cross-race-{suffix}@example.com"
+    password = "Postgres-Stock-Cross-Race-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(email, "Stock Cross-Race Manager", password, company, "manager")
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        pieces = client.post("/api/commercial/stock-units", headers=headers, json={
+            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count"
+        })
+        assert pieces.status_code == 201, pieces.text
+        supplier = client.post("/api/commercial/suppliers", headers=headers, json={
+            "company_id": company, "supplier_code": "CROSS-RACE-SUP-" + suffix,
+            "name": "تأمین‌کننده آزمون هم‌زمانی",
+        })
+        assert supplier.status_code == 201, supplier.text
+        source = client.post("/api/commercial/warehouses", headers=headers, json={
+            "company_id": company, "warehouse_code": "CROSS-RACE-SOURCE-" + suffix,
+            "name": "انبار مبدأ آزمون هم‌زمانی",
+        })
+        destination = client.post("/api/commercial/warehouses", headers=headers, json={
+            "company_id": company, "warehouse_code": "CROSS-RACE-DEST-" + suffix,
+            "name": "انبار مقصد آزمون هم‌زمانی",
+        })
+        assert source.status_code == destination.status_code == 201
+
+        def create_accepted_receipt(sku_suffix: str):
+            stock_item = client.post("/api/commercial/stock-items", headers=headers, json={
+                "company_id": company,
+                "sku": "CROSS-RACE-" + sku_suffix + "-" + suffix,
+                "name": "کالای آزمون هم‌زمانی " + sku_suffix,
+                "base_unit_id": pieces.json()["id"],
+            })
+            assert stock_item.status_code == 201, stock_item.text
+            rfq = client.post("/api/commercial/rfqs", headers=headers, json={
+                "company_id": company,
+                "rfq_number": "CROSS-RACE-RFQ-" + sku_suffix + "-" + suffix,
+                "title": "آزمون رقابت گردش موجودی",
+                "supplier_ids": [supplier.json()["id"]],
+            })
+            assert rfq.status_code == 201, rfq.text
+            quotation = client.post(
+                f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
+                headers=headers,
+                json={
+                    "supplier_id": supplier.json()["id"],
+                    "amount_minor": 1000,
+                    "currency": "IRR",
+                    "delivery_days": 3,
+                },
+            )
+            assert quotation.status_code == 201, quotation.text
+            order = client.post("/api/commercial/purchase-orders", headers=headers, json={
+                "company_id": company,
+                "po_number": "CROSS-RACE-PO-" + sku_suffix + "-" + suffix,
+                "quotation_id": quotation.json()["id"],
+            })
+            assert order.status_code == 201, order.text
+            order_item = client.post(
+                f"/api/commercial/purchase-orders/{order.json()['id']}/items",
+                headers=headers,
+                json={
+                    "company_id": company,
+                    "item_number": "1",
+                    "quantity_milli": 10000,
+                    "unit_price_minor": 100,
+                    "stock_item_id": stock_item.json()["id"],
+                },
+            )
+            assert order_item.status_code == 201, order_item.text
+            issued = client.post(
+                f"/api/commercial/purchase-orders/{order.json()['id']}/issue?company_id={company}",
+                headers=headers,
+            )
+            assert issued.status_code == 200, issued.text
+            receipt = client.post(
+                f"/api/commercial/purchase-orders/{order.json()['id']}/receipts",
+                headers=headers,
+                json={
+                    "company_id": company,
+                    "warehouse_id": source.json()["id"],
+                    "receipt_number": "CROSS-RACE-GRN-" + sku_suffix + "-" + suffix,
+                    "amount_minor": 1000,
+                    "items": [{"order_item_id": order_item.json()["id"], "quantity_milli": 10000}],
+                },
+            )
+            assert receipt.status_code == 201, receipt.text
+            receipt_item_id = receipt.json()["items"][0]["id"]
+            accepted = client.patch(
+                f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/"
+                f"{receipt.json()['receipt']['id']}/items/{receipt_item_id}/quality",
+                headers=headers,
+                json={"company_id": company, "quality_status": "accepted", "note": "بازرسی پایه انجام شد"},
+            )
+            assert accepted.status_code == 200, accepted.text
+            return {
+                "stock_item": stock_item.json(),
+                "order": order.json(),
+                "receipt": receipt.json()["receipt"],
+                "receipt_item_id": receipt_item_id,
+            }
+
+        # Race A: a return and an internal transfer each try to consume 7,000
+        # of the same 10,000 accepted units. Exactly one may commit.
+        returned_stock = create_accepted_receipt("RETURN-TRANSFER")
+        return_url = (
+            f"/api/commercial/purchase-orders/{returned_stock['order']['id']}"
+            f"/receipts/{returned_stock['receipt']['id']}/returns"
+        )
+        transfer_payload = {
+            "company_id": company,
+            "transfer_number": "CROSS-RACE-TRANSFER-RT-" + suffix,
+            "source_warehouse_id": source.json()["id"],
+            "destination_warehouse_id": destination.json()["id"],
+            "items": [{"stock_item_id": returned_stock["stock_item"]["id"], "quantity_milli": 7000}],
+        }
+        return_payload = {
+            "company_id": company,
+            "return_number": "CROSS-RACE-RETURN-RT-" + suffix,
+            "amount_minor": 700,
+            "reason": "رقابت مرجوعی تأمین‌کننده با انتقال داخلی",
+            "items": [{"receipt_item_id": returned_stock["receipt_item_id"], "quantity_milli": 7000}],
+        }
+        return_transfer_barrier = Barrier(2)
+
+        def post_return_race():
+            return_transfer_barrier.wait(timeout=10)
+            return client.post(return_url, headers=headers, json=return_payload)
+
+        def post_transfer_race():
+            return_transfer_barrier.wait(timeout=10)
+            return client.post("/api/commercial/stock-transfers", headers=headers, json=transfer_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return_future = executor.submit(post_return_race)
+            transfer_future = executor.submit(post_transfer_race)
+            return_response = return_future.result(timeout=30)
+            transfer_response = transfer_future.result(timeout=30)
+
+        assert sorted((return_response.status_code, transfer_response.status_code)) == [201, 409], (
+            return_response.status_code, return_response.text,
+            transfer_response.status_code, transfer_response.text,
+        )
+        inventory = client.get(f"/api/commercial/inventory?company_id={company}", headers=headers)
+        assert inventory.status_code == 200, inventory.text
+        rows = {row["warehouse_id"]: row for row in inventory.json()
+                if row["stock_item_id"] == returned_stock["stock_item"]["id"]}
+        assert rows[source.json()["id"]]["on_hand_quantity_milli"] == 3000
+        destination_after_race = rows.get(destination.json()["id"], {})
+        assert destination_after_race.get("on_hand_quantity_milli", 0) == (
+            7000 if transfer_response.status_code == 201 else 0
+        )
+        saved_returns = client.get(
+            f"/api/commercial/purchase-orders/{returned_stock['order']['id']}/returns?company_id={company}",
+            headers=headers,
+        )
+        assert saved_returns.status_code == 200, saved_returns.text
+        assert len(saved_returns.json()) == (1 if return_response.status_code == 201 else 0)
+
+        # Race B: an accepted receipt line is reclassified as rejected while a
+        # transfer tries to remove 7,000 units. The shared warehouse lock must
+        # make the result all-or-nothing in either order.
+        quality_stock = create_accepted_receipt("QUALITY-TRANSFER")
+        quality_url = (
+            f"/api/commercial/purchase-orders/{quality_stock['order']['id']}"
+            f"/receipts/{quality_stock['receipt']['id']}/items/{quality_stock['receipt_item_id']}/quality"
+        )
+        quality_payload = {
+            "company_id": company,
+            "quality_status": "rejected",
+            "note": "رد در آزمون رقابت با انتقال",
+        }
+        quality_transfer_payload = {
+            "company_id": company,
+            "transfer_number": "CROSS-RACE-TRANSFER-QT-" + suffix,
+            "source_warehouse_id": source.json()["id"],
+            "destination_warehouse_id": destination.json()["id"],
+            "items": [{"stock_item_id": quality_stock["stock_item"]["id"], "quantity_milli": 7000}],
+        }
+        quality_transfer_barrier = Barrier(2)
+
+        def reject_quality_race():
+            quality_transfer_barrier.wait(timeout=10)
+            return client.patch(quality_url, headers=headers, json=quality_payload)
+
+        def post_quality_transfer_race():
+            quality_transfer_barrier.wait(timeout=10)
+            return client.post(
+                "/api/commercial/stock-transfers", headers=headers, json=quality_transfer_payload
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            quality_future = executor.submit(reject_quality_race)
+            quality_transfer_future = executor.submit(post_quality_transfer_race)
+            quality_response = quality_future.result(timeout=30)
+            quality_transfer_response = quality_transfer_future.result(timeout=30)
+
+        assert (quality_response.status_code, quality_transfer_response.status_code) in {
+            (200, 409), (409, 201)
+        }, (
+            quality_response.status_code, quality_response.text,
+            quality_transfer_response.status_code, quality_transfer_response.text,
+        )
+        quality_inventory = client.get(
+            f"/api/commercial/inventory?company_id={company}", headers=headers
+        )
+        assert quality_inventory.status_code == 200, quality_inventory.text
+        quality_rows = {row["warehouse_id"]: row for row in quality_inventory.json()
+                        if row["stock_item_id"] == quality_stock["stock_item"]["id"]}
+        if quality_response.status_code == 200:
+            assert quality_transfer_response.status_code == 409
+            assert quality_rows[source.json()["id"]]["on_hand_quantity_milli"] == 0
+            assert quality_rows[source.json()["id"]]["rejected_quantity_milli"] == 10000
+            assert destination.json()["id"] not in quality_rows
+        else:
+            assert quality_response.status_code == 409
+            assert quality_transfer_response.status_code == 201
+            assert quality_rows[source.json()["id"]]["on_hand_quantity_milli"] == 3000
+            assert quality_rows[source.json()["id"]]["transferred_out_quantity_milli"] == 7000
+            assert quality_rows[destination.json()["id"]]["on_hand_quantity_milli"] == 7000
+
