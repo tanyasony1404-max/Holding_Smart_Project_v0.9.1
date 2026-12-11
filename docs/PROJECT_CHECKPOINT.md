@@ -434,3 +434,25 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Development/pre-pilot only. No production deployment, security certification, confidential-data approval, or organizational go-live is claimed.
 - ACT-013 / GO-LIVE remains NO-GO. Remaining gates include idempotency for other critical write routes (with route-specific semantics), an outbox where external side effects require it, load/soak for 500+ users, SSO/MFA and recovery, production TLS/reverse proxy/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR, browser E2E, UAT, monitoring/runbooks, and deployment rehearsal.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+
+## Current implementation checkpoint — 2026-12-11 (after PR #71 / Candidate 041)
+
+### Canonical source and verified implementation
+- Canonical branch: `main`; latest code merge commit: `3c0ce30c076a9bc7f9aa97b9b3c2846c9dcab071` (PR #71).
+- PR #70 / Candidate 040 is merged: idempotency for stock transfer creation. PR CI #809 and post-merge main CI #810 passed Linux, PostgreSQL 16 and Windows.
+- PR #71 / Candidate 041 is merged: idempotency for supplier return creation. Final PR-head CI #814 passed Linux, PostgreSQL 16 and Windows. Post-merge main CI #815 was queued when this checkpoint was written; recheck it before marking the exact merge commit post-merge verified.
+- Earlier Candidates 037–039 remain merged: cross-operation inventory concurrency regression, contract-obligation pagination, and PostgreSQL deadlock/serialization error handling.
+
+### Candidate 041 — transaction-scoped idempotency for supplier returns
+- Optional `Idempotency-Key` is supported on `POST /api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/returns`.
+- Key scope includes company, authenticated actor, operation, order ID and receipt ID. Including the route resource IDs prevents replay of a prior return response for a different order or receipt.
+- The canonical validated payload is SHA-256 hashed. The reservation and stored response share the same transaction as the return header, return-item allocations, inventory effect and audit event.
+- A repeat with identical key and body replays the original HTTP 201 response with `Idempotency-Replayed: true`; reuse with different body returns HTTP 409. No header preserves the previous behavior.
+- SQLite end-to-end coverage checks replay equality, one return row and 409 for a changed body. PostgreSQL 16 integration coverage races two same-key returns and checks exactly one return row plus a replayed response. Existing inventory return/transfer race coverage remains active.
+- Scope boundary: idempotency is implemented only for stock transfers (Candidate 040) and supplier returns (Candidate 041). Receipt creation, purchase-order creation/issue, contract requests, amendments, assignments, and other writes are not blanket-enabled.
+
+### Release and governance boundary
+- Development/pre-pilot only. No production deployment, security certification, confidential-data approval, or organizational go-live is claimed.
+- ACT-013 / GO-LIVE remains NO-GO. Remaining gates include idempotency for other critical writes using route-specific semantics, a transactional outbox where external side effects require it, load/soak for 500+ users, SSO/MFA and recovery, production TLS/reverse proxy/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR, browser E2E, UAT, monitoring/runbooks, and deployment rehearsal.
+- Windows Portable remains a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
+- Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
