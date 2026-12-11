@@ -12,7 +12,7 @@ CREATE TABLE public.api_idempotency_records (
         CHECK (response_status BETWEEN 100 AND 599),
     response_body TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '7 days'),
+    expires_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT pk_api_idempotency_records
         PRIMARY KEY(company_id,actor_id,operation,idempotency_key),
     CONSTRAINT ck_api_idempotency_response_pair
