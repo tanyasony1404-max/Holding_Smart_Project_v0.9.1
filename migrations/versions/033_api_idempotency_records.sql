@@ -30,8 +30,14 @@ ALTER TABLE public.api_idempotency_records FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_scope_api_idempotency_records
     ON public.api_idempotency_records
-    USING (company_id = holding_private.current_company_id())
-    WITH CHECK (company_id = holding_private.current_company_id());
+    USING (
+        company_id = holding_private.current_company_id()
+        AND actor_id = holding_private.current_authenticated_user_id()
+    )
+    WITH CHECK (
+        company_id = holding_private.current_company_id()
+        AND actor_id = holding_private.current_authenticated_user_id()
+    );
 
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON public.api_idempotency_records TO holding_app;
