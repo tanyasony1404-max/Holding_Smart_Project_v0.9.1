@@ -1,20 +1,18 @@
 # Security and release gates
 
-## Current verified status — 2026-12-11 (after PR #70)
+## Current verified status — 2026-12-11 (after PR #71)
 
-- Latest code merge on `main`: `90b027159367129a651b337fbc2f8adb660bb128` (PR #70).
-- PR #70 / Candidate 040 adds transaction-scoped, tenant- and user-scoped idempotency for `POST /api/commercial/stock-transfers` only. The idempotency record, stock movement, audit event and stored response are committed atomically. Same key/body replays the original response; same key/different body returns 409.
-- PR-head CI #809 passed Linux, PostgreSQL 16 and Windows. Post-merge main CI #810 also completed successfully on the exact merge commit across all three jobs.
-- PostgreSQL uses migration 033 and RLS scoped to both signed tenant context and authenticated user. Tests cover two concurrent requests with the same key and payload; exactly one transfer is posted and the other response is replayed.
-- Scope boundary: other write routes are not yet idempotent and must be onboarded individually. The current feature does not imply blanket idempotency across procurement or contract endpoints.
-- PR #809 handover artifacts were checked: source manifest 122/122; Windows Portable SHA manifest 1,510/1,510.
-- Release bundle SHA-256: `13c4a6308a0c5aeb010976e4f03173696b0a8e609b8dd442632c40cdd6e96e3f`; source ZIP SHA-256: `01673ee00866d2d7c5f3947b7067667498ece1d6a4db755a99066ef976fb8f1c`; Windows ZIP SHA-256: `f241eb16f5a824a425a49ece2b6bf78d3ced11ec6e323d18452772bb54e36f54`.
-- Windows Portable remains a single-machine SQLite/loopback package, not a multi-user production deployment.
-- **Release decision:** development/pre-pilot only. CI success is not security certification or approval for confidential production data.
+- Latest code merge on `main`: `3c0ce30c076a9bc7f9aa97b9b3c2846c9dcab071` (PR #71).
+- PR #70 / Candidate 040 adds transaction-scoped idempotency for stock transfer creation.
+- PR #71 / Candidate 041 adds transaction-scoped idempotency for supplier return creation, scoped to tenant, authenticated actor, operation, order ID and receipt ID. The key and stored response commit atomically with the return rows, inventory effect and audit event.
+- PR-head CI #814 passed Linux, PostgreSQL 16 and Windows. PostgreSQL integration exercises concurrent same-key returns; one return is persisted and the other response is replayed.
+- Post-merge main CI #815 was queued when this note was prepared. Verify all three jobs before marking the merge commit post-merge CI-verified.
+- Idempotency is currently enabled only for stock transfers and supplier returns. Other procurement and contract write routes are not implicitly protected.
+- **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates
 
-1. PR #67's cross-operation inventory races and PR #69's PostgreSQL deadlock/serialization boundary are merged and CI-tested. PR #70 adds idempotency for warehouse stock transfer only. Extend it to other critical write operations one route at a time with route-specific request fingerprints, response semantics, concurrency tests and RLS. Add a transactional outbox only for workflows that emit external side effects; do not blindly retry non-idempotent operations.
+1. PR #67's inventory concurrency coverage and PR #69's PostgreSQL deadlock/serialization handling are merged. PR #70 adds idempotency for stock transfer creation; PR #71 adds idempotency for supplier return creation. Extend idempotency to other critical write routes individually with route-specific fingerprints, replay semantics, concurrency tests and RLS. Use a transactional outbox where external side effects require it; do not blindly retry non-idempotent operations.
 2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
