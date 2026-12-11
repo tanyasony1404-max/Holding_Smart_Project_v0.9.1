@@ -309,13 +309,13 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 ### Canonical source and merged work
 - Repository: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1
-- Canonical branch: \`main\`.
-- Current main commit at this checkpoint: \`33dcf49fff1415d00f49925ca7b06584e85b8ba1\`; tree SHA: \`d2b9ac2e08838a42097e763bee50c98d322bec36\`.
-- PR #65, \`test(contracts): cover archive gate across all signature evidence\`, was squash-merged at 2026-12-11T08:14:37Z. Merge commit: \`33dcf49fff1415d00f49925ca7b06584e85b8ba1\`.
-- Product implementation and database migrations were not changed by PR #65; the only changed file was \`tests/test_contract_signatures.py\`.
+- Canonical branch: `main`.
+- Current main commit at this checkpoint: `33dcf49fff1415d00f49925ca7b06584e85b8ba1`; tree SHA: `d2b9ac2e08838a42097e763bee50c98d322bec36`.
+- PR #65, `test(contracts): cover archive gate across all signature evidence`, was squash-merged at 2026-12-11T08:14:37Z. Merge commit: `33dcf49fff1415d00f49925ca7b06584e85b8ba1`.
+- Product implementation and database migrations were not changed by PR #65; the only changed file was `tests/test_contract_signatures.py`.
 
 ### New archive-gate regression evidence
-- Added \`test_archive_requires_latest_independent_review_for_every_signature_evidence_item\`.
+- Added `test_archive_requires_latest_independent_review_for_every_signature_evidence_item`.
 - The test registers two distinct signed-copy files as separate signature evidence items.
 - It verifies that one pending evidence review blocks archive even when another evidence item is accepted.
 - It verifies that a newer independent rejection supersedes an earlier acceptance and closes the archive gate again.
@@ -324,11 +324,11 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 ### CI and delivery artifacts
 - PR-head CI run #779: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/48742544519 — completed successfully on Linux test, Windows smoke/portable and PostgreSQL 16 integration.
-- Main push CI run #780: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/48743086974 — post-merge validation for the exact merge commit; record its final conclusion from the Actions run before treating this checkpoint as fully reconciled.
+- Main push CI run #780: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/48743086974 — completed successfully on the exact merge commit `33dcf49fff1415d00f49925ca7b06584e85b8ba1`; all three jobs (`test`, `windows-smoke`, `postgres-integration`) passed.
 - Run #779 artifacts (retention until 2027-01-10):
-  - \`holding-smart-source-bundle\`, ID \`16499098497\`, SHA-256 digest \`5d69868905432c0f2e23a08f5fa033c2ef24f93028c309ed9dd0d2e743105b98\`.
-  - \`holding-smart-source-manifest\`, ID \`16499068657\`, SHA-256 digest \`aea8c4de70e73dbe113dd2acc2d504c6852a319589bddfaaf4973bbfb9e3908c\`.
-  - \`holding-smart-windows-portable\`, ID \`16499856574\`, size 44,414,052 bytes, SHA-256 digest \`947da0b0d3538f9415796790c1fbd5cd0f57215ee18e845fb5888b39f2022e49\`.
+  - `holding-smart-source-bundle`, ID `16499098497`, SHA-256 digest `5d69868905432c0f2e23a08f5fa033c2ef24f93028c309ed9dd0d2e743105b98`.
+  - `holding-smart-source-manifest`, ID `16499068657`, SHA-256 digest `aea8c4de70e73dbe113dd2acc2d504c6852a319589bddfaaf4973bbfb9e3908c`.
+  - `holding-smart-windows-portable`, ID `16499856574`, size 44,414,052 bytes, SHA-256 digest `947da0b0d3538f9415796790c1fbd5cd0f57215ee18e845fb5888b39f2022e49`.
 - CI successfully ran Linux pytest, Docker builds and Compose PostgreSQL runtime smoke; PostgreSQL 16 integration tests; Windows SQLite tests, launcher/API smoke, self-contained portable build and portable EXE smoke outside the source checkout. All three PR-head jobs completed successfully.
 
 ### Release and progress boundary
