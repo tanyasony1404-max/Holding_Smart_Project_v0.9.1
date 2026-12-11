@@ -156,3 +156,10 @@ Posted transfers move catalog stock between two active warehouses in one company
 ## Least-privilege hardening — contract obligation assignment lookup
 
 Migration `031_restrict_obligation_lookup_privileges.sql` removes the table-wide SELECT grant previously used by the non-login `holding_auth_lookup` SECURITY DEFINER owner for assignment/offboarding checks. It grants column-level SELECT only on `company_id`, `assigned_user_id`, and `status`, which are the fields read by those guard functions. It does not grant access to obligation titles, descriptions, reminder details, or resolution notes. PostgreSQL 16 integration asserts that table-wide SELECT and `title` access are denied while the three required column privileges remain available. This is a least-privilege hardening step, not a replacement for independent RLS/security review.
+
+
+## Self-service password change — migration 034
+
+Migration `034_self_service_password_change.sql` adds the authenticated password-change boundary. It grants the NOLOGIN `holding_auth_lookup` role only the column updates required by the SECURITY DEFINER functions, redefines account-wide session revocation to lock the account row before session rows, and introduces `lock_user_for_session_issue` plus `change_own_password_and_revoke_sessions`. `holding_app` receives EXECUTE on these functions but no direct UPDATE privilege on `auth_users.password_hash`. Login also locks the account and compares the password hash it verified before issuing a session. This uses one account-then-session lock order for login, logout-all and password change.
+
+SQLite uses `BEGIN IMMEDIATE` and the same expected-hash/session checks. The route requires an authenticated active bearer session, a correct current password and a different new password of at least 12 characters. This feature is not account recovery and does not replace SSO/MFA or independent security review.

@@ -841,3 +841,19 @@ const api=vm.runInNewContext(
 })().catch(error=>{console.error(error);process.exit(1)});
 """
     subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+
+def test_self_service_password_change_control_is_wired_to_authenticated_api():
+    root = Path(__file__).parents[1]
+    html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert 'id="password-change-control"' in html
+    assert 'id="password-change-form"' in html
+    assert 'name="current_password"' in html
+    assert 'name="new_password"' in html
+    assert 'minlength="12"' in html
+    assert '"/api/auth/change-password"' in js
+    assert '$("#password-change-form").addEventListener("submit"' in js
+    assert '$("#password-change-control").classList.remove("hidden")' in js
+    assert '$("#password-change-form").reset()' in js
