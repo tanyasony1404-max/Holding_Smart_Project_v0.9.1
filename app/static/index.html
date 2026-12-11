@@ -11,7 +11,7 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark">ه</span><div><strong>سامانه هوشمند هلدینگ</strong><small>قراردادها و امور بازرگانی</small></div></div>
-    <div class="top-meta"><span class="status-dot"></span><span id="connection">در حال اتصال</span><button id="logout-button" class="hidden" type="button">خروج</button><button id="logout-all-button" class="hidden" type="button" title="لغو همه نشست‌های این حساب در تمام دستگاه‌ها">خروج از همه دستگاه‌ها</button></div>
+    <div class="top-meta"><span class="status-dot"></span><span id="connection">در حال اتصال</span><details id="password-change-control" class="password-change hidden"><summary>تغییر گذرواژه</summary><form id="password-change-form" autocomplete="off"><label>گذرواژه فعلی<input name="current_password" type="password" autocomplete="current-password" minlength="1" maxlength="200" required></label><label>گذرواژه جدید<input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label><p>پس از تغییر، همه نشست‌های فعال این حساب لغو می‌شوند و باید دوباره وارد شوید.</p><button class="primary" type="submit">ثبت گذرواژه جدید</button></form></details><button id="logout-button" class="hidden" type="button">خروج</button><button id="logout-all-button" class="hidden" type="button" title="لغو همه نشست‌های این حساب در تمام دستگاه‌ها">خروج از همه دستگاه‌ها</button></div>
   </header>
   <div class="layout">
     <aside class="sidebar">
