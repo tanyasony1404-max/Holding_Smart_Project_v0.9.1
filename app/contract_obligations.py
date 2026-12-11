@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Literal, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 
 from .auth import authorize_company, current_actor_optional
@@ -285,6 +285,7 @@ def list_contract_expiry_watch(
 
 @router.get("/contract-obligations")
 def list_company_contract_obligations(
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
     status: Literal["open", "in_progress", "completed", "waived"] | None = None,
     due_from: date | None = None,
@@ -293,6 +294,7 @@ def list_company_contract_obligations(
     reminder_due_only: bool = False,
     q: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: dict | None = Depends(current_actor_optional),
 ):
     if due_from and due_to and due_from > due_to:
@@ -306,17 +308,18 @@ def list_company_contract_obligations(
             params.append(status)
         if due_from:
             filters.append("o.due_date>=?")
-            params.append(due_from.isoformat())
+            params.append(due_from if is_postgres() else due_from.isoformat())
         if due_to:
             filters.append("o.due_date<=?")
-            params.append(due_to.isoformat())
+            params.append(due_to if is_postgres() else due_to.isoformat())
+        today = date.today()
         if overdue_only:
             filters.append("o.due_date<?")
-            params.append(date.today().isoformat())
+            params.append(today if is_postgres() else today.isoformat())
             filters.append("o.status IN ('open','in_progress')")
         if reminder_due_only:
             filters.append("o.reminder_date IS NOT NULL AND o.reminder_date<=?")
-            params.append(date.today().isoformat())
+            params.append(today if is_postgres() else today.isoformat())
             filters.append("o.status IN ('open','in_progress')")
         if q and q.strip():
             pattern = "%" + q.strip().lower() + "%"
@@ -325,16 +328,26 @@ def list_company_contract_obligations(
                 "OR LOWER(c.contract_number) LIKE ? OR LOWER(c.title) LIKE ?)"
             )
             params.extend([pattern, pattern, pattern, pattern])
-        params.append(limit)
+        where_clause = " AND ".join(filters)
+        total = int(db.execute(
+            """SELECT COUNT(*) AS total
+               FROM contract_obligations o
+               JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
+               WHERE """ + where_clause,
+            params,
+        ).fetchone()["total"])
         rows = db.execute(
             """SELECT o.*,c.contract_number,c.title AS contract_title
                FROM contract_obligations o
                JOIN contracts c ON c.id=o.contract_id AND c.company_id=o.company_id
-               WHERE """ + " AND ".join(filters) + " ORDER BY o.due_date ASC,o.id ASC LIMIT ?",
-            params,
+               WHERE """ + where_clause + " ORDER BY o.due_date ASC,o.id ASC LIMIT ? OFFSET ?",
+            [*params, limit, offset],
         ).fetchall()
+        response.headers["X-Total-Count"] = str(total)
+        response.headers["X-Page-Limit"] = str(limit)
+        response.headers["X-Page-Offset"] = str(offset)
+        response.headers["X-Has-More"] = "true" if offset + len(rows) < total else "false"
         return [_decorate_obligation(row) for row in rows]
-
 
 
 class ContractObligationUpdate(BaseModel):

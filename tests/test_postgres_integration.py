@@ -1559,6 +1559,18 @@ def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatc
         assert company_register.status_code == 200
         assert [row["id"] for row in company_register.json()] == [obligation["id"]]
 
+        typed_date_filter = client.get(
+            f"/api/contract-obligations?company_id={company}"
+            f"&due_from={due_date.isoformat()}&due_to={due_date.isoformat()}&limit=1&offset=0",
+            headers=headers,
+        )
+        assert typed_date_filter.status_code == 200, typed_date_filter.text
+        assert typed_date_filter.headers["x-total-count"] == "1"
+        assert typed_date_filter.headers["x-page-limit"] == "1"
+        assert typed_date_filter.headers["x-page-offset"] == "0"
+        assert typed_date_filter.headers["x-has-more"] == "false"
+        assert [row["id"] for row in typed_date_filter.json()] == [obligation["id"]]
+
         other_register = client.get(
             f"/api/contract-obligations?company_id={other_company}",
             headers=headers,

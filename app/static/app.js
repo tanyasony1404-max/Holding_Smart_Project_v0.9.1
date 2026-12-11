@@ -494,15 +494,15 @@ const obligationTypeLabels={delivery:"تحویل",payment:"پرداخت",report:
 let selectedObligationContract=null;
 async function loadContractObligationRegister(){
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
-  const params=new URLSearchParams({company_id:company});
   const status=$("#contract-obligation-status")?.value||"";
   const query=$("#contract-obligation-search")?.value?.trim()||"";
-  if(status)params.set("status",status);
-  if(query)params.set("q",query);
-  if($("#contract-obligation-overdue-only")?.checked)params.set("overdue_only","true");
-  if($("#contract-obligation-reminder-due-only")?.checked)params.set("reminder_due_only","true");
   try{
-    const rows=await request("/api/contract-obligations?"+params.toString());
+    const rows=await requestAllCommercial("/api/contract-obligations",company,{
+      status:status||undefined,
+      q:query||undefined,
+      overdue_only:$("#contract-obligation-overdue-only")?.checked||false,
+      reminder_due_only:$("#contract-obligation-reminder-due-only")?.checked||false
+    });
     $("#contract-obligations-table").innerHTML=rows.length?rows.map(row=>{
       let actions="";
       if(row.status==="open"){

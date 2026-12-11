@@ -2,17 +2,18 @@
 
 ## Latest verified status — 2026-12-11
 
-- Canonical main commit: `fe936e0afe8f52e7a644cd56cdc143dfce26810d` (PR #63; PRs #57, #58, #59 and #62 are also merged).
-- Main post-merge CI run #775 (`48658145466`) completed successfully on all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
-- Post-merge source, manifest and Windows portable artifacts passed ZIP integrity and checksum verification: 121/121 source files and 1,510/1,510 Windows portable files matched their manifests.
-- PR #57 enforces current approved-version state at the database archival gate; PR #58 paginates contracts; PR #59 paginates supplier/RFQ/purchase-order catalogs; PR #62 paginates stock-item catalog; PR #63 loads supplier lifecycle assets in the dashboard.
-- Candidate 036 adds SQL-level inventory aggregation before pagination so receipt/return/quality and transfer balances are merged before LIMIT/OFFSET. The transactional transfer guard continues to read the full unpaged inventory balance.
-- Current Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
+- Canonical main merge commit: `74b16bec8f09521fe9ea53b52b8b33829af953f8` (PR #67).
+- PR #67 merged the cross-operation PostgreSQL concurrency regression. PR-head CI #784 passed Linux, PostgreSQL 16 and Windows; the merge itself changed only `tests/test_postgres_integration.py`.
+- Post-merge runs #785 and #786 were still running at the latest check; they are not represented as passed.
+- PR #68 adds bounded pagination for the company-wide contract-obligation register, deterministic ordering, page metadata, PostgreSQL-native date binding and dashboard aggregation through the shared page-aware loader.
+- PR #68 CI run #791 passed PostgreSQL 16 integration; Linux tests and Windows smoke were still running at the latest check. Keep PR #68 open until every job passes on its final head.
+- The local Candidate 038 verification completed 41 focused tests, compileall, JavaScript syntax checks, and 121/121 source-manifest verification. Local PostgreSQL was unavailable, so its status relies on the CI job rather than a local claim.
+- The current Windows Portable remains a single-machine SQLite/loopback package, not a multi-user production deployment.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates
 
-1. Add and execute concurrency tests for receipt/return/quality disposition races, plus deadlock and serialization-retry behavior. The transfer-vs-transfer race is covered by PR #51; it does not prove all stock-movement races.
+1. PR #67's return/transfer and quality-disposition/transfer race tests passed PostgreSQL 16 CI #784. Explicit deadlock and serialization-retry coverage remains open; a successful race test does not replace those cases. Candidate #68 remains under CI and must pass all jobs before merge.
 2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
