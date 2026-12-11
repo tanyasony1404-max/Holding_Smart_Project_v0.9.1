@@ -3184,7 +3184,7 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
         })
         assert source.status_code == destination.status_code == 201
 
-        def create_accepted_receipt(sku_suffix: str):
+        def create_accepted_receipt(sku_suffix: str, idempotency_key: str | None = None):
             stock_item = client.post("/api/commercial/stock-items", headers=headers, json={
                 "company_id": company,
                 "sku": "CROSS-RACE-" + sku_suffix + "-" + suffix,
@@ -3233,18 +3233,59 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
                 headers=headers,
             )
             assert issued.status_code == 200, issued.text
-            receipt = client.post(
-                f"/api/commercial/purchase-orders/{order.json()['id']}/receipts",
-                headers=headers,
-                json={
-                    "company_id": company,
-                    "warehouse_id": source.json()["id"],
-                    "receipt_number": "CROSS-RACE-GRN-" + sku_suffix + "-" + suffix,
-                    "amount_minor": 1000,
-                    "items": [{"order_item_id": order_item.json()["id"], "quantity_milli": 10000}],
-                },
-            )
-            assert receipt.status_code == 201, receipt.text
+            receipt_url = f"/api/commercial/purchase-orders/{order.json()['id']}/receipts"
+            receipt_payload = {
+                "company_id": company,
+                "warehouse_id": source.json()["id"],
+                "receipt_number": "CROSS-RACE-GRN-" + sku_suffix + "-" + suffix,
+                "amount_minor": 1000,
+                "notes": "Concurrent receipt idempotency regression",
+                "items": [{"order_item_id": order_item.json()["id"], "quantity_milli": 10000}],
+            }
+            if idempotency_key:
+                receipt_headers = {
+                    **headers,
+                    "Idempotency-Key": idempotency_key,
+                }
+                receipt_barrier = Barrier(2)
+
+                def post_receipt_idempotently():
+                    receipt_barrier.wait(timeout=10)
+                    return client.post(receipt_url, headers=receipt_headers, json=receipt_payload)
+
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    receipt_futures = [
+                        executor.submit(post_receipt_idempotently),
+                        executor.submit(post_receipt_idempotently),
+                    ]
+                    receipt_responses = [future.result(timeout=30) for future in receipt_futures]
+                assert [response.status_code for response in receipt_responses] == [201, 201], [
+                    (response.status_code, response.text) for response in receipt_responses
+                ]
+                assert receipt_responses[0].json() == receipt_responses[1].json()
+                assert sum(
+                    response.headers.get("idempotency-replayed") == "true"
+                    for response in receipt_responses
+                ) == 1
+                receipt = receipt_responses[0]
+                mismatch_receipt = client.post(
+                    receipt_url,
+                    headers=receipt_headers,
+                    json={**receipt_payload, "notes": "different receipt request"},
+                )
+                assert mismatch_receipt.status_code == 409, mismatch_receipt.text
+                receipt_register = client.get(
+                    f"/api/commercial/purchase-orders/{order.json()['id']}/receipts?company_id={company}",
+                    headers=headers,
+                )
+                assert receipt_register.status_code == 200, receipt_register.text
+                assert sum(
+                    item["receipt_number"] == receipt_payload["receipt_number"]
+                    for item in receipt_register.json()
+                ) == 1
+            else:
+                receipt = client.post(receipt_url, headers=headers, json=receipt_payload)
+                assert receipt.status_code == 201, receipt.text
             receipt_item_id = receipt.json()["items"][0]["id"]
             accepted = client.patch(
                 f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/"
@@ -3262,7 +3303,10 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
 
         # Race A: a return and an internal transfer each try to consume 7,000
         # of the same 10,000 accepted units. Exactly one may commit.
-        returned_stock = create_accepted_receipt("RETURN-TRANSFER")
+        returned_stock = create_accepted_receipt(
+            "RETURN-TRANSFER",
+            idempotency_key="postgres-purchase-receipt-" + suffix,
+        )
         return_url = (
             f"/api/commercial/purchase-orders/{returned_stock['order']['id']}"
             f"/receipts/{returned_stock['receipt']['id']}/returns"
