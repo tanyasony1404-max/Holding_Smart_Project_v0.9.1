@@ -359,3 +359,24 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Development/pre-pilot only. No production deployment, confidentiality approval, security certification or organizational go-live is claimed.
 - ACT-013 / GO-LIVE remains NO-GO. Load/soak for 500+ users, independent security review and penetration test, SSO/MFA and recovery, TLS/reverse proxy and secrets, external WORM/checkpoint retention, off-site backup/key escrow/DR drills, browser E2E, UAT, monitoring/runbooks and deployment rehearsal remain release gates.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+
+## Current implementation checkpoint — 2026-12-11 (after PR #68)
+
+### Canonical source and merged implementation
+- Canonical branch: `main`; current verified merge commit: `1d42ea4d0bf7ceb86cacb116dba665c80746797c`.
+- PR #67 merged the PostgreSQL cross-operation inventory concurrency regression. PR-head CI #784 passed Linux, PostgreSQL 16 and Windows; post-merge main runs #785 and #786 also completed successfully.
+- PR #68 (Candidate 038), `feat(contracts): paginate company obligation register`, was squash-merged as commit `1d42ea4d0bf7ceb86cacb116dba665c80746797c`.
+- PR-head CI run #795 passed all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
+- Post-merge main CI run #796 was queued when this checkpoint was written. Its result is intentionally not claimed here; recheck the run before counting the merged head as CI-verified.
+
+### Candidate 038 — contract-obligation register pagination
+- `GET /api/contract-obligations` now supports bounded `limit/offset`, deterministic `due_date,id` ordering and total/page metadata headers.
+- PostgreSQL date predicates use native `date` values; SQLite retains ISO date strings.
+- The dashboard reads every result page through the guarded shared pagination helper while preserving status, text, overdue and reminder filters.
+- Regression tests cover multi-page concatenation, ordering, empty pages, metadata headers, date/overdue filters, validation limits, company isolation and PostgreSQL parameter types.
+- Local focused verification: 41 passed across contracts, dashboard and commercial test groups; Python compilation and JavaScript syntax checks passed; the 121-file SHA-256 manifest verified. Local PostgreSQL was unavailable, so PostgreSQL-specific validation is based on the passing PostgreSQL 16 CI job.
+
+### Release and governance boundary
+- Development/pre-pilot only. No production deployment, security certification, confidential-data approval or organizational go-live is claimed.
+- ACT-013 / GO-LIVE remains NO-GO. Deadlock/serialization-retry tests, 500+ user load/soak testing, SSO/MFA and recovery, production TLS/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR exercises, browser E2E, UAT, monitoring/runbooks and deployment rehearsal remain release gates.
+- Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
