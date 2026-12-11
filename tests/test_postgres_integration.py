@@ -3356,7 +3356,7 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             for response in idempotent_return_responses
         ) == 1
         saved_returns_after_idempotency = client.get(
-            return_url.replace("/returns", f"/returns?company_id={company}"),
+            f"/api/commercial/purchase-orders/{returned_stock['order']['id']}/returns?company_id={company}",
             headers=headers,
         )
         assert saved_returns_after_idempotency.status_code == 200
