@@ -1406,6 +1406,9 @@ function setWorkspaceEnabled(enabled){
   }
 }
 function clearAuthenticatedWorkspace(){
+  $("#password-change-control").classList.add("hidden");
+  $("#password-change-control").open=false;
+  $("#password-change-form").reset();
   sessionToken=null;
   quotationOptionsRequestId++;
   quotationOptionsCompanyId="";
@@ -1439,8 +1442,31 @@ request("/health").then(info=>{
   $("#connection").textContent="عدم اتصال به سرور";
   toast("ارتباط با سرویس برقرار نشد");
 });
-$("#login-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);try{const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify(data)});sessionToken=result.access_token;try{applyCompanyContext(result.user?.memberships)}catch(contextError){try{await request("/api/auth/logout",{method:"POST"})}finally{sessionToken=null}throw contextError}$("#login-panel").classList.add("hidden");$("#logout-button").classList.remove("hidden");$("#logout-all-button").classList.remove("hidden");$("#connection").textContent="ورود: "+result.user.full_name;setWorkspaceEnabled(true);toast("ورود با موفقیت انجام شد")}catch(err){toast(err.message)}});
+$("#login-form").addEventListener("submit",async e=>{e.preventDefault();const data=formData(e.currentTarget);try{const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify(data)});sessionToken=result.access_token;try{applyCompanyContext(result.user?.memberships)}catch(contextError){try{await request("/api/auth/logout",{method:"POST"})}finally{sessionToken=null}throw contextError}$("#login-panel").classList.add("hidden");$("#logout-button").classList.remove("hidden");$("#logout-all-button").classList.remove("hidden");$("#password-change-control").classList.remove("hidden");$("#connection").textContent="ورود: "+result.user.full_name;setWorkspaceEnabled(true);toast("ورود با موفقیت انجام شد")}catch(err){toast(err.message)}});
 $("#logout-button").addEventListener("click",async()=>{try{await request("/api/auth/logout",{method:"POST"});}catch(err){toast(err.message)}finally{clearAuthenticatedWorkspace();$("#logout-button").classList.add("hidden");$("#logout-all-button").classList.add("hidden");$("#connection").textContent=authRequired?"ورود لازم است":"اتصال برقرار"}});$("#logout-all-button").addEventListener("click",async()=>{if(!window.confirm("همه نشست‌های این حساب در تمام دستگاه‌ها لغو شود؟"))return;try{const result=await request("/api/auth/logout-all",{method:"POST"});clearAuthenticatedWorkspace();$("#logout-button").classList.add("hidden");$("#logout-all-button").classList.add("hidden");$("#connection").textContent=authRequired?"ورود لازم است":"اتصال برقرار";toast(Number(result.revoked_sessions).toLocaleString("fa-IR")+" نشست لغو شد")}catch(err){toast(err.message)}});
+$("#password-change-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  const data=formData(form);
+  const submit=form.querySelector('button[type="submit"]');
+  submit.disabled=true;
+  try{
+    const result=await request("/api/auth/change-password",{
+      method:"POST",
+      body:JSON.stringify(data)
+    });
+    form.reset();
+    clearAuthenticatedWorkspace();
+    $("#logout-button").classList.add("hidden");
+    $("#logout-all-button").classList.add("hidden");
+    $("#connection").textContent="گذرواژه تغییر کرد؛ دوباره وارد شوید";
+    toast(Number(result.revoked_sessions).toLocaleString("fa-IR")+" نشست لغو شد؛ دوباره وارد شوید");
+  }catch(err){
+    toast(err.message);
+  }finally{
+    submit.disabled=false;
+  }
+});
 
 
 function showOrderResult(message){const el=$("#order-result");el.textContent=message;toast(message)}
