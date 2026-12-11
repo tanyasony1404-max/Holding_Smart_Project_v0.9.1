@@ -6,7 +6,7 @@
 - PR #67 inventory cross-operation concurrency regression and PR #68 contract-obligation pagination are merged and CI-verified on their PR and post-merge main commits.
 - PR #69 / Candidate 039 maps PostgreSQL `40P01` deadlock and `40001` serialization failures to a typed transient transaction error, rolls back failed commits, and responds with HTTP 503 plus a stable error code. It intentionally does not auto-replay the business request; the response declares `automatic_retry=false`.
 - PR-head CI run #800 passed Linux, PostgreSQL 16 and Windows. PostgreSQL logs show the expected deadlock test event; Windows launcher and standalone portable smoke tests passed.
-- Post-merge main CI run #801 was in progress at the time of this documentation update; recheck it before calling the exact current main commit post-merge CI-verified.
+- Post-merge main CI run #801 completed successfully on the exact PR #69 merge commit: Linux, PostgreSQL 16 and Windows all passed.
 - Local Candidate 039 checks: 12 database adapter tests passed, compileall and both dashboard JS syntax checks passed. PR #800 Linux full suite: 165 passed, 19 skipped, 1 warning.
 - Windows Portable is a single-machine SQLite/loopback package, not a multi-user production deployment.
 - **Release decision:** development/pre-pilot only. CI success is not security certification or approval for confidential production data.
