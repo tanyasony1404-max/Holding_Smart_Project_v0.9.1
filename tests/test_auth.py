@@ -591,3 +591,119 @@ def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monk
         assert event is not None
         assert event["action"] == "auth.admin_sessions_revoked"
         assert json.loads(event["details_json"]) == {"revoked_sessions": 2}
+
+
+
+def test_authenticated_account_can_change_password_and_revokes_all_sessions(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    password = "Multi-Company-Original-Password-2026"
+    new_password = "Multi-Company-New-Password-2026!"
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            "password-change@example.com", "Password Change User", password,
+            "company-password-a", "user",
+        )
+        assert create_user_membership(
+            "password-change@example.com", "Password Change User", password,
+            "company-password-b", "specialist",
+        ) == user_id
+        create_user_membership(
+            "password-change-other@example.com", "Independent User",
+            "Independent-Password-2026!", "company-password-a", "user",
+        )
+
+        token_a = login(client, "password-change@example.com", password)
+        token_b = login(client, "password-change@example.com", password)
+        other_token = login(
+            client, "password-change-other@example.com", "Independent-Password-2026!"
+        )
+        headers_a = {"Authorization": f"Bearer {token_a}"}
+        headers_b = {"Authorization": f"Bearer {token_b}"}
+        other_headers = {"Authorization": f"Bearer {other_token}"}
+
+        wrong = client.post(
+            "/api/auth/change-password", headers=headers_a,
+            json={"current_password": "Not-The-Current-Password", "new_password": new_password},
+        )
+        assert wrong.status_code == 401
+        assert client.get("/api/auth/me", headers=headers_b).status_code == 200
+
+        reused = client.post(
+            "/api/auth/change-password", headers=headers_a,
+            json={"current_password": password, "new_password": password},
+        )
+        assert reused.status_code == 422
+        too_short = client.post(
+            "/api/auth/change-password", headers=headers_a,
+            json={"current_password": password, "new_password": "short"},
+        )
+        assert too_short.status_code == 422
+
+        changed = client.post(
+            "/api/auth/change-password", headers=headers_a,
+            json={"current_password": password, "new_password": new_password},
+        )
+        assert changed.status_code == 200, changed.text
+        assert changed.json() == {
+            "status": "password_changed", "revoked_sessions": 2, "relogin_required": True
+        }
+        assert client.get("/api/auth/me", headers=headers_a).status_code == 401
+        assert client.get("/api/auth/me", headers=headers_b).status_code == 401
+        assert client.get("/api/auth/me", headers=other_headers).status_code == 200
+        assert client.post(
+            "/api/auth/login", json={"email": "password-change@example.com", "password": password}
+        ).status_code == 401
+        assert client.post(
+            "/api/auth/login", json={"email": "password-change@example.com", "password": new_password}
+        ).status_code == 200
+
+        with auth_module.connect() as db:
+            rows = db.execute(
+                """SELECT company_id,action,details_json,correlation_id
+                   FROM audit_events
+                   WHERE entity_type='user' AND entity_id=?
+                     AND action='auth.password_changed'
+                   ORDER BY company_id""",
+                (str(user_id),),
+            ).fetchall()
+        assert [row["company_id"] for row in rows] == [
+            "company-password-a", "company-password-b"
+        ]
+        assert len({row["correlation_id"] for row in rows}) == 1
+        for row in rows:
+            assert '"revoked_sessions":2' in row["details_json"]
+            assert password not in row["details_json"]
+            assert new_password not in row["details_json"]
+
+
+def test_password_change_requires_an_authenticated_active_session(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    password = "Session-Required-Password-2026"
+    new_password = "Session-New-Password-2026!"
+    with TestClient(app) as client:
+        create_user_membership(
+            "password-session@example.com", "Session User", password,
+            "company-password-session", "user",
+        )
+        unauthenticated = client.post(
+            "/api/auth/change-password",
+            json={"current_password": password, "new_password": new_password},
+        )
+        assert unauthenticated.status_code == 401
+
+        token = login(client, "password-session@example.com", password)
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.post("/api/auth/logout", headers=headers).status_code == 200
+        revoked = client.post(
+            "/api/auth/change-password", headers=headers,
+            json={"current_password": password, "new_password": new_password},
+        )
+        assert revoked.status_code == 401
+
+        fresh = login(client, "password-session@example.com", password)
+        changed = client.post(
+            "/api/auth/change-password",
+            headers={"Authorization": f"Bearer {fresh}"},
+            json={"current_password": password, "new_password": new_password},
+        )
+        assert changed.status_code == 200, changed.text

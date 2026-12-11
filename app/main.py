@@ -42,7 +42,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Holding Smart — Contracts & Commercial Affairs",
-    version="0.1.1",
+    version="0.1.2",
     description="نسخه آغازین API سامانه یکپارچه قراردادها و امور بازرگانی هلدینگ",
     lifespan=lifespan,
     # Interactive API consoles are development aids, not production endpoints.
