@@ -88,9 +88,15 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         )
         assert items.status_code == 200
         assert items.json()["items_total_minor"] == 100000
-        issued = client.post(f"/api/commercial/purchase-orders/{order_id}/issue?company_id=co-a")
-        assert issued.status_code == 200
+        issue_url = f"/api/commercial/purchase-orders/{order_id}/issue?company_id=co-a"
+        issue_headers = {"Idempotency-Key": "purchase-order-issue-idempotency-2026"}
+        issued = client.post(issue_url, headers=issue_headers)
+        assert issued.status_code == 200, issued.text
         assert issued.json()["status"] == "issued"
+        replayed_issue = client.post(issue_url, headers=issue_headers)
+        assert replayed_issue.status_code == 200, replayed_issue.text
+        assert replayed_issue.headers["idempotency-replayed"] == "true"
+        assert replayed_issue.json() == issued.json()
 
 
 def test_rfq_contract_link_is_company_scoped_and_inherited_to_purchase_order():

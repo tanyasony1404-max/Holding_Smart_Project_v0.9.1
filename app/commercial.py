@@ -830,6 +830,11 @@ class PurchaseOrderCreate(BaseModel):
     po_number: str = Field(min_length=1, max_length=100)
     quotation_id: int
 
+class PurchaseOrderIssueFingerprint(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    order_id: int = Field(gt=0)
+
+
 
 class PurchaseOrderItemCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
@@ -1464,9 +1469,29 @@ def list_purchase_order_items(
 
 
 @router.post("/purchase-orders/{order_id}/issue")
-def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def issue_purchase_order(
+    order_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=16, max_length=128),
+):
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "manager")
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation="commercial.purchase-order.issue",
+            key=idempotency_key,
+            payload=PurchaseOrderIssueFingerprint(company_id=company_id, order_id=order_id),
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         order = db.execute(
             "SELECT * FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -1490,7 +1515,17 @@ def issue_purchase_order(order_id: int, company_id: str, actor: dict | None = De
                     entity_type="purchase_order", entity_id=order_id,
                     action="purchase_order.issued",
                     details={"from": "draft", "to": "issued"})
-        return {"id": order_id, "status": "issued"}
+        result = {"id": order_id, "status": "issued"}
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation="commercial.purchase-order.issue",
+            key=idempotency_key,
+            status_code=200,
+            body=result,
+        )
+        return result
 
 
 
