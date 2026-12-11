@@ -2410,7 +2410,7 @@ def update_receipt_item_quality(
             db,
             company_id=payload.company_id,
             actor=actor,
-            operation="commercial.supplier-return.create",
+            operation=f"commercial.supplier-return.create:{order_id}:{receipt_id}",
             key=idempotency_key,
             payload=payload,
         )
@@ -2673,7 +2673,7 @@ def record_purchase_return(
             db,
             company_id=payload.company_id,
             actor=actor,
-            operation="commercial.supplier-return.create",
+            operation=f"commercial.supplier-return.create:{order_id}:{receipt_id}",
             key=idempotency_key,
             status_code=201,
             body=result,
