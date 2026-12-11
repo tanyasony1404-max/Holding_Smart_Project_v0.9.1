@@ -806,9 +806,6 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
         assert transfer_list.status_code == 200
         assert len(transfer_list.json()) == 1
         assert transfer_list.json()[0]["id"] == transfer.json()["id"]
-        transfer_list = client.get(f"/api/commercial/stock-transfers?company_id={company}")
-        assert transfer_list.status_code == 200
-        assert len(transfer_list.json()) == 1
 
         moved_inventory = client.get(f"/api/commercial/inventory?company_id={company}")
         assert moved_inventory.status_code == 200
