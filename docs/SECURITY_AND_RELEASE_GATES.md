@@ -2,18 +2,18 @@
 
 ## Current verified status — 2026-12-11 (after PR #72)
 
-- Latest code merge on `main`: `229071753137cf596d6aae18e318bee84d826608` (PR #72).
-- PR #70 / Candidate 040 adds transaction-scoped idempotency for stock transfer creation.
-- PR #71 / Candidate 041 adds transaction-scoped idempotency for supplier return creation, scoped by tenant, authenticated actor, operation, order ID and receipt ID.
-- PR #72 / Candidate 042 adds transaction-scoped idempotency for purchase receipt creation, scoped by tenant, authenticated actor, operation and purchase-order ID. Receipt rows, purchase-order status, audit event and stored response are committed atomically.
-- PR-head CI #818 passed Linux, PostgreSQL 16 and Windows. The PostgreSQL integration test verifies concurrent duplicate receipt submissions produce one persisted receipt and one replayed response. Windows Portable build and smoke-test passed.
-- Post-merge main CI #821 was in progress when this document was updated. Verify all three jobs before calling the exact merge commit post-merge CI-verified.
-- Idempotency is enabled for stock transfer creation, supplier return creation and purchase receipt creation only. Purchase-order creation/issue, contract requests, amendments, assignments, and other writes are not implicitly protected.
+- Latest verified code merge on `main`: `229071753137cf596d6aae18e318bee84d826608` (PR #72).
+- PRs #70–#72 provide transaction-scoped idempotency for stock transfer creation, supplier return creation, and purchase receipt creation. Keys are scoped by tenant and authenticated actor; route-specific scope also includes order/receipt identity where relevant.
+- Same key + same request replays the original HTTP 201 response; same key + changed request returns HTTP 409. Key reservation, business rows/effects, audit event and replay response are committed atomically. PostgreSQL RLS applies to the idempotency store.
+- PR-head CI #818 passed Linux, PostgreSQL 16 and Windows. Post-merge main CI #821 completed successfully on the exact Candidate 042 merge commit. Documentation CI runs #822 and #823 also passed all three jobs.
+- Candidate 043 / PR #73 adds idempotency for purchase-order award/creation. It is not merged; CI run #824 is in progress on head `46f1bc52cc8cc78f59388260f096964c5b07b971`.
+- Idempotency is not blanket-enabled: only stock transfers, supplier returns and purchase receipts are currently on `main`. Purchase-order award remains in PR #73; other writes need route-specific implementation and tests.
+- Windows Portable remains a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
 - **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
 
 ## Open release gates
 
-1. PR #67's inventory concurrency coverage and PR #69's PostgreSQL deadlock/serialization handling are merged. PRs #70–#72 add idempotency for stock transfer creation, supplier return creation, and purchase receipt creation. Extend idempotency to remaining critical write routes individually with route-specific fingerprints, replay semantics, concurrency tests and RLS. Use a transactional outbox where external side effects require it; do not blindly retry non-idempotent operations.
+1. PR #67's inventory concurrency coverage and PR #69's PostgreSQL deadlock/serialization handling are merged. PRs #70–#72 add idempotency for stock transfer creation, supplier return creation, and purchase receipt creation. PR #73 proposes idempotency for purchase-order award and remains under CI review. Extend idempotency to remaining critical write routes individually with route-specific fingerprints, replay semantics, concurrency tests and RLS. Use a transactional outbox where external side effects require it; do not blindly retry non-idempotent operations.
 2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
 3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
 4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
