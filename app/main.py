@@ -1,11 +1,11 @@
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from .schemas import ContractCreate, ContractResponse
 
-from .database import connect, initialize, is_postgres
+from .database import connect, initialize, is_postgres, TransientTransactionError
 from .domain import Contract, DomainError, transition, archive_contract
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
@@ -49,6 +49,22 @@ app = FastAPI(
     docs_url=None if auth_required() else "/docs",
     redoc_url=None if auth_required() else "/redoc",
 )
+
+
+@app.exception_handler(TransientTransactionError)
+async def transient_transaction_error_handler(_request, _exc: TransientTransactionError):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "به‌دلیل تداخل هم‌زمانی در پایگاه داده، تراکنش تکمیل نشد. "
+                "وضعیت عملیات را بررسی کنید و پیش از تلاش مجدد از ثبت تکراری جلوگیری کنید."
+            ),
+            "code": "transient_transaction_conflict",
+            "retryable": True,
+        },
+        headers={"Retry-After": "1"},
+    )
 
 
 @app.middleware("http")
