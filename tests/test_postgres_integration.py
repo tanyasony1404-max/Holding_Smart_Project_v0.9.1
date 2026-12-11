@@ -3317,6 +3317,60 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
         assert saved_returns.status_code == 200, saved_returns.text
         assert len(saved_returns.json()) == (1 if return_response.status_code == 201 else 0)
 
+        # Concurrent supplier-return submissions with one key must create a
+        # single financial return and one inventory movement.
+        idempotent_return_payload = {
+            "company_id": company,
+            "return_number": "CROSS-RACE-IDEMPOTENT-RETURN-" + suffix,
+            "amount_minor": 50,
+            "reason": "Concurrent idempotent supplier return",
+            "items": [{"receipt_item_id": returned_stock["receipt_item_id"], "quantity_milli": 500}],
+        }
+        return_idempotency_headers = {
+            **headers,
+            "Idempotency-Key": "postgres-supplier-return-" + suffix,
+        }
+        return_idempotency_barrier = Barrier(2)
+
+        def post_idempotent_return():
+            return_idempotency_barrier.wait(timeout=10)
+            return client.post(
+                return_url,
+                headers=return_idempotency_headers,
+                json=idempotent_return_payload,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return_futures = [
+                executor.submit(post_idempotent_return),
+                executor.submit(post_idempotent_return),
+            ]
+            idempotent_return_responses = [future.result(timeout=30) for future in return_futures]
+
+        assert [response.status_code for response in idempotent_return_responses] == [201, 201], [
+            (response.status_code, response.text) for response in idempotent_return_responses
+        ]
+        assert idempotent_return_responses[0].json() == idempotent_return_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in idempotent_return_responses
+        ) == 1
+        saved_returns_after_idempotency = client.get(
+            return_url.replace("/returns", f"/returns?company_id={company}"),
+            headers=headers,
+        )
+        assert saved_returns_after_idempotency.status_code == 200
+        assert sum(
+            row["return_number"] == idempotent_return_payload["return_number"]
+            for row in saved_returns_after_idempotency.json()
+        ) == 1
+        mismatched_return = client.post(
+            return_url,
+            headers=return_idempotency_headers,
+            json={**idempotent_return_payload, "reason": "different request body"},
+        )
+        assert mismatched_return.status_code == 409, mismatched_return.text
+
         # Reuse of the same key and payload under concurrent delivery must create
         # only one transfer; the second caller receives the committed first response.
         idempotent_transfer_payload = {
