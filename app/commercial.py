@@ -2206,6 +2206,7 @@ def record_purchase_receipt(
     order_id: int,
     payload: PurchaseReceiptCreate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=16, max_length=128),
 ):
     """Record a receipt allocated to order items; both value and quantity limits apply."""
     item_ids = [item.order_item_id for item in payload.items]
@@ -2215,6 +2216,20 @@ def record_purchase_receipt(
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.purchase-receipt.create:{order_id}",
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         order = db.execute(
             "SELECT * FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -2330,13 +2345,23 @@ def record_purchase_receipt(
                 "items": allocated,
             },
         )
-        return {
+        result = {
             "receipt": receipt,
             "items": [dict(row) for row in receipt_items],
             "received_amount_minor": total_received,
             "remaining_amount_minor": order["amount_minor"] - total_received,
             "order_status": new_status,
         }
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.purchase-receipt.create:{order_id}",
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/purchase-orders/{order_id}/receipts")
