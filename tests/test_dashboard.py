@@ -145,7 +145,7 @@ def test_dashboard_and_static_assets_are_served():
         assert "loadContractObligationRegister" in js.text
         assert 'method:"PATCH"' in js.text
         assert "data-obligation-edit" in js.text
-        assert "/api/contract-obligations?" in js.text
+        assert "reminder_due_only:" in js.text
         assert 'data-contract-obligations="' in js.text
         assert 'data-contract-versions="' in js.text
         assert "/api/audit?company_id=" in js.text
