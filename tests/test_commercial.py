@@ -99,6 +99,63 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         assert replayed_issue.json() == issued.json()
 
 
+
+def test_rfq_creation_idempotency_replays_invitation_set_and_rejects_changed_payload():
+    with TestClient(app) as client:
+        suppliers = []
+        for code in ("RFQ-IDEM-A", "RFQ-IDEM-B"):
+            response = client.post("/api/commercial/suppliers", json={
+                "company_id": "co-rfq-idem",
+                "supplier_code": code,
+                "name": code,
+            })
+            assert response.status_code == 201, response.text
+            suppliers.append(response.json()["id"])
+
+        payload = {
+            "company_id": "co-rfq-idem",
+            "rfq_number": "RFQ-IDEM-001",
+            "title": "استعلام برای آزمون تکرارپذیری",
+            "description": "دو تأمین‌کننده دعوت‌شده",
+            "supplier_ids": suppliers,
+        }
+        headers = {"Idempotency-Key": "rfq-create-idempotency-2026"}
+        created = client.post("/api/commercial/rfqs", headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+
+        # Invitation ordering is not semantically meaningful; an equivalent
+        # request with a reversed supplier list must replay the stored response.
+        replayed = client.post(
+            "/api/commercial/rfqs",
+            headers=headers,
+            json={**payload, "supplier_ids": list(reversed(suppliers))},
+        )
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == created.json()
+
+        mismatch = client.post(
+            "/api/commercial/rfqs",
+            headers=headers,
+            json={**payload, "title": "عنوان متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        with connect() as db:
+            rfq_count = db.execute(
+                "SELECT COUNT(*) AS total FROM rfqs WHERE company_id=?",
+                ("co-rfq-idem",),
+            ).fetchone()["total"]
+            invitation_count = db.execute(
+                """SELECT COUNT(*) AS total FROM rfq_invitations i
+                   JOIN rfqs r ON r.id=i.rfq_id
+                   WHERE r.company_id=? AND r.id=?""",
+                ("co-rfq-idem", created.json()["id"]),
+            ).fetchone()["total"]
+        assert rfq_count == 1
+        assert invitation_count == 2
+
+
 def test_rfq_contract_link_is_company_scoped_and_inherited_to_purchase_order():
     with TestClient(app) as client:
         contract = client.post("/api/contracts", json={
