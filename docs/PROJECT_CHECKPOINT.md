@@ -405,3 +405,32 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - ACT-013 / GO-LIVE remains NO-GO. Remaining release gates: idempotency keys/outbox and safe application-level retry policy if required; representative 500+ user load/soak; SSO/MFA and recovery; production TLS/reverse proxy/secrets; independent security review and penetration test; immutable off-site audit retention; backup/restore/DR; browser E2E; UAT; monitoring/runbooks; and deployment rehearsal.
 - Windows Portable remains a single-machine SQLite/loopback package; its successful CI smoke test does not make it a multi-user production deployment.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+
+## Current implementation checkpoint — 2026-12-11 (after PR #70 / Candidate 040)
+
+### Canonical source and verified implementation
+- Canonical branch: `main`; latest code merge commit: `90b027159367129a651b337fbc2f8adb660bb128` (PR #70).
+- PR #70 / Candidate 040 was merged after final PR-head CI #809 passed Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`.
+- Post-merge CI #810 ran on exact merge commit `90b027159367129a651b337fbc2f8adb660bb128`; all three jobs completed successfully.
+- Previous Candidates 037–039 remain merged: cross-operation inventory concurrency regression, contract-obligation pagination, and PostgreSQL deadlock/serialization error handling.
+
+### Candidate 040 — transaction-scoped idempotency for stock transfer
+- Optional `Idempotency-Key` is supported on `POST /api/commercial/stock-transfers` only. Existing callers without the header retain the previous behaviour.
+- The key is scoped by company, authenticated actor, and operation. The validated request is normalized and SHA-256 hashed.
+- The idempotency record, posted stock movement, audit event, and serialized 201 response commit in the same DB transaction. A concurrent duplicate waits on the unique key and receives the committed original response with `Idempotency-Replayed: true`.
+- Reuse of the same key with a different payload returns HTTP 409. Malformed keys are rejected with HTTP 422. The retention window is seven days; expired rows are cleaned within the current company context.
+- SQLite development storage and PostgreSQL migration `033_api_idempotency_records.sql` are included. PostgreSQL RLS restricts records by both the signed company context and the authenticated user context.
+- Regression tests cover invalid keys, successful replay, response equality, no duplicate stock transfer, mismatched body conflict, and concurrent PostgreSQL requests. The PostgreSQL migration/backup restore tests were updated to include migration 033.
+- Scope boundary: no blanket idempotency was added to purchase orders, receipts, supplier returns, contract requests, or other write endpoints. These require individually designed operation semantics and tests.
+
+### Candidate 040 — verified delivery package
+- GitHub PR #809 artifacts were retrieved and packaged. Source manifest verified **122/122** files; Windows Portable SHA manifest verified **1,510/1,510** files.
+- Release bundle SHA-256: `13c4a6308a0c5aeb010976e4f03173696b0a8e609b8dd442632c40cdd6e96e3f`.
+- Source ZIP SHA-256: `01673ee00866d2d7c5f3947b7067667498ece1d6a4db755a99066ef976fb8f1c`.
+- Windows Portable ZIP SHA-256: `f241eb16f5a824a425a49ece2b6bf78d3ced11ec6e323d18452772bb54e36f54`.
+- The Windows Portable is a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
+
+### Release and governance boundary
+- Development/pre-pilot only. No production deployment, security certification, confidential-data approval, or organizational go-live is claimed.
+- ACT-013 / GO-LIVE remains NO-GO. Remaining gates include idempotency for other critical write routes (with route-specific semantics), an outbox where external side effects require it, load/soak for 500+ users, SSO/MFA and recovery, production TLS/reverse proxy/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR, browser E2E, UAT, monitoring/runbooks, and deployment rehearsal.
+- Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
