@@ -156,6 +156,64 @@ def test_rfq_creation_idempotency_replays_invitation_set_and_rejects_changed_pay
         assert invitation_count == 2
 
 
+def test_supplier_quotation_idempotency_replays_after_rfq_closes_and_rejects_changed_body():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-quote-idem",
+            "supplier_code": "QUOTE-IDEM-SUP",
+            "name": "تأمین‌کننده آزمون تکرارپذیری پیشنهاد",
+        })
+        assert supplier.status_code == 201, supplier.text
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-quote-idem",
+            "rfq_number": "QUOTE-IDEM-RFQ",
+            "title": "استعلام برای آزمون تکرارپذیری پیشنهاد",
+            "supplier_ids": [supplier.json()["id"]],
+        })
+        assert rfq.status_code == 201, rfq.text
+
+        quote_url = (
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations"
+            "?company_id=co-quote-idem"
+        )
+        payload = {
+            "supplier_id": supplier.json()["id"],
+            "amount_minor": 125000,
+            "currency": "IRR",
+            "delivery_days": 5,
+            "notes": "پیشنهاد اولیه",
+        }
+        headers = {"Idempotency-Key": "supplier-quotation-idempotency-2026"}
+        created = client.post(quote_url, headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+
+        # The replay must survive a later RFQ state transition because the
+        # original command already committed and its response was lost.
+        closed = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/close?company_id=co-quote-idem"
+        )
+        assert closed.status_code == 200, closed.text
+
+        replayed = client.post(quote_url, headers=headers, json=payload)
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == created.json()
+
+        mismatch = client.post(
+            quote_url,
+            headers=headers,
+            json={**payload, "amount_minor": payload["amount_minor"] + 1},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        with connect() as db:
+            quotation_count = db.execute(
+                "SELECT COUNT(*) AS total FROM quotations WHERE rfq_id=?",
+                (rfq.json()["id"],),
+            ).fetchone()["total"]
+        assert quotation_count == 1
+
+
 def test_rfq_contract_link_is_company_scoped_and_inherited_to_purchase_order():
     with TestClient(app) as client:
         contract = client.post("/api/contracts", json={
