@@ -825,6 +825,11 @@ class QuotationCreate(BaseModel):
     notes: str = Field(default="", max_length=4000)
 
 
+class QuotationSubmissionFingerprint(BaseModel):
+    rfq_id: int = Field(gt=0)
+    quotation: QuotationCreate
+
+
 class PurchaseOrderCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
     po_number: str = Field(min_length=1, max_length=100)
@@ -1088,8 +1093,12 @@ def submit_quotation(
     payload: QuotationCreate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
         rfq = db.execute(
             "SELECT * FROM rfqs WHERE id=? AND company_id=?" +
@@ -1098,6 +1107,24 @@ def submit_quotation(
         ).fetchone()
         if rfq is None:
             raise HTTPException(404, "استعلام یافت نشد")
+
+        operation = "commercial.rfq.quotation.submit"
+        fingerprint = QuotationSubmissionFingerprint(rfq_id=rfq_id, quotation=payload)
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
         if rfq["status"] != "open":
             raise HTTPException(409, "ثبت پیشنهاد برای استعلام بسته مجاز نیست")
         response_due_date = _rfq_deadline_date(rfq["response_due_date"])
@@ -1132,7 +1159,17 @@ def submit_quotation(
                     action="quotation.submitted",
                     details={"rfq_id": rfq_id, "supplier_id": payload.supplier_id,
                              "currency": payload.currency})
-        return dict(db.execute("SELECT * FROM quotations WHERE id=?", (cur.lastrowid,)).fetchone())
+        result = dict(db.execute("SELECT * FROM quotations WHERE id=?", (cur.lastrowid,)).fetchone())
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/rfqs/{rfq_id}/comparison")
