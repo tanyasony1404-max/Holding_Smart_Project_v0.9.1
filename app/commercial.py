@@ -4,7 +4,7 @@ Authentication is required when HOLDING_SMART_ENV=production or
 HOLDING_SMART_AUTH_REQUIRED=true. Development mode remains intentionally open
 for local sample data only.
 """
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from dataclasses import dataclass
 import hashlib
 import json
@@ -66,18 +66,19 @@ def _claim_idempotency(
 
     # Keys are guaranteed for seven days. Reusing an expired key starts a new
     # operation; callers must generate a new key for each intentional action.
+    now_utc = datetime.now(timezone.utc).isoformat()
+    expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
     db.execute(
         """DELETE FROM api_idempotency_records
-           WHERE company_id=? AND actor_id=? AND operation=? AND idempotency_key=?
-             AND expires_at <= CURRENT_TIMESTAMP""",
-        (company_id, actor_id, operation, key),
+           WHERE company_id=? AND expires_at <= ?""",
+        (company_id, now_utc),
     )
     inserted = db.execute(
         """INSERT INTO api_idempotency_records(
-               company_id,actor_id,operation,idempotency_key,request_hash
-           ) VALUES(?,?,?,?,?)
+               company_id,actor_id,operation,idempotency_key,request_hash,expires_at
+           ) VALUES(?,?,?,?,?,?)
            ON CONFLICT(company_id,actor_id,operation,idempotency_key) DO NOTHING""",
-        (company_id, actor_id, operation, key, request_hash),
+        (company_id, actor_id, operation, key, request_hash, expires_at),
     )
     if inserted.rowcount == 1:
         return None
@@ -156,7 +157,7 @@ def initialize_commercial() -> None:
                 response_status INTEGER CHECK(response_status BETWEEN 100 AND 599),
                 response_body TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                expires_at TEXT NOT NULL DEFAULT (datetime('now','+7 days')),
+                expires_at TEXT NOT NULL,
                 PRIMARY KEY(company_id,actor_id,operation,idempotency_key),
                 CHECK(
                     (response_status IS NULL AND response_body IS NULL)
