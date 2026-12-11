@@ -457,11 +457,14 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Windows Portable remains a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
 
-## Current implementation checkpoint — 2026-12-11 (Candidate 041 verified; Candidate 042 in review)
+## Current implementation checkpoint — 2026-12-11 (after PR #72 / Candidate 042)
 
-- Post-merge main CI #815 completed successfully on exact Candidate 041 merge commit `3c0ce30c076a9bc7f9aa97b9b3c2846c9dcab071`: Linux, PostgreSQL 16 and Windows all passed.
-- Candidate 042 is under review in PR #72: `feat/purchase-receipt-idempotency-2026-12-11`; current PR head is `ee4c2d829d2934bf8cd6b39fcff8077c2d05fc61`. CI run #818 is in progress.
-- Candidate 042 adds optional `Idempotency-Key` to `POST /api/commercial/purchase-orders/{order_id}/receipts`, scoped by company, authenticated actor, operation and order ID. The key reservation, receipt rows, purchase-order status update, audit event and stored response commit within the same transaction.
-- Same key + same request replays the original HTTP 201 response; same key + changed request returns 409. SQLite tests cover replay, duplicate prevention and changed notes. PostgreSQL integration tests race two same-key receipt submissions and verify one receipt row and one replayed response.
-- Candidate 042 has not been merged. Do not treat it as available on main until PR #72 passes Linux, PostgreSQL 16 and Windows CI and is merged.
+- Canonical code branch `main` now includes Candidate 042, merge commit `229071753137cf596d6aae18e318bee84d826608` (PR #72).
+- Candidate 040: transaction-scoped idempotency for `POST /api/commercial/stock-transfers`.
+- Candidate 041: transaction-scoped idempotency for supplier return creation, scoped by tenant, user, operation, order ID and receipt ID.
+- Candidate 042: transaction-scoped idempotency for purchase receipt creation, scoped by tenant, user, operation and order ID. The receipt header/items, purchase-order status update, audit event and replay body are committed in one database transaction.
+- Repeating the same key and payload replays the original HTTP 201 response; changing the payload with the same key returns HTTP 409. The feature remains optional, so callers without the header retain the existing behaviour.
+- Candidate 042 PR-head CI #818 passed Linux, PostgreSQL 16 and Windows. The PostgreSQL integration test races two same-key receipt submissions; only one receipt is committed and one response is replayed. Windows Portable build and smoke-test passed.
+- Post-merge main CI #821 was queued when this checkpoint was written. Recheck all three jobs before calling the exact merge commit post-merge CI-verified.
+- Idempotency is still not blanket-enabled: purchase-order creation/issue, contract requests, amendments, assignments, and other writes need route-specific implementation and tests.
 - Release remains Development/Pre-pilot; ACT-013 / GO-LIVE is NO-GO. Weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
