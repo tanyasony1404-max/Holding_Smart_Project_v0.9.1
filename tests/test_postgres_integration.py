@@ -3846,7 +3846,7 @@ def test_postgres_authenticated_account_can_change_password_and_revoke_all_sessi
             email, "PostgreSQL Password User", password, company_a, "manager"
         )
         assert create_user_membership(
-            email, "PostgreSQL Password User", password, company_b, "specialist"
+            email, "PostgreSQL Password User", password, company_b, "manager"
         ) == user_id
         create_user_membership(
             other_email,
