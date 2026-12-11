@@ -3627,3 +3627,94 @@ def test_postgres_deadlock_is_detected_and_translated_without_transaction_replay
     assert sorted(outcome[0] for outcome in outcomes) == ["aborted", "committed"]
     aborted = next(outcome for outcome in outcomes if outcome[0] == "aborted")
     assert aborted[1] == "40P01"
+
+def test_postgres_rfq_creation_idempotency_serializes_concurrent_same_key_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-rfq-idempotency-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"rfq-idempotency-{suffix}@example.com"
+    password = "Postgres-RFQ-Idempotency-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            email, "RFQ Idempotency Specialist", password, company, "specialist"
+        )
+        login = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        supplier = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={
+                "company_id": company,
+                "supplier_code": "RFQ-IDEM-" + suffix,
+                "name": "تأمین‌کننده آزمون تکرارپذیری",
+            },
+        )
+        assert supplier.status_code == 201, supplier.text
+        payload = {
+            "company_id": company,
+            "rfq_number": "RFQ-IDEM-" + suffix,
+            "title": "استعلام هم‌زمان با کلید یکسان",
+            "description": "PostgreSQL same-key concurrency",
+            "supplier_ids": [supplier.json()["id"]],
+        }
+        request_headers = {
+            **headers,
+            "Idempotency-Key": "postgres-rfq-idempotency-" + suffix,
+        }
+        barrier = Barrier(2)
+
+        def create_same_rfq():
+            barrier.wait(timeout=10)
+            return client.post(
+                "/api/commercial/rfqs",
+                headers=request_headers,
+                json=payload,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(create_same_rfq),
+                executor.submit(create_same_rfq),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            "/api/commercial/rfqs",
+            headers=request_headers,
+            json={**payload, "description": "different payload"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        register = client.get(
+            f"/api/commercial/rfqs?company_id={company}",
+            headers=headers,
+        )
+        assert register.status_code == 200, register.text
+        assert sum(
+            row["rfq_number"] == payload["rfq_number"]
+            for row in register.json()
+        ) == 1
+        with connect() as db:
+            invitation_count = db.execute(
+                """SELECT COUNT(*) AS total FROM rfq_invitations i
+                   JOIN rfqs r ON r.id=i.rfq_id
+                   WHERE r.company_id=? AND r.rfq_number=?""",
+                (company, payload["rfq_number"]),
+            ).fetchone()["total"]
+        assert invitation_count == 1
+
