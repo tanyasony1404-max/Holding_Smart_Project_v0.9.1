@@ -389,7 +389,7 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - PR #68 / Candidate 038: contract-obligation pagination merged as `1d42ea4d0bf7ceb86cacb116dba665c80746797c`; PR CI #795 and post-merge main CI #796 passed. Documentation-only main runs #797/#798 also passed.
 - PR #69 / Candidate 039: transient PostgreSQL transaction errors merged as `1e63d07d2ac3ff783ea49a553389bc4343479af1`.
 - PR-head CI run #800 passed all three jobs: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke`. PostgreSQL logs show the expected test-generated deadlock victim; the integration job passed. Windows launcher, standalone EXE smoke test and portable archive creation passed.
-- Post-merge main CI run #801 was in progress when this checkpoint was written. Recheck all three jobs before stating the exact merged commit has post-merge CI success.
+- Post-merge main CI run #801 completed successfully on exact merge commit `1e63d07d2ac3ff783ea49a553389bc4343479af1`: Linux `test`, PostgreSQL 16 `postgres-integration`, and Windows `windows-smoke` all passed.
 
 ### Candidate 039 — PostgreSQL deadlock / serialization error boundary
 - `app/database.py` maps PostgreSQL SQLSTATE `40P01` (deadlock detected) and `40001` (serialization failure) to a typed `TransientTransactionError` on query, executemany and commit boundaries. Failed commits are rolled back before the connection is closed; unique violations retain their existing integrity-error mapping.
@@ -397,6 +397,7 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - No automatic whole-request retry is implemented: endpoint business actions are not all proven idempotent and can include external side effects. Callers must inspect operation status and avoid duplicate submissions.
 - Unit coverage exercises 40001/40P01 in execute, executemany and commit, rollback/close lifecycle, unique violation compatibility, unrelated SQLSTATE passthrough and response fields.
 - PostgreSQL integration test deliberately forms an advisory-lock cycle; the expected one deadlock abort / one commit was observed on PostgreSQL 16 CI.
+- CI #800 artifacts were retrieved and re-packaged for handover. Source manifest verified **121/121** files; Windows Portable SHA manifest verified **1,510/1,510** files. Standalone release bundle SHA-256: `709b8277b978effbc8c0b103e6c379309fb98e54b6f098498a32228238711953`; Windows Portable ZIP SHA-256: `73ab5bceb1b8d11ddd0ed4472b30fc253d69893340d1bb3e835fbe6fda63c99a`.
 - Local candidate-focused validation: `tests/test_database.py` **12 passed**; `compileall`, `node --check app/static/app.js`, and `node --check app/static/contract_assignments.js` passed. Full Linux suite on PR #800 reported **165 passed, 19 skipped, 1 warning**.
 
 ### Release and governance boundary
