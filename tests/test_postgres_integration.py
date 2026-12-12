@@ -20,6 +20,7 @@ from pypdf import PdfReader
 import psycopg
 from fastapi.testclient import TestClient
 
+from app import commercial as commercial_module
 from app.auth import create_user_membership, set_authenticated_user_context
 from app.database import connect, is_postgres, TransientTransactionError
 from app.main import app
@@ -3363,6 +3364,27 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
         })
         assert source.status_code == destination.status_code == 201
 
+        # Synchronize only the two cross-operation stock races at the real
+        # warehouse-lock boundary. Idempotency barriers below intentionally
+        # remain at request entry because they test same-key replay instead.
+        original_inventory_lock = commercial_module._lock_inventory_warehouses
+        source_warehouse_id = int(source.json()["id"])
+        active_lock_barrier: Barrier | None = None
+
+        def synchronized_inventory_lock(db, lock_company_id, warehouse_ids):
+            barrier = active_lock_barrier
+            if (
+                barrier is not None
+                and lock_company_id == company
+                and source_warehouse_id in {int(value) for value in warehouse_ids}
+            ):
+                barrier.wait(timeout=10)
+            return original_inventory_lock(db, lock_company_id, warehouse_ids)
+
+        monkeypatch.setattr(
+            commercial_module, "_lock_inventory_warehouses", synchronized_inventory_lock
+        )
+
         def create_accepted_receipt(sku_suffix: str, idempotency_key: str | None = None):
             stock_item = client.post("/api/commercial/stock-items", headers=headers, json={
                 "company_id": company,
@@ -3504,21 +3526,21 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             "reason": "رقابت مرجوعی تأمین‌کننده با انتقال داخلی",
             "items": [{"receipt_item_id": returned_stock["receipt_item_id"], "quantity_milli": 7000}],
         }
-        return_transfer_barrier = Barrier(2)
-
         def post_return_race():
-            return_transfer_barrier.wait(timeout=10)
             return client.post(return_url, headers=headers, json=return_payload)
 
         def post_transfer_race():
-            return_transfer_barrier.wait(timeout=10)
             return client.post("/api/commercial/stock-transfers", headers=headers, json=transfer_payload)
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            return_future = executor.submit(post_return_race)
-            transfer_future = executor.submit(post_transfer_race)
-            return_response = return_future.result(timeout=30)
-            transfer_response = transfer_future.result(timeout=30)
+        active_lock_barrier = Barrier(2)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                return_future = executor.submit(post_return_race)
+                transfer_future = executor.submit(post_transfer_race)
+                return_response = return_future.result(timeout=30)
+                transfer_response = transfer_future.result(timeout=30)
+        finally:
+            active_lock_barrier = None
 
         assert sorted((return_response.status_code, transfer_response.status_code)) == [201, 409], (
             return_response.status_code, return_response.text,
@@ -3671,23 +3693,23 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             "destination_warehouse_id": destination.json()["id"],
             "items": [{"stock_item_id": quality_stock["stock_item"]["id"], "quantity_milli": 7000}],
         }
-        quality_transfer_barrier = Barrier(2)
-
         def reject_quality_race():
-            quality_transfer_barrier.wait(timeout=10)
             return client.patch(quality_url, headers=headers, json=quality_payload)
 
         def post_quality_transfer_race():
-            quality_transfer_barrier.wait(timeout=10)
             return client.post(
                 "/api/commercial/stock-transfers", headers=headers, json=quality_transfer_payload
             )
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            quality_future = executor.submit(reject_quality_race)
-            quality_transfer_future = executor.submit(post_quality_transfer_race)
-            quality_response = quality_future.result(timeout=30)
-            quality_transfer_response = quality_transfer_future.result(timeout=30)
+        active_lock_barrier = Barrier(2)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                quality_future = executor.submit(reject_quality_race)
+                quality_transfer_future = executor.submit(post_quality_transfer_race)
+                quality_response = quality_future.result(timeout=30)
+                quality_transfer_response = quality_transfer_future.result(timeout=30)
+        finally:
+            active_lock_barrier = None
 
         assert (quality_response.status_code, quality_transfer_response.status_code) in {
             (200, 409), (409, 201)
