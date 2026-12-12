@@ -6,13 +6,15 @@ server-side and the approver identity is derived from the authenticated session.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import ROLE_LEVEL, authorize_company, current_actor_optional
 from .audit import write_audit
 from .schemas import ContractMetadata
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api", tags=["templates-and-approvals"])
 APPROVAL_STAGES = ("legal", "finance", "executive")
@@ -865,7 +867,11 @@ def add_version(
     payload: VersionCreate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
+    """Create one immutable contract version, safely replaying uncertain responses."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
@@ -876,6 +882,20 @@ def add_version(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+
+        operation = f"contracts.version.create:{contract_id}"
+        # Lock the contract row before claiming the key so concurrent requests
+        # cannot allocate the same version number or lose the original response.
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
         if row["archive_status"] == "archived" or row["status"] == "archived":
             raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
         number = row["current_version"] + 1
@@ -891,8 +911,15 @@ def add_version(
                     entity_type="contract", entity_id=contract_id,
                     action="contract.version_created", version_number=number,
                     details={"title": payload.title})
-        return dict(db.execute("SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
-                               (contract_id, number)).fetchone())
+        result = dict(db.execute(
+            "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
+            (contract_id, number),
+        ).fetchone())
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        return result
 
 
 @router.post("/contracts/{contract_id}/submit")

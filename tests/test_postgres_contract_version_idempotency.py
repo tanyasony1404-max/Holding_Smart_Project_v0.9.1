@@ -1,0 +1,94 @@
+"""PostgreSQL concurrency coverage for contract-version idempotency."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.auth import create_user_membership
+from app.database import is_postgres
+from app.main import app
+
+
+pytestmark = pytest.mark.skipif(
+    not is_postgres(), reason="PostgreSQL integration tests require DATABASE_URL."
+)
+
+
+def _login(client, email: str, password: str) -> dict[str, str]:
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
+def test_postgres_contract_version_creation_is_idempotent_under_concurrency(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-contract-version-idem-" + suffix
+    email = "contract-version-idem-" + suffix + "@example.com"
+    password = "Contract-Version-Idempotency-2026!"
+    create_user_membership(email, "Contract Version Manager", password, company, "manager")
+
+    with TestClient(app) as client:
+        headers = _login(client, email, password)
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "VERSION-IDEM-" + suffix,
+            "title": "قرارداد پایه آزمون PostgreSQL",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        url = f"/api/contracts/{contract_id}/versions?company_id={company}"
+        payload = {
+            "title": "نسخه دوم آزمون هم‌زمانی",
+            "body": "متن کامل نسخه دوم برای آزمون هم‌زمانی",
+            "created_by": "untrusted-dashboard-value",
+        }
+        request_headers = {**headers, "Idempotency-Key": "pg-contract-version-" + uuid.uuid4().hex}
+        barrier = Barrier(2)
+
+        def add_version():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=request_headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(add_version) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert responses[0].json()["version_number"] == 2
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in responses) == 1
+
+        mismatch = client.post(url, headers=request_headers, json={**payload, "body": "متن متفاوت"})
+        assert mismatch.status_code == 409, mismatch.text
+
+        newer = client.post(
+            url, headers={**headers, "Idempotency-Key": "pg-contract-version-new-" + uuid.uuid4().hex},
+            json={"title": "نسخه سوم", "body": "نسخه سوم", "created_by": "dashboard"},
+        )
+        assert newer.status_code == 201, newer.text
+        assert newer.json()["version_number"] == 3
+
+        replay_after_newer = client.post(url, headers=request_headers, json=payload)
+        assert replay_after_newer.status_code == 201, replay_after_newer.text
+        assert replay_after_newer.headers.get("idempotency-replayed") == "true"
+        assert replay_after_newer.json() == responses[0].json()
+
+        versions = client.get(f"/api/contracts/{contract_id}/versions?company_id={company}", headers=headers)
+        assert versions.status_code == 200, versions.text
+        assert [row["version_number"] for row in versions.json()] == [3, 2, 1]
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=100", headers=headers)
+        assert audit.status_code == 200, audit.text
+        creation_events = [
+            event for event in audit.json()
+            if event["action"] == "contract.version_created"
+            and event["entity_id"] == str(contract_id)
+        ]
+        assert len(creation_events) == 2
