@@ -14,7 +14,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
@@ -793,6 +793,19 @@ class SupplierCreate(BaseModel):
     email: str = Field(default="", max_length=254)
     phone: str = Field(default="", max_length=40)
 
+    @field_validator(
+        "company_id", "supplier_code", "name", "national_id",
+        "contact_name", "email", "phone", mode="before"
+    )
+    @classmethod
+    def normalize_text(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.lower()
+
 
 class SupplierUpdate(BaseModel):
     """Allowlisted supplier profile changes; company and supplier code stay immutable."""
@@ -816,6 +829,20 @@ class RfqCreate(BaseModel):
     response_due_date: date | None = None
     supplier_ids: list[int] = Field(min_length=1)
 
+    @field_validator("company_id", "rfq_number", "title", "description", mode="before")
+    @classmethod
+    def normalize_text(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("supplier_ids")
+    @classmethod
+    def validate_supplier_ids(cls, values: list[int]) -> list[int]:
+        if any(supplier_id <= 0 for supplier_id in values):
+            raise ValueError("شناسه تأمین‌کننده باید عددی مثبت باشد")
+        if len(values) != len(set(values)):
+            raise ValueError("هر تأمین‌کننده فقط یک بار می‌تواند به استعلام اضافه شود")
+        return values
+
 
 class QuotationCreate(BaseModel):
     supplier_id: int
@@ -823,6 +850,20 @@ class QuotationCreate(BaseModel):
     currency: str = Field(default="IRR", min_length=3, max_length=3)
     delivery_days: int = Field(ge=0)
     notes: str = Field(default="", max_length=4000)
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def normalize_currency(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip().upper()
+            if len(value) != 3 or not value.isascii() or not value.isalpha():
+                raise ValueError("کد ارز باید دقیقاً سه حرف لاتین باشد")
+        return value
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def normalize_notes(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 class QuotationSubmissionFingerprint(BaseModel):
