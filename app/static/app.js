@@ -276,16 +276,53 @@ $("#contract-request-decision-form").addEventListener("submit",async e=>{
     toast("تصمیم بررسی اولیه ثبت شد.");
   }catch(err){$("#contract-request-decision-result").textContent=err.message;toast(err.message)}
 });
+const CONTRACT_CONVERT_PENDING_KEY="holdingSmart.contractRequest.convert.pending.v1";
+let pendingContractConvertFallback=null;
+async function contractConversionIdempotencyKey(payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_CONVERT_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractConvertFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const bytes=new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const token=Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-convert-ui-"+token};
+    pendingContractConvertFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_CONVERT_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractConversionIdempotencyKey(){
+  pendingContractConvertFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_CONVERT_PENDING_KEY)}catch{}
+}
 $("#contract-request-convert-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
   const requestId=Number(data.request_id);
   const templateId=Number(data.template_id);
+  const conversionPayload={
+    request_id:requestId,
+    company_id:data.company_id,
+    template_id:templateId,
+    contract_number:data.contract_number,
+    title:data.title
+  };
   try{
+    const idempotencyKey=await contractConversionIdempotencyKey(conversionPayload);
     const result=await request("/api/contract-requests/"+requestId+"/create-contract?company_id="+encodeURIComponent(data.company_id),{
       method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
       body:JSON.stringify({template_id:templateId,contract_number:data.contract_number,title:data.title})
     });
+    clearContractConversionIdempotencyKey();
     $("#contract-request-convert-result").textContent="پیش‌نویس قرارداد "+result.contract.contract_number+" ایجاد و به درخواست "+result.request.request_number+" متصل شد.";
     e.currentTarget.classList.add("hidden");
     await loadContractRequests();
@@ -301,6 +338,7 @@ $("#contract-request-convert-form").addEventListener("submit",async e=>{
     await loadContractDocuments();
     $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(err){$("#contract-request-convert-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 function buildCsvReportUrl(path,company,filters={}){
   const params=new URLSearchParams({company_id:String(company||"").trim()});

@@ -262,15 +262,36 @@ def test_approved_request_converts_to_one_draft_contract_from_selected_template(
         assert approved.status_code == 200
         assert approved.json()["contract_id"] is None
 
+        conversion_headers = {
+            "Idempotency-Key": "contract-request-convert-idempotency-2026"
+        }
+        conversion_payload = {
+            "template_id": template.json()["id"],
+            "contract_number": "CTR-REQUEST-001",
+            "title": "قرارداد خدمات پشتیبانی",
+        }
         converted = client.post(
             f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
-            json={
-                "template_id": template.json()["id"],
-                "contract_number": "CTR-REQUEST-001",
-                "title": "قرارداد خدمات پشتیبانی",
-            },
+            headers=conversion_headers,
+            json=conversion_payload,
         )
-        assert converted.status_code == 201
+        assert converted.status_code == 201, converted.text
+
+        replayed = client.post(
+            f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
+            headers=conversion_headers,
+            json=conversion_payload,
+        )
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == converted.json()
+
+        key_mismatch = client.post(
+            f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
+            headers=conversion_headers,
+            json={**conversion_payload, "title": "عنوان متفاوت"},
+        )
+        assert key_mismatch.status_code == 409, key_mismatch.text
         request_link = converted.json()["request"]
         contract = converted.json()["contract"]
         assert request_link["contract_id"] == contract["id"]
@@ -307,6 +328,13 @@ def test_approved_request_converts_to_one_draft_contract_from_selected_template(
         assert duplicate.status_code == 409
         contracts = client.get("/api/contracts?company_id=request-company")
         assert len(contracts.json()) == 1
+        with connect() as db:
+            conversion_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.request.convert'",
+                ("request-company",),
+            ).fetchone()["total"]
+        assert conversion_count == 1
 
 
 def test_request_conversion_requires_approval_and_company_owned_template():

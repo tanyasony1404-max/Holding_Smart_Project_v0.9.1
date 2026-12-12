@@ -172,6 +172,15 @@ class ContractRequestConvert(BaseModel):
         return normalized
 
 
+class ContractRequestConversionIdempotency(BaseModel):
+    """Fingerprint the tenant, source request and full conversion decision."""
+    request_id: int = Field(gt=0)
+    company_id: str = Field(min_length=1, max_length=80)
+    template_id: int = Field(gt=0)
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+
+
 def _request_by_id(db, request_id: int, company_id: str, *, lock: bool = False):
     return db.execute(
         "SELECT * FROM contract_requests WHERE id=? AND company_id=?" +
@@ -367,14 +376,39 @@ def create_contract_from_approved_request(
     payload: ContractRequestConvert,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
-    """Create one draft contract from an approved request and a selected company template."""
+    """Create one draft contract and safely replay a committed conversion."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
         request_row = _request_by_id(db, request_id, company_id, lock=True)
         if request_row is None:
             raise HTTPException(404, "درخواست قرارداد یافت نشد")
+        operation = "contracts.request.convert"
+        fingerprint_payload = ContractRequestConversionIdempotency(
+            request_id=request_id,
+            company_id=company_id,
+            template_id=payload.template_id,
+            contract_number=payload.contract_number,
+            title=payload.title,
+        )
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint_payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if request_row["status"] != "approved":
             raise HTTPException(409, "تهیه پیش‌نویس فقط برای درخواست تأییدشده مجاز است")
         if request_row["contract_id"] is not None:
@@ -483,4 +517,14 @@ def create_contract_from_approved_request(
             "SELECT * FROM contract_requests WHERE id=? AND company_id=?",
             (request_id, company_id),
         ).fetchone())
-        return {"request": linked_request, "contract": contract}
+        result = {"request": linked_request, "contract": contract}
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result

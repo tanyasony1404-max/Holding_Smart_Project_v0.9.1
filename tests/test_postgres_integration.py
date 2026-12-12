@@ -4306,3 +4306,145 @@ def test_postgres_contract_request_idempotency_serializes_concurrent_same_key_re
             ).fetchone()["total"]
         assert audit_count == 1
         assert idempotency_count == 1
+
+
+def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-convert-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"contract-convert-{suffix}@example.com"
+    password = "Postgres-Contract-Convert-Idempotency-2026!"
+
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            email, "Contract Conversion Manager", password, company, "manager"
+        )
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        template = client.post("/api/templates", headers=headers, json={
+            "company_id": company,
+            "code": "CONVERT-" + suffix,
+            "name": "الگوی پایه تبدیل درخواست",
+            "category": "خدمات",
+            "body": "متن پایه الگوی قرارداد",
+            "scope": "company",
+        })
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+        for action in ("submit", "approve", "publish"):
+            response = client.post(
+                f"/api/templates/{template_id}/{action}?company_id={company}",
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+
+        request_payload = {
+            "company_id": company,
+            "department": "فناوری اطلاعات",
+            "requester_name": "مدیر درخواست",
+            "contract_type": "service",
+            "subject": "تبدیل درخواست به پیش‌نویس " + suffix,
+            "justification": "تکمیل فرایند آزمایشی ایجاد قرارداد",
+            "proposed_counterparty_name": "شرکت خدمات آزمایشی",
+            "budget_reference": "PG-CONVERT-" + suffix,
+            "amount_minor": 2400000,
+            "currency": "IRR",
+            "needed_by": "2027-02-15",
+            "priority": "normal",
+            "conflict_of_interest": "not_declared",
+        }
+        created_request = client.post(
+            "/api/contract-requests", headers=headers, json=request_payload
+        )
+        assert created_request.status_code == 201, created_request.text
+        request_id = created_request.json()["id"]
+
+        started = client.post(
+            f"/api/contract-requests/{request_id}/start-review?company_id={company}",
+            headers=headers,
+        )
+        assert started.status_code == 200, started.text
+        decision = client.post(
+            f"/api/contract-requests/{request_id}/decision?company_id={company}",
+            headers=headers,
+            json={"decision": "approved", "comment": "تأیید برای آزمون تبدیل"},
+        )
+        assert decision.status_code == 200, decision.text
+
+        conversion_payload = {
+            "template_id": template_id,
+            "contract_number": "CTR-PG-CONVERT-" + suffix,
+            "title": "قرارداد تبدیل‌شده " + suffix,
+        }
+        conversion_headers = {
+            **headers,
+            "Idempotency-Key": "pg-contract-convert-idem-" + suffix,
+        }
+        url = (
+            f"/api/contract-requests/{request_id}/create-contract"
+            f"?company_id={company}"
+        )
+        barrier = Barrier(2)
+
+        def convert_same_request():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=conversion_headers, json=conversion_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(convert_same_request),
+                executor.submit(convert_same_request),
+            ]
+            responses = [future.result(timeout=45) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            url,
+            headers=conversion_headers,
+            json={**conversion_payload, "title": "موضوع تبدیل متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        contract_id = responses[0].json()["contract"]["id"]
+        linked = client.get(
+            f"/api/contract-requests?company_id={company}",
+            headers=headers,
+        )
+        assert linked.status_code == 200, linked.text
+        assert len(linked.json()) == 1
+        assert linked.json()[0]["contract_id"] == contract_id
+
+        with connect() as db:
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
+            contract_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contracts "
+                "WHERE company_id=? AND id=?",
+                (company, contract_id),
+            ).fetchone()["total"]
+            creation_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract' AND entity_id=? "
+                "AND action='contract.created_from_request'",
+                (company, str(contract_id)),
+            ).fetchone()["total"]
+            conversion_records = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? AND operation='contracts.request.convert'",
+                (company, user_id),
+            ).fetchone()["total"]
+        assert contract_count == 1
+        assert creation_audits == 1
+        assert conversion_records == 1
