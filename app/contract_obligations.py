@@ -152,10 +152,30 @@ def create_contract_obligation(
     if payload.reminder_date and payload.reminder_date > payload.due_date:
         raise HTTPException(422, "تاریخ یادآوری نمی‌تواند بعد از سررسید تعهد باشد")
     with connect() as db:
+        # SQLite SELECT statements do not open a write transaction. Reserve the
+        # writer before checking active renewals so two requests cannot both pass.
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         _ = authorize_company(db, actor, company_id, "specialist")
+        # PostgreSQL locks the parent contract row. Every renewal creation for
+        # this contract serializes on that row before checking active follow-ups.
         contract = _contract_for_company(db, contract_id, company_id, lock=True)
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
+        if payload.obligation_type == "renewal":
+            existing_renewal = db.execute(
+                """SELECT id FROM contract_obligations
+                   WHERE company_id=? AND contract_id=?
+                     AND obligation_type='renewal'
+                     AND status IN ('open','in_progress')
+                   ORDER BY id ASC LIMIT 1""",
+                (company_id, contract_id),
+            ).fetchone()
+            if existing_renewal is not None:
+                raise HTTPException(
+                    409,
+                    "برای این قرارداد یک پیگیری تمدید فعال وجود دارد؛ ابتدا همان تعهد را تکمیل یا تعیین‌تکلیف کنید.",
+                )
         created_by = actor["email"] if actor else "local-development"
         try:
             cursor = db.execute(
