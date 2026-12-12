@@ -1503,6 +1503,17 @@ $("#quotation-form").addEventListener("submit",async e=>{
     await loadQuotationInvitees(rfqId,d.company_id,quotationOptionsRequestId);
   }catch(err){toast(err.message)}
 });
+let pendingPurchaseOrderItemSubmission=null;
+function purchaseOrderItemIdempotencyKey(orderId,payload){
+  const fingerprint=JSON.stringify({order_id:Number(orderId),payload});
+  if(!pendingPurchaseOrderItemSubmission||pendingPurchaseOrderItemSubmission.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pendingPurchaseOrderItemSubmission={fingerprint,key:"po-item-ui-"+token};
+  }
+  return pendingPurchaseOrderItemSubmission.key;
+}
 async function loadOrderItems(){
   const company=($("#purchase-order-item-form [name=company_id]")?.value||"").trim();
   const orderId=Number($("#purchase-order-item-form [name=order_id]")?.value||0);
@@ -1516,7 +1527,12 @@ async function loadOrderItems(){
 }
 $("#refresh-order-items").addEventListener("click",loadOrderItems);
 $("#purchase-order-item-form").addEventListener("submit",async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"]');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const d=formData(form);
   const stockItemId=Number(d.stock_item_id||0)||null;
   const stockItemUnitId=Number(d.stock_item_unit_id||0)||null;
   const payload={
@@ -1527,12 +1543,19 @@ $("#purchase-order-item-form").addEventListener("submit",async e=>{
   };
   try{
     const id=Number(d.order_id);
-    const item=await request(`/api/commercial/purchase-orders/${id}/items`,{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=purchaseOrderItemIdempotencyKey(id,payload);
+    const item=await request(`/api/commercial/purchase-orders/${id}/items`,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    pendingPurchaseOrderItemSubmission=null;
     showOrderResult("قلم سفارش ثبت شد؛ مبلغ قلم: "+Number(item.line_total_minor).toLocaleString("fa-IR")+" ریال");
     $("#issue-order-form [name=company_id]").value=d.company_id;
     $("#issue-order-form [name=order_id]").value=d.order_id;
     await loadOrderItems();loadOrders();
   }catch(err){toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#purchase-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id)};
