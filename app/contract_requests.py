@@ -5,12 +5,14 @@ import re
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 from .database import connect, is_postgres
+from .idempotency import _claim_idempotency, _complete_idempotency
 from .schemas import ContractType
 
 router = APIRouter(prefix="/api/contract-requests", tags=["contract-requests"])
@@ -182,9 +184,30 @@ def _request_by_id(db, request_id: int, company_id: str, *, lock: bool = False):
 def create_contract_request(
     payload: ContractRequestCreate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
+    """Create one contract request and safely replay uncertain client retries."""
     with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        operation = "contracts.request.create"
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         created_by = actor["email"] if actor else "anonymous-development"
         cursor = db.execute(
             """INSERT INTO contract_requests(
@@ -220,9 +243,20 @@ def create_contract_request(
                 "priority": payload.priority,
             },
         )
-        return dict(db.execute(
+        result = dict(db.execute(
             "SELECT * FROM contract_requests WHERE id=?", (request_id,)
         ).fetchone())
+        replay_body = ContractRequestOut.model_validate(result).model_dump(mode="json")
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=replay_body,
+        )
+        return result
 
 
 @router.get("", response_model=list[ContractRequestOut])

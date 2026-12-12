@@ -4219,3 +4219,90 @@ def test_postgres_contract_allows_only_one_active_renewal_under_concurrency(monk
             and event["entity_id"] == str(created.json()["id"])
         ]
         assert len(creation_events) == 1
+
+
+def test_postgres_contract_request_idempotency_serializes_concurrent_same_key_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-request-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"contract-request-idem-{suffix}@example.com"
+    password = "Postgres-Contract-Request-Idempotency-2026!"
+
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            email, "Contract Request Specialist", password, company, "specialist"
+        )
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {
+            "Authorization": "Bearer " + login.json()["access_token"],
+            "Idempotency-Key": "postgres-contract-request-idem-" + suffix,
+        }
+        payload = {
+            "company_id": company,
+            "department": "فناوری اطلاعات",
+            "requester_name": "کارشناس درخواست",
+            "contract_type": "service",
+            "subject": "درخواست قرارداد خدمات پشتیبانی " + suffix,
+            "justification": "تداوم خدمت و رفع نیاز عملیاتی",
+            "proposed_counterparty_name": "شرکت خدمات نمونه",
+            "budget_reference": "BUD-1405-11",
+            "amount_minor": 1800000,
+            "currency": "irr",
+            "needed_by": "2027-02-01",
+            "priority": "high",
+            "conflict_of_interest": "not_declared",
+        }
+        barrier = Barrier(2)
+
+        def submit_same_request():
+            barrier.wait(timeout=10)
+            return client.post("/api/contract-requests", headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(submit_same_request),
+                executor.submit(submit_same_request),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            "/api/contract-requests",
+            headers=headers,
+            json={**payload, "subject": "درخواست با موضوع متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        listed = client.get(
+            f"/api/contract-requests?company_id={company}",
+            headers={"Authorization": headers["Authorization"]},
+        )
+        assert listed.status_code == 200, listed.text
+        assert len(listed.json()) == 1
+        request_id = responses[0].json()["id"]
+        with connect() as db:
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract_request' AND entity_id=?",
+                (company, request_id),
+            ).fetchone()["total"]
+            idempotency_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? AND operation='contracts.request.create'",
+                (company, user_id),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert idempotency_count == 1

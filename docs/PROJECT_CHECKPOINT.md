@@ -478,3 +478,12 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Development/pre-pilot only. ACT-013 / GO-LIVE remains NO-GO. Remaining gates include idempotency for other critical write routes, transactional outbox where external side effects require it, load/soak for 500+ users, SSO/MFA and recovery, production TLS/reverse proxy/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR, browser E2E, UAT, monitoring/runbooks and deployment rehearsal.
 - Windows Portable remains a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+
+### Candidate 064 — idempotency ثبت درخواست قرارداد — 2026-12-12
+
+- مسیر `POST /api/contract-requests` اکنون از `Idempotency-Key` اختیاری پشتیبانی می‌کند؛ عملیات در محدوده شرکت، کاربر و نوع عملیات scope شده است.
+- ثبت درخواست، شماره پیگیری CR، audit event و serialized response در یک تراکنش ذخیره می‌شوند. همان کلید/محتوا پاسخ قبلی و `Idempotency-Replayed: true` می‌دهد؛ payload متفاوت با همان کلید HTTP 409 می‌گیرد.
+- SQLite از `BEGIN IMMEDIATE` استفاده می‌کند و آزمون race هم‌زمان به suite اضافه شده است؛ آزمون concurrency متناظر PostgreSQL 16 در `tests/test_postgres_integration.py` اضافه شده است.
+- داشبورد کلید و fingerprint را per-tab در sessionStorage حفظ می‌کند تا ارسال مجدد پس از timeout/refresh تکراری ثبت نشود.
+- دامنه عمداً محدود است: start-review، decision و تبدیل درخواست به قرارداد هنوز idempotency مستقل ندارند.
+- این Candidate تا موفقیت CI جدید روی commit آن تأییدشده محسوب نمی‌شود؛ PR #90 همچنان باید بازبینی مستقل شود و GO-LIVE برابر NO-GO است.

@@ -1,8 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership
-from app.database import DB_PATH
+from app.database import DB_PATH, connect
 from app.main import app
 
 
@@ -77,6 +80,72 @@ def test_request_creation_tracking_search_and_tenant_scope():
         )
         assert other_tenant.status_code == 200
         assert other_tenant.json() == []
+
+
+def test_contract_request_creation_idempotency_replays_and_rejects_payload_mismatch():
+    with TestClient(app) as client:
+        headers = {"Idempotency-Key": "contract-request-idempotency-2026"}
+        payload = request_payload(subject="  خرید خدمات پشتیبانی  ")
+        first = client.post("/api/contract-requests", headers=headers, json=payload)
+        assert first.status_code == 201, first.text
+
+        replay = client.post(
+            "/api/contract-requests",
+            headers=headers,
+            json=request_payload(subject="خرید خدمات پشتیبانی"),
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        mismatch = client.post(
+            "/api/contract-requests",
+            headers=headers,
+            json=request_payload(subject="درخواست متفاوت"),
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        rows = client.get("/api/contract-requests?company_id=request-company")
+        assert rows.status_code == 200
+        assert len(rows.json()) == 1
+        request_id = first.json()["id"]
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_request' AND entity_id=?",
+                (request_id,),
+            ).fetchone()["total"]
+        assert audit_count == 1
+
+
+def test_contract_request_sqlite_idempotency_serializes_concurrent_same_key_requests():
+    with TestClient(app) as client:
+        headers = {"Idempotency-Key": "contract-request-sqlite-race-2026"}
+        payload = request_payload(subject="درخواست هم‌زمان قرارداد")
+        barrier = Barrier(2)
+
+        def submit_same_request():
+            barrier.wait(timeout=10)
+            return client.post("/api/contract-requests", headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(submit_same_request),
+                executor.submit(submit_same_request),
+            ]
+            responses = [future.result(timeout=20) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        rows = client.get("/api/contract-requests?company_id=request-company")
+        assert rows.status_code == 200
+        assert len(rows.json()) == 1
 
 
 def test_request_review_requires_order_and_rejection_reason():

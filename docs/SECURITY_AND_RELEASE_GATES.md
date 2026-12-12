@@ -1,33 +1,29 @@
 # Security and release gates
 
-## Current verified status — 2026-12-11 (after PR #73)
+## Current verified status — 2026-12-12, unified R3 integration candidate
 
-- Latest code merge on `main`: `d1542d73ab0681986323c82a688b34642e3094c1` (PR #73).
-- PRs #70–#72 provide transaction-scoped idempotency for stock transfer creation, supplier return creation and purchase receipt creation.
-- PR #73 adds transaction-scoped idempotency for purchase-order award/creation. Same key and payload replay the original HTTP 201 response; the same key with changed purchase-order number returns 409. The RFQ award, purchase-order row, audit events and replay response share one transaction.
-- PR-head CI #824 passed Linux, PostgreSQL 16 and Windows. The PostgreSQL integration test verifies simultaneous same-key purchase-order awards create exactly one order and return one replayed response. Windows Portable build and smoke-test passed.
-- Post-merge main CI #827 was in progress when this document was updated. Confirm all three jobs before marking the exact merge commit post-merge CI-verified.
-- Idempotency is enabled on main for stock transfers, supplier returns, purchase receipts and purchase-order awards only. RFQ creation/quotations, contract requests, amendments, assignments, and other writes are not implicitly protected.
-- **Release decision:** development/pre-pilot only. Passing CI is not security certification or approval for confidential production data.
+- Candidate branch: `integration/holding-smart-r3-combined-2026-12-12`; PR #90; source commit before this change: `fbb34d90ec5dda277426f11d0dc5fcb52ba54b2c`.
+- The unified R3 candidate CI run #892 passed Linux, PostgreSQL 16 and Windows jobs. Linux and Windows each reported 176 passed, 27 skipped and 1 warning; PostgreSQL 16 integration and Docker Compose runtime smoke passed; Windows Portable EXE build and out-of-checkout smoke passed.
+- R3 includes transaction-scoped idempotency for contract version creation, supplier creation and purchase-order item addition, plus the prior RFQ/quotation, award, issue, receipt, return and stock-transfer operations already present in the integration history.
+- Candidate 064 adds transaction-scoped idempotency for `POST /api/contract-requests`; both SQLite concurrent replay and PostgreSQL concurrent replay tests are included. The new commit must pass a new complete CI run before its result is considered verified.
+- PR #90 remains open and is not merged into `main`. The unified tree is a development/pre-pilot candidate. Do not use it with confidential live organizational data or treat passing CI as security certification.
 
 ## Open release gates
 
-1. PR #67's inventory concurrency coverage and PR #69's PostgreSQL deadlock/serialization handling are merged. PRs #70–#73 add idempotency for stock transfer creation, supplier return creation, purchase receipt creation and purchase-order award. Extend idempotency to remaining critical write routes individually with route-specific fingerprints, replay semantics, concurrency tests and RLS. Use a transactional outbox where external side effects require it; do not blindly retry non-idempotent operations.
-2. Run representative load, soak and performance tests for the expected 500+ users; CI smoke/integration jobs do not demonstrate this capacity.
-3. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
-4. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
-5. Establish independent/off-site immutable (WORM) audit retention and external chain-head anchoring.
-6. Schedule encrypted backups off-site, escrow/rotate keys and perform restore plus disaster-recovery drills.
-7. Complete independent security review, penetration testing, dependency/vulnerability review and browser E2E testing.
-8. Complete business UAT, operational runbooks, monitoring/alerting and a real installation/deployment rehearsal.
-9. If required by business scope, complete lot/batch/serial/expiry traceability, transfer approval/cancellation, in-transit custody, partial destination receipt, issue/consumption, adjustments, stocktaking, reservations and valuation.
+1. Complete an independent code and security review of PR #90 and address every finding before merge.
+2. Extend idempotency selectively to remaining high-impact state-changing operations, including contract amendments, obligation creation/assignment, review decisions, request-to-contract conversion and document/signature submission, only where the operation semantics support a stable replay response. Use route-specific payload fingerprints, transaction boundaries, RLS-aware concurrency tests and a transactional outbox where external side effects exist.
+3. Run representative load, soak and performance tests for the expected 500+ users and more than 20 companies; CI smoke/integration jobs do not demonstrate this capacity.
+4. Complete SSO/MFA, account recovery and production identity lifecycle requirements.
+5. Configure production TLS/reverse proxy, secrets management/rotation, database connection pooling and least-privilege infrastructure.
+6. Establish independent/off-site immutable (WORM) audit retention and external chain-head anchoring.
+7. Schedule encrypted backups off-site, escrow/rotate keys and perform restore plus disaster-recovery drills, including the separate encrypted document volume.
+8. Complete independent security review, penetration testing, dependency/vulnerability review and browser E2E testing.
+9. Complete business UAT, operational runbooks, monitoring/alerting and a real installation/deployment rehearsal.
+10. If required by business scope, complete lot/batch/serial/expiry traceability, transfer approval/cancellation, in-transit custody, partial destination receipt, issue/consumption, adjustments, stocktaking, reservations and valuation.
 
-## Historical status — baseline before 2026-12-10 (superseded by the latest verification above)
+## Historical status — baseline before 2026-12-10 (superseded)
 
-This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. The Windows direct-run path uses SQLite unless `DATABASE_URL` is set. Docker Compose uses PostgreSQL 16, separate bootstrap/migrator/auth-lookup/provisioner/app roles, and authentication by default.
-
-The latest fully tested application-source snapshot is commit `bcd7641df2599b519567812316e9d578a46e7210`. Documentation-only PR #12 was then merged to `main` as `6bb99d08db81dae8a15af2100303f99c6e866c7e`; CI run #47913830710 on that merge commit also passed all Linux/SQLite/Docker, Windows smoke/portable and PostgreSQL 16 jobs. Linux and Windows each reported 52 passed, 5 skipped and 1 warning on the application-source baseline; Docker Compose health and runtime API identity `holding_app` were verified; the Windows portable executable ran on the Windows CI runner. The source manifest verified 67/67 files and the Windows portable manifest verified 969/969 files. See [source CI](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47908218230), [post-merge CI](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/47913830710) and `docs/PROJECT_CHECKPOINT.md` for evidence. CI success is not a security certification or production-readiness decision.
-
+This is a development and pre-pilot codebase. It is **not approved for production or confidential organizational data**. Historical decisions and earlier CI records below this heading must be interpreted in their original date context; use the latest Candidate 064 and GitHub PR #90 records for current implementation status.
 ## Implemented security baseline
 
 - Passwords are hashed with PBKDF2-HMAC-SHA256 and per-password random salts.

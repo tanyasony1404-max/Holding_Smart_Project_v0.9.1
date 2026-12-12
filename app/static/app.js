@@ -126,12 +126,41 @@ function contractRequestPayload(data){
   if(amount!==null&&(!Number.isSafeInteger(amount)||amount<0))throw new Error("مبلغ برآوردی باید عدد صحیح و نامنفی باشد.");
   return {...data,amount_minor:amount,currency:String(data.currency||"IRR").trim().toUpperCase(),needed_by:data.needed_by||null};
 }
+const CONTRACT_REQUEST_PENDING_KEY="holdingSmart.contractRequest.pending.v1";
+let pendingContractRequestFallback=null;
+async function contractRequestIdempotencyKey(payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_REQUEST_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractRequestFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-request-ui-"+token};
+    pendingContractRequestFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_REQUEST_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractRequestIdempotencyKey(){
+  pendingContractRequestFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_REQUEST_PENDING_KEY)}catch{}
+}
 $("#contract-request-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
   try{
     const payload=contractRequestPayload(formData(form));
-    const row=await request("/api/contract-requests",{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=await contractRequestIdempotencyKey(payload);
+    const row=await request("/api/contract-requests",{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractRequestIdempotencyKey();
     $("#contract-request-result").textContent="درخواست "+row.request_number+" ثبت شد. وضعیت فعلی: ثبت‌شده برای بررسی اولیه.";
     form.reset();
     form.elements.company_id.value=payload.company_id;
