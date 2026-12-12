@@ -151,6 +151,10 @@ def test_dashboard_and_static_assets_are_served():
         assert "/api/audit?company_id=" in js.text
         assert "/items?company_id=" in js.text
         assert '/items`,{method:"POST"' in js.text
+        assert 'supplierCreateIdempotencyKey(payload)' in js.text
+        assert 'headers:{"Idempotency-Key":idempotencyKey}' in js.text
+        assert 'clearSupplierCreateIdempotencyKey()' in js.text
+        assert 'sessionStorage.setItem(SUPPLIER_CREATE_PENDING_KEY' in js.text
         assert "/purchase-orders/" in js.text
         assert "refresh-receipts" in js.text
         assert "loadReceiptAllocations" in js.text
