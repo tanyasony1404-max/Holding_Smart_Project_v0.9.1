@@ -4297,7 +4297,7 @@ def test_postgres_contract_request_idempotency_serializes_concurrent_same_key_re
             audit_count = db.execute(
                 "SELECT COUNT(*) AS total FROM audit_events "
                 "WHERE company_id=? AND entity_type='contract_request' AND entity_id=?",
-                (company, request_id),
+                (company, str(request_id)),
             ).fetchone()["total"]
             idempotency_count = db.execute(
                 "SELECT COUNT(*) AS total FROM api_idempotency_records "
