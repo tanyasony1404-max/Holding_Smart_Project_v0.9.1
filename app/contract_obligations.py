@@ -429,6 +429,22 @@ def update_contract_obligation(
         if row["status"] in {"completed", "waived"}:
             raise HTTPException(409, "تعهد مختومه قابل ویرایش نیست")
 
+        # Changing an active obligation into a renewal must obey the same
+        # one-active-renewal rule as creating a new renewal obligation.
+        if normalized.get("obligation_type") == "renewal" and row["obligation_type"] != "renewal":
+            existing_renewal = db.execute(
+                """SELECT id FROM contract_obligations
+                   WHERE company_id=? AND contract_id=? AND obligation_type='renewal'
+                     AND status IN ('open','in_progress') AND id<>?
+                   ORDER BY id ASC LIMIT 1""",
+                (company_id, contract_id, obligation_id),
+            ).fetchone()
+            if existing_renewal is not None:
+                raise HTTPException(
+                    409,
+                    "برای این قرارداد یک پیگیری تمدید فعال وجود دارد؛ ابتدا همان تعهد را تکمیل یا تعیین‌تکلیف کنید.",
+                )
+
         effective_due = normalized.get("due_date", row["due_date"])
         effective_reminder = normalized.get("reminder_date", row["reminder_date"])
         if effective_reminder and _date_value(effective_reminder) > _date_value(effective_due):
