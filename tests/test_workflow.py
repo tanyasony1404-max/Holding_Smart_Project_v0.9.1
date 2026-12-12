@@ -607,3 +607,54 @@ def test_ordinary_members_only_receive_published_template_snapshots(monkeypatch)
         )
         assert reader_unpublished_category.status_code == 200
         assert reader_unpublished_category.json() == []
+
+
+
+def test_contract_approval_history_is_append_only():
+    company = "approval-history-immutable"
+
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "APPROVAL-IMMUTABLE-001",
+            "title": "قرارداد با سابقه تأیید غیرقابل‌تغییر",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}"
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        approval = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            json={
+                "stage": "legal",
+                "approver_id": "legal-reviewer",
+                "decision": "approved",
+                "comment": "نظر اولیه بازبین حقوقی",
+            },
+        )
+        assert approval.status_code == 200, approval.text
+
+        with connect() as db:
+            with pytest.raises(Exception, match="contract approval history is immutable"):
+                db.execute(
+                    "UPDATE contract_approvals SET comment=? WHERE contract_id=?",
+                    ("نظر دستکاری‌شده", contract_id),
+                )
+
+        with connect() as db:
+            with pytest.raises(Exception, match="contract approval history is immutable"):
+                db.execute(
+                    "DELETE FROM contract_approvals WHERE contract_id=?",
+                    (contract_id,),
+                )
+
+        history = client.get(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}"
+        )
+        assert history.status_code == 200, history.text
+        assert len(history.json()) == 1
+        assert history.json()[0]["comment"] == "نظر اولیه بازبین حقوقی"
