@@ -116,6 +116,18 @@ def initialize_workflow() -> None:
             decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(contract_id, version_number, stage)
         );
+        -- Approval decisions are an append-only governance ledger. Corrections
+        -- require a new contract version and a new review cycle, not mutation.
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_approval_update
+        BEFORE UPDATE ON contract_approvals
+        BEGIN
+            SELECT RAISE(ABORT, 'contract approval history is immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_approval_delete
+        BEFORE DELETE ON contract_approvals
+        BEGIN
+            SELECT RAISE(ABORT, 'contract approval history is immutable');
+        END;
         CREATE TRIGGER IF NOT EXISTS prevent_version_after_archive
         BEFORE INSERT ON contract_versions
         WHEN (SELECT status FROM contracts WHERE id=NEW.contract_id) = 'archived'
