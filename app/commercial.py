@@ -839,6 +839,8 @@ class RfqCreate(BaseModel):
     def validate_supplier_ids(cls, values: list[int]) -> list[int]:
         if any(supplier_id <= 0 for supplier_id in values):
             raise ValueError("شناسه تأمین‌کننده باید عددی مثبت باشد")
+        if len(values) != len(set(values)):
+            raise ValueError("هر تأمین‌کننده فقط یک بار می‌تواند به استعلام اضافه شود")
         return values
 
 

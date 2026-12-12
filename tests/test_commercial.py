@@ -128,6 +128,8 @@ def test_rfq_and_quotation_text_fields_are_normalized_and_invalid_invitees_rejec
              "title": "عنوان", "supplier_ids": [0]},
             {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-NEGATIVE-ID",
              "title": "عنوان", "supplier_ids": [-4]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-DUPLICATE-ID",
+             "title": "عنوان", "supplier_ids": [supplier_id, supplier_id]},
         ):
             invalid = client.post("/api/commercial/rfqs", json=invalid_payload)
             assert invalid.status_code == 422, invalid.text
