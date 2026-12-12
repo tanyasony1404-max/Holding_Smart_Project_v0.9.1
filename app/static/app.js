@@ -152,6 +152,9 @@ function clearContractRequestIdempotencyKey(){
 $("#contract-request-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
   try{
     const payload=contractRequestPayload(formData(form));
     const idempotencyKey=await contractRequestIdempotencyKey(payload);
@@ -169,6 +172,7 @@ $("#contract-request-form").addEventListener("submit",async e=>{
     await loadContractRequests();
     toast("درخواست قرارداد ثبت شد.");
   }catch(err){$("#contract-request-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#refresh-contract-requests").addEventListener("click",loadContractRequests);
 $("#close-contract-request-detail").addEventListener("click",()=>$("#contract-request-detail-panel").classList.add("hidden"));
