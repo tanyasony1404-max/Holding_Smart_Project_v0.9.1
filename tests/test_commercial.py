@@ -594,6 +594,68 @@ def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
 
 
 
+def test_purchase_order_item_idempotency_replays_same_item_and_rejects_key_reuse():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-po-item-idem", "supplier_code": "PO-ITEM-IDEM-SUP",
+            "name": "تأمین‌کننده آزمون تکرارناپذیری قلم",
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-po-item-idem", "rfq_number": "PO-ITEM-IDEM-RFQ",
+            "title": "آزمون ثبت تکرارناپذیر قلم سفارش", "supplier_ids": [supplier["id"]],
+        }).json()
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-po-item-idem",
+            json={"supplier_id": supplier["id"], "amount_minor": 3000,
+                  "currency": "IRR", "delivery_days": 2},
+        ).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-po-item-idem", "po_number": "PO-ITEM-IDEM-PO",
+            "quotation_id": quotation["id"],
+        }).json()
+        url = f"/api/commercial/purchase-orders/{order['id']}/items"
+        headers = {"Idempotency-Key": "po-item-create-idem-0001"}
+        payload = {
+            "company_id": "co-po-item-idem", "item_number": "1",
+            "description": "قلم آزمایشی تکرارناپذیر", "quantity_milli": 1000,
+            "unit": "عدد", "unit_price_minor": 3000,
+        }
+
+        created = client.post(url, headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 201, replay.text
+        assert replay.json() == created.json()
+        assert replay.headers.get("idempotency-replayed") == "true"
+
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "quantity_milli": 2000}
+        )
+        assert mismatch.status_code == 409
+
+        items = client.get(
+            f"/api/commercial/purchase-orders/{order['id']}/items?company_id=co-po-item-idem"
+        )
+        assert items.status_code == 200
+        assert len(items.json()["items"]) == 1
+        assert items.json()["items_total_minor"] == 3000
+
+        issued = client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/issue?company_id=co-po-item-idem"
+        )
+        assert issued.status_code == 200, issued.text
+        replay_after_issue = client.post(url, headers=headers, json=payload)
+        assert replay_after_issue.status_code == 201
+        assert replay_after_issue.json() == created.json()
+        assert replay_after_issue.headers.get("idempotency-replayed") == "true"
+
+        final_items = client.get(
+            f"/api/commercial/purchase-orders/{order['id']}/items?company_id=co-po-item-idem"
+        )
+        assert final_items.status_code == 200
+        assert len(final_items.json()["items"]) == 1
+
+
 def test_rfq_invitee_register_is_company_scoped_and_marks_prior_quotations():
     with TestClient(app) as client:
         invited_a = client.post("/api/commercial/suppliers", json={
