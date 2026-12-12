@@ -594,6 +594,68 @@ def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
 
 
 
+def test_purchase_order_item_idempotency_replays_same_item_and_rejects_key_reuse():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-po-item-idem", "supplier_code": "PO-ITEM-IDEM-SUP",
+            "name": "تأمین‌کننده آزمون تکرارناپذیری قلم",
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-po-item-idem", "rfq_number": "PO-ITEM-IDEM-RFQ",
+            "title": "آزمون ثبت تکرارناپذیر قلم سفارش", "supplier_ids": [supplier["id"]],
+        }).json()
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-po-item-idem",
+            json={"supplier_id": supplier["id"], "amount_minor": 3000,
+                  "currency": "IRR", "delivery_days": 2},
+        ).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-po-item-idem", "po_number": "PO-ITEM-IDEM-PO",
+            "quotation_id": quotation["id"],
+        }).json()
+        url = f"/api/commercial/purchase-orders/{order['id']}/items"
+        headers = {"Idempotency-Key": "po-item-create-idem-0001"}
+        payload = {
+            "company_id": "co-po-item-idem", "item_number": "1",
+            "description": "قلم آزمایشی تکرارناپذیر", "quantity_milli": 1000,
+            "unit": "عدد", "unit_price_minor": 3000,
+        }
+
+        created = client.post(url, headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 201, replay.text
+        assert replay.json() == created.json()
+        assert replay.headers.get("idempotency-replayed") == "true"
+
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "quantity_milli": 2000}
+        )
+        assert mismatch.status_code == 409
+
+        items = client.get(
+            f"/api/commercial/purchase-orders/{order['id']}/items?company_id=co-po-item-idem"
+        )
+        assert items.status_code == 200
+        assert len(items.json()["items"]) == 1
+        assert items.json()["items_total_minor"] == 3000
+
+        issued = client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/issue?company_id=co-po-item-idem"
+        )
+        assert issued.status_code == 200, issued.text
+        replay_after_issue = client.post(url, headers=headers, json=payload)
+        assert replay_after_issue.status_code == 201
+        assert replay_after_issue.json() == created.json()
+        assert replay_after_issue.headers.get("idempotency-replayed") == "true"
+
+        final_items = client.get(
+            f"/api/commercial/purchase-orders/{order['id']}/items?company_id=co-po-item-idem"
+        )
+        assert final_items.status_code == 200
+        assert len(final_items.json()["items"]) == 1
+
+
 def test_rfq_invitee_register_is_company_scoped_and_marks_prior_quotations():
     with TestClient(app) as client:
         invited_a = client.post("/api/commercial/suppliers", json={
@@ -1372,3 +1434,54 @@ def test_stock_item_catalog_pagination_filters_inactive_rows_and_scopes_company(
         assert foreign.json() == []
         assert foreign.headers["x-total-count"] == "0"
         assert foreign.headers["x-has-more"] == "false"
+
+
+def test_supplier_creation_idempotency_replays_original_result_and_rejects_changed_payload():
+    with TestClient(app) as client:
+        payload = {
+            "company_id": "co-supplier-idem",
+            "supplier_code": "SUP-IDEM-001",
+            "name": "تأمین‌کننده آزمون تکرارپذیری",
+            "contact_name": "واحد فروش",
+            "email": "sales@example.test",
+            "phone": "02100000000",
+        }
+        headers = {"Idempotency-Key": "supplier-create-idempotency-0001"}
+        created = client.post("/api/commercial/suppliers", headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+
+        replayed = client.post("/api/commercial/suppliers", headers=headers, json=payload)
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == created.json()
+
+        mismatch = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={**payload, "name": "نام تغییر یافته"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        changed = client.patch(
+            f"/api/commercial/suppliers/{created.json()['id']}",
+            json={"company_id": payload["company_id"], "status": "inactive"},
+        )
+        assert changed.status_code == 200, changed.text
+        replay_after_change = client.post(
+            "/api/commercial/suppliers", headers=headers, json=payload
+        )
+        assert replay_after_change.status_code == 201, replay_after_change.text
+        assert replay_after_change.headers.get("idempotency-replayed") == "true"
+        assert replay_after_change.json() == created.json()
+
+        with connect() as db:
+            supplier_count = db.execute(
+                "SELECT COUNT(*) AS total FROM suppliers WHERE company_id=?",
+                (payload["company_id"],),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='supplier.created'",
+                (payload["company_id"],),
+            ).fetchone()["total"]
+        assert supplier_count == 1
+        assert audit_count == 1

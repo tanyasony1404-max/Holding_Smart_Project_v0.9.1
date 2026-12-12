@@ -840,19 +840,53 @@ $("#contracts-table").addEventListener("click",async e=>{
   await loadContractDocuments();
   $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
 });
+const CONTRACT_VERSION_PENDING_KEY="holdingSmart.contractVersion.pending.v1";
+let pendingContractVersionFallback=null;
+async function contractVersionIdempotencyKey(companyId,contractId,payload){
+  const fingerprintInput=JSON.stringify({company_id:companyId,contract_id:Number(contractId),payload});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_VERSION_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractVersionFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-version-ui-"+token};
+    pendingContractVersionFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_VERSION_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractVersionIdempotencyKey(){
+  pendingContractVersionFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_VERSION_PENDING_KEY)}catch{}
+}
 $("#contract-version-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
   const contractId=Number(data.contract_id);
   const payload={title:data.title,body:data.body,created_by:data.created_by||"dashboard"};
   try{
-    const version=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(data.company_id)}`,{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=await contractVersionIdempotencyKey(data.company_id,contractId,payload);
+    const version=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(data.company_id)}`,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractVersionIdempotencyKey();
     $("#contract-workflow-form [name=contract_id]").value=String(contractId);
     $("#contract-workflow-result").textContent=`نسخه ${version.version_number} ثبت شد؛ تأییدهای قبلی باطل شدند. اکنون نسخه جدید را برای بررسی ارسال کنید.`;
     toast("نسخه جدید قرارداد ثبت شد.");
     await loadContracts();
     await loadContractVersions();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 async function loadSuppliers(){const company=($("#supplier-form [name=company_id]")?.value||"company-demo").trim();try{const rows=await requestAllCommercial("/api/commercial/suppliers",company);$("#suppliers-list").innerHTML=rows.length?rows.map(x=>`<div class="list-item"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.supplier_code)} · ${escapeHtml(x.status)}</span></div>`).join(""):"<p class='muted'>تأمین‌کننده‌ای ثبت نشده است.</p>"}catch(e){toast(e.message)}}async function loadMetrics(){
   const company=(activeCompanyId||$("#contract-form [name=company_id]")?.value||"company-demo").trim();
@@ -1033,7 +1067,52 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();loadContractExpiryWatch();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
-});$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers();loadRfqSupplierOptions()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);
+});
+const SUPPLIER_CREATE_PENDING_KEY="holdingSmart.supplierCreate.pending.v1";
+let pendingSupplierCreateFallback=null;
+async function supplierCreateIdempotencyKey(payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(SUPPLIER_CREATE_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingSupplierCreateFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"supplier-create-ui-"+token};
+    pendingSupplierCreateFallback=pending;
+    try{sessionStorage.setItem(SUPPLIER_CREATE_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearSupplierCreateIdempotencyKey(){
+  pendingSupplierCreateFallback=null;
+  try{sessionStorage.removeItem(SUPPLIER_CREATE_PENDING_KEY)}catch{}
+}
+$("#supplier-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  try{
+    const payload=formData(form);
+    const idempotencyKey=await supplierCreateIdempotencyKey(payload);
+    await request("/api/commercial/suppliers",{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearSupplierCreateIdempotencyKey();
+    toast("تأمین‌کننده ثبت شد");
+    loadSuppliers();
+    loadRfqSupplierOptions();
+  }catch(err){toast(err.message)}
+  finally{if(submit)submit.disabled=false}
+});
+$("#refresh-suppliers").addEventListener("click",loadSuppliers);
 let quotationOptionsRequestId=0;
 let quotationOptionsCompanyId="";
 function resetQuotationSupplierOptions(message="ابتدا استعلام باز را انتخاب کنید."){
@@ -1503,6 +1582,31 @@ $("#quotation-form").addEventListener("submit",async e=>{
     await loadQuotationInvitees(rfqId,d.company_id,quotationOptionsRequestId);
   }catch(err){toast(err.message)}
 });
+const PURCHASE_ORDER_ITEM_PENDING_KEY="holdingSmart.purchaseOrderItem.pending.v1";
+let pendingPurchaseOrderItemFallbacks={};
+async function purchaseOrderItemIdempotencyKey(orderId,payload){
+  const storageKey=PURCHASE_ORDER_ITEM_PENDING_KEY+":"+String(Number(orderId));
+  const fingerprintInput=JSON.stringify({order_id:Number(orderId),payload});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingPurchaseOrderItemFallbacks[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"po-item-ui-"+token};
+    pendingPurchaseOrderItemFallbacks[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearPurchaseOrderItemIdempotencyKey(orderId){
+  const storageKey=PURCHASE_ORDER_ITEM_PENDING_KEY+":"+String(Number(orderId));
+  delete pendingPurchaseOrderItemFallbacks[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 async function loadOrderItems(){
   const company=($("#purchase-order-item-form [name=company_id]")?.value||"").trim();
   const orderId=Number($("#purchase-order-item-form [name=order_id]")?.value||0);
@@ -1516,7 +1620,12 @@ async function loadOrderItems(){
 }
 $("#refresh-order-items").addEventListener("click",loadOrderItems);
 $("#purchase-order-item-form").addEventListener("submit",async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"]');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const d=formData(form);
   const stockItemId=Number(d.stock_item_id||0)||null;
   const stockItemUnitId=Number(d.stock_item_unit_id||0)||null;
   const payload={
@@ -1527,12 +1636,19 @@ $("#purchase-order-item-form").addEventListener("submit",async e=>{
   };
   try{
     const id=Number(d.order_id);
-    const item=await request(`/api/commercial/purchase-orders/${id}/items`,{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=await purchaseOrderItemIdempotencyKey(id,payload);
+    const item=await request(`/api/commercial/purchase-orders/${id}/items`,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearPurchaseOrderItemIdempotencyKey(id);
     showOrderResult("قلم سفارش ثبت شد؛ مبلغ قلم: "+Number(item.line_total_minor).toLocaleString("fa-IR")+" ریال");
     $("#issue-order-form [name=company_id]").value=d.company_id;
     $("#issue-order-form [name=order_id]").value=d.order_id;
     await loadOrderItems();loadOrders();
   }catch(err){toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#purchase-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id)};
