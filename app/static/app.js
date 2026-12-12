@@ -1582,16 +1582,30 @@ $("#quotation-form").addEventListener("submit",async e=>{
     await loadQuotationInvitees(rfqId,d.company_id,quotationOptionsRequestId);
   }catch(err){toast(err.message)}
 });
-let pendingPurchaseOrderItemSubmission=null;
-function purchaseOrderItemIdempotencyKey(orderId,payload){
-  const fingerprint=JSON.stringify({order_id:Number(orderId),payload});
-  if(!pendingPurchaseOrderItemSubmission||pendingPurchaseOrderItemSubmission.fingerprint!==fingerprint){
+const PURCHASE_ORDER_ITEM_PENDING_KEY="holdingSmart.purchaseOrderItem.pending.v1";
+let pendingPurchaseOrderItemFallbacks={};
+async function purchaseOrderItemIdempotencyKey(orderId,payload){
+  const storageKey=PURCHASE_ORDER_ITEM_PENDING_KEY+":"+String(Number(orderId));
+  const fingerprintInput=JSON.stringify({order_id:Number(orderId),payload});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingPurchaseOrderItemFallbacks[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint){
     const randomBytes=new Uint8Array(24);
     crypto.getRandomValues(randomBytes);
     const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
-    pendingPurchaseOrderItemSubmission={fingerprint,key:"po-item-ui-"+token};
+    pending={fingerprint,key:"po-item-ui-"+token};
+    pendingPurchaseOrderItemFallbacks[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
   }
-  return pendingPurchaseOrderItemSubmission.key;
+  return pending.key;
+}
+function clearPurchaseOrderItemIdempotencyKey(orderId){
+  const storageKey=PURCHASE_ORDER_ITEM_PENDING_KEY+":"+String(Number(orderId));
+  delete pendingPurchaseOrderItemFallbacks[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
 }
 async function loadOrderItems(){
   const company=($("#purchase-order-item-form [name=company_id]")?.value||"").trim();
@@ -1622,13 +1636,13 @@ $("#purchase-order-item-form").addEventListener("submit",async e=>{
   };
   try{
     const id=Number(d.order_id);
-    const idempotencyKey=purchaseOrderItemIdempotencyKey(id,payload);
+    const idempotencyKey=await purchaseOrderItemIdempotencyKey(id,payload);
     const item=await request(`/api/commercial/purchase-orders/${id}/items`,{
       method:"POST",
       headers:{"Idempotency-Key":idempotencyKey},
       body:JSON.stringify(payload)
     });
-    pendingPurchaseOrderItemSubmission=null;
+    clearPurchaseOrderItemIdempotencyKey(id);
     showOrderResult("قلم سفارش ثبت شد؛ مبلغ قلم: "+Number(item.line_total_minor).toLocaleString("fa-IR")+" ریال");
     $("#issue-order-form [name=company_id]").value=d.company_id;
     $("#issue-order-form [name=order_id]").value=d.order_id;
