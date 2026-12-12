@@ -710,6 +710,18 @@ def test_contract_allows_only_one_active_renewal_follow_up_and_reopens_after_res
             "due_date": due_date,
         })
         assert payment.status_code == 201, payment.text
+        convertible = client.post(url, json={
+            "title": "گزارش قابل تبدیل به پیگیری تمدید",
+            "obligation_type": "report",
+            "due_date": due_date,
+        })
+        assert convertible.status_code == 201, convertible.text
+
+        blocked_conversion = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{convertible.json()['id']}?company_id={company}",
+            json={"obligation_type": "renewal"},
+        )
+        assert blocked_conversion.status_code == 409
 
         resolved = client.post(
             f"/api/contracts/{contract_id}/obligations/{first.json()['id']}/transition"
@@ -718,12 +730,12 @@ def test_contract_allows_only_one_active_renewal_follow_up_and_reopens_after_res
         )
         assert resolved.status_code == 200, resolved.text
 
-        reopened = client.post(url, json={
-            "title": "پیگیری تمدید مرحله بعد",
-            "obligation_type": "renewal",
-            "due_date": due_date,
-        })
-        assert reopened.status_code == 201, reopened.text
+        converted = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{convertible.json()['id']}?company_id={company}",
+            json={"obligation_type": "renewal"},
+        )
+        assert converted.status_code == 200, converted.text
+        assert converted.json()["obligation_type"] == "renewal"
 
         active_renewals = client.get(
             f"/api/contracts/{contract_id}/obligations?company_id={company}&status=open"
@@ -737,6 +749,6 @@ def test_contract_allows_only_one_active_renewal_follow_up_and_reopens_after_res
                 "WHERE company_id=? AND action='contract_obligation.created'",
                 (company,),
             ).fetchone()["total"]
-        # First renewal, one payment, and one later renewal; the rejected
-        # duplicate creates neither a row nor an audit event.
+        # One renewal, one payment and one report; the rejected duplicate
+        # creation/conversion create no extra row or audit event.
         assert total_created == 3
