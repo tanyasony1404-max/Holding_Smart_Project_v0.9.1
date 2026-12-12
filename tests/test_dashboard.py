@@ -158,6 +158,10 @@ def test_dashboard_and_static_assets_are_served():
         assert 'clearSupplierCreateIdempotencyKey()' in js.text
         assert 'sessionStorage.setItem(SUPPLIER_CREATE_PENDING_KEY' in js.text
         assert 'purchaseOrderItemIdempotencyKey(id,payload)' in js.text
+        assert 'await purchaseOrderItemIdempotencyKey(id,payload)' in js.text
+        assert 'PURCHASE_ORDER_ITEM_PENDING_KEY' in js.text
+        assert 'sessionStorage.setItem(storageKey,JSON.stringify(pending))' in js.text
+        assert 'clearPurchaseOrderItemIdempotencyKey(id)' in js.text
         assert 'headers:{"Idempotency-Key":idempotencyKey}' in js.text
         assert 'pendingPurchaseOrderItemSubmission=null' in js.text
         assert "/purchase-orders/" in js.text
