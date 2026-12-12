@@ -13,6 +13,126 @@ def setup_function():
         DB_PATH.unlink()
 
 
+def test_supplier_and_quotation_text_fields_are_normalized():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": " co-normalize ",
+            "supplier_code": " SUP-NORM ",
+            "name": "  شرکت نمونه  ",
+            "national_id": "  123456  ",
+            "contact_name": "  مدیر فروش  ",
+            "email": "  SALES@EXAMPLE.COM  ",
+            "phone": "  +98-21-555  ",
+        })
+        assert supplier.status_code == 201, supplier.text
+        supplier_data = supplier.json()
+        assert supplier_data["company_id"] == "co-normalize"
+        assert supplier_data["supplier_code"] == "SUP-NORM"
+        assert supplier_data["name"] == "شرکت نمونه"
+        assert supplier_data["national_id"] == "123456"
+        assert supplier_data["contact_name"] == "مدیر فروش"
+        assert supplier_data["email"] == "sales@example.com"
+        assert supplier_data["phone"] == "+98-21-555"
+
+        blank_name = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-normalize", "supplier_code": "SUP-BLANK", "name": "   "
+        })
+        assert blank_name.status_code == 422
+
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-normalize", "rfq_number": "RFQ-NORM",
+            "title": "استعلام آزمون استانداردسازی", "supplier_ids": [supplier_data["id"]]
+        })
+        assert rfq.status_code == 201, rfq.text
+        quote_url = (
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations"
+            "?company_id=co-normalize"
+        )
+        quote = client.post(quote_url, json={
+            "supplier_id": supplier_data["id"], "amount_minor": 5000,
+            "currency": " usd ", "delivery_days": 3,
+        })
+        assert quote.status_code == 201, quote.text
+        assert quote.json()["currency"] == "USD"
+
+        invalid_currency = client.post(quote_url, json={
+            "supplier_id": supplier_data["id"], "amount_minor": 5000,
+            "currency": "ریال", "delivery_days": 3,
+        })
+        assert invalid_currency.status_code == 422
+
+
+def test_rfq_and_quotation_text_fields_are_normalized_and_invalid_invitees_rejected():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-rfq-normalize", "supplier_code": "RFQ-NORM-SUP",
+            "name": "تأمین‌کننده آزمون استعلام",
+        })
+        assert supplier.status_code == 201, supplier.text
+        supplier_id = supplier.json()["id"]
+
+        rfq_headers = {"Idempotency-Key": "rfq-normalize-replay-2026"}
+        rfq = client.post("/api/commercial/rfqs", headers=rfq_headers, json={
+            "company_id": " co-rfq-normalize ",
+            "rfq_number": " RFQ-NORM-02 ",
+            "title": "  خرید تجهیزات اداری  ",
+            "description": "  شرح درخواست خرید  ",
+            "supplier_ids": [supplier_id],
+        })
+        assert rfq.status_code == 201, rfq.text
+        assert rfq.json()["company_id"] == "co-rfq-normalize"
+        assert rfq.json()["rfq_number"] == "RFQ-NORM-02"
+        assert rfq.json()["title"] == "خرید تجهیزات اداری"
+        assert rfq.json()["description"] == "شرح درخواست خرید"
+        rfq_replay = client.post("/api/commercial/rfqs", headers=rfq_headers, json={
+            "company_id": "co-rfq-normalize", "rfq_number": "RFQ-NORM-02",
+            "title": "خرید تجهیزات اداری", "description": "شرح درخواست خرید",
+            "supplier_ids": [supplier_id],
+        })
+        assert rfq_replay.status_code == 201, rfq_replay.text
+        assert rfq_replay.headers["idempotency-replayed"] == "true"
+        assert rfq_replay.json() == rfq.json()
+
+        quote_headers = {"Idempotency-Key": "quotation-normalize-replay-2026"}
+        quote = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-rfq-normalize",
+            headers=quote_headers,
+            json={
+                "supplier_id": supplier_id,
+                "amount_minor": 25000,
+                "currency": " eur ",
+                "delivery_days": 5,
+                "notes": "  تحویل در محل شرکت  ",
+            },
+        )
+        assert quote.status_code == 201, quote.text
+        assert quote.json()["currency"] == "EUR"
+        assert quote.json()["notes"] == "تحویل در محل شرکت"
+        quote_replay = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-rfq-normalize",
+            headers=quote_headers,
+            json={"supplier_id": supplier_id, "amount_minor": 25000,
+                  "currency": "EUR", "delivery_days": 5,
+                  "notes": "تحویل در محل شرکت"},
+        )
+        assert quote_replay.status_code == 201, quote_replay.text
+        assert quote_replay.headers["idempotency-replayed"] == "true"
+        assert quote_replay.json() == quote.json()
+
+        for invalid_payload in (
+            {"company_id": "co-rfq-normalize", "rfq_number": "   ",
+             "title": "عنوان", "supplier_ids": [supplier_id]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-BLANK-TITLE",
+             "title": "   ", "supplier_ids": [supplier_id]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-ZERO-ID",
+             "title": "عنوان", "supplier_ids": [0]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-NEGATIVE-ID",
+             "title": "عنوان", "supplier_ids": [-4]},
+        ):
+            invalid = client.post("/api/commercial/rfqs", json=invalid_payload)
+            assert invalid.status_code == 422, invalid.text
+
+
 def test_supplier_rfq_quote_comparison_and_purchase_order():
     with TestClient(app) as client:
         s1 = client.post("/api/commercial/suppliers", json={
