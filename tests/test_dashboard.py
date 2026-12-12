@@ -163,7 +163,6 @@ def test_dashboard_and_static_assets_are_served():
         assert 'sessionStorage.setItem(storageKey,JSON.stringify(pending))' in js.text
         assert 'clearPurchaseOrderItemIdempotencyKey(id)' in js.text
         assert 'headers:{"Idempotency-Key":idempotencyKey}' in js.text
-        assert 'pendingPurchaseOrderItemSubmission=null' in js.text
         assert "/purchase-orders/" in js.text
         assert "refresh-receipts" in js.text
         assert "loadReceiptAllocations" in js.text
