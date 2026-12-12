@@ -87,8 +87,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 34
-            assert migration_names[-8:] == [
+            assert len(migration_names) == 35
+            assert migration_names[-9:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
@@ -97,6 +97,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -4022,3 +4023,116 @@ def test_postgres_authenticated_account_can_change_password_and_revoke_all_sessi
             assert row["details"]["revoked_sessions"] == 2
             assert password not in str(row["details"])
             assert new_password not in str(row["details"])
+
+
+
+def test_postgres_contract_approval_history_is_append_only(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-approval-ledger-" + uuid.uuid4().hex[:12]
+    suffix = uuid.uuid4().hex[:8]
+    creator_email = f"approval-creator-{suffix}@example.com"
+    reviewer_email = f"approval-reviewer-{suffix}@example.com"
+    creator_password = "Approval-Ledger-Creator-Password-2026!"
+    reviewer_password = "Approval-Ledger-Reviewer-Password-2026!"
+
+    create_user_membership(
+        creator_email, "Approval Ledger Creator", creator_password, company, "manager"
+    )
+    reviewer_user_id = create_user_membership(
+        reviewer_email, "Approval Ledger Reviewer", reviewer_password, company, "manager"
+    )
+
+    with TestClient(app) as client:
+        creator_login = client.post(
+            "/api/auth/login",
+            json={"email": creator_email, "password": creator_password},
+        )
+        reviewer_login = client.post(
+            "/api/auth/login",
+            json={"email": reviewer_email, "password": reviewer_password},
+        )
+        assert creator_login.status_code == reviewer_login.status_code == 200
+        creator_headers = {
+            "Authorization": "Bearer " + creator_login.json()["access_token"]
+        }
+        reviewer_headers = {
+            "Authorization": "Bearer " + reviewer_login.json()["access_token"]
+        }
+
+        contract = client.post(
+            "/api/contracts",
+            headers=creator_headers,
+            json={
+                "company_id": company,
+                "contract_number": "APPROVAL-LEDGER-" + suffix,
+                "title": "قرارداد آزمون سابقه تأیید غیرقابل‌تغییر",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}",
+            headers=creator_headers,
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        approval = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=reviewer_headers,
+            json={
+                "stage": "legal",
+                "approver_id": "ignored-authenticated-attribution",
+                "decision": "approved",
+                "comment": "نظر اولیه بازبین حقوقی",
+            },
+        )
+        assert approval.status_code == 200, approval.text
+
+        # Inspect as the database administrator so PostgreSQL's row trigger is
+        # exercised independently of the runtime role's revoked DML privileges.
+        admin_url = os.environ["DATABASE_ADMIN_URL"]
+        with psycopg.connect(admin_url) as admin:
+            trigger_names = {
+                row[0]
+                for row in admin.execute(
+                    """SELECT tgname FROM pg_trigger
+                       WHERE tgrelid='public.contract_approvals'::regclass
+                         AND NOT tgisinternal"""
+                ).fetchall()
+            }
+            assert {
+                "trg_contract_approvals_prevent_update",
+                "trg_contract_approvals_prevent_delete",
+            }.issubset(trigger_names)
+            assert admin.execute(
+                "SELECT has_table_privilege('holding_app','public.contract_approvals','UPDATE')"
+            ).fetchone()[0] is False
+            assert admin.execute(
+                "SELECT has_table_privilege('holding_app','public.contract_approvals','DELETE')"
+            ).fetchone()[0] is False
+
+        with pytest.raises(psycopg.Error, match="contract approval history is immutable"):
+            with psycopg.connect(admin_url) as admin:
+                admin.execute(
+                    """UPDATE public.contract_approvals
+                       SET comment=%s WHERE contract_id=%s AND version_number=1""",
+                    ("tampered approval comment", contract_id),
+                )
+
+        with pytest.raises(psycopg.Error, match="contract approval history is immutable"):
+            with psycopg.connect(admin_url) as admin:
+                admin.execute(
+                    """DELETE FROM public.contract_approvals
+                       WHERE contract_id=%s AND version_number=1""",
+                    (contract_id,),
+                )
+
+        history = client.get(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=reviewer_headers,
+        )
+        assert history.status_code == 200, history.text
+        assert len(history.json()) == 1
+        assert history.json()[0]["comment"] == "نظر اولیه بازبین حقوقی"
+        assert history.json()[0]["approver_id"] == reviewer_email
