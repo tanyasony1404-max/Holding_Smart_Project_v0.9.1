@@ -4022,3 +4022,62 @@ def test_postgres_authenticated_account_can_change_password_and_revoke_all_sessi
             assert row["details"]["revoked_sessions"] == 2
             assert password not in str(row["details"])
             assert new_password not in str(row["details"])
+
+
+def test_postgres_contract_allows_only_one_active_renewal_under_concurrency(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-single-renewal-" + uuid.uuid4().hex[:12]
+    email = "renewal-owner-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Renewal-Guard-Password-2026!"
+    create_user_membership(email, "Renewal Guard Owner", password, company, "manager")
+
+    with TestClient(app) as client:
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "PG-RENEWAL-GUARD-001",
+            "title": "قرارداد آزمون جلوگیری از پیگیری تمدید تکراری",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        url = f"/api/contracts/{contract_id}/obligations?company_id={company}"
+        payload = {
+            "title": "پیگیری تمدید هم‌زمان",
+            "obligation_type": "renewal",
+            "due_date": (date.today() + timedelta(days=30)).isoformat(),
+        }
+        barrier = Barrier(2)
+
+        def create_renewal():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_renewal), executor.submit(create_renewal)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert sorted(response.status_code for response in responses) == [201, 409], [
+            (response.status_code, response.text) for response in responses
+        ]
+        created = next(response for response in responses if response.status_code == 201)
+        duplicate = next(response for response in responses if response.status_code == 409)
+        assert created.json()["obligation_type"] == "renewal"
+        assert "پیگیری تمدید فعال" in duplicate.json()["detail"]
+
+        register = client.get(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}&status=open",
+            headers=headers,
+        )
+        assert register.status_code == 200, register.text
+        assert len([row for row in register.json() if row["obligation_type"] == "renewal"]) == 1
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=100", headers=headers)
+        assert audit.status_code == 200, audit.text
+        creation_events = [
+            event for event in audit.json()
+            if event["action"] == "contract_obligation.created"
+            and event["entity_id"] == str(created.json()["id"])
+        ]
+        assert len(creation_events) == 1
