@@ -3846,8 +3846,8 @@ def test_postgres_rfq_creation_idempotency_serializes_concurrent_same_key_reques
             for row in register.json()
         ) == 1
         with connect() as db:
-            set_authenticated_user_context(db, reviewer_user_id)
-            _set_signed_business_context(db, company, reviewer_user_id)
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
             invitation_count = db.execute(
                 """SELECT COUNT(*) AS total FROM rfq_invitations i
                    JOIN rfqs r ON r.id=i.rfq_id
@@ -4292,8 +4292,8 @@ def test_postgres_contract_request_idempotency_serializes_concurrent_same_key_re
         assert len(listed.json()) == 1
         request_id = responses[0].json()["id"]
         with connect() as db:
-            set_authenticated_user_context(db, reviewer_user_id)
-            _set_signed_business_context(db, company, reviewer_user_id)
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
             audit_count = db.execute(
                 "SELECT COUNT(*) AS total FROM audit_events "
                 "WHERE company_id=? AND entity_type='contract_request' AND entity_id=?",
@@ -4314,6 +4314,7 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
     suffix = uuid.uuid4().hex[:8]
     author_email = f"contract-convert-author-{suffix}@example.com"
     reviewer_email = f"contract-convert-reviewer-{suffix}@example.com"
+    publisher_email = f"contract-convert-publisher-{suffix}@example.com"
     password = "Postgres-Contract-Convert-Idempotency-2026!"
 
     with TestClient(app) as client:
@@ -4323,19 +4324,29 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
         reviewer_user_id = create_user_membership(
             reviewer_email, "Contract Conversion Manager", password, company, "manager"
         )
+        create_user_membership(
+            publisher_email, "Independent Template Publisher", password, company, "senior_manager"
+        )
         author_login = client.post(
             "/api/auth/login", json={"email": author_email, "password": password}
         )
         reviewer_login = client.post(
             "/api/auth/login", json={"email": reviewer_email, "password": password}
         )
+        publisher_login = client.post(
+            "/api/auth/login", json={"email": publisher_email, "password": password}
+        )
         assert author_login.status_code == 200, author_login.text
         assert reviewer_login.status_code == 200, reviewer_login.text
+        assert publisher_login.status_code == 200, publisher_login.text
         author_headers = {
             "Authorization": "Bearer " + author_login.json()["access_token"]
         }
         headers = {
             "Authorization": "Bearer " + reviewer_login.json()["access_token"]
+        }
+        publisher_headers = {
+            "Authorization": "Bearer " + publisher_login.json()["access_token"]
         }
 
         template = client.post("/api/templates", headers=author_headers, json={
@@ -4353,12 +4364,16 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
             headers=author_headers,
         )
         assert submitted.status_code == 200, submitted.text
-        for action in ("approve", "publish"):
-            response = client.post(
-                f"/api/templates/{template_id}/{action}?company_id={company}",
-                headers=headers,
-            )
-            assert response.status_code == 200, response.text
+        approved_template = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company}",
+            headers=headers,
+        )
+        assert approved_template.status_code == 200, approved_template.text
+        published_template = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company}",
+            headers=publisher_headers,
+        )
+        assert published_template.status_code == 200, published_template.text
 
         request_payload = {
             "company_id": company,
