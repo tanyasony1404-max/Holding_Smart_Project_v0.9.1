@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import sqlite3
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.auth import create_user_membership
+from app.database import DB_PATH, connect
+from app.document_write_intents import (
+    create_or_get_document_write_intent,
+    document_request_fingerprint,
+    transition_document_write_intent,
+)
+from app.documents import EncryptedDocumentStore
+from app.main import app
+
+
+def setup_function():
+    if DB_PATH.exists():
+        DB_PATH.unlink()
+
+
+def _login(client, email, password):
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def _create_intent(client, headers, company_id, *, attach_metadata=False):
+    contract_response = client.post(
+        "/api/contracts", headers=headers,
+        json={"company_id": company_id, "contract_number": "RET-001", "title": "Retention test"},
+    )
+    assert contract_response.status_code == 201, contract_response.text
+    contract_id = contract_response.json()["id"]
+    plaintext = b"%PDF-1.7\ncleanup review object\n%%EOF"
+    digest = hashlib.sha256(plaintext).hexdigest()
+    document_id = uuid.uuid4().hex
+    object_key = f"{document_id[:2]}/{document_id}.enc"
+    created_by = "retention-test@example.com"
+    fingerprint = document_request_fingerprint(
+        company_id=company_id, contract_id=contract_id, version_number=1,
+        operation_kind="upload", plaintext_sha256=digest, size_bytes=len(plaintext),
+        media_type="application/pdf", original_filename="agreement.pdf",
+        created_by=created_by,
+    )
+    with connect() as db:
+        intent = create_or_get_document_write_intent(
+            db, company_id=company_id, contract_id=contract_id, version_number=1,
+            document_id=document_id, object_key=object_key, operation_kind="upload",
+            idempotency_key="retention-test-" + uuid.uuid4().hex[:20],
+            request_fingerprint=fingerprint, plaintext_sha256=digest,
+            size_bytes=len(plaintext), media_type="application/pdf",
+            original_filename="agreement.pdf", created_by=created_by,
+        )
+        db.commit()
+    store = EncryptedDocumentStore()
+    ciphertext_digest = store.write(
+        object_key=object_key, company_id=company_id, contract_id=contract_id,
+        version_number=1, document_id=document_id, plaintext=plaintext,
+    )
+    with connect() as db:
+        transition_document_write_intent(
+            db, intent_id=intent["id"], company_id=company_id,
+            expected_state="PREPARED", new_state="OBJECT_WRITTEN",
+            ciphertext_sha256=ciphertext_digest,
+        )
+        if attach_metadata:
+            db.execute(
+                """INSERT INTO contract_documents(
+                       id,company_id,contract_id,version_number,object_key,
+                       original_filename,media_type,size_bytes,sha256,uploaded_by,intent_id
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (document_id, company_id, contract_id, 1, object_key,
+                 "agreement.pdf", "application/pdf", len(plaintext), digest,
+                 created_by, intent["id"]),
+            )
+        transition_document_write_intent(
+            db, intent_id=intent["id"], company_id=company_id,
+            expected_state="OBJECT_WRITTEN", new_state="CLEANUP_PENDING",
+            error_code="test_contract_version_not_current",
+        )
+        db.execute(
+            "UPDATE document_write_intents SET updated_at=? WHERE id=? AND company_id=?",
+            ((datetime.now(timezone.utc) - timedelta(days=3)).isoformat(), intent["id"], company_id),
+        )
+        db.commit()
+    return {"intent": intent, "document_id": document_id, "object_key": object_key,
+            "contract_id": contract_id, "plaintext": plaintext, "digest": digest}
+
+
+def _set_policy(client, headers, company_id, days=1):
+    return client.post(
+        f"/api/companies/{company_id}/document-retention-policy", headers=headers,
+        json={"grace_period_days": days, "reason": "Approved retention grace period"},
+    )
+
+
+def test_retention_review_requires_policy_and_grace_then_holds_and_retains_without_deletion(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", base64.urlsafe_b64encode(
+        b"0123456789abcdef0123456789abcdef").decode("ascii"))
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "encrypted-store"))
+    with TestClient(app) as client:
+        create_user_membership("retention-admin@example.com", "Retention Admin",
+                               "Retention-Admin-Strong-2026", "tenant-a", "senior_manager")
+        headers = _login(client, "retention-admin@example.com", "Retention-Admin-Strong-2026")
+        created = _create_intent(client, headers, "tenant-a")
+        intent_id = created["intent"]["id"]
+
+        no_policy = client.get("/api/companies/tenant-a/document-cleanup/candidates", headers=headers)
+        assert no_policy.status_code == 200
+        record = no_policy.json()["candidates"][0]
+        assert "retention_policy_missing" in record["blockers"]
+        assert record["eligible_for_human_review"] is False
+        blocked_open = client.post(
+            f"/api/companies/tenant-a/document-cleanup/intents/{intent_id}/open-review",
+            headers=headers, json={"reason": "Review requested for orphan object"},
+        )
+        assert blocked_open.status_code == 409
+
+        policy = _set_policy(client, headers, "tenant-a", days=1)
+        assert policy.status_code == 201, policy.text
+        candidates = client.get("/api/companies/tenant-a/document-cleanup/candidates", headers=headers)
+        assert candidates.status_code == 200
+        record = candidates.json()["candidates"][0]
+        assert record["eligible_for_human_review"] is True
+        assert record["object_verified"] is True
+        assert record["metadata_reference_exists"] is False
+
+        opened = client.post(
+            f"/api/companies/tenant-a/document-cleanup/intents/{intent_id}/open-review",
+            headers=headers, json={"reason": "Review the orphaned encrypted object"},
+        )
+        assert opened.status_code == 201, opened.text
+        assert opened.json()["automatic_deletion"] is False
+
+        hold = client.post(
+            f"/api/companies/tenant-a/document-cleanup/intents/{intent_id}/decisions",
+            headers=headers, json={"action": "HOLD_PLACED", "reason": "Preserve pending legal review"},
+        )
+        assert hold.status_code == 201, hold.text
+        held = client.get("/api/companies/tenant-a/document-cleanup/candidates", headers=headers)
+        assert "review_on_hold" in held.json()["candidates"][0]["blockers"]
+
+        release = client.post(
+            f"/api/companies/tenant-a/document-cleanup/intents/{intent_id}/decisions",
+            headers=headers, json={"action": "HOLD_RELEASED", "reason": "Legal review hold was cleared"},
+        )
+        assert release.status_code == 201, release.text
+        retained = client.post(
+            f"/api/companies/tenant-a/document-cleanup/intents/{intent_id}/decisions",
+            headers=headers, json={"action": "RETAINED", "reason": "Retain the object permanently"},
+        )
+        assert retained.status_code == 201, retained.text
+        after = client.get("/api/companies/tenant-a/document-cleanup/candidates", headers=headers)
+        assert "marked_retained" in after.json()["candidates"][0]["blockers"]
+        reviews = client.get("/api/companies/tenant-a/document-cleanup/reviews", headers=headers)
+        assert reviews.status_code == 200
+        assert reviews.json()["reviews"][0]["action"] == "RETAINED"
+        assert reviews.json()["automatic_deletion"] is False
+        assert EncryptedDocumentStore().exists(created["object_key"])
+
+        with connect() as db:
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM document_cleanup_review_events")
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM document_retention_policies")
+
+
+def test_document_metadata_reference_blocks_review_and_manager_cannot_set_policy(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", base64.urlsafe_b64encode(
+        b"0123456789abcdef0123456789abcdef").decode("ascii"))
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "encrypted-store"))
+    with TestClient(app) as client:
+        create_user_membership("retention-senior@example.com", "Senior",
+                               "Senior-Strong-Password-2026", "tenant-b", "senior_manager")
+        create_user_membership("retention-manager@example.com", "Manager",
+                               "Manager-Strong-Password-2026", "tenant-b", "manager")
+        senior = _login(client, "retention-senior@example.com", "Senior-Strong-Password-2026")
+        manager = _login(client, "retention-manager@example.com", "Manager-Strong-Password-2026")
+        denied = _set_policy(client, manager, "tenant-b")
+        assert denied.status_code == 403
+
+        created = _create_intent(client, senior, "tenant-b", attach_metadata=True)
+        policy = _set_policy(client, senior, "tenant-b", days=1)
+        assert policy.status_code == 201, policy.text
+        candidates = client.get("/api/companies/tenant-b/document-cleanup/candidates", headers=senior)
+        assert candidates.status_code == 200
+        record = candidates.json()["candidates"][0]
+        assert record["metadata_reference_exists"] is True
+        assert "document_metadata_reference_exists" in record["blockers"]
+        assert record["eligible_for_human_review"] is False
+        blocked = client.post(
+            f"/api/companies/tenant-b/document-cleanup/intents/{created['intent']['id']}/open-review",
+            headers=senior, json={"reason": "Review this referenced object safely"},
+        )
+        assert blocked.status_code == 409
+        assert EncryptedDocumentStore().exists(created["object_key"])
+
+
+def test_retention_apis_are_tenant_scoped(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", base64.urlsafe_b64encode(
+        b"0123456789abcdef0123456789abcdef").decode("ascii"))
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "encrypted-store"))
+    with TestClient(app) as client:
+        create_user_membership("retention-owner@example.com", "Owner",
+                               "Owner-Strong-Password-2026", "tenant-c", "senior_manager")
+        headers = _login(client, "retention-owner@example.com", "Owner-Strong-Password-2026")
+        assert _set_policy(client, headers, "tenant-c").status_code == 201
+        denied = client.get("/api/companies/tenant-d/document-retention-policy", headers=headers)
+        assert denied.status_code == 403
