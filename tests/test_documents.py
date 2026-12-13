@@ -4,6 +4,8 @@ import base64
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
@@ -441,3 +443,42 @@ def test_generated_pdf_commit_failure_resumes_same_intent(monkeypatch, tmp_path)
     _assert_generated_document_commit_failure_resumes_same_intent(
         monkeypatch, tmp_path, document_format="pdf"
     )
+
+
+def test_encrypted_document_store_never_overwrites_an_existing_object_key(monkeypatch, tmp_path):
+    from app.documents import EncryptedDocumentStore
+
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    store = EncryptedDocumentStore()
+    document_id = "a" * 32
+    object_key = "aa/" + document_id + ".enc"
+    original = b"%PDF-1.7\\noriginal content\\n"
+    replacement = b"%PDF-1.7\\nreplacement content\\n"
+
+    first_digest = store.write(
+        object_key=object_key,
+        company_id="no-clobber-company",
+        contract_id=101,
+        version_number=1,
+        document_id=document_id,
+        plaintext=original,
+    )
+    with pytest.raises(FileExistsError):
+        store.write(
+            object_key=object_key,
+            company_id="no-clobber-company",
+            contract_id=101,
+            version_number=1,
+            document_id=document_id,
+            plaintext=replacement,
+        )
+
+    assert store.exists(object_key)
+    assert store.read(
+        object_key=object_key,
+        company_id="no-clobber-company",
+        contract_id=101,
+        version_number=1,
+        document_id=document_id,
+    ) == original
+    assert store.ciphertext_sha256(object_key) == first_digest
