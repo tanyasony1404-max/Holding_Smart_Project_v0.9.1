@@ -889,15 +889,14 @@ async def upload_contract_document(
 @router.post("/contracts/{contract_id}/documents/generate-docx", status_code=201)
 def generate_contract_docx(
     contract_id: int,
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
     actor: dict | None = Depends(current_actor_optional),
 ):
-    """Generate and encrypt a DOCX from the exact published template snapshot.
-
-    Only an unsubmitted draft can receive a generated draft document. The
-    contract's version snapshot, template snapshot and lifecycle state are
-    read-only in this operation.
-    """
+    """Generate an encrypted draft DOCX from an immutable published template snapshot."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
@@ -961,74 +960,48 @@ def generate_contract_docx(
             raise HTTPException(500, "تولید سند Word خروجی خالی ایجاد کرد")
         if len(generated) > MAX_DOCUMENT_BYTES:
             raise HTTPException(413, "حجم سند تولیدشده از سقف ۱۰ مگابایت بیشتر است")
-        if not generated.startswith(b"PK\x03\x04"):
+        if not generated.startswith(b"PK\\x03\\x04"):
             raise HTTPException(500, "ساختار فایل DOCX تولیدشده معتبر نیست")
 
-        document_id = uuid.uuid4().hex
-        object_key = f"{document_id[:2]}/{document_id}.enc"
         filename_token = re.sub(r"[^A-Za-z0-9._-]+", "_", str(contract["contract_number"]))
         filename_token = filename_token.strip("._-")[:80] or f"contract-{contract_id}"
         filename = f"HoldingSmart_{filename_token}_v{contract['current_version']}_draft.docx"
-        media_type = MIME_BY_EXTENSION[".docx"][0]
-        digest = hashlib.sha256(generated).hexdigest()
-        uploaded_by = actor["email"] if actor else "development"
-        store = EncryptedDocumentStore()
-        store.write(
-            object_key=object_key,
-            company_id=company_id,
-            contract_id=contract_id,
-            version_number=int(contract["current_version"]),
-            document_id=document_id,
-            plaintext=generated,
-        )
-        try:
-            db.execute(
-                """INSERT INTO contract_documents(
-                       id,company_id,contract_id,version_number,object_key,
-                       original_filename,media_type,size_bytes,sha256,uploaded_by
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    document_id,company_id,contract_id,int(contract["current_version"]),
-                    object_key,filename,media_type,len(generated),digest,uploaded_by,
-                ),
-            )
-            write_audit(
-                db, company_id=company_id, actor=actor,
-                entity_type="contract_document", entity_id=document_id,
-                action="contract.document_generated",
-                version_number=int(contract["current_version"]),
-                details={
-                    "contract_id": contract_id,
-                    "filename": filename,
-                    "size_bytes": len(generated),
-                    "sha256": digest,
-                    "template_id": int(template_id),
-                    "template_version": int(template_version),
-                    "format": "docx",
-                    "draft_only": True,
-                },
-            )
-            row = db.execute(
-                """SELECT id,company_id,contract_id,version_number,original_filename,
-                          media_type,size_bytes,sha256,uploaded_by,created_at
-                   FROM contract_documents WHERE id=?""",
-                (document_id,),
-            ).fetchone()
-            # Keep COMMIT inside the object-cleanup boundary. A commit-time
-            # failure after returning from this try block would otherwise leave
-            # an encrypted file with no committed metadata row.
-            db.commit()
-            return dict(row)
-        except Exception:
-            store.remove(object_key)
-            raise
+        version_number = int(contract["current_version"])
+        template_version_number = int(template_version)
 
+    metadata, intent_id, replayed = _persist_contract_document(
+        store=EncryptedDocumentStore(),
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=version_number,
+        plaintext=generated,
+        filename=filename,
+        media_type=MIME_BY_EXTENSION[".docx"][0],
+        operation_kind="generate_docx",
+        idempotency_key=idempotency_key,
+        actor=actor,
+        audit_action="contract.document_generated",
+        audit_details={
+            "template_id": int(template_id),
+            "template_version": template_version_number,
+            "format": "docx",
+            "draft_only": True,
+        },
+    )
+    response.headers["X-Document-Write-Intent"] = intent_id
+    if replayed:
+        response.headers["Idempotency-Replayed"] = "true"
+    return metadata
 
 
 @router.post("/contracts/{contract_id}/documents/generate-pdf", status_code=201)
 def generate_contract_pdf(
     contract_id: int,
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
     actor: dict | None = Depends(current_actor_optional),
 ):
     """Generate and encrypt an RTL PDF from the exact published template snapshot."""
@@ -1100,64 +1073,35 @@ def generate_contract_pdf(
         if not generated.startswith(b"%PDF-") or not generated.rstrip().endswith(b"%%EOF"):
             raise HTTPException(500, "ساختار فایل PDF تولیدشده معتبر نیست")
 
-        document_id = uuid.uuid4().hex
-        object_key = f"{document_id[:2]}/{document_id}.enc"
         filename_token = re.sub(r"[^A-Za-z0-9._-]+", "_", str(contract["contract_number"]))
         filename_token = filename_token.strip("._-")[:80] or f"contract-{contract_id}"
         filename = f"HoldingSmart_{filename_token}_v{contract['current_version']}_draft.pdf"
-        media_type = MIME_BY_EXTENSION[".pdf"][0]
-        digest = hashlib.sha256(generated).hexdigest()
-        uploaded_by = actor["email"] if actor else "development"
-        store = EncryptedDocumentStore()
-        store.write(
-            object_key=object_key,
-            company_id=company_id,
-            contract_id=contract_id,
-            version_number=int(contract["current_version"]),
-            document_id=document_id,
-            plaintext=generated,
-        )
-        try:
-            db.execute(
-                """INSERT INTO contract_documents(
-                       id,company_id,contract_id,version_number,object_key,
-                       original_filename,media_type,size_bytes,sha256,uploaded_by
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    document_id, company_id, contract_id, int(contract["current_version"]),
-                    object_key, filename, media_type, len(generated), digest, uploaded_by,
-                ),
-            )
-            write_audit(
-                db, company_id=company_id, actor=actor,
-                entity_type="contract_document", entity_id=document_id,
-                action="contract.document_generated",
-                version_number=int(contract["current_version"]),
-                details={
-                    "contract_id": contract_id,
-                    "filename": filename,
-                    "size_bytes": len(generated),
-                    "sha256": digest,
-                    "template_id": int(template_id),
-                    "template_version": int(template_version),
-                    "format": "pdf",
-                    "draft_only": True,
-                },
-            )
-            row = db.execute(
-                """SELECT id,company_id,contract_id,version_number,original_filename,
-                          media_type,size_bytes,sha256,uploaded_by,created_at
-                   FROM contract_documents WHERE id=?""",
-                (document_id,),
-            ).fetchone()
-            # Keep COMMIT inside the object-cleanup boundary. A commit-time
-            # failure after returning from this try block would otherwise leave
-            # an encrypted file with no committed metadata row.
-            db.commit()
-            return dict(row)
-        except Exception:
-            store.remove(object_key)
-            raise
+        version_number = int(contract["current_version"])
+        template_version_number = int(template_version)
+
+    metadata, intent_id, replayed = _persist_contract_document(
+        store=EncryptedDocumentStore(),
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=version_number,
+        plaintext=generated,
+        filename=filename,
+        media_type=MIME_BY_EXTENSION[".pdf"][0],
+        operation_kind="generate_pdf",
+        idempotency_key=idempotency_key,
+        actor=actor,
+        audit_action="contract.document_generated",
+        audit_details={
+            "template_id": int(template_id),
+            "template_version": template_version_number,
+            "format": "pdf",
+            "draft_only": True,
+        },
+    )
+    response.headers["X-Document-Write-Intent"] = intent_id
+    if replayed:
+        response.headers["Idempotency-Replayed"] = "true"
+    return metadata
 
 
 @router.get("/contracts/{contract_id}/documents")
