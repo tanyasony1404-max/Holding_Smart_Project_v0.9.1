@@ -26,7 +26,8 @@ def setup_function():
 
 
 def _intent_values(contract_id: int, *, key: str | None = "test-upload-key-0001"):
-    plaintext_digest = hashlib.sha256(b"contract attachment").hexdigest()
+    plaintext = b"%PDF-1.7\\ncontract attachment\\n%%EOF"
+    plaintext_digest = hashlib.sha256(plaintext).hexdigest()
     filename = "agreement.pdf"
     media_type = "application/pdf"
     created_by = "intent-test@example.com"
@@ -36,7 +37,7 @@ def _intent_values(contract_id: int, *, key: str | None = "test-upload-key-0001"
         version_number=1,
         operation_kind="upload",
         plaintext_sha256=plaintext_digest,
-        size_bytes=len(b"contract attachment"),
+        size_bytes=len(plaintext),
         media_type=media_type,
         original_filename=filename,
         created_by=created_by,
@@ -46,7 +47,7 @@ def _intent_values(contract_id: int, *, key: str | None = "test-upload-key-0001"
         "contract_id": contract_id,
         "version_number": 1,
         "document_id": "b" * 32,
-        "object_key": "aa/" + ("a" * 32) + ".enc",
+        "object_key": "bb/" + ("b" * 32) + ".enc",
         "operation_kind": "upload",
         "idempotency_key": key,
         "request_fingerprint": fingerprint,
@@ -318,3 +319,114 @@ def test_document_write_intent_ciphertext_digest_and_commit_time_are_immutable()
                     ("2099-01-01T00:00:00+00:00", intent["id"]),
                 )
             db.rollback()
+
+
+def test_supervisor_reconciler_finalizes_valid_prepared_object(monkeypatch, tmp_path):
+    from app.documents import EncryptedDocumentStore
+
+    store_root = tmp_path / "reconcile-store"
+    key = hashlib.sha256(b"reconcile document key").digest()
+    configure_document_store(monkeypatch, store_root)
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        plaintext = b"%PDF-1.7\\ncontract attachment\\n%%EOF"
+        store = EncryptedDocumentStore()
+        ciphertext_digest = store.write(
+            object_key=intent["object_key"],
+            company_id="intent-company",
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=plaintext,
+        )
+        response = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["checked"] == 1
+        assert result["counts"]["committed"] == 1
+        assert result["automatic_deletion"] is False
+
+    with connect() as db:
+        reconciled = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        row = db.execute(
+            "SELECT id,object_key,intent_id,sha256 FROM contract_documents WHERE intent_id=?",
+            (intent["id"],),
+        ).fetchone()
+        assert reconciled["state"] == "COMMITTED"
+        assert reconciled["ciphertext_sha256"] == ciphertext_digest
+        assert row is not None
+        assert row["id"] == intent["document_id"]
+        assert row["object_key"] == intent["object_key"]
+        assert row["intent_id"] == intent["id"]
+        assert row["sha256"] == intent["plaintext_sha256"]
+    assert store.exists(intent["object_key"])
+
+
+def test_supervisor_reconciler_leaves_prepared_intent_without_object_for_client_retry(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "reconcile-awaiting-store")
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        with connect() as db:
+            intent = create_or_get_document_write_intent(
+                db, **_intent_values(contract["id"])
+            )
+            db.commit()
+
+        response = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["counts"]["awaiting_object"] == 1
+
+    with connect() as db:
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        assert current["state"] == "PREPARED"
+        assert current["lease_owner"] is None
+        assert current["lease_expires_at"] is None
+
+
+def test_supervisor_reconciler_quarantines_missing_object_after_object_written(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "reconcile-missing-store")
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        with connect() as db:
+            intent = create_or_get_document_write_intent(
+                db, **_intent_values(contract["id"])
+            )
+            transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                expected_state="PREPARED",
+                new_state="OBJECT_WRITTEN",
+                ciphertext_sha256=hashlib.sha256(b"expected ciphertext").hexdigest(),
+            )
+            db.commit()
+
+        response = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["counts"]["quarantined"] == 1
+
+    with connect() as db:
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        assert current["state"] == "QUARANTINED"
+        assert current["last_error_code"] == "reconcile_written_object_missing"
