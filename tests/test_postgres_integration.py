@@ -4748,3 +4748,90 @@ def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_k
         assert approval_records == 3
         assert len(approval_actor_counts) == 3
         assert all(row[1] == 1 for row in approval_actor_counts)
+
+
+
+def test_postgres_document_write_intent_same_key_concurrent_requests_create_one_intent(
+    monkeypatch,
+):
+    """Concurrent retries must converge on one durable intent and stable document ID."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-intent-" + uuid.uuid4().hex[:12]
+    email = "intent-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Postgres-Document-Intent-Password-2026"
+    user_id = create_user_membership(
+        email, "Document Intent Test", password, company, "specialist"
+    )
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        contract = client.post(
+            "/api/contracts",
+            headers=headers,
+            json={
+                "company_id": company,
+                "contract_number": "INTENT-" + uuid.uuid4().hex[:8],
+                "title": "Concurrent durable document intent test",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = int(contract.json()["id"])
+
+    plaintext = b"one logical contract attachment"
+    plaintext_digest = hashlib.sha256(plaintext).hexdigest()
+    filename = "agreement.pdf"
+    media_type = "application/pdf"
+    operation = "upload"
+    idempotency_key = "pg-document-intent-" + uuid.uuid4().hex[:16]
+    fingerprint = hashlib.sha256(
+        (
+            f"{company}:{contract_id}:1:{operation}:{plaintext_digest}:"
+            f"{len(plaintext)}:{media_type}:{filename}:{email}"
+        ).encode("utf-8")
+    ).hexdigest()
+
+    barrier = Barrier(2)
+
+    def reserve_intent(worker_index: int):
+        with connect() as db:
+            _set_signed_business_context(db, company, user_id)
+            barrier.wait(timeout=15)
+            intent = create_or_get_document_write_intent(
+                db,
+                company_id=company,
+                contract_id=contract_id,
+                version_number=1,
+                document_id=uuid.uuid4().hex,
+                object_key=f"{uuid.uuid4().hex[:2]}/{uuid.uuid4().hex}.enc",
+                operation_kind=operation,
+                idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint,
+                plaintext_sha256=plaintext_digest,
+                size_bytes=len(plaintext),
+                media_type=media_type,
+                original_filename=filename,
+                created_by=email,
+            )
+            db.commit()
+            return intent["id"], intent["document_id"], intent["state"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(reserve_intent, (1, 2)))
+
+    assert results[0] == results[1]
+    assert results[0][2] == "PREPARED"
+
+    with connect() as db:
+        _set_signed_business_context(db, company, user_id)
+        count = db.execute(
+            """SELECT COUNT(*) AS total
+               FROM document_write_intents
+               WHERE company_id=? AND created_by=? AND operation_kind=?
+                 AND idempotency_key=?""",
+            (company, email, operation, idempotency_key),
+        ).fetchone()
+        assert int(count["total"]) == 1
