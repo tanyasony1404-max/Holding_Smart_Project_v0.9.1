@@ -1216,10 +1216,20 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
       $("#contract-workflow-result").textContent="قرارداد برای بررسی ارسال شد.";
     }else if(data.action==="archive"){
       const readiness=await fetchContractArchiveReadiness(id,companyId);
-      if(!readiness.ready){
+      const scope="archive:"+companyId+":"+id;
+      const key=await contractWorkflowIdempotencyKey(scope,{
+        company_id:companyId,contract_id:id,action:"archive",
+        current_version:Number(readiness.current_version),
+        approved_version:readiness.approved_version==null?null:Number(readiness.approved_version)
+      });
+      const alreadyArchived=readiness.blockers?.some(item=>item.code==="already_archived");
+      if(!readiness.ready&&!alreadyArchived){
         throw new Error("بایگانی انجام نشد: "+readiness.blockers.map(item=>item.message).join("؛ "));
       }
-      result=await request(`/api/contracts/${id}/transition?target=archived&company_id=${encodeURIComponent(companyId)}`,{method:"POST"});
+      result=await request(`/api/contracts/${id}/transition?target=archived&company_id=${encodeURIComponent(companyId)}`,{
+        method:"POST",headers:{"Idempotency-Key":key}
+      });
+      clearContractWorkflowIdempotencyKey(scope);
       $("#contract-workflow-result").textContent="قرارداد بایگانی شد.";
       await loadContractArchiveReadiness();
     }else{
@@ -1611,8 +1621,12 @@ function signatureEvidenceReviewActions(row,companyId=activeCompanyId){
   if(!current)return "<span>نسخه تاریخی؛ اقدام بررسی برای نسخه جاری انجام می‌شود.</span>";
   if(row.review_status==="accepted")return "—";
   if(canReviewSignatureEvidence(companyId)){
-    return "<button type='button' data-signature-review='accepted' data-evidence-id='"+escapeHtml(row.id)+"'>پذیرش</button> "+
-      "<button type='button' data-signature-review='rejected' data-evidence-id='"+escapeHtml(row.id)+"'>رد</button>";
+    return "<button type='button' data-signature-review='accepted' data-evidence-id='"+escapeHtml(row.id)+
+      "' data-evidence-version='"+Number(row.version_number)+"' data-signature-contract='"+Number(row.contract_id)+
+      "' data-signature-company='"+escapeHtml(row.company_id)+"'>پذیرش</button> "+
+      "<button type='button' data-signature-review='rejected' data-evidence-id='"+escapeHtml(row.id)+
+      "' data-evidence-version='"+Number(row.version_number)+"' data-signature-contract='"+Number(row.contract_id)+
+      "' data-signature-company='"+escapeHtml(row.company_id)+"'>رد</button>";
   }
   return "<button type='button' data-signature-login>ورود برای بررسی مستقل</button>";
 }
@@ -2617,13 +2631,23 @@ $("#archive-contract-from-readiness").addEventListener("click",async e=>{
     if(requestVersion!==contractArchiveReadinessRequestVersion ||
        !isCurrentContractArchiveReadinessSelection(company,contractId) ||
        Number(readiness.contract_id)!==contractId)return;
-    if(!readiness.ready){
+    const alreadyArchived=readiness.blockers?.some(item=>item.code==="already_archived");
+    if(!readiness.ready&&!alreadyArchived){
       renderContractArchiveReadiness(readiness);
       toast("شرایط بایگانی تغییر کرده است؛ موانع دوباره بررسی شدند.");
       return;
     }
     if(!window.confirm("آیا از بایگانی نسخه تأییدشده این قرارداد اطمینان دارید؟"))return;
-    await request("/api/contracts/"+contractId+"/transition?target=archived&company_id="+encodeURIComponent(company),{method:"POST"});
+    const archiveScope="archive:"+company+":"+contractId;
+    const archiveKey=await contractWorkflowIdempotencyKey(archiveScope,{
+      company_id:company,contract_id:contractId,action:"archive",
+      current_version:Number(readiness.current_version),
+      approved_version:readiness.approved_version==null?null:Number(readiness.approved_version)
+    });
+    await request("/api/contracts/"+contractId+"/transition?target=archived&company_id="+encodeURIComponent(company),{
+      method:"POST",headers:{"Idempotency-Key":archiveKey}
+    });
+    clearContractWorkflowIdempotencyKey(archiveScope);
     $("#contract-workflow-result").textContent="قرارداد و نسخه تأییدشده آن بایگانی شد.";
     await Promise.all([loadContractArchiveReadiness(),loadContracts(),loadContractSignatures()]);
     toast("قرارداد با موفقیت بایگانی شد.");
@@ -2661,16 +2685,27 @@ $("#contract-signatures-table").addEventListener("click",async e=>{
     return;
   }
   const form=$("#contract-signature-form");
-  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
-  const contractId=Number(form.elements.contract_id.value||0);
+  const company=(button.dataset.signatureCompany||form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(button.dataset.signatureContract||form.elements.contract_id.value||0);
+  const evidenceId=button.dataset.evidenceId;
+  const evidenceVersion=Number(button.dataset.evidenceVersion||0);
+  const note=reviewNote.trim();
+  const scope="signature-review:"+company+":"+contractId+":"+evidenceId;
+  button.disabled=true;
   try{
+    const key=await contractWorkflowIdempotencyKey(scope,{
+      company_id:company,contract_id:contractId,evidence_id:evidenceId,
+      evidence_version:evidenceVersion,decision,review_note:note
+    });
     await request(
-      `/api/contracts/${contractId}/signatures/${encodeURIComponent(button.dataset.evidenceId)}/review?company_id=${encodeURIComponent(company)}`,
-      {method:"POST",body:JSON.stringify({decision,review_note:reviewNote.trim()})}
+      `/api/contracts/${contractId}/signatures/${encodeURIComponent(evidenceId)}/review?company_id=${encodeURIComponent(company)}`,
+      {method:"POST",headers:{"Idempotency-Key":key},body:JSON.stringify({decision,review_note:note})}
     );
+    clearContractWorkflowIdempotencyKey(scope);
     await Promise.all([loadContractSignatures(),loadContractArchiveReadiness()]);
     toast("نتیجه بررسی مستقل ثبت شد.");
   }catch(err){toast(err.message)}
+  finally{button.disabled=false;}
 });
 
 $("#refresh-contract-documents").addEventListener("click",loadContractDocuments);
