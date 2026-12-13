@@ -358,6 +358,106 @@ const api = vm.runInNewContext(
         text=True,
     )
 
+
+def test_commercial_receipt_return_idempotency_helper_reuses_and_rotates_scoped_keys():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the commercial write idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const COMMERCIAL_RECEIPT_WRITE_PENDING_KEYS=");
+const end = source.indexOf('$("#receipt-form").addEventListener("submit"', start);
+assert.ok(start >= 0 && end > start, "commercial receipt/return key helpers were not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const api = vm.runInNewContext(
+  helperSource + ";({commercialReceiptWriteIdempotencyKey,clearCommercialReceiptWriteIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+
+(async()=>{
+  const receiptScope="receipt:company-a:17";
+  const receiptPayload={
+    company_id:"company-a",warehouse_id:3,receipt_number:"GRN-1",
+    amount_minor:12500,notes:"delivered",items:[{order_item_id:7,quantity_milli:1000}]
+  };
+  const receiptKey=await api.commercialReceiptWriteIdempotencyKey(receiptScope,receiptPayload);
+  assert.match(receiptKey,/^commercial-receipt-ui-[a-f0-9]{48}$/);
+  assert.equal(
+    await api.commercialReceiptWriteIdempotencyKey(receiptScope,receiptPayload),
+    receiptKey
+  );
+
+  const returnScope="return:company-a:17:21";
+  const returnPayload={
+    company_id:"company-a",return_number:"RET-1",amount_minor:250,
+    reason:"quality rejection",items:[{receipt_item_id:8,quantity_milli:200}]
+  };
+  const returnKey=await api.commercialReceiptWriteIdempotencyKey(returnScope,returnPayload);
+  assert.notEqual(returnKey,receiptKey);
+
+  const changed=await api.commercialReceiptWriteIdempotencyKey(
+    receiptScope,{...receiptPayload,notes:"changed"}
+  );
+  assert.notEqual(changed,receiptKey);
+
+  const reloaded=vm.runInNewContext(
+    helperSource + ";({commercialReceiptWriteIdempotencyKey,clearCommercialReceiptWriteIdempotencyKey})",
+    {crypto,sessionStorage,TextEncoder,Uint8Array}
+  );
+  assert.equal(
+    await reloaded.commercialReceiptWriteIdempotencyKey(
+      receiptScope,{...receiptPayload,notes:"changed"}
+    ),
+    changed,
+    "pending writes must survive reload"
+  );
+  reloaded.clearCommercialReceiptWriteIdempotencyKey(receiptScope);
+  assert.notEqual(
+    await reloaded.commercialReceiptWriteIdempotencyKey(
+      receiptScope,{...receiptPayload,notes:"changed"}
+    ),
+    changed
+  );
+  assert.equal(
+    await reloaded.commercialReceiptWriteIdempotencyKey(returnScope,returnPayload),
+    returnKey
+  );
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
 def test_dashboard_navigation_runs_against_multiple_view_elements():
     node = shutil.which("node")
     if node is None:
@@ -1038,3 +1138,22 @@ const api=vm.runInNewContext(
 })().catch(error=>{console.error(error);process.exit(1)});
 """
     subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_receipt_and_return_forms_send_scoped_idempotency_keys_and_retain_uncertain_retries():
+    script = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
+        encoding="utf-8"
+    )
+    receipt_start = script.index('$("#receipt-form").addEventListener("submit"')
+    return_start = script.index('$("#return-form").addEventListener("submit"', receipt_start)
+    refresh_start = script.index('$("#refresh-orders").addEventListener', return_start)
+    receipt_handler = script[receipt_start:return_start]
+    return_handler = script[return_start:refresh_start]
+    for handler in (receipt_handler, return_handler):
+        assert 'headers:{"Idempotency-Key":key}' in handler
+        assert "if(err.status===409&&pendingScope)" in handler
+        assert "clearCommercialReceiptWriteIdempotencyKey(pendingScope)" in handler
+        assert "finally{if(submit)submit.disabled=false}" in handler
+    assert 'const scope="receipt:"+String(d.company_id)+":"+orderId;' in receipt_handler
+    assert 'const scope="return:"+String(d.company_id)+":"+orderId+":"+receiptId;' in return_handler
+

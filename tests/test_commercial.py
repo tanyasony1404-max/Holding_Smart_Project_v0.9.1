@@ -456,6 +456,137 @@ def test_non_invited_supplier_cannot_quote():
         assert response.status_code == 403
 
 
+
+def test_purchase_receipt_and_return_writes_are_idempotent_and_replay_after_state_changes():
+    with TestClient(app) as client:
+        company = "co-receipt-return-idem"
+        warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": company, "warehouse_code": "MAIN",
+            "name": "انبار اصلی آزمون تکرارپذیری", "is_default": True,
+        })
+        assert warehouse.status_code == 201, warehouse.text
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": company, "supplier_code": "SUP-IDEM",
+            "name": "تأمین‌کننده آزمون تکرارپذیری رسید و مرجوعی",
+        })
+        assert supplier.status_code == 201, supplier.text
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": company, "rfq_number": "RFQ-IDEM-RECEIPT",
+            "title": "استعلام آزمون ثبت تکرارپذیر رسید",
+            "supplier_ids": [supplier.json()["id"]],
+        })
+        assert rfq.status_code == 201, rfq.text
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
+            json={"supplier_id": supplier.json()["id"], "amount_minor": 1000,
+                  "currency": "IRR", "delivery_days": 3},
+        )
+        assert quotation.status_code == 201, quotation.text
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": company, "po_number": "PO-IDEM-RECEIPT",
+            "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق مشخصات فنی و زمان تأمین برای آزمون تکرارپذیری",
+        })
+        assert order.status_code == 201, order.text
+        order_id = order.json()["id"]
+        item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
+            "company_id": company, "item_number": "1",
+            "description": "کالای قابل تحویل و مرجوعی",
+            "quantity_milli": 1000, "unit": "عدد", "unit_price_minor": 1000,
+        })
+        assert item.status_code == 201, item.text
+        issued = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/issue?company_id={company}"
+        )
+        assert issued.status_code == 200, issued.text
+
+        receipt_url = f"/api/commercial/purchase-orders/{order_id}/receipts"
+        receipt_payload = {
+            "company_id": company, "warehouse_id": warehouse.json()["id"],
+            "receipt_number": "GRN-IDEM-001", "amount_minor": 1000,
+            "notes": "رسید با کلید پایدار",
+            "items": [{"order_item_id": item.json()["id"], "quantity_milli": 1000}],
+        }
+        receipt_headers = {"Idempotency-Key": "purchase-receipt-ui-idempotency-0001"}
+        created_receipt = client.post(
+            receipt_url, headers=receipt_headers, json=receipt_payload
+        )
+        assert created_receipt.status_code == 201, created_receipt.text
+        receipt_id = created_receipt.json()["receipt"]["id"]
+        replayed_receipt = client.post(
+            receipt_url, headers=receipt_headers, json=receipt_payload
+        )
+        assert replayed_receipt.status_code == 201, replayed_receipt.text
+        assert replayed_receipt.headers.get("idempotency-replayed") == "true"
+        assert replayed_receipt.json() == created_receipt.json()
+        mismatch_receipt = client.post(
+            receipt_url, headers=receipt_headers,
+            json={**receipt_payload, "notes": "محتوای تغییر یافته با همان کلید"},
+        )
+        assert mismatch_receipt.status_code == 409, mismatch_receipt.text
+
+        receipt_item_id = created_receipt.json()["items"][0]["id"]
+        quality = client.patch(
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}/items/{receipt_item_id}/quality",
+            json={"company_id": company, "quality_status": "accepted",
+                  "note": "کنترل کیفیت انجام شد"},
+        )
+        assert quality.status_code == 200, quality.text
+
+        return_url = f"{receipt_url}/{receipt_id}/returns"
+        return_payload = {
+            "company_id": company, "return_number": "RET-IDEM-001",
+            "amount_minor": 200, "reason": "مرجوعی ثبت‌شده با کلید پایدار",
+            "items": [{"receipt_item_id": receipt_item_id, "quantity_milli": 200}],
+        }
+        return_headers = {"Idempotency-Key": "purchase-return-ui-idempotency-0001"}
+        created_return = client.post(
+            return_url, headers=return_headers, json=return_payload
+        )
+        assert created_return.status_code == 201, created_return.text
+        replayed_return = client.post(
+            return_url, headers=return_headers, json=return_payload
+        )
+        assert replayed_return.status_code == 201, replayed_return.text
+        assert replayed_return.headers.get("idempotency-replayed") == "true"
+        assert replayed_return.json() == created_return.json()
+        mismatch_return = client.post(
+            return_url, headers=return_headers,
+            json={**return_payload, "reason": "دلیل تغییر یافته با همان کلید"},
+        )
+        assert mismatch_return.status_code == 409, mismatch_return.text
+
+        assert client.post(
+            receipt_url, headers=receipt_headers, json=receipt_payload
+        ).json() == created_receipt.json()
+        assert client.post(
+            return_url, headers=return_headers, json=return_payload
+        ).json() == created_return.json()
+        with connect() as db:
+            receipt_count = db.execute(
+                "SELECT COUNT(*) AS total FROM purchase_order_receipts WHERE order_id=?",
+                (order_id,),
+            ).fetchone()["total"]
+            return_count = db.execute(
+                "SELECT COUNT(*) AS total FROM purchase_order_returns WHERE receipt_id=?",
+                (receipt_id,),
+            ).fetchone()["total"]
+            receipt_audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='purchase_order_receipt' AND entity_id=? "
+                "AND action='purchase_order.receipt_recorded'",
+                (company, str(receipt_id)),
+            ).fetchone()["total"]
+            return_audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='purchase_order_return' AND action='purchase_order.return_recorded'",
+                (company,),
+            ).fetchone()["total"]
+        assert receipt_count == 1
+        assert return_count == 1
+        assert receipt_audit_count == 1
+        assert return_audit_count == 1
+
 def test_partial_receipts_full_receipt_and_return_limits():
     with TestClient(app) as client:
         warehouse = client.post("/api/commercial/warehouses", json={
