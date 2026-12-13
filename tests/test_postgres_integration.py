@@ -1311,8 +1311,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 35
-            assert restored_migration_names[-9:] == [
+            assert len(restored_migration_names) == 36
+            assert restored_migration_names[-10:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
@@ -1322,6 +1322,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
                 "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1515,8 +1516,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 35
-            assert restored_migration_names[-9:] == [
+            assert len(restored_migration_names) == 36
+            assert restored_migration_names[-10:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
@@ -1526,6 +1527,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
                 "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
