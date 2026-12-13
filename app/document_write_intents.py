@@ -239,7 +239,8 @@ def claim_document_write_intent(
         if expires_at > now and current_owner != lease_owner:
             raise DocumentWriteIntentError("Document write intent is currently leased")
 
-    lease_expiry = (now + timedelta(seconds=int(lease_seconds))).isoformat()
+    lease_deadline = now + timedelta(seconds=int(lease_seconds))
+    lease_expiry = lease_deadline if is_postgres() else lease_deadline.isoformat()
     db.execute(
         """UPDATE document_write_intents
            SET lease_owner=?,lease_expires_at=?,
