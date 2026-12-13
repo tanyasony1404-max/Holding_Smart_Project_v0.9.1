@@ -90,6 +90,23 @@ BEGIN
             USING ERRCODE = 'integrity_constraint_violation';
     END IF;
 
+    IF OLD.ciphertext_sha256 IS NOT NULL
+       AND NEW.ciphertext_sha256 IS DISTINCT FROM OLD.ciphertext_sha256 THEN
+        RAISE EXCEPTION 'document write ciphertext digest is immutable once recorded'
+            USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+
+    IF OLD.committed_at IS NOT NULL
+       AND NEW.committed_at IS DISTINCT FROM OLD.committed_at THEN
+        RAISE EXCEPTION 'document write commit timestamp is immutable'
+            USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+
+    IF NEW.attempt_count < OLD.attempt_count THEN
+        RAISE EXCEPTION 'document write attempt count cannot decrease'
+            USING ERRCODE = 'check_violation';
+    END IF;
+
     IF NEW.state IS DISTINCT FROM OLD.state AND NOT (
         (OLD.state = 'PREPARED' AND NEW.state IN (
             'OBJECT_WRITTEN','CLEANUP_PENDING','QUARANTINED','FAILED'
