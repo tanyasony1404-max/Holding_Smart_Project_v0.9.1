@@ -4875,6 +4875,15 @@ def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_senio
     user_id = create_user_membership(
         email, "Document Reconcile Manager", password, company, "senior_manager"
     )
+    specialist_email = "reconcile-specialist-" + uuid.uuid4().hex[:8] + "@example.com"
+    specialist_password = "Postgres-Reconcile-Specialist-2026"
+    create_user_membership(
+        specialist_email,
+        "Document Reconcile Specialist",
+        specialist_password,
+        company,
+        "specialist",
+    )
     document_key = base64.urlsafe_b64encode(
         b"0123456789abcdef0123456789abcdef"
     ).decode("ascii")
@@ -4898,6 +4907,20 @@ def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_senio
         )
         assert contract.status_code == 201, contract.text
         contract_id = int(contract.json()["id"])
+
+        specialist_login = client.post(
+            "/api/auth/login",
+            json={"email": specialist_email, "password": specialist_password},
+        )
+        assert specialist_login.status_code == 200, specialist_login.text
+        specialist_headers = {
+            "Authorization": "Bearer " + specialist_login.json()["access_token"]
+        }
+        forbidden = client.post(
+            f"/api/companies/{company}/document-write-intents/reconcile?limit=10",
+            headers=specialist_headers,
+        )
+        assert forbidden.status_code == 403, forbidden.text
 
     plaintext = b"%PDF-1.7\\nprepared document before metadata commit\\n%%EOF"
     plaintext_digest = hashlib.sha256(plaintext).hexdigest()
