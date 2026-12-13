@@ -88,9 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 36
+            assert len(migration_names) == 37
             assert migration_names[-10:] == [
-                "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -100,6 +99,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "034_self_service_password_change.sql",
                 "035_contract_approval_history_append_only.sql",
                 "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -1321,7 +1321,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 36
+            assert len(restored_migration_names) == 37
             assert restored_migration_names[-10:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
@@ -1526,7 +1526,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 36
+            assert len(restored_migration_names) == 37
             assert restored_migration_names[-10:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
@@ -4857,7 +4857,7 @@ def test_postgres_document_write_intent_same_key_concurrent_requests_create_one_
         assert int(count["total"]) == 1
 
 
-def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_senior_manager(
+def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_service_identity(
     monkeypatch, tmp_path
 ):
     """Supervisor recovery must finalize a valid staged object under tenant RLS."""
@@ -4874,6 +4874,12 @@ def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_senio
     password = "Postgres-Reconcile-Password-2026"
     user_id = create_user_membership(
         email, "Document Reconcile Manager", password, company, "senior_manager"
+    )
+    service_email = "reconcile-service-" + uuid.uuid4().hex[:8] + "@example.com"
+    service_password = "Postgres-Reconcile-Service-Password-2026"
+    create_user_membership(
+        service_email, "Document Reconciler Service", service_password,
+        company, "document_reconciler"
     )
     specialist_email = "reconcile-specialist-" + uuid.uuid4().hex[:8] + "@example.com"
     specialist_password = "Postgres-Reconcile-Specialist-2026"
@@ -4916,6 +4922,21 @@ def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_senio
         specialist_headers = {
             "Authorization": "Bearer " + specialist_login.json()["access_token"]
         }
+        service_login = client.post(
+            "/api/auth/login",
+            json={"email": service_email, "password": service_password},
+        )
+        assert service_login.status_code == 200, service_login.text
+        service_headers = {
+            "Authorization": "Bearer " + service_login.json()["access_token"]
+        }
+        service_write = client.post(
+            "/api/contracts",
+            headers=service_headers,
+            json={"company_id": company, "contract_number": "SERVICE-DENIED",
+                  "title": "Service identity must not create contracts"},
+        )
+        assert service_write.status_code == 403, service_write.text
         forbidden = client.post(
             f"/api/companies/{company}/document-write-intents/reconcile?limit=10",
             headers=specialist_headers,
@@ -4972,7 +4993,7 @@ def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_senio
     with TestClient(app) as client:
         reconciled = client.post(
             f"/api/companies/{company}/document-write-intents/reconcile?limit=10",
-            headers=headers,
+            headers=service_headers,
         )
         assert reconciled.status_code == 200, reconciled.text
         assert reconciled.json()["counts"]["committed"] == 1

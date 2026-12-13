@@ -15,7 +15,12 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Uplo
 from fastapi.responses import Response
 
 from .audit import write_audit
-from .auth import authorize_company, current_actor_optional
+from .auth import (
+    authorize_company,
+    authorize_document_reconciliation,
+    authorize_document_write_worker,
+    current_actor_optional,
+)
 from .database import connect, is_postgres
 from .document_generation import TemplateRenderError, render_contract_docx
 from .pdf_generation import render_contract_pdf
@@ -445,7 +450,7 @@ def _release_document_intent_lease(
     """Release only this request's lease; a newer worker's lease is never cleared."""
     try:
         with connect() as db:
-            authorize_company(db, actor, company_id, "specialist")
+            authorize_document_write_worker(db, actor, company_id)
             db.execute(
                 """UPDATE document_write_intents
                    SET lease_owner=NULL,lease_expires_at=NULL,
@@ -470,7 +475,7 @@ def _read_committed_document_after_reconnect(
     """Read an uncertain final COMMIT using a fresh connection; never delete here."""
     try:
         with connect() as db:
-            authorize_company(db, actor, company_id, "specialist")
+            authorize_document_write_worker(db, actor, company_id)
             intent = get_document_write_intent(
                 db, intent_id=intent_id, company_id=company_id
             )
@@ -508,7 +513,7 @@ def _quarantine_document_intent(
 ) -> None:
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        authorize_company(db, actor, company_id, "specialist")
+        authorize_document_write_worker(db, actor, company_id)
         current = get_document_write_intent(
             db, intent_id=intent_id, company_id=company_id
         )
@@ -558,7 +563,7 @@ def _reconcile_one_document_write_intent(
     try:
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            authorize_company(db, actor, company_id, "senior_manager")
+            authorize_document_reconciliation(db, actor, company_id)
             current = get_document_write_intent(
                 db, intent_id=intent_id, company_id=company_id
             )
@@ -590,7 +595,7 @@ def _reconcile_one_document_write_intent(
         # Another live worker may own the lease, or the state may have changed.
         try:
             with connect() as db:
-                authorize_company(db, actor, company_id, "senior_manager")
+                authorize_document_reconciliation(db, actor, company_id)
                 current = get_document_write_intent(
                     db, intent_id=intent_id, company_id=company_id
                 )
@@ -672,7 +677,7 @@ def _reconcile_one_document_write_intent(
     try:
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            authorize_company(db, actor, company_id, "senior_manager")
+            authorize_document_reconciliation(db, actor, company_id)
             current = get_document_write_intent(
                 db, intent_id=intent_id, company_id=company_id, for_update=True
             )
@@ -1284,7 +1289,7 @@ def reconcile_company_document_write_intents(
     QUARANTINED outcomes require a separate reviewed retention process.
     """
     with connect() as db:
-        authorize_company(db, actor, company_id, "senior_manager")
+        authorize_document_reconciliation(db, actor, company_id)
         rows = db.execute(
             """SELECT id FROM document_write_intents
                WHERE company_id=? AND state IN ('PREPARED','OBJECT_WRITTEN')

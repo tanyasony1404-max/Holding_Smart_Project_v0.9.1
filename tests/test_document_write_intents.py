@@ -651,3 +651,112 @@ def test_supervisor_reconciler_recovers_after_commit_acknowledgement_is_lost(
         assert metadata is not None
         assert metadata["id"] == intent["document_id"]
         assert metadata["intent_id"] == intent["id"]
+
+
+def test_document_reconciler_identity_can_only_reconcile_its_assigned_company(
+    monkeypatch, tmp_path
+):
+    from app.auth import create_user_membership
+    from app.documents import EncryptedDocumentStore
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    configure_document_store(monkeypatch, tmp_path / "service-reconcile-store")
+    manager_email = "reconcile-manager@example.com"
+    manager_password = "Reconcile-Manager-Password-2026!"
+    service_email = "reconciler-service@example.com"
+    service_password = "Reconciler-Service-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            manager_email, "Reconciliation Manager", manager_password,
+            "intent-company", "senior_manager"
+        )
+        create_user_membership(
+            service_email, "Document Reconciler Service", service_password,
+            "intent-company", "document_reconciler"
+        )
+        manager_login = client.post(
+            "/api/auth/login",
+            json={"email": manager_email, "password": manager_password},
+        )
+        assert manager_login.status_code == 200, manager_login.text
+        manager_headers = {
+            "Authorization": "Bearer " + manager_login.json()["access_token"]
+        }
+        contract_response = client.post(
+            "/api/contracts",
+            headers=manager_headers,
+            json={
+                "company_id": "intent-company",
+                "contract_number": "SERVICE-RECON-001",
+                "title": "قرارداد آزمون هویت سرویس بازیابی",
+            },
+        )
+        assert contract_response.status_code == 201, contract_response.text
+        contract = contract_response.json()
+
+        service_login = client.post(
+            "/api/auth/login",
+            json={"email": service_email, "password": service_password},
+        )
+        assert service_login.status_code == 200, service_login.text
+        service_headers = {
+            "Authorization": "Bearer " + service_login.json()["access_token"]
+        }
+        denied_write = client.post(
+            "/api/contracts",
+            headers=service_headers,
+            json={
+                "company_id": "intent-company",
+                "contract_number": "SERVICE-MUST-NOT-CREATE",
+                "title": "این درخواست باید رد شود",
+            },
+        )
+        assert denied_write.status_code == 403, denied_write.text
+        denied_other_company = client.post(
+            "/api/companies/another-company/document-write-intents/reconcile?limit=10",
+            headers=service_headers,
+        )
+        assert denied_other_company.status_code == 403, denied_other_company.text
+
+        values = _intent_values(contract["id"])
+        values["created_by"] = manager_email
+        values["request_fingerprint"] = document_request_fingerprint(
+            company_id=values["company_id"],
+            contract_id=values["contract_id"],
+            version_number=values["version_number"],
+            operation_kind=values["operation_kind"],
+            plaintext_sha256=values["plaintext_sha256"],
+            size_bytes=values["size_bytes"],
+            media_type=values["media_type"],
+            original_filename=values["original_filename"],
+            created_by=manager_email,
+        )
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        plaintext = b"%PDF-1.7\\ncontract attachment\\n%%EOF"
+        store = EncryptedDocumentStore()
+        ciphertext_digest = store.write(
+            object_key=intent["object_key"],
+            company_id="intent-company",
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=plaintext,
+        )
+        result = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10",
+            headers=service_headers,
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["counts"]["committed"] == 1
+        assert result.json()["automatic_deletion"] is False
+
+    with connect() as db:
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        assert current["state"] == "COMMITTED"
+        assert current["ciphertext_sha256"] == ciphertext_digest
