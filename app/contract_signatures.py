@@ -11,13 +11,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .auth import authorize_company, current_actor_optional, require_actor
 from .audit import write_audit
 from .database import connect, is_postgres
 from .documents import EncryptedDocumentStore
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api", tags=["contract-signature-evidence"])
 ALLOWED_EVIDENCE_MEDIA_TYPES = {"application/pdf", "image/png", "image/jpeg"}
@@ -57,6 +59,16 @@ class SignatureEvidenceReview(BaseModel):
         if not value:
             raise ValueError("شرح بررسی الزامی است")
         return value
+
+
+class SignatureEvidenceReviewIdempotency(BaseModel):
+    company_id: str
+    contract_id: int
+    evidence_id: str
+    evidence_version: int
+    reviewer: str
+    decision: Literal["accepted", "rejected"]
+    review_note: str
 
 
 class SignatureEvidenceResponse(BaseModel):
@@ -569,6 +581,9 @@ def review_contract_signature_evidence(
     payload: SignatureEvidenceReview,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict[str, Any] = Depends(require_actor),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         if not is_postgres():
@@ -577,22 +592,54 @@ def review_contract_signature_evidence(
         contract = _signature_for_contract(db, company_id, contract_id, lock=True)
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+
+        # Look up immutable evidence independently of the current contract version.
+        # This permits a committed request to be replayed even after a later version
+        # is created or the contract is subsequently archived.
+        evidence = db.execute(
+            """SELECT * FROM contract_signatures
+               WHERE id=? AND company_id=? AND contract_id=?""",
+            (evidence_id, company_id, contract_id),
+        ).fetchone()
+        if evidence is None:
+            raise HTTPException(404, "مدرک امضا برای این قرارداد یافت نشد")
+        reviewer = str(actor["email"]).strip().lower()
+        operation = "contracts.signature_evidence.review"
+        fingerprint = SignatureEvidenceReviewIdempotency(
+            company_id=company_id,
+            contract_id=contract_id,
+            evidence_id=evidence_id,
+            evidence_version=int(evidence["version_number"]),
+            reviewer=reviewer,
+            decision=payload.decision,
+            review_note=payload.review_note,
+        )
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        # Lifecycle and independence checks happen after the replay check. The
+        # exact same committed request must remain replayable after downstream
+        # state changes, while a new key must still satisfy every live guard.
         if contract["archive_status"] == "archived" or contract["status"] == "archived":
             raise HTTPException(409, "برای قرارداد بایگانی‌شده بررسی مدرک امضا مجاز نیست")
         if (
             contract["status"] != "approved"
             or contract["approved_version"] != contract["current_version"]
+            or int(evidence["version_number"]) != int(contract["current_version"])
         ):
             raise HTTPException(409, "بررسی مدرک فقط برای نسخه جاریِ تأییدشده مجاز است")
-
-        evidence = db.execute(
-            """SELECT * FROM contract_signatures
-               WHERE id=? AND company_id=? AND contract_id=? AND version_number=?""",
-            (evidence_id, company_id, contract_id, contract["current_version"]),
-        ).fetchone()
-        if evidence is None:
-            raise HTTPException(404, "مدرک امضا برای نسخه جاری یافت نشد")
-        reviewer = str(actor["email"]).strip().lower()
         if reviewer == str(evidence["recorded_by"]).strip().lower():
             raise HTTPException(409, "ثبت‌کننده مدرک نمی‌تواند بررسی‌کننده همان مدرک باشد")
         review_id = uuid.uuid4().hex
@@ -644,4 +691,14 @@ def review_contract_signature_evidence(
                WHERE s.id=? AND s.company_id=? AND s.contract_id=?""",
             (review_id, evidence_id, company_id, contract_id),
         ).fetchone()
-        return dict(row)
+        result = dict(row)
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=200,
+            body=SignatureEvidenceResponse.model_validate(result),
+        )
+        return result
