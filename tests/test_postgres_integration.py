@@ -4695,7 +4695,7 @@ def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_k
                 "SELECT COUNT(*) AS total FROM public.api_idempotency_records "
                 "WHERE company_id=%s AND operation='contracts.approval.record'",
                 (company,),
-            ).fetchone()["total"]
+            ).fetchone()[0]
             approval_actor_counts = admin.execute(
                 "SELECT actor_id,COUNT(*) AS total FROM public.api_idempotency_records "
                 "WHERE company_id=%s AND operation='contracts.approval.record' "
@@ -4707,4 +4707,4 @@ def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_k
         assert submit_records == 1
         assert approval_records == 3
         assert len(approval_actor_counts) == 3
-        assert all(row["total"] == 1 for row in approval_actor_counts)
+        assert all(row[1] == 1 for row in approval_actor_counts)
