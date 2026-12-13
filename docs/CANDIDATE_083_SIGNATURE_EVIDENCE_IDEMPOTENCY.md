@@ -22,3 +22,19 @@ Date: 2026-12-13
 
 ## مرز دامنه
 این تغییر فقط ثبت شاهد امضا را پوشش می‌دهد و نه تأیید حقوقی امضا، هویت/اختیار واقعی امضاکننده یا اعتبار رمزنگاری امضای الکترونیکی. بررسی مستقل همچنان باید توسط فردی غیر از ثبت‌کننده انجام شود. بایگانی همچنان منوط به تکمیل همه مراحل تأیید و پذیرش آخرین بررسی مستقل همه شواهد امضای نسخه جاری است.
+
+
+## Verified CI result — SUCCESS (2026-12-13)
+
+Validated application-code commit: `3ef1b542daa312f2fb63cf8972347bd5812aa9a8`.
+CI: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/49119954416
+
+- Linux: 212 passed, 37 skipped, 1 warning.
+- Windows: 212 passed, 37 skipped, 1 warning.
+- PostgreSQL 16 integration: SUCCESS, including concurrent signature-evidence submission.
+- Docker images and PostgreSQL Docker Compose runtime smoke: SUCCESS.
+- Windows launcher and standalone portable EXE smoke: SUCCESS.
+- Source Manifest and extracted source archive: 153/153 verified.
+- Windows Portable SHA-256 Manifest: 1,510/1,510 entries verified with no missing files or mismatches.
+
+PR #96 remains open and unmerged; the validated code commit is not a main-branch release. GO-LIVE remains NO-GO.
