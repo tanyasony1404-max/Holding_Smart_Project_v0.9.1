@@ -858,11 +858,28 @@ def test_rfq_close_cancel_and_closed_rfq_rejects_new_quotations():
         assert listed.json()[0]["status"] == "open"
         assert listed.json()[0]["invited_supplier_count"] == 1
 
-        closed = client.post(
-            f"/api/commercial/rfqs/{rfq['id']}/close?company_id=co-rfq-state"
-        )
+        close_headers = {"Idempotency-Key": "rfq-close-replay-key-2026"}
+        close_url = f"/api/commercial/rfqs/{rfq['id']}/close?company_id=co-rfq-state"
+        closed = client.post(close_url, headers=close_headers)
         assert closed.status_code == 200
         assert closed.json()["status"] == "closed"
+        closed_replay = client.post(close_url, headers=close_headers)
+        assert closed_replay.status_code == 200
+        assert closed_replay.json() == closed.json()
+        assert closed_replay.headers.get("idempotency-replayed") == "true"
+
+        # The same key cannot silently close a different RFQ in the same tenant.
+        second_rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-rfq-state", "rfq_number": "STATE-RFQ-SECOND",
+            "title": "استعلام دوم برای کنترل دامنه کلید",
+            "supplier_ids": [supplier["id"]],
+        })
+        assert second_rfq.status_code == 201, second_rfq.text
+        mismatched_target = client.post(
+            f"/api/commercial/rfqs/{second_rfq.json()['id']}/close?company_id=co-rfq-state",
+            headers=close_headers,
+        )
+        assert mismatched_target.status_code == 409
 
         blocked_quote = client.post(
             f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-rfq-state",
@@ -873,19 +890,23 @@ def test_rfq_close_cancel_and_closed_rfq_rejects_new_quotations():
         )
         assert blocked_quote.status_code == 409
 
-        cancelled = client.post(
-            f"/api/commercial/rfqs/{rfq['id']}/cancel?company_id=co-rfq-state"
-        )
+        cancel_headers = {"Idempotency-Key": "rfq-cancel-replay-key-2026"}
+        cancel_url = f"/api/commercial/rfqs/{rfq['id']}/cancel?company_id=co-rfq-state"
+        cancelled = client.post(cancel_url, headers=cancel_headers)
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "cancelled"
+        cancelled_replay = client.post(cancel_url, headers=cancel_headers)
+        assert cancelled_replay.status_code == 200
+        assert cancelled_replay.json() == cancelled.json()
+        assert cancelled_replay.headers.get("idempotency-replayed") == "true"
 
-        repeated_cancel = client.post(
-            f"/api/commercial/rfqs/{rfq['id']}/cancel?company_id=co-rfq-state"
-        )
+        repeated_cancel = client.post(cancel_url)
         assert repeated_cancel.status_code == 409
 
         final_list = client.get("/api/commercial/rfqs?company_id=co-rfq-state")
-        assert final_list.json()[0]["status"] == "cancelled"
+        final_rows = {row["id"]: row for row in final_list.json()}
+        assert final_rows[rfq["id"]]["status"] == "cancelled"
+        assert final_rows[second_rfq.json()["id"]]["status"] == "open"
 
 
 def test_rfq_response_deadline_is_inclusive_and_blocks_late_quotations():
