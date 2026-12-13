@@ -1,0 +1,250 @@
+"""Durable lifecycle primitives for encrypted contract document writes.
+
+This module deliberately contains only database state operations. The document
+HTTP handlers are wired to these primitives in the next implementation slice;
+until then the ledger is schema- and test-covered but not a recovery worker.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from typing import Any
+
+INTENT_STATES = frozenset({
+    "PREPARED",
+    "OBJECT_WRITTEN",
+    "COMMITTED",
+    "CLEANUP_PENDING",
+    "QUARANTINED",
+    "FAILED",
+})
+
+ALLOWED_TRANSITIONS = {
+    "PREPARED": frozenset({"OBJECT_WRITTEN", "CLEANUP_PENDING", "QUARANTINED", "FAILED"}),
+    "OBJECT_WRITTEN": frozenset({"COMMITTED", "CLEANUP_PENDING", "QUARANTINED", "FAILED"}),
+    "CLEANUP_PENDING": frozenset({"FAILED", "QUARANTINED"}),
+    "COMMITTED": frozenset(),
+    "QUARANTINED": frozenset(),
+    "FAILED": frozenset(),
+}
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_OBJECT_KEY_RE = re.compile(r"^[a-f0-9]{2}/[a-f0-9]{32}\\.enc$")
+
+
+class DocumentWriteIntentError(RuntimeError):
+    """Base error for a document write intent operation."""
+
+
+class DocumentWriteIntentNotFound(DocumentWriteIntentError):
+    """The intent is not visible in the specified tenant."""
+
+
+class InvalidDocumentWriteIntentTransition(DocumentWriteIntentError):
+    """A requested state transition is not permitted."""
+
+
+class IdempotencyFingerprintMismatch(DocumentWriteIntentError):
+    """An idempotency key was reused with a different logical payload."""
+
+
+def document_request_fingerprint(
+    *,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    operation_kind: str,
+    plaintext_sha256: str,
+    size_bytes: int,
+    media_type: str,
+    original_filename: str,
+    created_by: str,
+) -> str:
+    """Return a stable fingerprint over the logical write, not encrypted bytes."""
+    if not _SHA256_RE.fullmatch(plaintext_sha256):
+        raise ValueError("plaintext_sha256 must be a lowercase SHA-256 digest")
+    if operation_kind not in {"upload", "generate_docx", "generate_pdf"}:
+        raise ValueError("Unsupported document write operation")
+    canonical = {
+        "company_id": company_id,
+        "contract_id": int(contract_id),
+        "version_number": int(version_number),
+        "operation_kind": operation_kind,
+        "plaintext_sha256": plaintext_sha256,
+        "size_bytes": int(size_bytes),
+        "media_type": media_type,
+        "original_filename": original_filename,
+        "created_by": created_by,
+    }
+    encoded = json.dumps(
+        canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def get_document_write_intent(db, *, intent_id: str, company_id: str):
+    """Read an intent only through the specified tenant scope."""
+    row = db.execute(
+        """SELECT id,company_id,contract_id,version_number,document_id,object_key,
+                  operation_kind,idempotency_key,request_fingerprint,plaintext_sha256,
+                  ciphertext_sha256,size_bytes,media_type,original_filename,created_by,
+                  state,lease_owner,lease_expires_at,attempt_count,next_attempt_at,
+                  last_error_code,created_at,updated_at,committed_at
+           FROM document_write_intents
+           WHERE id=? AND company_id=?""",
+        (intent_id, company_id),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def create_or_get_document_write_intent(
+    db,
+    *,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    document_id: str,
+    object_key: str,
+    operation_kind: str,
+    idempotency_key: str | None,
+    request_fingerprint: str,
+    plaintext_sha256: str,
+    size_bytes: int,
+    media_type: str,
+    original_filename: str,
+    created_by: str,
+    intent_id: str | None = None,
+) -> dict[str, Any]:
+    """Create PREPARED state, or return an identical prior intent for the same key.
+
+    The caller owns the transaction and must commit the row before writing the
+    encrypted object. A conflicting key/payload is never silently reused.
+    """
+    if not _SHA256_RE.fullmatch(request_fingerprint):
+        raise ValueError("request_fingerprint must be a lowercase SHA-256 digest")
+    if not _SHA256_RE.fullmatch(plaintext_sha256):
+        raise ValueError("plaintext_sha256 must be a lowercase SHA-256 digest")
+    if not _OBJECT_KEY_RE.fullmatch(object_key):
+        raise ValueError("object_key is not a server-generated document key")
+    if operation_kind not in {"upload", "generate_docx", "generate_pdf"}:
+        raise ValueError("Unsupported document write operation")
+    if int(size_bytes) <= 0 or int(size_bytes) > 10 * 1024 * 1024:
+        raise ValueError("Document size is outside the configured limit")
+
+    if idempotency_key is not None:
+        existing = db.execute(
+            """SELECT id,request_fingerprint FROM document_write_intents
+               WHERE company_id=? AND created_by=? AND operation_kind=?
+                 AND idempotency_key=?""",
+            (company_id, created_by, operation_kind, idempotency_key),
+        ).fetchone()
+        if existing is not None:
+            if existing["request_fingerprint"] != request_fingerprint:
+                raise IdempotencyFingerprintMismatch(
+                    "The document idempotency key was used with a different payload"
+                )
+            row = get_document_write_intent(
+                db, intent_id=existing["id"], company_id=company_id
+            )
+            if row is None:
+                raise DocumentWriteIntentNotFound("Existing document intent is not visible")
+            return row
+
+    intent_id = intent_id or uuid.uuid4().hex
+    db.execute(
+        """INSERT INTO document_write_intents(
+               id,company_id,contract_id,version_number,document_id,object_key,
+               operation_kind,idempotency_key,request_fingerprint,plaintext_sha256,
+               size_bytes,media_type,original_filename,created_by,state
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'PREPARED')""",
+        (
+            intent_id, company_id, int(contract_id), int(version_number),
+            document_id, object_key, operation_kind, idempotency_key,
+            request_fingerprint, plaintext_sha256, int(size_bytes),
+            media_type, original_filename, created_by,
+        ),
+    )
+    row = get_document_write_intent(db, intent_id=intent_id, company_id=company_id)
+    if row is None:
+        raise DocumentWriteIntentNotFound("New document intent could not be read")
+    return row
+
+
+def transition_document_write_intent(
+    db,
+    *,
+    intent_id: str,
+    company_id: str,
+    expected_state: str,
+    new_state: str,
+    ciphertext_sha256: str | None = None,
+    error_code: str | None = None,
+    lease_owner: str | None = None,
+    lease_expires_at: str | None = None,
+    increment_attempt: bool = False,
+) -> dict[str, Any]:
+    """Perform a compare-and-set state transition inside the caller's transaction.
+
+    Repeating the exact target state is idempotent. Identity fields are never
+    changed here; PostgreSQL additionally enforces that rule with a trigger.
+    """
+    if expected_state not in INTENT_STATES or new_state not in INTENT_STATES:
+        raise ValueError("Unknown document write intent state")
+    if new_state not in ALLOWED_TRANSITIONS[expected_state]:
+        raise InvalidDocumentWriteIntentTransition(
+            f"Transition {expected_state} -> {new_state} is not permitted"
+        )
+    if new_state == "OBJECT_WRITTEN":
+        if ciphertext_sha256 is None or not _SHA256_RE.fullmatch(ciphertext_sha256):
+            raise ValueError("OBJECT_WRITTEN requires a lowercase ciphertext SHA-256 digest")
+    if error_code is not None and not re.fullmatch(r"[a-z0-9_.-]{1,64}", error_code):
+        raise ValueError("error_code must be a short non-sensitive machine code")
+
+    current = get_document_write_intent(
+        db, intent_id=intent_id, company_id=company_id
+    )
+    if current is None:
+        raise DocumentWriteIntentNotFound("Document write intent was not found")
+    if current["state"] == new_state:
+        if (
+            new_state == "OBJECT_WRITTEN"
+            and current["ciphertext_sha256"] != ciphertext_sha256
+        ):
+            raise InvalidDocumentWriteIntentTransition(
+                "An already-written intent cannot change its ciphertext digest"
+            )
+        return current
+    if current["state"] != expected_state:
+        raise InvalidDocumentWriteIntentTransition(
+            f"Expected {expected_state}; current state is {current['state']}"
+        )
+
+    db.execute(
+        """UPDATE document_write_intents
+           SET state=?,
+               ciphertext_sha256=COALESCE(?,ciphertext_sha256),
+               last_error_code=?,
+               lease_owner=?,
+               lease_expires_at=?,
+               attempt_count=attempt_count + ?,
+               committed_at=CASE WHEN ?='COMMITTED'
+                                 THEN COALESCE(committed_at,CURRENT_TIMESTAMP)
+                                 ELSE committed_at END,
+               updated_at=CURRENT_TIMESTAMP
+           WHERE id=? AND company_id=? AND state=?""",
+        (
+            new_state, ciphertext_sha256, error_code, lease_owner,
+            lease_expires_at, 1 if increment_attempt else 0,
+            new_state, intent_id, company_id, expected_state,
+        ),
+    )
+    updated = get_document_write_intent(
+        db, intent_id=intent_id, company_id=company_id
+    )
+    if updated is None or updated["state"] != new_state:
+        raise InvalidDocumentWriteIntentTransition(
+            "Document write intent changed concurrently; reload before retrying"
+        )
+    return updated
