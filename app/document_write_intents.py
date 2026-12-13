@@ -130,35 +130,22 @@ def create_or_get_document_write_intent(
         raise ValueError("object_key is not a server-generated document key")
     if operation_kind not in {"upload", "generate_docx", "generate_pdf"}:
         raise ValueError("Unsupported document write operation")
+    if idempotency_key is not None and not re.fullmatch(
+        r"[A-Za-z0-9._~:-]{16,128}", idempotency_key
+    ):
+        raise ValueError("idempotency_key must contain 16-128 allowed ASCII characters")
     if int(size_bytes) <= 0 or int(size_bytes) > 10 * 1024 * 1024:
         raise ValueError("Document size is outside the configured limit")
 
-    if idempotency_key is not None:
-        existing = db.execute(
-            """SELECT id,request_fingerprint FROM document_write_intents
-               WHERE company_id=? AND created_by=? AND operation_kind=?
-                 AND idempotency_key=?""",
-            (company_id, created_by, operation_kind, idempotency_key),
-        ).fetchone()
-        if existing is not None:
-            if existing["request_fingerprint"] != request_fingerprint:
-                raise IdempotencyFingerprintMismatch(
-                    "The document idempotency key was used with a different payload"
-                )
-            row = get_document_write_intent(
-                db, intent_id=existing["id"], company_id=company_id
-            )
-            if row is None:
-                raise DocumentWriteIntentNotFound("Existing document intent is not visible")
-            return row
-
     intent_id = intent_id or uuid.uuid4().hex
-    db.execute(
+    inserted = db.execute(
         """INSERT INTO document_write_intents(
                id,company_id,contract_id,version_number,document_id,object_key,
                operation_kind,idempotency_key,request_fingerprint,plaintext_sha256,
                size_bytes,media_type,original_filename,created_by,state
-           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'PREPARED')""",
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'PREPARED')
+           ON CONFLICT(company_id,created_by,operation_kind,idempotency_key)
+           DO NOTHING""",
         (
             intent_id, company_id, int(contract_id), int(version_number),
             document_id, object_key, operation_kind, idempotency_key,
@@ -166,9 +153,39 @@ def create_or_get_document_write_intent(
             media_type, original_filename, created_by,
         ),
     )
-    row = get_document_write_intent(db, intent_id=intent_id, company_id=company_id)
+    if inserted.rowcount == 1:
+        row = get_document_write_intent(
+            db, intent_id=intent_id, company_id=company_id
+        )
+        if row is None:
+            raise DocumentWriteIntentNotFound("New document intent could not be read")
+        return row
+
+    # INSERT ... ON CONFLICT serializes concurrent retries on the unique key.
+    # A caller with no idempotency key cannot reach this conflict target for an
+    # identical request; any remaining conflict is an actual identity collision.
+    if idempotency_key is None:
+        raise DocumentWriteIntentError("A document write intent identity already exists")
+
+    existing = db.execute(
+        """SELECT id,request_fingerprint FROM document_write_intents
+           WHERE company_id=? AND created_by=? AND operation_kind=?
+             AND idempotency_key=?""",
+        (company_id, created_by, operation_kind, idempotency_key),
+    ).fetchone()
+    if existing is None:
+        raise DocumentWriteIntentNotFound(
+            "The idempotent document write intent could not be loaded after conflict"
+        )
+    if existing["request_fingerprint"] != request_fingerprint:
+        raise IdempotencyFingerprintMismatch(
+            "The document idempotency key was used with a different payload"
+        )
+    row = get_document_write_intent(
+        db, intent_id=existing["id"], company_id=company_id
+    )
     if row is None:
-        raise DocumentWriteIntentNotFound("New document intent could not be read")
+        raise DocumentWriteIntentNotFound("Existing document intent is not visible")
     return row
 
 
