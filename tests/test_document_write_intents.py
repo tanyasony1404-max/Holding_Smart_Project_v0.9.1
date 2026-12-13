@@ -550,3 +550,46 @@ def test_supervisor_reconciler_quarantines_missing_object_after_object_written(
         )
         assert current["state"] == "QUARANTINED"
         assert current["last_error_code"] == "reconcile_written_object_missing"
+
+
+def test_supervisor_reconciler_quarantines_plaintext_hash_mismatch_without_deleting_object(
+    monkeypatch, tmp_path
+):
+    from app.documents import EncryptedDocumentStore
+
+    store_root = tmp_path / "reconcile-mismatch-store"
+    configure_document_store(monkeypatch, store_root)
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        store = EncryptedDocumentStore()
+        store.write(
+            object_key=intent["object_key"],
+            company_id="intent-company",
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=b"%PDF-1.7\\nDIFFERENT payload\\n%%EOF",
+        )
+        response = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["counts"]["quarantined"] == 1
+
+    with connect() as db:
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        metadata_count = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE intent_id=?",
+            (intent["id"],),
+        ).fetchone()["total"]
+        assert current["state"] == "QUARANTINED"
+        assert current["last_error_code"] == "reconcile_plaintext_hash_mismatch"
+        assert metadata_count == 0
+    assert store.exists(intent["object_key"])
