@@ -4797,7 +4797,10 @@ def test_postgres_document_write_intent_same_key_concurrent_requests_create_one_
     media_type = "application/pdf"
     operation = "upload"
     idempotency_key = "pg-document-intent-" + uuid.uuid4().hex[:16]
-    from app.document_write_intents import document_request_fingerprint
+    from app.document_write_intents import (
+        create_or_get_document_write_intent,
+        document_request_fingerprint,
+    )
 
     fingerprint = document_request_fingerprint(
         company_id=company,
