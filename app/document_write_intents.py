@@ -87,7 +87,9 @@ def document_request_fingerprint(
     return hashlib.sha256(encoded).hexdigest()
 
 
-def get_document_write_intent(db, *, intent_id: str, company_id: str):
+def get_document_write_intent(
+    db, *, intent_id: str, company_id: str, for_update: bool = False
+):
     """Read an intent only through the specified tenant scope."""
     row = db.execute(
         """SELECT id,company_id,contract_id,version_number,document_id,object_key,
@@ -96,7 +98,8 @@ def get_document_write_intent(db, *, intent_id: str, company_id: str):
                   state,lease_owner,lease_expires_at,attempt_count,next_attempt_at,
                   last_error_code,created_at,updated_at,committed_at
            FROM document_write_intents
-           WHERE id=? AND company_id=?""",
+           WHERE id=? AND company_id=?"""
+        + (" FOR UPDATE" if for_update and is_postgres() else ""),
         (intent_id, company_id),
     ).fetchone()
     return dict(row) if row is not None else None
@@ -266,6 +269,7 @@ def transition_document_write_intent(
     lease_owner: str | None = None,
     lease_expires_at: str | None = None,
     increment_attempt: bool = False,
+    expected_lease_owner: str | None = None,
 ) -> dict[str, Any]:
     """Perform a compare-and-set state transition inside the caller's transaction.
 
@@ -288,10 +292,26 @@ def transition_document_write_intent(
         raise ValueError("error_code must be a short non-sensitive machine code")
 
     current = get_document_write_intent(
-        db, intent_id=intent_id, company_id=company_id
+        db, intent_id=intent_id, company_id=company_id, for_update=True
     )
     if current is None:
         raise DocumentWriteIntentNotFound("Document write intent was not found")
+    if expected_lease_owner is not None:
+        if current["lease_owner"] != expected_lease_owner:
+            raise InvalidDocumentWriteIntentTransition(
+                "The document write lease has been transferred to another worker"
+            )
+        expires_at = current["lease_expires_at"]
+        if expires_at is not None:
+            if isinstance(expires_at, str):
+                expires_at = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= datetime.now(timezone.utc):
+                raise InvalidDocumentWriteIntentTransition(
+                    "The document write lease has expired"
+                )
+
     if current["state"] == new_state:
         if (
             new_state == "OBJECT_WRITTEN"
@@ -306,25 +326,31 @@ def transition_document_write_intent(
             f"Expected {expected_state}; current state is {current['state']}"
         )
 
-    db.execute(
-        """UPDATE document_write_intents
-           SET state=?,
-               ciphertext_sha256=COALESCE(?,ciphertext_sha256),
-               last_error_code=?,
-               lease_owner=?,
-               lease_expires_at=?,
-               attempt_count=attempt_count + ?,
-               committed_at=CASE WHEN ?='COMMITTED'
-                                 THEN COALESCE(committed_at,CURRENT_TIMESTAMP)
-                                 ELSE committed_at END,
-               updated_at=CURRENT_TIMESTAMP
-           WHERE id=? AND company_id=? AND state=?""",
-        (
-            new_state, ciphertext_sha256, error_code, lease_owner,
-            lease_expires_at, 1 if increment_attempt else 0,
-            new_state, intent_id, company_id, expected_state,
-        ),
-    )
+    update_sql = """UPDATE document_write_intents
+        SET state=?,
+            ciphertext_sha256=COALESCE(?,ciphertext_sha256),
+            last_error_code=?,
+            lease_owner=?,
+            lease_expires_at=?,
+            attempt_count=attempt_count + ?,
+            committed_at=CASE WHEN ?='COMMITTED'
+                              THEN COALESCE(committed_at,CURRENT_TIMESTAMP)
+                              ELSE committed_at END,
+            updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND company_id=? AND state=?"""
+    update_parameters = [
+        new_state, ciphertext_sha256, error_code, lease_owner,
+        lease_expires_at, 1 if increment_attempt else 0,
+        new_state, intent_id, company_id, expected_state,
+    ]
+    if expected_lease_owner is not None:
+        update_sql += " AND lease_owner=?"
+        update_parameters.append(expected_lease_owner)
+    updated_cursor = db.execute(update_sql, update_parameters)
+    if updated_cursor.rowcount != 1:
+        raise InvalidDocumentWriteIntentTransition(
+            "Document write intent changed or the lease was fenced before the update"
+        )
     updated = get_document_write_intent(
         db, intent_id=intent_id, company_id=company_id
     )
