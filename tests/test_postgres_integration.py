@@ -5100,9 +5100,33 @@ def test_postgres_document_retention_review_is_tenant_scoped_append_only_and_non
                 expected_state="OBJECT_WRITTEN", new_state="CLEANUP_PENDING",
                 error_code="pg_test_cleanup_pending",
             )
-            db.execute(
-                "UPDATE document_write_intents SET updated_at=? WHERE id=? AND company_id=?",
+        # Simulate elapsed retention time under the migration/table-owner connection.
+        # The application trigger intentionally refreshes updated_at on every UPDATE.
+        with psycopg.connect(os.environ["MIGRATIONS_DATABASE_URL"]) as maintenance:
+            issued_at = str(int(time.time()))
+            signature = hmac.new(
+                os.environ["HOLDING_RLS_SECRET"].encode("utf-8"),
+                f"{company}:{user_id}:{issued_at}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            for setting, value in (
+                ("holding.company_id", company),
+                ("holding.user_id", str(user_id)),
+                ("holding.issued_at", issued_at),
+                ("holding.signature", signature),
+            ):
+                maintenance.execute("SELECT set_config(%s,%s,true)", (setting, value))
+            maintenance.execute(
+                "ALTER TABLE public.document_write_intents "
+                "DISABLE TRIGGER trg_document_write_intents_guard_update"
+            )
+            maintenance.execute(
+                "UPDATE public.document_write_intents SET updated_at=%s WHERE id=%s AND company_id=%s",
                 (datetime.now(timezone.utc) - timedelta(days=3), intent["id"], company),
+            )
+            maintenance.execute(
+                "ALTER TABLE public.document_write_intents "
+                "ENABLE TRIGGER trg_document_write_intents_guard_update"
             )
             db.commit()
 
