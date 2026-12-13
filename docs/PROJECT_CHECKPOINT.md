@@ -531,7 +531,7 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Candidate 074 تا اجرای CI تازه روی commit نهایی تأییدشده نیست.
 
 
-## Current implementation checkpoint — 2026-12-13 (Candidate 082 — RFQ transition idempotency; branch pending CI)
+## Current implementation checkpoint — 2026-12-13 (Candidate 082 — CI validated; PR #95 open/unmerged)
 
 ### Baseline
 - Working baseline: CI #979 Candidate 081, commit `4c59b621ac62a981ce52b6c2bc7aa58cda22cff0`, PR #94 (open, not merged).
@@ -543,7 +543,7 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Same-key/same-RFQ retry replays the original HTTP 200 response; same key with a different RFQ target in the same tenant returns HTTP 409.
 - Key claim, state transition, audit event and stored response share the transaction. Authorization and RFQ existence checks precede replay.
 - Dashboard persists a pending key per company/RFQ/action until a successful response, so a network retry reuses the same key.
-- SQLite regression and PostgreSQL concurrent replay tests have been added. Final status remains pending test execution and CI; do not treat this candidate as merged or release-approved.
+- SQLite regression and PostgreSQL concurrent replay tests have been added. CI run `49116138631` on code commit `dbb1adb2deddb60169e2ad79024b5d47f7129fdd` completed SUCCESS: Linux 212 passed / 37 skipped / 1 warning; Windows 212 passed / 37 skipped / 1 warning; PostgreSQL 16 integration, Docker Compose runtime smoke, and Windows Portable smoke all passed. Source Manifest: 152 files; Windows SHA-256 Manifest: 1,510 entries with no missing/mismatched files. PR #95 remains open and unmerged, stacked on PR #94; main is unchanged.
 
 ### Release boundary
 - Windows Portable remains a single-machine SQLite/localhost demonstration package. It is not the PostgreSQL deployment for 20+ companies / 500+ users.

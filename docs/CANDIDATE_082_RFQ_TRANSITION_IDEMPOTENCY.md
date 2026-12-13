@@ -19,7 +19,7 @@ Date: 2026-12-13
 
 - SQLite: replay بستن و لغو، برابری بدنه پاسخ، رد استفادهٔ مجدد کلید برای RFQ دیگر و حفظ رفتار 409 بدون کلید.
 - PostgreSQL 16: دو درخواست هم‌زمان close و دو درخواست هم‌زمان cancel؛ در هر جفت هر دو پاسخ باید 200 و یکسان باشند و دقیقاً یکی replay شود. شمار رویدادهای audit باید برای هر انتقال یک رکورد بماند.
-- `node --check` برای JavaScript، manifest SHA-256 و CI Linux / PostgreSQL 16 / Windows برای تأیید نهایی الزامی است.
+- `node --check`، کامپایل Python و Manifest محلی موفق شدند. اجرای CI روی commit کد `dbb1adb2deddb60169e2ad79024b5d47f7129fdd` در 2026-12-13 با نتیجه SUCCESS تکمیل شد: Linux 212 passed / 37 skipped / 1 warning؛ Windows 212 passed / 37 skipped / 1 warning؛ PostgreSQL 16 integration موفق؛ Docker Compose runtime smoke و Windows Portable خارج از checkout موفق؛ Manifest سورس 152 فایل و SHA-256 بسته Windows شامل 1,510 ورودی بدون فایل مفقود یا mismatch تأیید شد. CI: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/49116138631
 
 ## مرز دامنه
 
