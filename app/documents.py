@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
 from .audit import write_audit
@@ -19,6 +19,16 @@ from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
 from .document_generation import TemplateRenderError, render_contract_docx
 from .pdf_generation import render_contract_pdf
+from .document_write_intents import (
+    DocumentWriteIntentError,
+    IdempotencyFingerprintMismatch,
+    InvalidDocumentWriteIntentTransition,
+    claim_document_write_intent,
+    create_or_get_document_write_intent,
+    document_request_fingerprint,
+    get_document_write_intent,
+    transition_document_write_intent,
+)
 
 router = APIRouter(prefix="/api", tags=["contract-documents"])
 
@@ -382,6 +392,441 @@ class EncryptedDocumentStore:
             self._path(object_key).unlink()
         except FileNotFoundError:
             pass
+
+
+def _document_metadata_for_intent(db, *, intent_id: str, company_id: str):
+    row = db.execute(
+        """SELECT id,company_id,contract_id,version_number,original_filename,
+                  media_type,size_bytes,sha256,uploaded_by,created_at
+           FROM contract_documents
+           WHERE intent_id=? AND company_id=?""",
+        (intent_id, company_id),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def _document_intent_contract(db, *, contract_id: int, company_id: str):
+    statement = (
+        "SELECT id,status,archive_status,current_version "
+        "FROM contracts WHERE id=? AND company_id=?"
+    )
+    if is_postgres():
+        statement += " FOR UPDATE"
+    return db.execute(statement, (contract_id, company_id)).fetchone()
+
+
+def _read_committed_document_after_reconnect(
+    *,
+    intent_id: str,
+    company_id: str,
+    actor: dict | None,
+):
+    """Read an uncertain final COMMIT using a fresh connection; never delete here."""
+    try:
+        with connect() as db:
+            authorize_company(db, actor, company_id, "specialist")
+            intent = get_document_write_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+            if intent is None or intent["state"] != "COMMITTED":
+                return None
+            return _document_metadata_for_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+    except Exception:
+        return None
+
+
+def _quarantine_document_intent(
+    *,
+    intent_id: str,
+    company_id: str,
+    actor: dict | None,
+    error_code: str,
+) -> None:
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        current = get_document_write_intent(
+            db, intent_id=intent_id, company_id=company_id
+        )
+        if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
+            transition_document_write_intent(
+                db,
+                intent_id=intent_id,
+                company_id=company_id,
+                expected_state=current["state"],
+                new_state="QUARANTINED",
+                error_code=error_code,
+            )
+        db.commit()
+
+
+def _persist_contract_document(
+    *,
+    store: EncryptedDocumentStore,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    plaintext: bytes,
+    filename: str,
+    media_type: str,
+    operation_kind: str,
+    idempotency_key: str | None,
+    actor: dict | None,
+    audit_action: str,
+    audit_details: dict,
+) -> tuple[dict, str, bool]:
+    """Durably persist an encrypted document through the intent ledger.
+
+    A visible or ambiguous final COMMIT never causes the object to be deleted.
+    The same Idempotency-Key can resume PREPARED/OBJECT_WRITTEN work or replay
+    a COMMITTED result after a lost HTTP response.
+    """
+    digest = hashlib.sha256(plaintext).hexdigest()
+    created_by = actor["email"] if actor else "development"
+    fingerprint = document_request_fingerprint(
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=version_number,
+        operation_kind=operation_kind,
+        plaintext_sha256=digest,
+        size_bytes=len(plaintext),
+        media_type=media_type,
+        original_filename=filename,
+        created_by=created_by,
+    )
+
+    # Phase 1: reserve durable intent before any final object is created.
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        contract = _document_intent_contract(
+            db, contract_id=contract_id, company_id=company_id
+        )
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+
+        if idempotency_key is not None:
+            existing = db.execute(
+                """SELECT id,request_fingerprint FROM document_write_intents
+                   WHERE company_id=? AND created_by=? AND operation_kind=?
+                     AND idempotency_key=?""",
+                (company_id, created_by, operation_kind, idempotency_key),
+            ).fetchone()
+            if existing is not None and existing["request_fingerprint"] != fingerprint:
+                raise HTTPException(409, "کلید Idempotency قبلاً برای محتوای متفاوتی استفاده شده است")
+            if existing is not None:
+                intent = get_document_write_intent(
+                    db, intent_id=existing["id"], company_id=company_id
+                )
+            else:
+                intent = None
+        else:
+            intent = None
+
+        replayed = intent is not None
+        if intent is not None and intent["state"] == "COMMITTED":
+            metadata = _document_metadata_for_intent(
+                db, intent_id=intent["id"], company_id=company_id
+            )
+            if metadata is None:
+                raise HTTPException(500, "وضعیت سند ثبت‌شده با فراداده آن سازگار نیست")
+            db.commit()
+            return metadata, intent["id"], True
+
+        if (
+            contract["archive_status"] == "archived"
+            or contract["status"] == "archived"
+            or int(contract["current_version"]) != int(version_number)
+        ):
+            if intent is not None and intent["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent["id"],
+                    company_id=company_id,
+                    expected_state=intent["state"],
+                    new_state="CLEANUP_PENDING",
+                    error_code="contract_version_changed",
+                )
+                db.commit()
+            raise HTTPException(409, "افزودن سند فقط برای نسخه جاری و بایگانی‌نشده قرارداد مجاز است")
+
+        document_id = intent["document_id"] if intent is not None else uuid.uuid4().hex
+        object_key = (
+            intent["object_key"]
+            if intent is not None
+            else f"{document_id[:2]}/{document_id}.enc"
+        )
+        intent = create_or_get_document_write_intent(
+            db,
+            company_id=company_id,
+            contract_id=contract_id,
+            version_number=version_number,
+            document_id=document_id,
+            object_key=object_key,
+            operation_kind=operation_kind,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+            plaintext_sha256=digest,
+            size_bytes=len(plaintext),
+            media_type=media_type,
+            original_filename=filename,
+            created_by=created_by,
+        )
+        db.commit()
+
+    # Phase 2: one worker owns the intent while it verifies/writes the object.
+    lease_owner = uuid.uuid4().hex
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_company(db, actor, company_id, "specialist")
+            claimed = claim_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id=company_id,
+                lease_owner=lease_owner,
+                lease_seconds=180,
+            )
+            db.commit()
+    except DocumentWriteIntentError as exc:
+        committed = _read_committed_document_after_reconnect(
+            intent_id=intent["id"], company_id=company_id, actor=actor
+        )
+        if committed is not None:
+            return committed, intent["id"], True
+        raise HTTPException(
+            409,
+            "عملیات ذخیره سند توسط پردازش دیگری در حال انجام است؛ با همان کلید Idempotency تلاش کنید",
+            headers={"Retry-After": "2"},
+        ) from exc
+
+    if claimed["state"] not in {"PREPARED", "OBJECT_WRITTEN"}:
+        raise HTTPException(409, "وضعیت عملیات ذخیره سند اجازه ادامه نمی‌دهد")
+
+    # Phase 3: verify a previously promoted object or atomically create it
+    # without overwriting a file left by a concurrent retry or a prior crash.
+    object_exists = store.exists(intent["object_key"])
+    if object_exists:
+        try:
+            stored_plaintext = store.read(
+                object_key=intent["object_key"],
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                document_id=intent["document_id"],
+            )
+            ciphertext_digest = store.ciphertext_sha256(intent["object_key"])
+        except HTTPException as exc:
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="encrypted_object_invalid",
+            )
+            raise HTTPException(409, "فایل رمزگذاری‌شده ناسازگار است و به قرنطینه منتقل شد") from exc
+        if hashlib.sha256(stored_plaintext).hexdigest() != digest:
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="plaintext_hash_mismatch",
+            )
+            raise HTTPException(409, "محتوای فایل با اثرانگشت عملیات مطابقت ندارد؛ فایل قرنطینه شد")
+        if (
+            claimed["state"] == "OBJECT_WRITTEN"
+            and claimed["ciphertext_sha256"] != ciphertext_digest
+        ):
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="ciphertext_hash_mismatch",
+            )
+            raise HTTPException(409, "تمامیت فایل رمزگذاری‌شده تأیید نشد؛ فایل قرنطینه شد")
+    else:
+        if claimed["state"] == "OBJECT_WRITTEN":
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="written_object_missing",
+            )
+            raise HTTPException(409, "فایلی که قبلاً ثبت شده بود در مخزن پیدا نشد؛ عملیات قرنطینه شد")
+        try:
+            ciphertext_digest = store.write(
+                object_key=intent["object_key"],
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                document_id=intent["document_id"],
+                plaintext=plaintext,
+            )
+        except FileExistsError:
+            # Another process may have promoted the same server-generated key.
+            try:
+                stored_plaintext = store.read(
+                    object_key=intent["object_key"],
+                    company_id=company_id,
+                    contract_id=contract_id,
+                    version_number=version_number,
+                    document_id=intent["document_id"],
+                )
+                ciphertext_digest = store.ciphertext_sha256(intent["object_key"])
+            except HTTPException as exc:
+                _quarantine_document_intent(
+                    intent_id=intent["id"], company_id=company_id, actor=actor,
+                    error_code="encrypted_object_race_invalid",
+                )
+                raise HTTPException(409, "فایل ایجادشده توسط درخواست هم‌زمان معتبر نیست") from exc
+            if hashlib.sha256(stored_plaintext).hexdigest() != digest:
+                _quarantine_document_intent(
+                    intent_id=intent["id"], company_id=company_id, actor=actor,
+                    error_code="concurrent_plaintext_mismatch",
+                )
+                raise HTTPException(409, "محتوای فایل هم‌زمان با درخواست جاری متفاوت است")
+        except Exception as exc:
+            # PREPARED remains durable; a later retry can inspect the key and
+            # resume. Do not remove a possibly promoted object on uncertainty.
+            raise HTTPException(
+                503,
+                "ثبت پایدار سند آغاز شده اما نوشتن فایل کامل تأیید نشد؛ با همان کلید Idempotency تلاش کنید",
+            ) from exc
+
+    if claimed["state"] == "PREPARED":
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                authorize_company(db, actor, company_id, "specialist")
+                current = get_document_write_intent(
+                    db, intent_id=intent["id"], company_id=company_id
+                )
+                if current is None:
+                    raise HTTPException(404, "عملیات ذخیره سند پیدا نشد")
+                if current["state"] == "PREPARED":
+                    transition_document_write_intent(
+                        db,
+                        intent_id=intent["id"],
+                        company_id=company_id,
+                        expected_state="PREPARED",
+                        new_state="OBJECT_WRITTEN",
+                        ciphertext_sha256=ciphertext_digest,
+                    )
+                elif (
+                    current["state"] != "OBJECT_WRITTEN"
+                    or current["ciphertext_sha256"] != ciphertext_digest
+                ):
+                    raise InvalidDocumentWriteIntentTransition(
+                        "The encrypted object state changed while it was being verified"
+                    )
+                db.commit()
+        except Exception as exc:
+            # The object is kept. A retry/reconciler must inspect it rather than
+            # assuming that a failed state update means no object was written.
+            raise HTTPException(
+                503,
+                "فایل رمزگذاری‌شده نوشته شد اما ثبت وضعیت آن در پایگاه داده تأیید نشد؛ با همان کلید Idempotency تلاش کنید",
+            ) from exc
+
+    # Phase 4: attach metadata, append audit, and mark COMMITTED atomically.
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_company(db, actor, company_id, "specialist")
+            contract = _document_intent_contract(
+                db, contract_id=contract_id, company_id=company_id
+            )
+            current = get_document_write_intent(
+                db, intent_id=intent["id"], company_id=company_id
+            )
+            if current is None:
+                raise HTTPException(404, "عملیات ذخیره سند پیدا نشد")
+            if current["state"] == "COMMITTED":
+                metadata = _document_metadata_for_intent(
+                    db, intent_id=intent["id"], company_id=company_id
+                )
+                if metadata is None:
+                    raise HTTPException(500, "سند متعهدشده فاقد فراداده است")
+                db.commit()
+                return metadata, intent["id"], True
+            if current["state"] != "OBJECT_WRITTEN":
+                raise InvalidDocumentWriteIntentTransition(
+                    "Only an OBJECT_WRITTEN intent can be finalized"
+                )
+            if (
+                contract is None
+                or contract["archive_status"] == "archived"
+                or contract["status"] == "archived"
+                or int(contract["current_version"]) != int(version_number)
+            ):
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent["id"],
+                    company_id=company_id,
+                    expected_state="OBJECT_WRITTEN",
+                    new_state="CLEANUP_PENDING",
+                    error_code="contract_version_changed_before_finalize",
+                )
+                db.commit()
+                raise HTTPException(409, "نسخه قرارداد هنگام ذخیره سند تغییر کرده است؛ عملیات برای پاک‌سازی کنترل‌شده علامت‌گذاری شد")
+
+            existing_metadata = _document_metadata_for_intent(
+                db, intent_id=intent["id"], company_id=company_id
+            )
+            if existing_metadata is None:
+                db.execute(
+                    """INSERT INTO contract_documents(
+                           id,company_id,contract_id,version_number,intent_id,object_key,
+                           original_filename,media_type,size_bytes,sha256,uploaded_by
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        intent["document_id"], company_id, contract_id, version_number,
+                        intent["id"], intent["object_key"], filename, media_type,
+                        len(plaintext), digest, created_by,
+                    ),
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="contract_document",
+                    entity_id=intent["document_id"],
+                    action=audit_action,
+                    version_number=version_number,
+                    details={
+                        **audit_details,
+                        "contract_id": contract_id,
+                        "filename": filename,
+                        "size_bytes": len(plaintext),
+                        "sha256": digest,
+                        "intent_id": intent["id"],
+                    },
+                )
+            transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id=company_id,
+                expected_state="OBJECT_WRITTEN",
+                new_state="COMMITTED",
+            )
+            metadata = db.execute(
+                """SELECT id,company_id,contract_id,version_number,original_filename,
+                          media_type,size_bytes,sha256,uploaded_by,created_at
+                   FROM contract_documents WHERE intent_id=? AND company_id=?""",
+                (intent["id"], company_id),
+            ).fetchone()
+            if metadata is None:
+                raise HTTPException(500, "ثبت نهایی سند کامل نشد")
+            db.commit()
+            return dict(metadata), intent["id"], replayed
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # COMMIT may have succeeded even if its acknowledgement was lost.
+        # Read-after-reconnect decides; the encrypted object is never deleted.
+        committed = _read_committed_document_after_reconnect(
+            intent_id=intent["id"], company_id=company_id, actor=actor
+        )
+        if committed is not None:
+            return committed, intent["id"], True
+        raise HTTPException(
+            503,
+            "نتیجه نهایی ذخیره سند هنوز قطعی نیست؛ فایل نگهداری شده است. با همان کلید Idempotency دوباره تلاش کنید",
+            headers={"Retry-After": "2"},
+        ) from exc
 
 
 @router.post("/contracts/{contract_id}/documents", status_code=201)
