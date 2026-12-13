@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import sqlite3
 
@@ -23,6 +24,14 @@ from app.main import app
 def setup_function():
     if DB_PATH.exists():
         DB_PATH.unlink()
+
+
+def configure_document_store(monkeypatch, root):
+    key = base64.urlsafe_b64encode(
+        b"0123456789abcdef0123456789abcdef"
+    ).decode("ascii")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", key)
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(root))
 
 
 def _intent_values(contract_id: int, *, key: str | None = "test-upload-key-0001"):
