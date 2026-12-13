@@ -4574,3 +4574,128 @@ def test_postgres_contract_request_review_and_decision_idempotency_serialize_con
             "contracts.request.start_review": 1,
             "contracts.request.decision": 1,
         }
+
+
+def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_key_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-workflow-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    password = "Postgres-Contract-Workflow-Idempotency-2026!"
+    users = {}
+    for role, label in (
+        ("specialist", "Contract Author"),
+        ("manager", "Legal Reviewer"),
+        ("manager", "Finance Reviewer"),
+        ("senior_manager", "Executive Reviewer"),
+    ):
+        email = f"workflow-{role}-{len(users)}-{suffix}@example.com"
+        user_id = create_user_membership(email, label, password, company, role)
+        users[label] = {"email": email, "user_id": user_id}
+
+    with TestClient(app) as client:
+        for item in users.values():
+            login = client.post(
+                "/api/auth/login", json={"email": item["email"], "password": password}
+            )
+            assert login.status_code == 200, login.text
+            item["headers"] = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        author = users["Contract Author"]
+        legal = users["Legal Reviewer"]
+        finance = users["Finance Reviewer"]
+        executive = users["Executive Reviewer"]
+        contract = client.post("/api/contracts", headers=author["headers"], json={
+            "company_id": company,
+            "contract_number": "PG-WORKFLOW-IDEM-" + suffix,
+            "title": "آزمون گردش تأیید تکرارناپذیر",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submit_url = f"/api/contracts/{contract_id}/submit?company_id={company}"
+        submit_headers = {
+            **author["headers"],
+            "Idempotency-Key": "pg-contract-submit-" + suffix,
+        }
+        submit_barrier = Barrier(2)
+        def submit_same_contract():
+            submit_barrier.wait(timeout=10)
+            return client.post(submit_url, headers=submit_headers)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(submit_same_contract), executor.submit(submit_same_contract)]
+            submitted = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in submitted] == [200, 200], [
+            (response.status_code, response.text) for response in submitted
+        ]
+        assert submitted[0].json() == submitted[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in submitted) == 1
+
+        approvals_url = f"/api/contracts/{contract_id}/approvals?company_id={company}"
+        legal_key = "pg-contract-legal-" + suffix
+        legal_headers = {**legal["headers"], "Idempotency-Key": legal_key}
+        legal_payload = {
+            "stage": "legal", "approver_id": "ignored-identity",
+            "decision": "approved", "comment": "بررسی حقوقی انجام شد",
+        }
+        legal_barrier = Barrier(2)
+        def approve_legal_same_key():
+            legal_barrier.wait(timeout=10)
+            return client.post(approvals_url, headers=legal_headers, json=legal_payload)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(approve_legal_same_key), executor.submit(approve_legal_same_key)]
+            legal_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in legal_responses] == [200, 200], [
+            (response.status_code, response.text) for response in legal_responses
+        ]
+        assert legal_responses[0].json() == legal_responses[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in legal_responses) == 1
+
+        legal_mismatch = client.post(
+            approvals_url, headers=legal_headers,
+            json={**legal_payload, "comment": "توضیح حقوقی متفاوت"},
+        )
+        assert legal_mismatch.status_code == 409, legal_mismatch.text
+
+        finance_response = client.post(
+            approvals_url,
+            headers={**finance["headers"], "Idempotency-Key": "pg-contract-finance-" + suffix},
+            json={"stage": "finance", "approver_id": "ignored", "decision": "approved", "comment": "تأیید مالی"},
+        )
+        assert finance_response.status_code == 200, finance_response.text
+        assert finance_response.json()["next_stage"] == "executive"
+        executive_response = client.post(
+            approvals_url,
+            headers={**executive["headers"], "Idempotency-Key": "pg-contract-exec-" + suffix},
+            json={"stage": "executive", "approver_id": "ignored", "decision": "approved", "comment": "تصویب نهایی"},
+        )
+        assert executive_response.status_code == 200, executive_response.text
+        assert executive_response.json() == {
+            "status": "approved", "approved_version": 1
+        }
+
+        with connect() as db:
+            set_authenticated_user_context(db, author["user_id"])
+            _set_signed_business_context(db, company, author["user_id"])
+            approval_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_approvals WHERE contract_id=? AND version_number=1",
+                (contract_id,),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract' AND entity_id=? AND action='contract.approval_recorded'",
+                (company, str(contract_id)),
+            ).fetchone()["total"]
+            submit_records = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? AND operation='contracts.submit_for_approval'",
+                (company, author["user_id"]),
+            ).fetchone()["total"]
+            approval_records = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.approval.record'",
+                (company,),
+            ).fetchone()["total"]
+        assert approval_count == 3
+        assert audit_count == 3
+        assert submit_records == 1
+        assert approval_records == 3

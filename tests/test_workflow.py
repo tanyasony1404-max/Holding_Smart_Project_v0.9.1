@@ -715,3 +715,87 @@ def test_contract_version_creation_idempotency_replays_original_after_newer_vers
                 ("co-version-idempotency", str(contract_id)),
             ).fetchone()["total"]
         assert total == 2
+
+
+def test_contract_submission_idempotency_replays_and_rejects_key_reuse_for_another_contract():
+    with TestClient(app) as client:
+        first = client.post("/api/contracts", json={
+            "company_id": "co-submit-idem", "contract_number": "SUB-IDEM-1",
+            "title": "قرارداد ارسال تکرارناپذیر اول"
+        }).json()
+        second = client.post("/api/contracts", json={
+            "company_id": "co-submit-idem", "contract_number": "SUB-IDEM-2",
+            "title": "قرارداد ارسال تکرارناپذیر دوم"
+        }).json()
+        key = "contract-submit-idempotency-2026"
+        headers = {"Idempotency-Key": key}
+        url = f"/api/contracts/{first['id']}/submit?company_id=co-submit-idem"
+        submitted = client.post(url, headers=headers)
+        assert submitted.status_code == 200, submitted.text
+        replay = client.post(url, headers=headers)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == submitted.json()
+        reused = client.post(
+            f"/api/contracts/{second['id']}/submit?company_id=co-submit-idem",
+            headers=headers,
+        )
+        assert reused.status_code == 409, reused.text
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract' AND entity_id=? "
+                "AND action='contract.submitted'",
+                ("co-submit-idem", str(first["id"])),
+            ).fetchone()["total"]
+            record_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.submit_for_approval'",
+                ("co-submit-idem",),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert record_count == 1
+
+
+def test_contract_approval_idempotency_replays_and_rejects_changed_decision():
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": "co-approval-idem", "contract_number": "APR-IDEM-1",
+            "title": "قرارداد تأیید تکرارناپذیر"
+        }).json()
+        contract_id = contract["id"]
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id=co-approval-idem"
+        )
+        assert submitted.status_code == 200, submitted.text
+        url = f"/api/contracts/{contract_id}/approvals?company_id=co-approval-idem"
+        key = "contract-approval-idempotency-2026"
+        headers = {"Idempotency-Key": key}
+        payload = {
+            "stage": "legal", "approver_id": "legal-reviewer",
+            "decision": "approved", "comment": "تأیید حقوقی اولیه"
+        }
+        approval = client.post(url, headers=headers, json=payload)
+        assert approval.status_code == 200, approval.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == approval.json()
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "comment": "توضیح متفاوت"}
+        )
+        assert mismatch.status_code == 409, mismatch.text
+        with connect() as db:
+            approval_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_approvals "
+                "WHERE contract_id=? AND version_number=1 AND stage='legal'",
+                (contract_id,),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract' AND entity_id=? "
+                "AND action='contract.approval_recorded'",
+                ("co-approval-idem", str(contract_id)),
+            ).fetchone()["total"]
+        assert approval_count == 1
+        assert audit_count == 1
