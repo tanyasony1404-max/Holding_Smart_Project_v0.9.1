@@ -5115,7 +5115,6 @@ def test_postgres_document_retention_review_is_tenant_scoped_append_only_and_non
                 "ALTER TABLE public.document_write_intents "
                 "ENABLE TRIGGER trg_document_write_intents_guard_update"
             )
-            db.commit()
 
         policy = client.post(
             f"/api/companies/{company}/document-retention-policy", headers=headers,
