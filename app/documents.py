@@ -276,6 +276,19 @@ class EncryptedDocumentStore:
             raise HTTPException(500, "مسیر سند از محدوده ذخیره‌سازی خارج شده است") from exc
         return resolved
 
+    def exists(self, object_key: str) -> bool:
+        """Return whether a server-generated object key already exists."""
+        return self._path(object_key).is_file()
+
+    def ciphertext_sha256(self, object_key: str) -> str:
+        """Hash the stored encrypted bytes without exposing their content."""
+        path = self._path(object_key)
+        try:
+            encrypted = path.read_bytes()
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "فایل سند در مخزن پیدا نشد") from exc
+        return hashlib.sha256(encrypted).hexdigest()
+
     def write(
         self,
         *,
@@ -285,7 +298,13 @@ class EncryptedDocumentStore:
         version_number: int,
         document_id: str,
         plaintext: bytes,
-    ) -> None:
+    ) -> str:
+        """Encrypt and atomically create an object without overwriting an existing key.
+
+        A hard-link promotion from a fully fsynced temporary file provides
+        no-clobber semantics on the same filesystem. If the key already exists,
+        FileExistsError is raised and the caller must verify/reuse that object.
+        """
         target = self._path(object_key)
         folder = target.parent
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -294,6 +313,7 @@ class EncryptedDocumentStore:
         nonce = os.urandom(12)
         aad = self._associated_data(company_id, contract_id, version_number, document_id)
         encrypted = MAGIC + nonce + AESGCM(self._key).encrypt(nonce, plaintext, aad)
+        ciphertext_digest = hashlib.sha256(encrypted).hexdigest()
         temp_name: str | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -308,8 +328,24 @@ class EncryptedDocumentStore:
             except OSError:
                 # Windows ACLs are managed by the deployment directory permissions.
                 pass
-            os.replace(temp_name, target)
+
+            # os.replace() would overwrite a prior object after a retry race.
+            # os.link() creates the destination atomically only when it is absent.
+            os.link(temp_name, target)
+            os.unlink(temp_name)
             temp_name = None
+            if os.name != "nt":
+                try:
+                    directory_fd = os.open(folder, os.O_RDONLY)
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
+                except OSError:
+                    # The object itself is fully fsynced; the durable intent lets
+                    # the reconciler verify its presence after a restart.
+                    pass
+            return ciphertext_digest
         finally:
             if temp_name:
                 try:
