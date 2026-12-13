@@ -439,3 +439,30 @@ python -m scripts.release_manifest verify
 ### کنترل آمادگی بایگانی قرارداد
 
 برای مشاهده موانع بایگانی نسخه جاری، مدیر شرکت می‌تواند از `GET /api/contracts/{contract_id}/archive-readiness?company_id=...` استفاده کند. این endpoint وضعیت مراحل تأیید، انطباق نسخه جاری با نسخه مصوب و وضعیت آخرین بررسی مستقل تمام شواهد امضای نسخه جاری را برمی‌گرداند. رابط کاربری فقط در صورت نبود مانع دکمه بایگانی را فعال می‌کند و پیش از عملیات دوباره بررسی می‌کند. گیت نهایی در endpoint انتقال و trigger پایگاه داده مستقل باقی می‌ماند. جزئیات کد موانع در `docs/CONTRACT_ARCHIVE_READINESS.md` آمده است.
+
+
+## سیاست نگهداری و بررسی انسانی اسناد
+
+برای عملیات سندی که پس از بازیابی در وضعیت CLEANUP_PENDING باقی مانده‌اند، این نسخه یک مسیر ارزیابی و بررسی انسانیِ محدود به شرکت فراهم می‌کند. هیچ مدت نگهداری پیش‌فرضی فرض نمی‌شود؛ مدیر ارشد هر شرکت باید دوره انتظار را صریحاً تعیین و دلیل آن را ثبت کند.
+
+مسیرها:
+- GET /api/companies/{company_id}/document-retention-policy
+- POST /api/companies/{company_id}/document-retention-policy
+- GET /api/companies/{company_id}/document-cleanup/candidates?limit=50
+- POST /api/companies/{company_id}/document-cleanup/intents/{intent_id}/open-review
+- GET /api/companies/{company_id}/document-cleanup/reviews?limit=50
+- POST /api/companies/{company_id}/document-cleanup/intents/{intent_id}/decisions
+
+تنظیم سیاست نمونه:
+```json
+{
+  "grace_period_days": 180,
+  "reason": "Approved internal retention window"
+}
+```
+
+این مقدار فقط نمونه نحوه فراخوانی API است و سیاست پیشنهادی یا الزام قانونی محسوب نمی‌شود. دوره واقعی باید توسط سازمان تعیین شود. فقط نقش senior_manager همان شرکت اجازه تنظیم سیاست، مشاهده نامزدها و ثبت تصمیم را دارد.
+
+فهرست نامزدها فقط CLEANUP_PENDING را بررسی می‌کند و پیش از بازکردن پرونده، گذشت دوره انتظار، نبود ارجاع به metadata، وجود شیء رمزگذاری‌شده و تطبیق SHA-256 محتوای رمزگشایی‌شده را کنترل می‌کند. رخدادهای OPENED، HOLD_PLACED، HOLD_RELEASED و RETAINED تغییرناپذیر و ممیزی‌شده‌اند. رکورد سیاست و رخدادهای بررسی در SQLite و PostgreSQL محافظت append-only و جداسازی tenant دارند.
+
+**محدودیت ایمنی:** این نسخه هیچ فایل یا metadata را حذف نمی‌کند و هیچ API یا Worker برای حذف ندارد. وضعیت RETAINED یعنی نگهداری سند. مورد QUARANTINED وارد این چرخه نمی‌شود. اضافه‌کردن قابلیت حذف احتمالی در آینده به سیاست مصوب جداگانه، بازبینی مستقل و سازوکار تأیید مجزا نیاز خواهد داشت. جزئیات Candidate 080 در docs/CANDIDATE_080_RETENTION_REVIEW_CONTROLS.md ثبت شده است.
