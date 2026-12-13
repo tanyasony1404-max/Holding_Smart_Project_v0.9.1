@@ -187,6 +187,16 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                    ) AS present"""
             ).fetchone()
             assert intent_trigger["present"] is True
+            document_intent_trigger = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_trigger t
+                       JOIN pg_class c ON c.oid=t.tgrelid
+                       WHERE c.relname='contract_documents'
+                         AND t.tgname='trg_contract_documents_intent_match'
+                         AND NOT t.tgisinternal
+                   ) AS present"""
+            ).fetchone()
+            assert document_intent_trigger["present"] is True
             intent_policy = db.execute(
                 """SELECT EXISTS (
                        SELECT 1 FROM pg_policies
