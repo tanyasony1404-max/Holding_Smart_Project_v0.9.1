@@ -125,6 +125,46 @@ def initialize_commercial() -> None:
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ux_purchase_order_quotation
             ON purchase_orders(quotation_id) WHERE quotation_id IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS rfq_award_decisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            rfq_id INTEGER NOT NULL REFERENCES rfqs(id) ON DELETE RESTRICT,
+            quotation_id INTEGER NOT NULL REFERENCES quotations(id) ON DELETE RESTRICT,
+            supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+            purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE RESTRICT,
+            award_reason TEXT NOT NULL CHECK(length(trim(award_reason)) BETWEEN 10 AND 2000),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id >= 0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id, rfq_id),
+            UNIQUE(company_id, purchase_order_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_rfq_award_decisions_company_time
+            ON rfq_award_decisions(company_id, created_at DESC, id DESC);
+        CREATE TRIGGER IF NOT EXISTS guard_rfq_award_decision_insert
+        BEFORE INSERT ON rfq_award_decisions
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1
+                FROM rfqs r
+                JOIN quotations q ON q.rfq_id=r.id
+                JOIN purchase_orders p ON p.rfq_id=r.id
+                WHERE r.id=NEW.rfq_id AND r.company_id=NEW.company_id
+                  AND q.id=NEW.quotation_id AND q.supplier_id=NEW.supplier_id
+                  AND p.id=NEW.purchase_order_id AND p.company_id=NEW.company_id
+                  AND p.quotation_id=NEW.quotation_id AND p.supplier_id=NEW.supplier_id
+                  AND r.status='awarded' AND p.status='draft'
+            ) THEN RAISE(ABORT, 'RFQ award decision must match the awarded quotation and draft purchase order') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_rfq_award_decision_update
+        BEFORE UPDATE ON rfq_award_decisions
+        BEGIN
+            SELECT RAISE(ABORT, 'RFQ award decisions are append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_rfq_award_decision_delete
+        BEFORE DELETE ON rfq_award_decisions
+        BEGIN
+            SELECT RAISE(ABORT, 'RFQ award decisions are append-only');
+        END;
         CREATE TABLE IF NOT EXISTS purchase_order_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
@@ -757,9 +797,24 @@ class QuotationSubmissionFingerprint(BaseModel):
 
 
 class PurchaseOrderCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     company_id: str = Field(min_length=1, max_length=80)
     po_number: str = Field(min_length=1, max_length=100)
-    quotation_id: int
+    quotation_id: int = Field(gt=0)
+    award_reason: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("company_id", "po_number", "award_reason", mode="before")
+    @classmethod
+    def normalize_text(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("award_reason")
+    @classmethod
+    def validate_award_reason(cls, value: str) -> str:
+        if len(value) < 10:
+            raise ValueError("برای تعیین برنده، شرح دلیل انتخاب حداقل ۱۰ نویسه غیرخالی باشد")
+        return value
 
 class PurchaseOrderIssueFingerprint(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
@@ -1320,6 +1375,15 @@ def create_purchase_order(
             _unique_error(exc, "شماره سفارش خرید یا پیشنهاد برنده قبلاً استفاده شده است")
 
         db.execute("UPDATE rfqs SET status='awarded' WHERE id=?", (quotation["rfq_id"],))
+        award_cur = db.execute(
+            """INSERT INTO rfq_award_decisions(
+                   company_id,rfq_id,quotation_id,supplier_id,purchase_order_id,
+                   award_reason,actor_user_id
+               ) VALUES(?,?,?,?,?,?,?)""",
+            (payload.company_id, quotation["rfq_id"], payload.quotation_id,
+             quotation["supplier_id"], cur.lastrowid, payload.award_reason,
+             int(actor["user_id"]) if actor is not None else 0),
+        )
         write_audit(
             db, company_id=payload.company_id, actor=actor,
             entity_type="rfq", entity_id=quotation["rfq_id"],
@@ -1328,6 +1392,7 @@ def create_purchase_order(
                 "quotation_id": payload.quotation_id,
                 "supplier_id": quotation["supplier_id"],
                 "purchase_order_id": cur.lastrowid,
+                "award_decision_id": award_cur.lastrowid,
             },
         )
         write_audit(db, company_id=payload.company_id, actor=actor,
@@ -1348,6 +1413,8 @@ def create_purchase_order(
                 (cur.lastrowid,),
             ).fetchone()
         )
+        result["award_decision_id"] = int(award_cur.lastrowid)
+        result["award_reason"] = payload.award_reason
         _complete_idempotency(
             db,
             company_id=payload.company_id,
@@ -1358,6 +1425,35 @@ def create_purchase_order(
             body=result,
         )
         return result
+
+
+@router.get("/rfqs/{rfq_id}/award-decision")
+def get_rfq_award_decision(
+    rfq_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        row = db.execute(
+            """SELECT d.id,d.company_id,d.rfq_id,d.quotation_id,d.supplier_id,
+                      s.name AS supplier_name,d.purchase_order_id,p.po_number,
+                      d.award_reason,d.actor_user_id,d.created_at
+               FROM rfq_award_decisions d
+               JOIN suppliers s ON s.id=d.supplier_id AND s.company_id=d.company_id
+               JOIN purchase_orders p ON p.id=d.purchase_order_id AND p.company_id=d.company_id
+               WHERE d.rfq_id=? AND d.company_id=?""",
+            (rfq_id, company_id),
+        ).fetchone()
+        if row is None:
+            rfq = db.execute(
+                "SELECT id,status FROM rfqs WHERE id=? AND company_id=?",
+                (rfq_id, company_id),
+            ).fetchone()
+            if rfq is None:
+                raise HTTPException(404, "استعلام یافت نشد")
+            raise HTTPException(404, "تصمیم انتخاب برنده برای این استعلام ثبت نشده است")
+        return dict(row)
 
 
 @router.post("/purchase-orders/{order_id}/items", status_code=201)
