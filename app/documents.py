@@ -616,22 +616,27 @@ def _persist_contract_document(
             if intent is not None
             else f"{document_id[:2]}/{document_id}.enc"
         )
-        intent = create_or_get_document_write_intent(
-            db,
-            company_id=company_id,
-            contract_id=contract_id,
-            version_number=version_number,
-            document_id=document_id,
-            object_key=object_key,
-            operation_kind=operation_kind,
-            idempotency_key=idempotency_key,
-            request_fingerprint=fingerprint,
-            plaintext_sha256=digest,
-            size_bytes=len(plaintext),
-            media_type=media_type,
-            original_filename=filename,
-            created_by=created_by,
-        )
+        try:
+            intent = create_or_get_document_write_intent(
+                db,
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                document_id=document_id,
+                object_key=object_key,
+                operation_kind=operation_kind,
+                idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint,
+                plaintext_sha256=digest,
+                size_bytes=len(plaintext),
+                media_type=media_type,
+                original_filename=filename,
+                created_by=created_by,
+            )
+        except IdempotencyFingerprintMismatch as exc:
+            raise HTTPException(
+                409, "کلید Idempotency هم‌زمان برای محتوای متفاوتی ثبت شده است"
+            ) from exc
         db.commit()
 
     # Phase 2: one worker owns the intent while it verifies/writes the object.
