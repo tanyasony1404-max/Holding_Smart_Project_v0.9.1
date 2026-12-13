@@ -521,3 +521,11 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - مسیر بایگانی `POST /api/contracts/{contract_id}/transition?target=archived` نیز idempotent شده است. fingerprint شرکت، قرارداد، نسخه جاری و نسخه تأییدشده را ثبت می‌کند؛ claim قبل از اجرای گیت بایگانی قرار دارد تا retry پس از commit همان پاسخ را بازگرداند.
 - درج بررسی، audit و پاسخ idempotency در همان تراکنش باقی می‌مانند؛ تغییرات در archive gate، ترتیب تأیید قرارداد، immutability شواهد و شرط پذیرش آخرین بررسی مستقل ایجاد نشده است.
 - تست SQLite برای replay، mismatch، replay پس از بایگانی و عدم ثبت audit/review تکراری افزوده شده است. تست PostgreSQL برای رقابت هم‌زمان بازبینی و بایگانی افزوده شده و تا اجرای CI معتبر نیست.
+
+### Candidate 074 — نگه‌داشتن cleanup فایل رمزگذاری‌شده تا پایان COMMIT — 2026-12-13
+
+- در مسیر upload سند قرارداد و تولید DOCX/PDF، فراخوانی `db.commit()` اکنون داخل همان بلوک `try/except` پاک‌سازی فایل قرار دارد. شکست قابل مشاهده‌ی COMMIT پس از نوشتن فایل رمزگذاری‌شده باعث حذف object تازه‌نوشته‌شده و rollback/بستن اتصال می‌شود.
+- پیش از این اصلاح، خطای COMMIT در `__exit__` context manager رخ می‌داد و از `except` داخلی می‌گذشت؛ در نتیجه امکان orphan شدن فایل رمزگذاری‌شده وجود داشت.
+- آزمون `test_document_upload_commit_failure_removes_encrypted_orphan` شکست COMMIT را شبیه‌سازی و عدم باقی‌ماندن metadata و فایل `.enc` را بررسی می‌کند. آزمون‌های documents/signatures/contracts در اجرای محلی: 25 passed.
+- این اصلاح atomicity توزیع‌شده فایل‌سیستم و DB را ادعا نمی‌کند؛ قطع برق/فرایند یا نتیجه COMMIT مبهم همچنان نیازمند reconciliation/outbox و job پاک‌سازی مستقل است.
+- Candidate 074 تا اجرای CI تازه روی commit نهایی تأییدشده نیست.
