@@ -88,9 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 37
+            assert len(migration_names) == 38
             assert migration_names[-10:] == [
-                "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
@@ -100,6 +99,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "035_contract_approval_history_append_only.sql",
                 "036_durable_document_write_intents.sql",
                 "037_document_reconciler_service_identity.sql",
+                "038_document_retention_review_controls.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -1321,9 +1321,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 37
+            assert len(restored_migration_names) == 38
             assert restored_migration_names[-10:] == [
-                "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
@@ -1333,6 +1332,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "035_contract_approval_history_append_only.sql",
                 "036_durable_document_write_intents.sql",
                 "037_document_reconciler_service_identity.sql",
+                "038_document_retention_review_controls.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1526,9 +1526,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 37
+            assert len(restored_migration_names) == 38
             assert restored_migration_names[-10:] == [
-                "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
@@ -1538,6 +1537,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "035_contract_approval_history_append_only.sql",
                 "036_durable_document_write_intents.sql",
                 "037_document_reconciler_service_identity.sql",
+                "038_document_retention_review_controls.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -5024,3 +5024,128 @@ def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_servi
         version_number=1,
         document_id=document_id,
     ) == plaintext
+
+
+def test_postgres_document_retention_review_is_tenant_scoped_append_only_and_non_destructive(
+    monkeypatch, tmp_path
+):
+    """Retention review gates must not mutate or remove encrypted objects."""
+    from app.document_write_intents import (
+        create_or_get_document_write_intent,
+        document_request_fingerprint,
+        transition_document_write_intent,
+    )
+    from app.documents import EncryptedDocumentStore
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv(
+        "HOLDING_SMART_DOCUMENT_KEY",
+        base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii"),
+    )
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "retention-store"))
+    company = "pg-retention-" + uuid.uuid4().hex[:12]
+    email = "retention-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Postgres-Retention-Password-2026"
+    user_id = create_user_membership(
+        email, "Retention Senior Manager", password, company, "senior_manager"
+    )
+    plaintext = b"%PDF-1.7\nPostgreSQL retention review\n%%EOF"
+    plaintext_digest = hashlib.sha256(plaintext).hexdigest()
+    document_id = uuid.uuid4().hex
+    object_key = f"{document_id[:2]}/{document_id}.enc"
+
+    with TestClient(app) as client:
+        logged = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert logged.status_code == 200, logged.text
+        headers = {"Authorization": f"Bearer {logged.json()['access_token']}"}
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "PG-RETENTION-001",
+            "title": "PostgreSQL retention review",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = int(contract.json()["id"])
+        fingerprint = document_request_fingerprint(
+            company_id=company, contract_id=contract_id, version_number=1,
+            operation_kind="upload", plaintext_sha256=plaintext_digest,
+            size_bytes=len(plaintext), media_type="application/pdf",
+            original_filename="retention.pdf", created_by=email,
+        )
+        with connect() as db:
+            _set_signed_business_context(db, company, user_id)
+            intent = create_or_get_document_write_intent(
+                db, company_id=company, contract_id=contract_id, version_number=1,
+                document_id=document_id, object_key=object_key, operation_kind="upload",
+                idempotency_key="pg-retention-" + uuid.uuid4().hex[:20],
+                request_fingerprint=fingerprint, plaintext_sha256=plaintext_digest,
+                size_bytes=len(plaintext), media_type="application/pdf",
+                original_filename="retention.pdf", created_by=email,
+            )
+            db.commit()
+
+        store = EncryptedDocumentStore()
+        ciphertext_digest = store.write(
+            object_key=object_key, company_id=company, contract_id=contract_id,
+            version_number=1, document_id=document_id, plaintext=plaintext,
+        )
+        with connect() as db:
+            _set_signed_business_context(db, company, user_id)
+            transition_document_write_intent(
+                db, intent_id=intent["id"], company_id=company,
+                expected_state="PREPARED", new_state="OBJECT_WRITTEN",
+                ciphertext_sha256=ciphertext_digest,
+            )
+            transition_document_write_intent(
+                db, intent_id=intent["id"], company_id=company,
+                expected_state="OBJECT_WRITTEN", new_state="CLEANUP_PENDING",
+                error_code="pg_test_cleanup_pending",
+            )
+            db.execute(
+                "UPDATE document_write_intents SET updated_at=? WHERE id=? AND company_id=?",
+                (datetime.now(timezone.utc) - timedelta(days=3), intent["id"], company),
+            )
+            db.commit()
+
+        policy = client.post(
+            f"/api/companies/{company}/document-retention-policy", headers=headers,
+            json={"grace_period_days": 1, "reason": "Approved PostgreSQL grace period"},
+        )
+        assert policy.status_code == 201, policy.text
+        candidates = client.get(
+            f"/api/companies/{company}/document-cleanup/candidates", headers=headers
+        )
+        assert candidates.status_code == 200, candidates.text
+        assert candidates.json()["candidates"][0]["eligible_for_human_review"] is True
+
+        opened = client.post(
+            f"/api/companies/{company}/document-cleanup/intents/{intent['id']}/open-review",
+            headers=headers, json={"reason": "Review this orphaned PostgreSQL object"},
+        )
+        assert opened.status_code == 201, opened.text
+        held = client.post(
+            f"/api/companies/{company}/document-cleanup/intents/{intent['id']}/decisions",
+            headers=headers, json={"action": "HOLD_PLACED", "reason": "Pending legal review hold"},
+        )
+        assert held.status_code == 201, held.text
+        released = client.post(
+            f"/api/companies/{company}/document-cleanup/intents/{intent['id']}/decisions",
+            headers=headers, json={"action": "HOLD_RELEASED", "reason": "Legal hold was released"},
+        )
+        assert released.status_code == 201, released.text
+        retained = client.post(
+            f"/api/companies/{company}/document-cleanup/intents/{intent['id']}/decisions",
+            headers=headers, json={"action": "RETAINED", "reason": "Retain this object as evidence"},
+        )
+        assert retained.status_code == 201, retained.text
+        assert retained.json()["object_deleted"] is False
+        assert store.exists(object_key)
+
+        reviews = client.get(
+            f"/api/companies/{company}/document-cleanup/reviews", headers=headers
+        )
+        assert reviews.status_code == 200
+        assert reviews.json()["reviews"][0]["action"] == "RETAINED"
+        cross_tenant = client.get(
+            "/api/companies/another-tenant/document-retention-policy", headers=headers
+        )
+        assert cross_tenant.status_code == 403
