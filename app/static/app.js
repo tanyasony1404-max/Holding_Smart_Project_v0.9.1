@@ -5,7 +5,11 @@ const $=(selector)=>document.querySelector(selector);const $$=(selector)=>[...do
   Object.assign(headers,options.headers||{});
   const response=await fetch(API+path,{...options,headers});
   const body=await response.json().catch(()=>({detail:"پاسخ نامعتبر از سرور"}));
-  if(!response.ok)throw new Error(body.detail||"درخواست ناموفق بود");
+  if(!response.ok){
+    const error=new Error(body.detail||"درخواست ناموفق بود");
+    error.status=response.status;
+    throw error;
+  }
   return {body,headers:response.headers};
 }
 async function request(path,options={}){
@@ -298,6 +302,42 @@ function clearContractRequestMutationIdempotencyKey(scope){
   delete pending[scope];
   contractRequestPendingFallback=pending;
   try{sessionStorage.setItem(CONTRACT_REQUEST_PENDING_KEYS,JSON.stringify(pending))}catch{}
+}
+
+const CONTRACT_DOCUMENT_PENDING_KEYS="holdingSmart.contractDocument.pending.v1";
+let contractDocumentPendingFallback={};
+function readContractDocumentPendingKeys(){
+  let stored={};
+  try{
+    const parsed=JSON.parse(sessionStorage.getItem(CONTRACT_DOCUMENT_PENDING_KEYS)||"{}");
+    if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))stored=parsed;
+  }catch{}
+  return {...stored,...contractDocumentPendingFallback};
+}
+function writeContractDocumentPendingKeys(pending){
+  contractDocumentPendingFallback=pending;
+  try{sessionStorage.setItem(CONTRACT_DOCUMENT_PENDING_KEYS,JSON.stringify(pending))}catch{}
+}
+async function contractDocumentWriteIdempotencyKey(scope,payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  const pending=readContractDocumentPendingKeys();
+  const previous=pending[scope];
+  if(!previous||previous.fingerprint!==fingerprint||
+     typeof previous.key!=="string"||!/^contract-document-ui-[a-f0-9]{48}$/.test(previous.key)){
+    const bytes=new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const token=Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending[scope]={fingerprint,key:"contract-document-ui-"+token};
+  }
+  writeContractDocumentPendingKeys(pending);
+  return pending[scope].key;
+}
+function clearContractDocumentWriteIdempotencyKey(scope){
+  const pending=readContractDocumentPendingKeys();
+  delete pending[scope];
+  writeContractDocumentPendingKeys(pending);
 }
 $("#contract-request-decision-form").addEventListener("submit",async e=>{
   e.preventDefault();
@@ -2429,21 +2469,37 @@ $("#contract-document-form").addEventListener("submit",async e=>{
   const contractId=Number(form.elements.contract_id.value||0);
   const file=form.elements.file.files?.[0];
   const result=$("#contract-document-result");
-  if(!company||!contractId||!file){
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(!company||!Number.isInteger(contractId)||contractId<1||!file){
     result.textContent="شرکت، شناسه قرارداد و فایل را انتخاب کنید.";
     return;
   }
-  const payload=new FormData();
-  payload.append("file",file,file.name);
+  if(submit)submit.disabled=true;
+  const scope="upload:"+company+":"+contractId;
   try{
-    const row=await request(`/api/contracts/${contractId}/documents?company_id=${encodeURIComponent(company)}`,{method:"POST",body:payload});
+    const fileDigest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+    const fileSha256=Array.from(new Uint8Array(fileDigest),value=>value.toString(16).padStart(2,"0")).join("");
+    const key=await contractDocumentWriteIdempotencyKey(scope,{
+      company_id:company,contract_id:contractId,operation:"upload",
+      filename:file.name,size_bytes:file.size,media_type:file.type||"",sha256:fileSha256
+    });
+    const payload=new FormData();
+    payload.append("file",file,file.name);
+    const row=await request(`/api/contracts/${contractId}/documents?company_id=${encodeURIComponent(company)}`,{
+      method:"POST",headers:{"Idempotency-Key":key},body:payload
+    });
     result.textContent=`پیوست «${row.original_filename}» با موفقیت رمزنگاری و به نسخه ${row.version_number} متصل شد.`;
     await loadContractDocuments();
+    clearContractDocumentWriteIdempotencyKey(scope);
     form.elements.file.value="";
     toast("پیوست قرارداد با موفقیت ذخیره شد.");
   }catch(err){
+    if(err.status===409)clearContractDocumentWriteIdempotencyKey(scope);
     result.textContent=err.message;
     toast(err.message);
+  }finally{
+    if(submit)submit.disabled=false;
   }
 });
 
@@ -2453,18 +2509,27 @@ $("#generate-contract-docx").addEventListener("click",async()=>{
   const contractId=Number(form.elements.contract_id.value||0);
   const button=$("#generate-contract-docx");
   const result=$("#contract-document-result");
+  if(button.disabled)return;
   if(!company||!Number.isInteger(contractId)||contractId<1){
     result.textContent="شناسه شرکت و قرارداد را وارد کنید.";
     toast("شناسه شرکت و قرارداد معتبر نیست.");
     return;
   }
   button.disabled=true;
+  const scope="generate-docx:"+company+":"+contractId;
   try{
-    const row=await request(`/api/contracts/${contractId}/documents/generate-docx?company_id=${encodeURIComponent(company)}`,{method:"POST"});
+    const key=await contractDocumentWriteIdempotencyKey(scope,{
+      company_id:company,contract_id:contractId,operation:"generate_docx"
+    });
+    const row=await request(`/api/contracts/${contractId}/documents/generate-docx?company_id=${encodeURIComponent(company)}`,{
+      method:"POST",headers:{"Idempotency-Key":key}
+    });
     result.textContent=`سند Word «${row.original_filename}» بر پایه نسخه منتشرشده الگو تولید و رمزنگاری شد؛ نسخه قرارداد ${row.version_number} تغییر نکرد.`;
     await loadContractDocuments();
+    clearContractDocumentWriteIdempotencyKey(scope);
     toast("سند Word پیش‌نویس با موفقیت تولید شد.");
   }catch(err){
+    if(err.status===409)clearContractDocumentWriteIdempotencyKey(scope);
     result.textContent=err.message;
     toast(err.message);
   }finally{
@@ -2479,18 +2544,27 @@ $("#generate-contract-pdf").addEventListener("click",async()=>{
   const contractId=Number(form.elements.contract_id.value||0);
   const button=$("#generate-contract-pdf");
   const result=$("#contract-document-result");
+  if(button.disabled)return;
   if(!company||!Number.isInteger(contractId)||contractId<1){
     result.textContent="شناسه شرکت و قرارداد را وارد کنید.";
     toast("شناسه شرکت و قرارداد معتبر نیست.");
     return;
   }
   button.disabled=true;
+  const scope="generate-pdf:"+company+":"+contractId;
   try{
-    const row=await request("/api/contracts/"+contractId+"/documents/generate-pdf?company_id="+encodeURIComponent(company),{method:"POST"});
+    const key=await contractDocumentWriteIdempotencyKey(scope,{
+      company_id:company,contract_id:contractId,operation:"generate_pdf"
+    });
+    const row=await request("/api/contracts/"+contractId+"/documents/generate-pdf?company_id="+encodeURIComponent(company),{
+      method:"POST",headers:{"Idempotency-Key":key}
+    });
     result.textContent="سند PDF «"+row.original_filename+"» از Snapshot دقیق الگوی منتشرشده تولید و رمزنگاری شد؛ نسخه قرارداد "+row.version_number+" تغییر نکرد.";
     await loadContractDocuments();
+    clearContractDocumentWriteIdempotencyKey(scope);
     toast("سند PDF پیش‌نویس با موفقیت تولید شد.");
   }catch(err){
+    if(err.status===409)clearContractDocumentWriteIdempotencyKey(scope);
     result.textContent=err.message;
     toast(err.message);
   }finally{

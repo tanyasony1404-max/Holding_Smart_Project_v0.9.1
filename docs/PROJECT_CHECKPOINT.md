@@ -1,3 +1,20 @@
+# Checkpoint — 2026-12-13 (Candidate 085 CI verified)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Base: Candidate 084 branch head `c3c73e29db42111768816e0b3acedc691681a864`; Candidate 084 CI run `49125401643` succeeded in all three jobs (test, PostgreSQL 16 integration and Windows smoke).
+- Work item: close the dashboard gap where contract document upload and DOCX/PDF generation endpoints accepted Idempotency-Key but the UI did not send it.
+- Implemented: file SHA-256-bound upload keys; company/contract/operation-scoped DOCX/PDF keys; sessionStorage persistence; success-after-list-refresh clearing; HTTP 409 stale-key rotation; in-flight button protection.
+- Added: Node behavior coverage for key reuse, reload persistence, changed-payload rotation and independent scope clearing; static assertions for all three document write endpoints.
+- Candidate 085 PR #98: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/98 (OPEN, UNMERGED, stacked on PR #97); code commit `d04cd46de38c6b1dbc4626e4437146d384583ea4` was verified by CI run `49126696363`, completed SUCCESS in all three jobs.
+- CI results: Linux 216 passed / 37 skipped / 1 warning; Windows SQLite 216 passed / 37 skipped / 1 warning; PostgreSQL 16 integration SUCCESS; Docker application and maintenance image builds SUCCESS; Windows launcher and standalone portable EXE smoke SUCCESS.
+- Source Manifest: 156/156 entries verified, no mismatches/missing files. Windows portable Manifest: 1,510/1,510 entries verified, no mismatches/missing files.
+- Deliverables: source ZIP SHA-256 `6cd1ce57520d5844dcfce142581b665d99825c19a57b8f6a01d5ca2d655c91f9`; Windows portable ZIP SHA-256 `285468d6dc9cb5ba6b1da2ff27a6a533717a6de41a8d1b7e14aa3df656f923ca`; release bundle ZIP SHA-256 `4c8f9211fd63f7f22872e6756a810261b3f5dd028f79387269089a60950d5309`.
+- Latest observed `main` tip remains `a4c7fae2e170236595d1859374a579edee843a3e`; Candidate 085 and Candidate 084 remain open/unmerged.
+- Candidate 084 remains open/unmerged as PR #97; Candidate 085 is stacked on its branch. Do not merge either candidate into `main` without review.
+- Release gates remain: organizational PostgreSQL deployment, security review/penetration test, production identity and secret management, backup/restore/failover rehearsal, 500+ user soak, UAT, monitoring and operational ownership. GO-LIVE remains NO-GO.
+
+---
+
 # Checkpoint — 2026-12-13 (Candidate 084 CI verified)
 
 - Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.

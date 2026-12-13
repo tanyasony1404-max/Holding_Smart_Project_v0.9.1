@@ -294,15 +294,22 @@ def test_generated_docx_uses_original_template_version_after_family_is_republish
         assert "CTR-DOCX-001" in output_text
 
 
-def test_dashboard_exposes_docx_generation_control():
+def test_dashboard_exposes_idempotent_contract_document_write_controls():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     page = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
     script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert 'id="generate-contract-docx" type="button"' in page
+    assert 'id="generate-contract-pdf" type="button"' in page
     assert "/documents/generate-docx?company_id=" in script
-    assert "button.disabled=true" in script
+    assert "/documents/generate-pdf?company_id=" in script
+    assert 'headers:{"Idempotency-Key":key}' in script
+    assert 'contractDocumentWriteIdempotencyKey(scope' in script
+    assert 'file.arrayBuffer()' in script
+    assert 'sha256:fileSha256' in script
+    assert 'clearContractDocumentWriteIdempotencyKey(scope)' in script
+    assert "error.status=response.status" in script
 
 
 def test_generate_docx_requires_specialist_role(monkeypatch, tmp_path):

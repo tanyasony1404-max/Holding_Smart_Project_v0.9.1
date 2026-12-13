@@ -173,6 +173,97 @@ def test_dashboard_and_static_assets_are_served():
         assert "Bearer "+'"+sessionToken' in js.text
 
 
+
+def test_contract_document_write_idempotency_helper_reuses_and_rotates_scoped_keys():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the document idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const CONTRACT_DOCUMENT_PENDING_KEYS=");
+const end = source.indexOf('$("#contract-request-decision-form").addEventListener', start);
+assert.ok(start >= 0 && end > start, "document write idempotency helpers were not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const context = {crypto,sessionStorage,TextEncoder,Uint8Array};
+const api = vm.runInNewContext(
+  helperSource + ";({contractDocumentWriteIdempotencyKey,clearContractDocumentWriteIdempotencyKey})",
+  context
+);
+
+(async()=>{
+  const scope = "generate-docx:company-a:41";
+  const payload = {company_id:"company-a",contract_id:41,operation:"generate_docx"};
+  const first = await api.contractDocumentWriteIdempotencyKey(scope,payload);
+  assert.match(first,/^contract-document-ui-[0-9a-f]{48}$/);
+  const replay = await api.contractDocumentWriteIdempotencyKey(scope,payload);
+  assert.equal(replay,first,"same logical request must preserve its key");
+
+  const otherScope = "generate-pdf:company-a:41";
+  const other = await api.contractDocumentWriteIdempotencyKey(
+    otherScope,{...payload,operation:"generate_pdf"}
+  );
+  assert.notEqual(other,first,"separate document operations must be isolated");
+
+  const changed = await api.contractDocumentWriteIdempotencyKey(
+    scope,{...payload,operation:"generate_docx",contract_version:2}
+  );
+  assert.notEqual(changed,first,"changed logical input must receive a fresh key");
+
+  const restoredContext = {crypto,sessionStorage,TextEncoder,Uint8Array};
+  const restoredApi = vm.runInNewContext(
+    helperSource + ";({contractDocumentWriteIdempotencyKey,clearContractDocumentWriteIdempotencyKey})",
+    restoredContext
+  );
+  const afterReload = await restoredApi.contractDocumentWriteIdempotencyKey(
+    scope,{...payload,operation:"generate_docx",contract_version:2}
+  );
+  assert.equal(afterReload,changed,"pending keys must survive a page reload in sessionStorage");
+
+  restoredApi.clearContractDocumentWriteIdempotencyKey(scope);
+  const newAttempt = await restoredApi.contractDocumentWriteIdempotencyKey(
+    scope,{...payload,operation:"generate_docx",contract_version:2}
+  );
+  assert.notEqual(newAttempt,changed,"successful completion must allow a new future operation");
+  const otherStillPending = await restoredApi.contractDocumentWriteIdempotencyKey(
+    otherScope,{...payload,operation:"generate_pdf"}
+  );
+  assert.equal(otherStillPending,other,"clearing one scope must not erase another operation");
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
 def test_dashboard_navigation_runs_against_multiple_view_elements():
     node = shutil.which("node")
     if node is None:
