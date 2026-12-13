@@ -1514,7 +1514,7 @@ async function loadRfqs(){
       }else if(r.status==="closed"){
         actions+=`<button type="button" data-rfq-action="cancel" data-rfq-id="${r.id}">لغو</button>`;
       }else if(r.status==="awarded"){
-        actions+='<span class="muted">سفارش برنده ایجاد شده</span>';
+        actions+=`<button type="button" data-rfq-action="decision" data-rfq-id="${r.id}">مشاهده تصمیم برنده</button>`;
       }else if(!actions){
         actions='<span class="muted">عملیات پایان یافته</span>';
       }
@@ -1553,6 +1553,15 @@ $("#rfqs-table").addEventListener("click",async e=>{
     catch(err){toast(err.message)}
     return;
   }
+  if(action==="decision"){
+    try{
+      const decision=await request(`/api/commercial/rfqs/${rfqId}/award-decision?company_id=${encodeURIComponent(company)}`);
+      $("#rfq-result").textContent="تصمیم انتخاب برنده — تأمین‌کننده: "+decision.supplier_name+
+        "؛ سفارش: "+decision.po_number+"؛ دلیل: "+decision.award_reason;
+      $("#rfq-result").scrollIntoView({behavior:"smooth",block:"nearest"});
+    }catch(err){$("#rfq-result").textContent=err.message;toast(err.message)}
+    return;
+  }
   if(action==="quote"){
     $("#quotation-form [name=company_id]").value=company;
     await loadQuotationOptions(company,String(rfqId));
@@ -1576,6 +1585,7 @@ $("#rfq-comparison-table").addEventListener("click",e=>{
   $("#purchase-order-form [name=company_id]").value=company;
   $("#purchase-order-form [name=quotation_id]").value=quotationId;
   $("#purchase-order-form [name=po_number]").value="PO-"+rfqId;
+  $("#purchase-order-form [name=award_reason]").value="";
   navigate("orders");
   toast("پیشنهاد انتخاب شد؛ شماره سفارش را بررسی و ایجاد سفارش را اجرا کنید. تعیین برنده با تأیید مدیر انجام می‌شود.");
 });
@@ -1843,8 +1853,9 @@ $("#purchase-order-item-form").addEventListener("submit",async e=>{
   finally{if(submit)submit.disabled=false}
 });
 $("#purchase-order-form").addEventListener("submit",async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id)};
-  try{const r=await request("/api/commercial/purchase-orders",{method:"POST",body:JSON.stringify(payload)});showOrderResult("سفارش خرید ایجاد شد؛ شناسه سفارش: "+r.id);$("#order-company").value=d.company_id;$("#rfq-form [name=company_id]").value=d.company_id;loadRfqs();$("#purchase-order-item-form [name=company_id]").value=d.company_id;$("#purchase-order-item-form [name=order_id]").value=r.id;$("#issue-order-form [name=company_id]").value=d.company_id;$("#issue-order-form [name=order_id]").value=r.id;loadOrders();loadOrderItems()}catch(err){toast(err.message)}
+  e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id),award_reason:String(d.award_reason||"").trim()};
+  if(payload.award_reason.length<10){toast("شرح دلیل انتخاب پیشنهاد برنده حداقل ۱۰ نویسه باشد.");return;}
+  try{const r=await request("/api/commercial/purchase-orders",{method:"POST",body:JSON.stringify(payload)});showOrderResult("سفارش خرید ایجاد شد؛ شناسه سفارش: "+r.id+" — دلیل انتخاب در دفتر تصمیمات ثبت شد.");$("#order-company").value=d.company_id;$("#rfq-form [name=company_id]").value=d.company_id;loadRfqs();$("#purchase-order-item-form [name=company_id]").value=d.company_id;$("#purchase-order-item-form [name=order_id]").value=r.id;$("#issue-order-form [name=company_id]").value=d.company_id;$("#issue-order-form [name=order_id]").value=r.id;loadOrders();loadOrderItems()}catch(err){toast(err.message)}
 });
 $("#issue-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);
