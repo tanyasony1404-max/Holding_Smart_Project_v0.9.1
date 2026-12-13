@@ -1,3 +1,16 @@
+# Checkpoint — 2026-12-13 (Candidate 086 implementation)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Base: Candidate 085 head `d837bca1b225e42c2fd5e872225b1de8f04dd0de`; Candidate 085 code CI `49126696363` succeeded across Linux, Windows SQLite, PostgreSQL 16 and portable EXE smoke.
+- Work item: recover contract submit/approval/archive idempotency keys after authoritative HTTP 409 without discarding keys after uncertain transport failures.
+- Implemented: tracks active submit/approval/archive scope and clears only that scope on 409. Network/timeout/5xx keep the pending key for safe replay.
+- Added: Node behavior coverage for scope isolation, stable reuse, fingerprint rotation, sessionStorage reload and scoped key reset; static assertions for all three workflow branches and the 409-only cleanup.
+- Candidate 086 branch/PR and CI results must be appended after GitHub validation.
+- Candidate 085 remains open/unmerged as PR #98; Candidate 086 is stacked on that branch. Do not merge either candidate into `main` without independent review.
+- Existing approval stages, current-version requirements, independent signature review and database archive triggers remain unchanged. Production GO-LIVE remains NO-GO pending security, identity, backup/DR, 500+ user soak, UAT, monitoring and operational gates.
+
+---
+
 # Checkpoint — 2026-12-13 (Candidate 085 CI verified)
 
 - Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.

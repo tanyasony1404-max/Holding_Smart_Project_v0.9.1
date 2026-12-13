@@ -799,3 +799,17 @@ def test_contract_approval_idempotency_replays_and_rejects_changed_decision():
             ).fetchone()["total"]
         assert approval_count == 1
         assert audit_count == 1
+
+
+def test_dashboard_workflow_conflicts_release_only_the_pending_operation_key():
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
+        encoding="utf-8"
+    )
+    assert "let pendingWorkflowScope=null;" in script
+    assert 'pendingWorkflowScope="submit:"+companyId+":"+id;' in script
+    assert 'pendingWorkflowScope="archive:"+companyId+":"+id;' in script
+    assert 'pendingWorkflowScope="approval:"+companyId+":"+id+":"+data.stage;' in script
+    assert "if(err.status===409&&pendingWorkflowScope){" in script
+    assert "clearContractWorkflowIdempotencyKey(pendingWorkflowScope);" in script
