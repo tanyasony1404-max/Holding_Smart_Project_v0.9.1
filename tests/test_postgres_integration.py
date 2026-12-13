@@ -4787,12 +4787,19 @@ def test_postgres_document_write_intent_same_key_concurrent_requests_create_one_
     media_type = "application/pdf"
     operation = "upload"
     idempotency_key = "pg-document-intent-" + uuid.uuid4().hex[:16]
-    fingerprint = hashlib.sha256(
-        (
-            f"{company}:{contract_id}:1:{operation}:{plaintext_digest}:"
-            f"{len(plaintext)}:{media_type}:{filename}:{email}"
-        ).encode("utf-8")
-    ).hexdigest()
+    from app.document_write_intents import document_request_fingerprint
+
+    fingerprint = document_request_fingerprint(
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        operation_kind=operation,
+        plaintext_sha256=plaintext_digest,
+        size_bytes=len(plaintext),
+        media_type=media_type,
+        original_filename=filename,
+        created_by=email,
+    )
 
     barrier = Barrier(2)
 
