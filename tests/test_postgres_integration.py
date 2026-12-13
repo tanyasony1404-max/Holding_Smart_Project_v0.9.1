@@ -88,8 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 35
-            assert migration_names[-9:] == [
+            assert len(migration_names) == 36
+            assert migration_names[-10:] == [
                 "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
@@ -99,6 +99,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
                 "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -162,12 +163,49 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'company_memberships','auth_sessions','contract_documents','warehouses',
                      'contract_requests','contract_template_versions','contract_obligations',
                      'contract_signatures','contract_signature_reviews','stock_units',
-                     'stock_items','stock_item_units','stock_transfers','stock_transfer_items'
+                     'stock_items','stock_item_units','stock_transfers','stock_transfer_items',
+                     'document_write_intents'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 30
+            assert len(protected_tables) == 31
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
+            intent_columns = {
+                row["column_name"] for row in db.execute(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='contract_documents'"""
+                ).fetchall()
+            }
+            assert "intent_id" in intent_columns
+            intent_trigger = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_trigger t
+                       JOIN pg_class c ON c.oid=t.tgrelid
+                       WHERE c.relname='document_write_intents'
+                         AND t.tgname='trg_document_write_intents_guard_update'
+                         AND NOT t.tgisinternal
+                   ) AS present"""
+            ).fetchone()
+            assert intent_trigger["present"] is True
+            intent_policy = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_policies
+                       WHERE schemaname='public' AND tablename='document_write_intents'
+                         AND policyname='tenant_scope_document_write_intents'
+                   ) AS present"""
+            ).fetchone()
+            assert intent_policy["present"] is True
+            intent_privileges = db.execute(
+                """SELECT
+                     has_table_privilege(current_user,'document_write_intents','SELECT') AS can_select,
+                     has_table_privilege(current_user,'document_write_intents','INSERT') AS can_insert,
+                     has_table_privilege(current_user,'document_write_intents','UPDATE') AS can_update,
+                     has_table_privilege(current_user,'document_write_intents','DELETE') AS can_delete"""
+            ).fetchone()
+            assert intent_privileges["can_select"] is True
+            assert intent_privileges["can_insert"] is True
+            assert intent_privileges["can_update"] is True
+            assert intent_privileges["can_delete"] is False
             throttle_privileges = db.execute(
                 """SELECT
                      has_table_privilege(current_user,'auth_login_throttle','SELECT') AS can_select,
