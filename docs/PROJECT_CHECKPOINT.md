@@ -1,11 +1,17 @@
-# Checkpoint — 2026-12-13 (Candidate 086 implementation)
+# Checkpoint — 2026-12-13 (Candidate 086 CI verified)
 
 - Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
 - Base: Candidate 085 head `d837bca1b225e42c2fd5e872225b1de8f04dd0de`; Candidate 085 code CI `49126696363` succeeded across Linux, Windows SQLite, PostgreSQL 16 and portable EXE smoke.
 - Work item: recover contract submit/approval/archive idempotency keys after authoritative HTTP 409 without discarding keys after uncertain transport failures.
 - Implemented: tracks active submit/approval/archive scope and clears only that scope on 409. Network/timeout/5xx keep the pending key for safe replay.
 - Added: Node behavior coverage for scope isolation, stable reuse, fingerprint rotation, sessionStorage reload and scoped key reset; static assertions for all three workflow branches and the 409-only cleanup.
-- Candidate 086 branch/PR and CI results must be appended after GitHub validation.
+- Candidate 086 PR #99: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/99 (OPEN, UNMERGED, stacked on PR #98); code commit `d0f754f468a3fb3c75889fc733bc2affa090ff78` passed GitHub Actions run `49128091256` in all three jobs.
+- CI results: Linux 218 passed / 37 skipped / 1 warning; Windows SQLite 218 passed / 37 skipped / 1 warning; PostgreSQL 16 integration SUCCESS; Docker application and PostgreSQL maintenance image builds SUCCESS; Windows launcher and standalone portable EXE smoke SUCCESS.
+- Local tests: `tests/test_dashboard.py` and `tests/test_workflow.py`: 32 passed; JavaScript syntax check and Python compileall passed.
+- Source Manifest: 157/157 entries verified. Windows Portable Manifest: 1,510/1,510 entries verified. No missing files or hash mismatches.
+- Source ZIP SHA-256: `3d0d3481603664a3c869cc1d1eadd098171ed7a3c3f176437dd911595a9c43a6`.
+- Windows Portable ZIP SHA-256: `02e50fe96732386f8120bd24c644eefcb72503a789f5855f601597a33f3e1be4`.
+- Release bundle ZIP SHA-256: `459bc59c1511f16bb431b2e024efe36828a852d921d9e138baea0efae10290ce`.
 - Candidate 085 remains open/unmerged as PR #98; Candidate 086 is stacked on that branch. Do not merge either candidate into `main` without independent review.
 - Existing approval stages, current-version requirements, independent signature review and database archive triggers remain unchanged. Production GO-LIVE remains NO-GO pending security, identity, backup/DR, 500+ user soak, UAT, monitoring and operational gates.
 
