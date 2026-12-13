@@ -47,6 +47,7 @@ BEGIN
         JOIN public.contract_versions cv ON cv.contract_id = c.id
         WHERE c.id = NEW.contract_id
           AND c.company_id = NEW.company_id
+          AND c.current_version = NEW.version_number
           AND cv.version_number = NEW.version_number
     ) THEN
         RAISE EXCEPTION 'document generation reservation must match a company contract version'

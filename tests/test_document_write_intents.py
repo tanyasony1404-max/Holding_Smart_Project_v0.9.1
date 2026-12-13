@@ -117,6 +117,17 @@ def test_document_generation_reservation_reuses_timestamp_and_rejects_changed_in
                 db, request_fingerprint="b" * 64, **values
             )
 
+    # A caller cannot bind an otherwise valid contract version to another company.
+    wrong_company = {**values, "company_id": "unrelated-company"}
+    with connect() as db:
+        with pytest.raises(
+            sqlite3.IntegrityError,
+            match="must match a company contract version",
+        ):
+            reserve_document_generation_request(
+                db, request_fingerprint="d" * 64, **wrong_company
+            )
+
     with connect() as db:
         with pytest.raises(sqlite3.IntegrityError, match="reservations are immutable"):
             db.execute(
