@@ -257,6 +257,7 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
             json={
                 "company_id": company, "po_number": "SEC-PO-001",
                 "quotation_id": quote.json()["id"],
+                "award_reason": "دلیل تصمیم مدیر برای سفارش خرید آزمون",
             },
         )
         assert awarded.status_code == 201
@@ -273,6 +274,7 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
             json={
                 "company_id": company, "po_number": "SEC-PO-002",
                 "quotation_id": quote.json()["id"],
+                "award_reason": "دلیل تصمیم مدیر برای سفارش خرید آزمون",
             },
         )
         assert duplicate_award.status_code == 409
