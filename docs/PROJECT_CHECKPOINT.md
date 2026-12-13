@@ -550,7 +550,7 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Organizational GO-LIVE remains NO-GO pending independent security review and penetration test, SSO/MFA, TLS and production secrets, PostgreSQL backup/restore and failover rehearsal, 500+ user soak test, UAT, monitoring, rollout controls and operational ownership.
 
 
-## Current implementation checkpoint — 2026-12-13 (Candidate 083 — signature evidence registration idempotency; awaiting CI)
+## Current implementation checkpoint — 2026-12-13 (Candidate 083 — CI validated; PR #96 open/unmerged)
 
 - Baseline is Candidate 082 CI-validated head `9054feb35d1ec3a5926f948ca795e93ef3a2e184`, PR #95 remains open and unmerged.
 - Added optional `Idempotency-Key` to `POST /api/contracts/{contract_id}/signatures`.
@@ -559,5 +559,5 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Replay occurs only after authorization, contract ownership and immutable document association are verified; it precedes live lifecycle gates so a committed record can be replayed after archival or later version creation.
 - New operations remain blocked unless the contract is active and the document belongs to the currently approved version. Independent review and archive readiness gates are unchanged.
 - UI preserves a pending key per company/contract/document and clears it only after a successful response.
-- Added SQLite replay/mismatch/post-archive tests and PostgreSQL concurrent-retry coverage. CI on the final candidate commit is pending; do not treat this increment as merged or release-approved.
+- Added SQLite replay/mismatch/post-archive tests and PostgreSQL concurrent-retry coverage. CI run `49119954416` completed SUCCESS on application code commit `3ef1b542daa312f2fb63cf8972347bd5812aa9a8`: Linux 212 passed / 37 skipped / 1 warning; Windows 212 passed / 37 skipped / 1 warning; PostgreSQL 16 integration, Docker Compose runtime smoke and Windows Portable smoke all passed. Source Manifest and extracted source archive: 153/153. Windows Portable SHA-256 manifest: 1,510/1,510. PR #96 remains open and unmerged, stacked on PR #95; main is unchanged.
 - GO-LIVE remains NO-GO pending independent review, security, recovery, load, UAT and operational release gates.
