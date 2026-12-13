@@ -55,7 +55,9 @@ def initialize_documents() -> None:
             operation_kind TEXT NOT NULL CHECK(
                 operation_kind IN ('upload','generate_docx','generate_pdf')
             ),
-            idempotency_key TEXT,
+            idempotency_key TEXT CHECK(
+                idempotency_key IS NULL OR length(idempotency_key) BETWEEN 16 AND 128
+            ),
             request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
             plaintext_sha256 TEXT NOT NULL CHECK(length(plaintext_sha256)=64),
             ciphertext_sha256 TEXT CHECK(
@@ -79,7 +81,10 @@ def initialize_documents() -> None:
             committed_at TEXT,
             FOREIGN KEY(contract_id,version_number)
                 REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT,
-            UNIQUE(company_id,created_by,operation_kind,idempotency_key)
+            UNIQUE(company_id,created_by,operation_kind,idempotency_key),
+            CHECK(state NOT IN ('OBJECT_WRITTEN','COMMITTED') OR ciphertext_sha256 IS NOT NULL),
+            CHECK((state='COMMITTED' AND committed_at IS NOT NULL)
+                OR (state<>'COMMITTED' AND committed_at IS NULL))
         );
         CREATE INDEX IF NOT EXISTS ix_document_write_intents_pending
             ON document_write_intents(state,next_attempt_at,created_at);
