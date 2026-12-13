@@ -4855,3 +4855,128 @@ def test_postgres_document_write_intent_same_key_concurrent_requests_create_one_
             (company, email, operation, idempotency_key),
         ).fetchone()
         assert int(count["total"]) == 1
+
+
+def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_senior_manager(
+    monkeypatch, tmp_path
+):
+    """Supervisor recovery must finalize a valid staged object under tenant RLS."""
+    from app.document_write_intents import (
+        create_or_get_document_write_intent,
+        document_request_fingerprint,
+        get_document_write_intent,
+    )
+    from app.documents import EncryptedDocumentStore
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-reconcile-" + uuid.uuid4().hex[:12]
+    email = "reconcile-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Postgres-Reconcile-Password-2026"
+    user_id = create_user_membership(
+        email, "Document Reconcile Manager", password, company, "senior_manager"
+    )
+    document_key = base64.urlsafe_b64encode(
+        b"0123456789abcdef0123456789abcdef"
+    ).decode("ascii")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", document_key)
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "reconcile-documents"))
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        contract = client.post(
+            "/api/contracts",
+            headers=headers,
+            json={
+                "company_id": company,
+                "contract_number": "RECON-" + uuid.uuid4().hex[:8],
+                "title": "Supervisor document reconciliation",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = int(contract.json()["id"])
+
+    plaintext = b"%PDF-1.7\\nprepared document before metadata commit\\n%%EOF"
+    plaintext_digest = hashlib.sha256(plaintext).hexdigest()
+    document_id = uuid.uuid4().hex
+    object_key = f"{document_id[:2]}/{document_id}.enc"
+    fingerprint = document_request_fingerprint(
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        operation_kind="upload",
+        plaintext_sha256=plaintext_digest,
+        size_bytes=len(plaintext),
+        media_type="application/pdf",
+        original_filename="reconciled-agreement.pdf",
+        created_by=email,
+    )
+    with connect() as db:
+        _set_signed_business_context(db, company, user_id)
+        intent = create_or_get_document_write_intent(
+            db,
+            company_id=company,
+            contract_id=contract_id,
+            version_number=1,
+            document_id=document_id,
+            object_key=object_key,
+            operation_kind="upload",
+            idempotency_key="pg-reconcile-key-" + uuid.uuid4().hex[:16],
+            request_fingerprint=fingerprint,
+            plaintext_sha256=plaintext_digest,
+            size_bytes=len(plaintext),
+            media_type="application/pdf",
+            original_filename="reconciled-agreement.pdf",
+            created_by=email,
+        )
+        db.commit()
+
+    # Simulate a process crash after a durable PREPARED intent and object promotion,
+    # but before the OBJECT_WRITTEN state update or metadata transaction.
+    store = EncryptedDocumentStore()
+    ciphertext_digest = store.write(
+        object_key=object_key,
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        document_id=document_id,
+        plaintext=plaintext,
+    )
+
+    with TestClient(app) as client:
+        reconciled = client.post(
+            f"/api/companies/{company}/document-write-intents/reconcile?limit=10",
+            headers=headers,
+        )
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json()["counts"]["committed"] == 1
+        assert reconciled.json()["automatic_deletion"] is False
+
+    with connect() as db:
+        _set_signed_business_context(db, company, user_id)
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id=company
+        )
+        metadata = db.execute(
+            """SELECT id,object_key,intent_id,sha256,uploaded_by
+               FROM contract_documents WHERE intent_id=? AND company_id=?""",
+            (intent["id"], company),
+        ).fetchone()
+        assert current["state"] == "COMMITTED"
+        assert current["ciphertext_sha256"] == ciphertext_digest
+        assert metadata is not None
+        assert metadata["id"] == document_id
+        assert metadata["object_key"] == object_key
+        assert metadata["intent_id"] == intent["id"]
+        assert metadata["sha256"] == plaintext_digest
+        assert metadata["uploaded_by"] == email
+    assert store.read(
+        object_key=object_key,
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        document_id=document_id,
+    ) == plaintext
