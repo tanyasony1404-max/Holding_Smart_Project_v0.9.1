@@ -4690,12 +4690,21 @@ def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_k
                 "WHERE company_id=? AND actor_id=? AND operation='contracts.submit_for_approval'",
                 (company, author["user_id"]),
             ).fetchone()["total"]
-            approval_records = db.execute(
-                "SELECT COUNT(*) AS total FROM api_idempotency_records "
-                "WHERE company_id=? AND operation='contracts.approval.record'",
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            approval_records = admin.execute(
+                "SELECT COUNT(*) AS total FROM public.api_idempotency_records "
+                "WHERE company_id=%s AND operation='contracts.approval.record'",
                 (company,),
             ).fetchone()["total"]
+            approval_actor_counts = admin.execute(
+                "SELECT actor_id,COUNT(*) AS total FROM public.api_idempotency_records "
+                "WHERE company_id=%s AND operation='contracts.approval.record' "
+                "GROUP BY actor_id",
+                (company,),
+            ).fetchall()
         assert approval_count == 3
         assert audit_count == 3
         assert submit_records == 1
         assert approval_records == 3
+        assert len(approval_actor_counts) == 3
+        assert all(row["total"] == 1 for row in approval_actor_counts)
