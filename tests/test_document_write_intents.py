@@ -614,3 +614,71 @@ def test_supervisor_reconciler_quarantines_plaintext_hash_mismatch_without_delet
         assert audit["action"] == "contract.document_write_quarantined"
         assert json.loads(audit["details_json"])["error_code"] == "reconcile_plaintext_hash_mismatch"
     assert store.exists(intent["object_key"])
+
+
+
+def test_supervisor_reconciler_marks_stale_version_cleanup_pending_and_audits_without_deleting(
+    monkeypatch, tmp_path
+):
+    from app.documents import EncryptedDocumentStore
+
+    store_root = tmp_path / "reconcile-stale-version-store"
+    configure_document_store(monkeypatch, store_root)
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        plaintext = b"%PDF-1.7\\ncontract attachment\\n%%EOF"
+        store = EncryptedDocumentStore()
+        store.write(
+            object_key=intent["object_key"],
+            company_id="intent-company",
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=plaintext,
+        )
+
+        revised = client.post(
+            f"/api/contracts/{contract['id']}/versions?company_id=intent-company",
+            json={
+                "title": "نسخه دوم قرارداد",
+                "body": "متن اصلاحی مستقل",
+                "created_by": "intent-test@example.com",
+            },
+        )
+        assert revised.status_code == 201, revised.text
+
+        response = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["counts"]["cleanup_pending"] == 1
+        assert response.json()["automatic_deletion"] is False
+
+    with connect() as db:
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        metadata_count = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE intent_id=?",
+            (intent["id"],),
+        ).fetchone()["total"]
+        audit = db.execute(
+            """SELECT action,details_json FROM audit_events
+               WHERE company_id=? AND entity_type='document_write_intent'
+                 AND entity_id=? ORDER BY id DESC LIMIT 1""",
+            ("intent-company", intent["id"]),
+        ).fetchone()
+        assert current["state"] == "CLEANUP_PENDING"
+        assert current["last_error_code"] == "reconcile_contract_version_not_current"
+        assert metadata_count == 0
+        assert audit is not None
+        assert audit["action"] == "contract.document_write_cleanup_pending"
+        details = json.loads(audit["details_json"])
+        assert details["error_code"] == "reconcile_contract_version_not_current"
+        assert details["previous_state"] == "PREPARED"
+    assert store.exists(intent["object_key"])
