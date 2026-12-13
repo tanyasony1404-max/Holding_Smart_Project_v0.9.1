@@ -31,7 +31,7 @@ ALLOWED_TRANSITIONS = {
 }
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_OBJECT_KEY_RE = re.compile(r"^[a-f0-9]{2}/[a-f0-9]{32}\\.enc$")
+_OBJECT_KEY_RE = re.compile(r"^[a-f0-9]{2}/[a-f0-9]{32}\.enc$")
 
 
 class DocumentWriteIntentError(RuntimeError):
@@ -246,5 +246,9 @@ def transition_document_write_intent(
     if updated is None or updated["state"] != new_state:
         raise InvalidDocumentWriteIntentTransition(
             "Document write intent changed concurrently; reload before retrying"
+        )
+    if new_state == "OBJECT_WRITTEN" and updated["ciphertext_sha256"] != ciphertext_sha256:
+        raise InvalidDocumentWriteIntentTransition(
+            "Concurrent writer recorded a different ciphertext digest"
         )
     return updated
