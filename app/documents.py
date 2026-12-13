@@ -513,15 +513,30 @@ def _quarantine_document_intent(
             db, intent_id=intent_id, company_id=company_id
         )
         if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
-            transition_document_write_intent(
+            previous_state = current["state"]
+            updated = transition_document_write_intent(
                 db,
                 intent_id=intent_id,
                 company_id=company_id,
-                expected_state=current["state"],
+                expected_state=previous_state,
                 new_state="QUARANTINED",
                 error_code=error_code,
                 expected_lease_owner=expected_lease_owner,
             )
+            if updated["state"] == "QUARANTINED":
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent_id,
+                    action="contract.document_write_quarantined",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": error_code,
+                        "previous_state": previous_state,
+                    },
+                )
         db.commit()
 
 
@@ -692,14 +707,28 @@ def _reconcile_one_document_write_intent(
                 or contract["status"] == "archived"
                 or int(contract["current_version"]) != int(current["version_number"])
             ):
+                previous_state = current["state"]
                 transition_document_write_intent(
                     db,
                     intent_id=intent_id,
                     company_id=company_id,
-                    expected_state=current["state"],
+                    expected_state=previous_state,
                     new_state="CLEANUP_PENDING",
                     error_code="reconcile_contract_version_not_current",
                     expected_lease_owner=lease_owner,
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent_id,
+                    action="contract.document_write_cleanup_pending",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": "reconcile_contract_version_not_current",
+                        "previous_state": previous_state,
+                    },
                 )
                 db.commit()
                 return {"intent_id": intent_id, "status": "cleanup_pending"}
@@ -728,14 +757,28 @@ def _reconcile_one_document_write_intent(
             if existing is not None and any(
                 existing[key] != value for key, value in expected_metadata.items()
             ):
+                previous_state = current["state"]
                 transition_document_write_intent(
                     db,
                     intent_id=intent_id,
                     company_id=company_id,
-                    expected_state=current["state"],
+                    expected_state=previous_state,
                     new_state="QUARANTINED",
                     error_code="reconcile_metadata_mismatch",
                     expected_lease_owner=lease_owner,
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent_id,
+                    action="contract.document_write_quarantined",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": "reconcile_metadata_mismatch",
+                        "previous_state": previous_state,
+                    },
                 )
                 db.commit()
                 return {"intent_id": intent_id, "status": "quarantined"}
