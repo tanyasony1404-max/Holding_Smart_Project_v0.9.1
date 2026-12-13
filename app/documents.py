@@ -301,6 +301,10 @@ async def upload_contract_document(
                    FROM contract_documents WHERE id=?""",
                 (document_id,),
             ).fetchone()
+            # Keep COMMIT inside the object-cleanup boundary. A commit-time
+            # failure after returning from this try block would otherwise leave
+            # an encrypted file with no committed metadata row.
+            db.commit()
             return dict(row)
         except Exception:
             store.remove(object_key)
@@ -435,6 +439,10 @@ def generate_contract_docx(
                    FROM contract_documents WHERE id=?""",
                 (document_id,),
             ).fetchone()
+            # Keep COMMIT inside the object-cleanup boundary. A commit-time
+            # failure after returning from this try block would otherwise leave
+            # an encrypted file with no committed metadata row.
+            db.commit()
             return dict(row)
         except Exception:
             store.remove(object_key)
@@ -567,6 +575,10 @@ def generate_contract_pdf(
                    FROM contract_documents WHERE id=?""",
                 (document_id,),
             ).fetchone()
+            # Keep COMMIT inside the object-cleanup boundary. A commit-time
+            # failure after returning from this try block would otherwise leave
+            # an encrypted file with no committed metadata row.
+            db.commit()
             return dict(row)
         except Exception:
             store.remove(object_key)
