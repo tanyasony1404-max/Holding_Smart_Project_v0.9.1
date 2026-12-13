@@ -821,6 +821,10 @@ class PurchaseOrderIssueFingerprint(BaseModel):
     order_id: int = Field(gt=0)
 
 
+class RfqTransitionFingerprint(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    rfq_id: int = Field(gt=0)
+
 
 class PurchaseOrderItemCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
@@ -1268,7 +1272,14 @@ def list_rfqs(
 
 
 @router.post("/rfqs/{rfq_id}/close")
-def close_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def close_rfq(
+    rfq_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "manager")
@@ -1279,6 +1290,20 @@ def close_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current
         ).fetchone()
         if rfq is None:
             raise HTTPException(404, "استعلام یافت نشد")
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation="commercial.rfq.close",
+            key=idempotency_key,
+            payload=RfqTransitionFingerprint(company_id=company_id, rfq_id=rfq_id),
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if rfq["status"] != "open":
             raise HTTPException(409, "فقط استعلام باز قابل بستن است")
         db.execute("UPDATE rfqs SET status='closed' WHERE id=?", (rfq_id,))
@@ -1287,11 +1312,28 @@ def close_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current
             entity_id=rfq_id, action="rfq.closed",
             details={"from": "open", "to": "closed"},
         )
-        return {"id": rfq_id, "status": "closed"}
+        result = {"id": rfq_id, "status": "closed"}
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation="commercial.rfq.close",
+            key=idempotency_key,
+            status_code=200,
+            body=result,
+        )
+        return result
 
 
 @router.post("/rfqs/{rfq_id}/cancel")
-def cancel_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def cancel_rfq(
+    rfq_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "manager")
@@ -1302,6 +1344,20 @@ def cancel_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(curren
         ).fetchone()
         if rfq is None:
             raise HTTPException(404, "استعلام یافت نشد")
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation="commercial.rfq.cancel",
+            key=idempotency_key,
+            payload=RfqTransitionFingerprint(company_id=company_id, rfq_id=rfq_id),
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if rfq["status"] not in ("open", "closed"):
             raise HTTPException(409, "استعلام برنده‌شده یا لغوشده قابل لغو نیست")
         previous = rfq["status"]
@@ -1311,7 +1367,17 @@ def cancel_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(curren
             entity_id=rfq_id, action="rfq.cancelled",
             details={"from": previous, "to": "cancelled"},
         )
-        return {"id": rfq_id, "status": "cancelled"}
+        result = {"id": rfq_id, "status": "cancelled"}
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation="commercial.rfq.cancel",
+            key=idempotency_key,
+            status_code=200,
+            body=result,
+        )
+        return result
 
 
 @router.post("/purchase-orders", status_code=201)

@@ -5193,3 +5193,91 @@ def test_postgres_document_retention_review_is_tenant_scoped_append_only_and_non
             "/api/companies/another-tenant/document-retention-policy", headers=headers
         )
         assert cross_tenant.status_code == 403
+
+
+def test_postgres_rfq_close_and_cancel_idempotency_replay_concurrent_transitions(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-rfq-transition-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"rfq-transition-{suffix}@example.com"
+    password = "Postgres-RFQ-Transition-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            email, "RFQ Transition Manager", password, company, "manager"
+        )
+        login = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        supplier = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={
+                "company_id": company,
+                "supplier_code": "RFQ-TRANS-" + suffix,
+                "name": "تأمین‌کننده آزمون گردش استعلام",
+            },
+        )
+        assert supplier.status_code == 201, supplier.text
+        rfq = client.post(
+            "/api/commercial/rfqs",
+            headers=headers,
+            json={
+                "company_id": company,
+                "rfq_number": "RFQ-TRANS-" + suffix,
+                "title": "آزمون بستن و لغو تکرارپذیر",
+                "supplier_ids": [supplier.json()["id"]],
+            },
+        )
+        assert rfq.status_code == 201, rfq.text
+        rfq_id = rfq.json()["id"]
+        close_url = f"/api/commercial/rfqs/{rfq_id}/close?company_id={company}"
+        close_headers = {**headers, "Idempotency-Key": "postgres-rfq-close-transition-" + suffix}
+        barrier = Barrier(2)
+
+        def close_same_rfq():
+            barrier.wait(timeout=10)
+            return client.post(close_url, headers=close_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(close_same_rfq), executor.submit(close_same_rfq)]
+            closed = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in closed] == [200, 200], [
+            (response.status_code, response.text) for response in closed
+        ]
+        assert closed[0].json() == closed[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in closed) == 1
+
+        cancel_url = f"/api/commercial/rfqs/{rfq_id}/cancel?company_id={company}"
+        cancel_headers = {**headers, "Idempotency-Key": "postgres-rfq-cancel-transition-" + suffix}
+        cancel_barrier = Barrier(2)
+
+        def cancel_same_rfq():
+            cancel_barrier.wait(timeout=10)
+            return client.post(cancel_url, headers=cancel_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(cancel_same_rfq), executor.submit(cancel_same_rfq)]
+            cancelled = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in cancelled] == [200, 200], [
+            (response.status_code, response.text) for response in cancelled
+        ]
+        assert cancelled[0].json() == cancelled[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in cancelled) == 1
+
+        audit = client.get(
+            f"/api/audit?company_id={company}&limit=200", headers=headers
+        )
+        assert audit.status_code == 200, audit.text
+        transition_actions = [
+            event["action"] for event in audit.json()
+            if event["action"] in {"rfq.closed", "rfq.cancelled"}
+        ]
+        assert transition_actions.count("rfq.closed") == 1
+        assert transition_actions.count("rfq.cancelled") == 1
