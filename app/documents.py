@@ -144,8 +144,6 @@ def initialize_documents() -> None:
         );
         CREATE INDEX IF NOT EXISTS ix_contract_documents_company_contract
             ON contract_documents(company_id,contract_id,version_number,created_at);
-        CREATE UNIQUE INDEX IF NOT EXISTS uq_contract_documents_intent_id
-            ON contract_documents(intent_id) WHERE intent_id IS NOT NULL;
         CREATE TRIGGER IF NOT EXISTS trg_contract_documents_insert_guard
         BEFORE INSERT ON contract_documents
         WHEN
