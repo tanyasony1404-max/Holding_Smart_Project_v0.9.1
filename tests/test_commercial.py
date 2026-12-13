@@ -166,6 +166,7 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
             "company_id": "co-a",
             "po_number": "PO-1",
             "quotation_id": q2.json()["id"],
+            "award_reason": "تحویل قابل قبول و صرفه اقتصادی با رعایت مشخصات فنی",
         }
         purchase_order_headers = {"Idempotency-Key": "purchase-order-award-idempotency-2026"}
         order = client.post(
@@ -182,12 +183,27 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         assert replayed_order.status_code == 201, replayed_order.text
         assert replayed_order.headers["idempotency-replayed"] == "true"
         assert replayed_order.json() == order.json()
+        assert order.json()["award_reason"] == purchase_order_payload["award_reason"]
+        award_decision = client.get(
+            f"/api/commercial/rfqs/{rid}/award-decision?company_id=co-a"
+        )
+        assert award_decision.status_code == 200, award_decision.text
+        assert award_decision.json()["quotation_id"] == q2.json()["id"]
+        assert award_decision.json()["supplier_id"] == s2.json()["id"]
+        assert award_decision.json()["purchase_order_id"] == order.json()["id"]
+        assert award_decision.json()["award_reason"] == purchase_order_payload["award_reason"]
         mismatch_order = client.post(
             "/api/commercial/purchase-orders",
             headers=purchase_order_headers,
             json={**purchase_order_payload, "po_number": "PO-CHANGED"},
         )
         assert mismatch_order.status_code == 409
+        mismatch_reason = client.post(
+            "/api/commercial/purchase-orders",
+            headers=purchase_order_headers,
+            json={**purchase_order_payload, "award_reason": "دلیل متفاوت برای همان کلید تکرارپذیری"},
+        )
+        assert mismatch_reason.status_code == 409
         order_id = order.json()["id"]
         rfq_register = client.get("/api/commercial/rfqs?company_id=co-a")
         assert rfq_register.status_code == 200
@@ -196,7 +212,8 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
 
         duplicate_award = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-a", "po_number": "PO-DUPLICATE",
-            "quotation_id": q1.json()["id"]
+            "quotation_id": q1.json()["id"],
+            "award_reason": "پیشنهاد جایگزین برای آزمون کنترل انتخاب"
         })
         assert duplicate_award.status_code == 409
         item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
@@ -389,6 +406,7 @@ def test_rfq_contract_link_is_company_scoped_and_inherited_to_purchase_order():
             "company_id": "co-link",
             "po_number": "PO-LINK-001",
             "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق مشخصات فنی و تحویل در موعد مقرر",
         })
         assert order.status_code == 201, order.text
         assert order.json()["contract_id"] == contract.json()["id"]
@@ -464,7 +482,8 @@ def test_partial_receipts_full_receipt_and_return_limits():
         }).json()
         order = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-receipt", "po_number": "PO-R",
-            "quotation_id": quotation["id"]
+            "quotation_id": quotation["id"],
+            "award_reason": "توجیه فنی و زمان تحویل متناسب با نیاز",
         }).json()
         order_id = order["id"]
         item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
@@ -652,7 +671,8 @@ def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-items", "po_number": "ITEM-PO",
-            "quotation_id": quotation["id"]
+            "quotation_id": quotation["id"],
+            "award_reason": "تطبیق فنی و هزینه مناسب برای سازمان",
         }).json()
         order_id = order["id"]
 
@@ -734,6 +754,7 @@ def test_purchase_order_item_idempotency_replays_same_item_and_rejects_key_reuse
         order = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-po-item-idem", "po_number": "PO-ITEM-IDEM-PO",
             "quotation_id": quotation["id"],
+            "award_reason": "تطبیق فنی و زمان تحویل قابل قبول",
         }).json()
         url = f"/api/commercial/purchase-orders/{order['id']}/items"
         headers = {"Idempotency-Key": "po-item-create-idem-0001"}
@@ -1013,7 +1034,8 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
                   "currency": "IRR", "delivery_days": 5},
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
-            "company_id": company, "po_number": "PO-STOCK-1", "quotation_id": quotation["id"]
+            "company_id": company, "po_number": "PO-STOCK-1", "quotation_id": quotation["id"],
+            "award_reason": "تطبیق فنی با موجودی و قیمت مناسب",
         }).json()
         line = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
             "company_id": company, "item_number": "10", "quantity_milli": 2000,
@@ -1311,7 +1333,8 @@ def test_catalog_linked_purchase_order_item_rejects_inactive_item_or_unpaired_uo
                   "currency": "IRR", "delivery_days": 1},
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
-            "company_id": company, "po_number": "PO-INACTIVE", "quotation_id": quotation["id"]
+            "company_id": company, "po_number": "PO-INACTIVE", "quotation_id": quotation["id"],
+            "award_reason": "پیشنهاد برای بررسی وضعیت تأمین‌کننده غیرفعال",
         }).json()
         unit_link = client.get(
             f"/api/commercial/stock-items/{product['id']}/units?company_id={company}"
@@ -1372,7 +1395,8 @@ def test_database_trigger_blocks_supplier_return_until_quality_disposition():
                   "currency": "IRR", "delivery_days": 1},
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
-            "company_id": "co-quality-guard", "po_number": "PO", "quotation_id": quotation["id"]
+            "company_id": "co-quality-guard", "po_number": "PO", "quotation_id": quotation["id"],
+            "award_reason": "تأیید کیفیت و زمان تحویل مناسب",
         }).json()
         item = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
             "company_id": "co-quality-guard", "item_number": "1", "description": "قلم",
@@ -1452,6 +1476,7 @@ def test_commercial_catalog_pagination_for_suppliers_rfqs_and_purchase_orders():
                 "company_id": company,
                 "po_number": f"CAT-PO-{index:02d}",
                 "quotation_id": quotation.json()["id"],
+                "award_reason": "تطبیق مشخصات فنی و شرایط تحویل",
             })
             assert order.status_code == 201, order.text
             order_ids.append(order.json()["id"])
@@ -1607,3 +1632,49 @@ def test_supplier_creation_idempotency_replays_original_result_and_rejects_chang
             ).fetchone()["total"]
         assert supplier_count == 1
         assert audit_count == 1
+
+
+def test_rfq_award_reason_is_required_and_award_ledger_is_append_only():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-award-ledger", "supplier_code": "AWARD-SUP-1",
+            "name": "تأمین‌کننده تصمیم‌نامه"
+        })
+        assert supplier.status_code == 201
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-award-ledger", "rfq_number": "RFQ-AWARD-LEDGER",
+            "title": "آزمون ثبت دلیل انتخاب", "supplier_ids": [supplier.json()["id"]]
+        })
+        assert rfq.status_code == 201
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-award-ledger",
+            json={"supplier_id": supplier.json()["id"], "amount_minor": 12000,
+                  "currency": "IRR", "delivery_days": 2},
+        )
+        assert quotation.status_code == 201
+        invalid = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-award-ledger", "po_number": "PO-AWARD-INVALID",
+            "quotation_id": quotation.json()["id"], "award_reason": " کوتاه "
+        })
+        assert invalid.status_code == 422
+        missing = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-award-ledger", "po_number": "PO-AWARD-MISSING",
+            "quotation_id": quotation.json()["id"]
+        })
+        assert missing.status_code == 422
+        created = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-award-ledger", "po_number": "PO-AWARD-VALID",
+            "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق مشخصات فنی و زمان تحویل مناسب"
+        })
+        assert created.status_code == 201, created.text
+        with connect() as db:
+            rows = db.execute(
+                "SELECT * FROM rfq_award_decisions WHERE company_id=?",
+                ("co-award-ledger",),
+            ).fetchall()
+            assert len(rows) == 1
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("UPDATE rfq_award_decisions SET award_reason='تغییر غیرمجاز' WHERE id=?", (rows[0]["id"],))
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM rfq_award_decisions WHERE id=?", (rows[0]["id"],))
