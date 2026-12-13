@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.database import DB_PATH, connect
+from app.document_write_intents import (
+    IdempotencyFingerprintMismatch,
+    InvalidDocumentWriteIntentTransition,
+    create_or_get_document_write_intent,
+    document_request_fingerprint,
+    get_document_write_intent,
+    transition_document_write_intent,
+)
+from app.main import app
+
+
+def setup_function():
+    if DB_PATH.exists():
+        DB_PATH.unlink()
+
+
+def _intent_values(contract_id: int, *, key: str | None = "test-upload-key-0001"):
+    plaintext_digest = hashlib.sha256(b"contract attachment").hexdigest()
+    filename = "agreement.pdf"
+    media_type = "application/pdf"
+    created_by = "intent-test@example.com"
+    fingerprint = document_request_fingerprint(
+        company_id="intent-company",
+        contract_id=contract_id,
+        version_number=1,
+        operation_kind="upload",
+        plaintext_sha256=plaintext_digest,
+        size_bytes=len(b"contract attachment"),
+        media_type=media_type,
+        original_filename=filename,
+        created_by=created_by,
+    )
+    return {
+        "company_id": "intent-company",
+        "contract_id": contract_id,
+        "version_number": 1,
+        "document_id": "b" * 32,
+        "object_key": "aa/" + ("a" * 32) + ".enc",
+        "operation_kind": "upload",
+        "idempotency_key": key,
+        "request_fingerprint": fingerprint,
+        "plaintext_sha256": plaintext_digest,
+        "size_bytes": len(b"contract attachment"),
+        "media_type": media_type,
+        "original_filename": filename,
+        "created_by": created_by,
+    }
+
+
+def _create_contract(client):
+    response = client.post(
+        "/api/contracts",
+        json={
+            "company_id": "intent-company",
+            "contract_number": "INTENT-001",
+            "title": "قرارداد آزمون ثبت پایدار سند",
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_document_write_intent_state_machine_is_forward_only():
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+            assert intent["state"] == "PREPARED"
+
+        ciphertext_digest = hashlib.sha256(b"encrypted object bytes").hexdigest()
+        with connect() as db:
+            written = transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                expected_state="PREPARED",
+                new_state="OBJECT_WRITTEN",
+                ciphertext_sha256=ciphertext_digest,
+            )
+            db.commit()
+            assert written["state"] == "OBJECT_WRITTEN"
+            assert written["ciphertext_sha256"] == ciphertext_digest
+
+        # A retry of the same transition is safe and cannot change the hash.
+        with connect() as db:
+            replay = transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                expected_state="PREPARED",
+                new_state="OBJECT_WRITTEN",
+                ciphertext_sha256=ciphertext_digest,
+            )
+            assert replay["state"] == "OBJECT_WRITTEN"
+            with pytest.raises(InvalidDocumentWriteIntentTransition):
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent["id"],
+                    company_id="intent-company",
+                    expected_state="OBJECT_WRITTEN",
+                    new_state="OBJECT_WRITTEN",
+                    ciphertext_sha256=hashlib.sha256(b"different bytes").hexdigest(),
+                )
+
+            committed = transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                expected_state="OBJECT_WRITTEN",
+                new_state="COMMITTED",
+            )
+            db.commit()
+            assert committed["state"] == "COMMITTED"
+            assert committed["committed_at"] is not None
+
+        with connect() as db:
+            with pytest.raises(InvalidDocumentWriteIntentTransition):
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent["id"],
+                    company_id="intent-company",
+                    expected_state="COMMITTED",
+                    new_state="CLEANUP_PENDING",
+                )
+            assert get_document_write_intent(
+                db, intent_id=intent["id"], company_id="another-company"
+            ) is None
+
+
+def test_document_write_intent_idempotency_key_replays_only_same_fingerprint():
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            first = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        with connect() as db:
+            replay = create_or_get_document_write_intent(
+                db,
+                **{
+                    **values,
+                    "document_id": "c" * 32,
+                    "object_key": "cc/" + ("c" * 32) + ".enc",
+                },
+            )
+            assert replay["id"] == first["id"]
+            assert replay["document_id"] == first["document_id"]
+            with pytest.raises(IdempotencyFingerprintMismatch):
+                create_or_get_document_write_intent(
+                    db,
+                    **{
+                        **values,
+                        "request_fingerprint": hashlib.sha256(b"different payload").hexdigest(),
+                    },
+                )
+
+
+def test_document_write_intent_identity_and_delete_are_protected():
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **_intent_values(contract["id"]))
+            db.commit()
+
+        with connect() as db:
+            with pytest.raises(sqlite3.IntegrityError, match="identity is immutable"):
+                db.execute(
+                    "UPDATE document_write_intents SET object_key=? WHERE id=?",
+                    ("dd/" + ("d" * 32) + ".enc", intent["id"]),
+                )
+            db.rollback()
+
+        with connect() as db:
+            with pytest.raises(sqlite3.IntegrityError, match="history is immutable"):
+                db.execute(
+                    "DELETE FROM document_write_intents WHERE id=?", (intent["id"],)
+                )
+            db.rollback()
+
+        with connect() as db:
+            row = get_document_write_intent(
+                db, intent_id=intent["id"], company_id="intent-company"
+            )
+            assert row is not None
+            assert row["object_key"] == intent["object_key"]
