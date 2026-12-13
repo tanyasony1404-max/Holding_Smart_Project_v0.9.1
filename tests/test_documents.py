@@ -264,3 +264,125 @@ def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tm
         ).fetchone()
         assert row["total"] == 0
     assert not list(store_root.rglob("*.enc"))
+
+
+
+def _assert_generated_document_commit_failure_removes_encrypted_orphan(
+    monkeypatch, tmp_path, *, document_format: str
+):
+    """Generated DOCX/PDF writes must clean encrypted objects on COMMIT failure."""
+    import app.documents as documents_module
+
+    company_id = f"document-{document_format}-commit-failure"
+    store_root = tmp_path / f"encrypted-store-{document_format}"
+    configure_document_store(monkeypatch, store_root)
+    original_connect = documents_module.connect
+
+    # Isolate document persistence from rendering-engine differences. The route
+    # still validates the native file signature and exercises its real DB/store path.
+    generated_bytes = (
+        b"PK\\x03\\x04generated-docx-fixture"
+        if document_format == "docx"
+        else b"%PDF-1.7\\ngenerated-pdf-fixture\\n%%EOF"
+    )
+    renderer_name = f"render_contract_{document_format}"
+    monkeypatch.setattr(
+        documents_module, renderer_name, lambda **_kwargs: generated_bytes
+    )
+
+    class FailCommitConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            try:
+                if exc_type is None:
+                    self.connection.commit()
+                else:
+                    self.connection.rollback()
+            finally:
+                self.connection.close()
+            return False
+
+        def commit(self):
+            self.connection.rollback()
+            raise RuntimeError("simulated database commit failure")
+
+    route = (
+        "generate-docx" if document_format == "docx" else "generate-pdf"
+    )
+    with TestClient(app, raise_server_exceptions=False) as client:
+        template = client.post(
+            "/api/templates",
+            json={
+                "company_id": company_id,
+                "code": f"COMMIT-{document_format.upper()}",
+                "name": f"Commit failure {document_format.upper()} fixture",
+                "body": "متن آزمایشی قرارداد",
+                "category": "خدمات",
+            },
+        )
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+
+        submitted = client.post(
+            f"/api/templates/{template_id}/submit?company_id={company_id}"
+        )
+        assert submitted.status_code == 200, submitted.text
+        approved = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company_id}"
+        )
+        assert approved.status_code == 200, approved.text
+        published = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company_id}"
+        )
+        assert published.status_code == 200, published.text
+
+        contract = client.post(
+            f"/api/templates/{template_id}/contracts",
+            json={
+                "company_id": company_id,
+                "contract_number": f"COMMIT-{document_format.upper()}-001",
+                "title": f"قرارداد آزمایشی {document_format.upper()}",
+                "created_by": "document-commit-regression",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+
+        monkeypatch.setattr(
+            documents_module,
+            "connect",
+            lambda: FailCommitConnection(original_connect()),
+        )
+        response = client.post(
+            f"/api/contracts/{contract.json()['id']}/documents/{route}"
+            f"?company_id={company_id}"
+        )
+        assert response.status_code == 500, response.text
+
+    # Use the unpatched test-module connection to inspect committed state.
+    with connect() as db:
+        row = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE company_id=?",
+            (company_id,),
+        ).fetchone()
+        assert row["total"] == 0
+    assert not list(store_root.rglob("*.enc"))
+
+
+def test_generated_docx_commit_failure_removes_encrypted_orphan(monkeypatch, tmp_path):
+    _assert_generated_document_commit_failure_removes_encrypted_orphan(
+        monkeypatch, tmp_path, document_format="docx"
+    )
+
+
+def test_generated_pdf_commit_failure_removes_encrypted_orphan(monkeypatch, tmp_path):
+    _assert_generated_document_commit_failure_removes_encrypted_orphan(
+        monkeypatch, tmp_path, document_format="pdf"
+    )
