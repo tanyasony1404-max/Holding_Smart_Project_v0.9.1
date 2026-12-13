@@ -529,3 +529,22 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - آزمون `test_document_upload_commit_failure_removes_encrypted_orphan` شکست COMMIT را شبیه‌سازی و عدم باقی‌ماندن metadata و فایل `.enc` را بررسی می‌کند. آزمون‌های documents/signatures/contracts در اجرای محلی: 25 passed.
 - این اصلاح atomicity توزیع‌شده فایل‌سیستم و DB را ادعا نمی‌کند؛ قطع برق/فرایند یا نتیجه COMMIT مبهم همچنان نیازمند reconciliation/outbox و job پاک‌سازی مستقل است.
 - Candidate 074 تا اجرای CI تازه روی commit نهایی تأییدشده نیست.
+
+
+## Current implementation checkpoint — 2026-12-13 (Candidate 082 — RFQ transition idempotency; branch pending CI)
+
+### Baseline
+- Working baseline: CI #979 Candidate 081, commit `4c59b621ac62a981ce52b6c2bc7aa58cda22cff0`, PR #94 (open, not merged).
+- The CI #979 source artifact was retrieved and its outer and inner ZIP SHA-256 values matched the recorded artifact hashes. The extracted source manifest verified 151/151 files before changes.
+- PR #94 has no submitted independent review at this checkpoint; GO-LIVE remains NO-GO.
+
+### Candidate 082 — RFQ close/cancel idempotency
+- `POST /api/commercial/rfqs/{rfq_id}/close` and `/cancel` accept optional `Idempotency-Key` headers.
+- Same-key/same-RFQ retry replays the original HTTP 200 response; same key with a different RFQ target in the same tenant returns HTTP 409.
+- Key claim, state transition, audit event and stored response share the transaction. Authorization and RFQ existence checks precede replay.
+- Dashboard persists a pending key per company/RFQ/action until a successful response, so a network retry reuses the same key.
+- SQLite regression and PostgreSQL concurrent replay tests have been added. Final status remains pending test execution and CI; do not treat this candidate as merged or release-approved.
+
+### Release boundary
+- Windows Portable remains a single-machine SQLite/localhost demonstration package. It is not the PostgreSQL deployment for 20+ companies / 500+ users.
+- Organizational GO-LIVE remains NO-GO pending independent security review and penetration test, SSO/MFA, TLS and production secrets, PostgreSQL backup/restore and failover rehearsal, 500+ user soak test, UAT, monitoring, rollout controls and operational ownership.
