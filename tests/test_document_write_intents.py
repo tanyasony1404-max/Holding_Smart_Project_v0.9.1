@@ -367,7 +367,7 @@ def test_supervisor_reconciler_finalizes_valid_prepared_object(monkeypatch, tmp_
             db, intent_id=intent["id"], company_id="intent-company"
         )
         row = db.execute(
-            "SELECT id,object_key,intent_id,sha256 FROM contract_documents WHERE intent_id=?",
+            "SELECT id,object_key,intent_id,sha256,size_bytes FROM contract_documents WHERE intent_id=?",
             (intent["id"],),
         ).fetchone()
         assert reconciled["state"] == "COMMITTED"
