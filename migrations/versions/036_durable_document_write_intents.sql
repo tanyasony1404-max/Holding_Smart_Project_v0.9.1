@@ -122,3 +122,17 @@ CREATE UNIQUE INDEX uq_contract_documents_intent_id
 
 REVOKE DELETE ON public.document_write_intents FROM PUBLIC;
 REVOKE DELETE ON public.document_write_intents FROM holding_app;
+
+CREATE OR REPLACE FUNCTION public.prevent_document_write_intent_delete()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'document write intent history is immutable'
+        USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
+
+CREATE TRIGGER trg_document_write_intents_no_delete
+BEFORE DELETE ON public.document_write_intents
+FOR EACH ROW EXECUTE FUNCTION public.prevent_document_write_intent_delete();
