@@ -825,6 +825,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         )
         assert cross_company_decision.status_code == 403
         with connect() as db:
+            _set_signed_business_context(db, company, user_id)
             rows = db.execute(
                 "SELECT id FROM rfq_award_decisions WHERE company_id=? AND rfq_id=?",
                 (company, rfq.json()["id"]),
