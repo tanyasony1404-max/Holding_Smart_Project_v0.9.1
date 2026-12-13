@@ -5271,15 +5271,13 @@ def test_postgres_rfq_close_and_cancel_idempotency_replay_concurrent_transitions
         assert cancelled[0].json() == cancelled[1].json()
         assert sum(response.headers.get("idempotency-replayed") == "true" for response in cancelled) == 1
 
-        with connect() as db:
-            manager = db.execute("SELECT id FROM auth_users WHERE email=?", (email,)).fetchone()
-            assert manager is not None
-            set_authenticated_user_context(db, int(manager["id"]))
-            _set_signed_business_context(db, company, int(manager["id"]))
-            audit_counts = db.execute(
-                "SELECT action,COUNT(*) AS total FROM audit_events WHERE company_id=? "
-                "AND action IN ('rfq.closed','rfq.cancelled') GROUP BY action",
-                (company,),
-            ).fetchall()
-            counts = {row["action"]: row["total"] for row in audit_counts}
-        assert counts == {"rfq.cancelled": 1, "rfq.closed": 1}
+        audit = client.get(
+            f"/api/audit?company_id={company}&limit=200", headers=headers
+        )
+        assert audit.status_code == 200, audit.text
+        transition_actions = [
+            event["action"] for event in audit.json()
+            if event["action"] in {"rfq.closed", "rfq.cancelled"}
+        ]
+        assert transition_actions.count("rfq.closed") == 1
+        assert transition_actions.count("rfq.cancelled") == 1
