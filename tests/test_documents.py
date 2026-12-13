@@ -220,12 +220,18 @@ def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tm
     document_bytes = b"%PDF-1.7\\ncommit failure cleanup check\\n"
     original_connect = documents_module.connect
 
-    class FailCommitConnection:
+    class FailFinalCommitConnection:
         def __init__(self, connection):
             self.connection = connection
+            self.fail_final_commit = False
 
         def __getattr__(self, name):
             return getattr(self.connection, name)
+
+        def execute(self, statement, parameters=None):
+            if "INSERT INTO contract_documents" in statement:
+                self.fail_final_commit = True
+            return self.connection.execute(statement, parameters or ())
 
         def __enter__(self):
             return self
@@ -241,21 +247,23 @@ def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tm
             return False
 
         def commit(self):
-            self.connection.rollback()
-            raise RuntimeError("simulated database commit failure")
+            if self.fail_final_commit:
+                self.connection.rollback()
+                raise RuntimeError("simulated final metadata COMMIT failure")
+            self.connection.commit()
 
     with TestClient(app, raise_server_exceptions=False) as client:
         contract = create_contract(client, "document-commit-failure-company")
         monkeypatch.setattr(
             documents_module,
             "connect",
-            lambda: FailCommitConnection(original_connect()),
+            lambda: FailFinalCommitConnection(original_connect()),
         )
         response = client.post(
             f"/api/contracts/{contract['id']}/documents?company_id=document-commit-failure-company",
             files={"file": ("commit-failure.pdf", document_bytes, "application/pdf")},
         )
-        assert response.status_code == 500
+        assert response.status_code == 503
 
     with connect() as db:
         row = db.execute(
@@ -263,7 +271,15 @@ def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tm
             ("document-commit-failure-company",),
         ).fetchone()
         assert row["total"] == 0
-    assert not list(store_root.rglob("*.enc"))
+    encrypted_objects = list(store_root.rglob("*.enc"))
+    assert len(encrypted_objects) == 1
+    with connect() as db:
+        intent = db.execute(
+            "SELECT state FROM document_write_intents WHERE company_id=?",
+            ("document-commit-failure-company",),
+        ).fetchone()
+        assert intent is not None
+        assert intent["state"] == "OBJECT_WRITTEN"
 
 
 
@@ -290,12 +306,18 @@ def _assert_generated_document_commit_failure_removes_encrypted_orphan(
         documents_module, renderer_name, lambda **_kwargs: generated_bytes
     )
 
-    class FailCommitConnection:
+    class FailFinalCommitConnection:
         def __init__(self, connection):
             self.connection = connection
+            self.fail_final_commit = False
 
         def __getattr__(self, name):
             return getattr(self.connection, name)
+
+        def execute(self, statement, parameters=None):
+            if "INSERT INTO contract_documents" in statement:
+                self.fail_final_commit = True
+            return self.connection.execute(statement, parameters or ())
 
         def __enter__(self):
             return self
@@ -311,8 +333,10 @@ def _assert_generated_document_commit_failure_removes_encrypted_orphan(
             return False
 
         def commit(self):
-            self.connection.rollback()
-            raise RuntimeError("simulated database commit failure")
+            if self.fail_final_commit:
+                self.connection.rollback()
+                raise RuntimeError("simulated final metadata COMMIT failure")
+            self.connection.commit()
 
     route = (
         "generate-docx" if document_format == "docx" else "generate-pdf"
@@ -358,13 +382,13 @@ def _assert_generated_document_commit_failure_removes_encrypted_orphan(
         monkeypatch.setattr(
             documents_module,
             "connect",
-            lambda: FailCommitConnection(original_connect()),
+            lambda: FailFinalCommitConnection(original_connect()),
         )
         response = client.post(
             f"/api/contracts/{contract.json()['id']}/documents/{route}"
             f"?company_id={company_id}"
         )
-        assert response.status_code == 500, response.text
+        assert response.status_code == 503, response.text
 
     # Use the unpatched test-module connection to inspect committed state.
     with connect() as db:
@@ -373,7 +397,14 @@ def _assert_generated_document_commit_failure_removes_encrypted_orphan(
             (company_id,),
         ).fetchone()
         assert row["total"] == 0
-    assert not list(store_root.rglob("*.enc"))
+    encrypted_objects = list(store_root.rglob("*.enc"))
+    assert len(encrypted_objects) == 1
+    with connect() as db:
+        intent = db.execute(
+            "SELECT state FROM document_write_intents WHERE company_id=?", (company_id,)
+        ).fetchone()
+        assert intent is not None
+        assert intent["state"] == "OBJECT_WRITTEN"
 
 
 def test_generated_docx_commit_failure_removes_encrypted_orphan(monkeypatch, tmp_path):
