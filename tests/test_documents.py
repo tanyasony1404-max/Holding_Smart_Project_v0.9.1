@@ -281,9 +281,9 @@ def _assert_generated_document_commit_failure_removes_encrypted_orphan(
     # Isolate document persistence from rendering-engine differences. The route
     # still validates the native file signature and exercises its real DB/store path.
     generated_bytes = (
-        b"PK\\x03\\x04generated-docx-fixture"
+        b"PK\x03\x04generated-docx-fixture"
         if document_format == "docx"
-        else b"%PDF-1.7\\ngenerated-pdf-fixture\\n%%EOF"
+        else b"%PDF-1.7\ngenerated-pdf-fixture\n%%EOF"
     )
     renderer_name = f"render_contract_{document_format}"
     monkeypatch.setattr(
