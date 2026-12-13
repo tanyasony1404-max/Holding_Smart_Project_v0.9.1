@@ -30,3 +30,12 @@ The R9 Candidate 076 change adds route-level failure-injection tests for generat
 ## Candidate 075-A — durable intent ledger foundation (not yet wired to document routes)
 
 A separate candidate branch now introduces migration 036, the SQLite equivalent, a tenant-scoped `document_write_intents` ledger, forward-only state-transition rules, a nullable metadata `intent_id` link, and state helper functions. This first slice is database and state-machine infrastructure only. It does **not** yet change upload/DOCX/PDF route persistence and does not provide a reconciliation worker. Until the follow-on slice wires all three routes and tests crash/ambiguous-COMMIT recovery, the original filesystem/database atomicity limitation remains.
+
+
+## Candidate 075-B — API write-intent integration
+
+The upload, DOCX and PDF write routes now use the same durable intent path. The implementation commits PREPARED before object creation, claims a lease, creates encrypted objects without overwriting an existing key, verifies AES-GCM plaintext and ciphertext hashes, records OBJECT_WRITTEN, then commits metadata + audit + COMMITTED atomically. Metadata is linked to the intent; PostgreSQL and SQLite reject mismatched intent references. Lease-owner fencing prevents a stale worker from advancing state after ownership has moved.
+
+When final COMMIT acknowledgement is ambiguous, the route reads the intent on a fresh connection. A committed result is replayed; otherwise the object is retained and the API returns HTTP 503 so the same Idempotency-Key can resume. It does not delete the encrypted object in this case.
+
+**Not yet complete:** no scheduled reconciler, cleanup worker, grace-period policy, object-store adapter, or full crash/restart fault matrix exists. Clients should send a stable Idempotency-Key for retryable document writes. Candidate 075-B is not a production release; GO-LIVE remains NO-GO.
