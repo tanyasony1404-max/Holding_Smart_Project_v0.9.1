@@ -143,3 +143,30 @@ CREATE UNIQUE INDEX uq_contract_documents_intent_id
 
 REVOKE DELETE ON public.document_write_intents FROM PUBLIC;
 REVOKE DELETE ON public.document_write_intents FROM holding_app;
+
+CREATE OR REPLACE FUNCTION public.guard_contract_document_intent_reference()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.intent_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM public.document_write_intents i
+        WHERE i.id = NEW.intent_id
+          AND i.company_id = NEW.company_id
+          AND i.contract_id = NEW.contract_id
+          AND i.version_number = NEW.version_number
+          AND i.document_id = NEW.id
+          AND i.object_key = NEW.object_key
+          AND i.state = 'OBJECT_WRITTEN'
+    ) THEN
+        RAISE EXCEPTION 'document metadata must reference a matching OBJECT_WRITTEN intent'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_contract_documents_intent_match
+BEFORE INSERT ON public.contract_documents
+FOR EACH ROW EXECUTE FUNCTION public.guard_contract_document_intent_reference();
