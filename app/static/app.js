@@ -1491,6 +1491,33 @@ async function loadRfqContractOptions(){
     toast(err.message);
   }
 }
+const RFQ_TRANSITION_PENDING_KEYS="holdingSmart.rfqTransition.pending.v1";
+let rfqTransitionPendingFallback={};
+async function rfqTransitionIdempotencyKey(scope,payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending={};
+  try{pending=JSON.parse(sessionStorage.getItem(RFQ_TRANSITION_PENDING_KEYS)||"{}")}catch{}
+  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=rfqTransitionPendingFallback;
+  if(!pending[scope]||pending[scope].fingerprint!==fingerprint){
+    const bytes=new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const token=Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending[scope]={fingerprint,key:"rfq-transition-ui-"+token};
+    rfqTransitionPendingFallback=pending;
+    try{sessionStorage.setItem(RFQ_TRANSITION_PENDING_KEYS,JSON.stringify(pending))}catch{}
+  }
+  return pending[scope].key;
+}
+function clearRfqTransitionIdempotencyKey(scope){
+  let pending={};
+  try{pending=JSON.parse(sessionStorage.getItem(RFQ_TRANSITION_PENDING_KEYS)||"{}")}catch{}
+  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=rfqTransitionPendingFallback;
+  delete pending[scope];
+  rfqTransitionPendingFallback=pending;
+  try{sessionStorage.setItem(RFQ_TRANSITION_PENDING_KEYS,JSON.stringify(pending))}catch{}
+}
 async function loadRfqs(){
   const company=($("#rfq-form [name=company_id]")?.value||"company-demo").trim();
   if(!company)return;
@@ -1569,12 +1596,20 @@ $("#rfqs-table").addEventListener("click",async e=>{
     toast("استعلام انتخاب شد؛ اکنون تأمین‌کننده دعوت‌شده را انتخاب کنید.");
     return;
   }
+  const scope=action+":"+company+":"+rfqId;
+  button.disabled=true;
   try{
-    await request(`/api/commercial/rfqs/${rfqId}/${action}?company_id=${encodeURIComponent(company)}`,{method:"POST"});
+    const transitionPayload={company_id:company,rfq_id:rfqId};
+    const idempotencyKey=await rfqTransitionIdempotencyKey(scope,transitionPayload);
+    await request(`/api/commercial/rfqs/${rfqId}/${action}?company_id=${encodeURIComponent(company)}`,{
+      method:"POST",headers:{"Idempotency-Key":idempotencyKey}
+    });
+    clearRfqTransitionIdempotencyKey(scope);
     $("#rfq-result").textContent=action==="close"?"استعلام بسته شد.":"استعلام لغو شد.";
     toast("وضعیت استعلام ثبت شد.");
     await loadRfqs();
   }catch(err){$("#rfq-result").textContent=err.message;toast(err.message)}
+  finally{button.disabled=false}
 });
 $("#rfq-comparison-table").addEventListener("click",e=>{
   const button=e.target.closest("[data-quotation-award]");
