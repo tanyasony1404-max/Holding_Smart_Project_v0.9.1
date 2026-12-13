@@ -1243,9 +1243,11 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
   let result;
   const companyId=$("#contract-form [name=company_id]")?.value||"company-demo";
   const companyQuery="?company_id="+encodeURIComponent(companyId);
+  let pendingWorkflowScope=null;
   try{
     if(data.action==="submit"){
-      const scope="submit:"+companyId+":"+id;
+      pendingWorkflowScope="submit:"+companyId+":"+id;
+      const scope=pendingWorkflowScope;
       const key=await contractWorkflowIdempotencyKey(scope,{
         company_id:companyId,contract_id:id,action:"submit"
       });
@@ -1256,7 +1258,8 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
       $("#contract-workflow-result").textContent="قرارداد برای بررسی ارسال شد.";
     }else if(data.action==="archive"){
       const readiness=await fetchContractArchiveReadiness(id,companyId);
-      const scope="archive:"+companyId+":"+id;
+      pendingWorkflowScope="archive:"+companyId+":"+id;
+      const scope=pendingWorkflowScope;
       const key=await contractWorkflowIdempotencyKey(scope,{
         company_id:companyId,contract_id:id,action:"archive",
         current_version:Number(readiness.current_version),
@@ -1275,7 +1278,8 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     }else{
       const decision=data.action==="reject"?"rejected":"approved";
       const comment=data.comment||"";
-      const scope="approval:"+companyId+":"+id+":"+data.stage;
+      pendingWorkflowScope="approval:"+companyId+":"+id+":"+data.stage;
+      const scope=pendingWorkflowScope;
       const payload={
         company_id:companyId,contract_id:id,stage:data.stage,
         approver_id:data.approver_id||"local-approver",decision,comment
@@ -1293,7 +1297,13 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
       $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();loadContractExpiryWatch();
-  }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
+  }catch(err){
+    if(err.status===409&&pendingWorkflowScope){
+      clearContractWorkflowIdempotencyKey(pendingWorkflowScope);
+    }
+    $("#contract-workflow-result").textContent=err.message;
+    toast(err.message);
+  }
   finally{if(submit)submit.disabled=false}
 });
 const SUPPLIER_CREATE_PENDING_KEY="holdingSmart.supplierCreate.pending.v1";

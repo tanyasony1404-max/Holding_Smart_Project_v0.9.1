@@ -264,6 +264,100 @@ const api = vm.runInNewContext(
         text=True,
     )
 
+
+def test_contract_workflow_idempotency_helper_reuses_and_rotates_scoped_keys():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the workflow idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const CONTRACT_WORKFLOW_PENDING_KEYS=");
+const end = source.indexOf('$("#contract-workflow-form").addEventListener', start);
+assert.ok(start >= 0 && end > start, "workflow idempotency helpers were not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const api = vm.runInNewContext(
+  helperSource + ";({contractWorkflowIdempotencyKey,clearContractWorkflowIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+
+(async()=>{
+  const submitScope="submit:company-a:17";
+  const submitPayload={company_id:"company-a",contract_id:17,action:"submit"};
+  const first=await api.contractWorkflowIdempotencyKey(submitScope,submitPayload);
+  assert.match(first,/^contract-workflow-ui-[a-f0-9]{48}$/);
+  assert.equal(await api.contractWorkflowIdempotencyKey(submitScope,submitPayload),first);
+
+  const approvalScope="approval:company-a:17:legal";
+  const approvalPayload={
+    company_id:"company-a",contract_id:17,stage:"legal",
+    approver_id:"reviewer@example.com",decision:"approved",comment:"Reviewed"
+  };
+  const approvalKey=await api.contractWorkflowIdempotencyKey(approvalScope,approvalPayload);
+  assert.notEqual(approvalKey,first,"separate workflow stages must have independent keys");
+
+  const changed=await api.contractWorkflowIdempotencyKey(
+    submitScope,{...submitPayload,current_version:2}
+  );
+  assert.notEqual(changed,first,"a changed request fingerprint must rotate the key");
+
+  const reloadedApi=vm.runInNewContext(
+    helperSource + ";({contractWorkflowIdempotencyKey,clearContractWorkflowIdempotencyKey})",
+    {crypto,sessionStorage,TextEncoder,Uint8Array}
+  );
+  assert.equal(
+    await reloadedApi.contractWorkflowIdempotencyKey(
+      submitScope,{...submitPayload,current_version:2}
+    ),
+    changed,
+    "uncertain pending keys must survive a page reload"
+  );
+
+  reloadedApi.clearContractWorkflowIdempotencyKey(submitScope);
+  const retry=await reloadedApi.contractWorkflowIdempotencyKey(
+    submitScope,{...submitPayload,current_version:2}
+  );
+  assert.notEqual(retry,changed,"a definitive conflict reset permits a fresh operation key");
+  assert.equal(
+    await reloadedApi.contractWorkflowIdempotencyKey(approvalScope,approvalPayload),
+    approvalKey,
+    "clearing one workflow must not clear other pending stages"
+  );
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
 def test_dashboard_navigation_runs_against_multiple_view_elements():
     node = shutil.which("node")
     if node is None:
