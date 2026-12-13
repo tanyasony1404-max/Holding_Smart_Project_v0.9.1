@@ -6,13 +6,15 @@ server-side and the approver identity is derived from the authenticated session.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import ROLE_LEVEL, authorize_company, current_actor_optional
 from .audit import write_audit
 from .schemas import ContractMetadata
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api", tags=["templates-and-approvals"])
 APPROVAL_STAGES = ("legal", "finance", "executive")
@@ -116,6 +118,18 @@ def initialize_workflow() -> None:
             decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(contract_id, version_number, stage)
         );
+        -- Approval decisions are an append-only governance ledger. Corrections
+        -- require a new contract version and a new review cycle, not mutation.
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_approval_update
+        BEFORE UPDATE ON contract_approvals
+        BEGIN
+            SELECT RAISE(ABORT, 'contract approval history is immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_contract_approval_delete
+        BEFORE DELETE ON contract_approvals
+        BEGIN
+            SELECT RAISE(ABORT, 'contract approval history is immutable');
+        END;
         CREATE TRIGGER IF NOT EXISTS prevent_version_after_archive
         BEFORE INSERT ON contract_versions
         WHEN (SELECT status FROM contracts WHERE id=NEW.contract_id) = 'archived'
@@ -290,6 +304,22 @@ class ApprovalDecision(BaseModel):
     stage: str
     approver_id: str = Field(min_length=1, max_length=120)
     decision: str
+    comment: str = Field(default="", max_length=4000)
+
+
+class ContractSubmitIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_id: int = Field(gt=0)
+    version_number: int = Field(gt=0)
+
+
+class ContractApprovalIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_id: int = Field(gt=0)
+    version_number: int = Field(gt=0)
+    stage: Literal["legal", "finance", "executive"]
+    approver_id: str = Field(min_length=1, max_length=120)
+    decision: Literal["approved", "rejected"]
     comment: str = Field(default="", max_length=4000)
 
 
@@ -865,7 +895,11 @@ def add_version(
     payload: VersionCreate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
+    """Create one immutable contract version, safely replaying uncertain responses."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
@@ -876,6 +910,20 @@ def add_version(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+
+        operation = f"contracts.version.create:{contract_id}"
+        # Lock the contract row before claiming the key so concurrent requests
+        # cannot allocate the same version number or lose the original response.
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
         if row["archive_status"] == "archived" or row["status"] == "archived":
             raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
         number = row["current_version"] + 1
@@ -891,8 +939,15 @@ def add_version(
                     entity_type="contract", entity_id=contract_id,
                     action="contract.version_created", version_number=number,
                     details={"title": payload.title})
-        return dict(db.execute("SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
-                               (contract_id, number)).fetchone())
+        result = dict(db.execute(
+            "SELECT * FROM contract_versions WHERE contract_id=? AND version_number=?",
+            (contract_id, number),
+        ).fetchone())
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        return result
 
 
 @router.post("/contracts/{contract_id}/submit")
@@ -900,6 +955,9 @@ def submit_for_approval(
     contract_id: int,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -911,6 +969,20 @@ def submit_for_approval(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+        operation = "contracts.submit_for_approval"
+        fingerprint = ContractSubmitIdempotency(
+            company_id=company_id, contract_id=contract_id,
+            version_number=int(row["current_version"]),
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if row["status"] != "draft":
             raise HTTPException(409, "فقط پیش‌نویس قابل ارسال برای تأیید است")
         rejected = db.execute(
@@ -924,8 +996,15 @@ def submit_for_approval(
                     entity_type="contract", entity_id=contract_id,
                     action="contract.submitted", version_number=row["current_version"],
                     details={"status": "review"})
-        return {"contract_id": contract_id, "version": row["current_version"],
-                "required_stages": list(APPROVAL_STAGES), "status": "review"}
+        result = {
+            "contract_id": contract_id, "version": row["current_version"],
+            "required_stages": list(APPROVAL_STAGES), "status": "review",
+        }
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=result,
+        )
+        return result
 
 
 @router.post("/contracts/{contract_id}/approvals")
@@ -934,6 +1013,9 @@ def record_approval(
     payload: ApprovalDecision,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     if payload.stage not in APPROVAL_STAGES or payload.decision not in ("approved", "rejected"):
         raise HTTPException(422, "مرحله یا تصمیم تأیید نامعتبر است")
@@ -948,9 +1030,26 @@ def record_approval(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+        version = int(row["current_version"])
+        approver_identity = actor["email"] if actor else payload.approver_id
+        operation = "contracts.approval.record"
+        fingerprint = ContractApprovalIdempotency(
+            company_id=company_id, contract_id=contract_id,
+            version_number=version, stage=payload.stage,
+            approver_id=approver_identity, decision=payload.decision,
+            comment=payload.comment,
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if row["status"] != "review":
             raise HTTPException(409, "قرارداد در وضعیت بررسی نیست")
-        version = row["current_version"]
         version_row = db.execute(
             "SELECT created_by FROM contract_versions WHERE contract_id=? AND version_number=?",
             (contract_id, version),
@@ -971,7 +1070,7 @@ def record_approval(
         db.execute(
             """INSERT INTO contract_approvals(contract_id,version_number,stage,approver_id,decision,comment)
                VALUES(?,?,?,?,?,?)""",
-            (contract_id, version, payload.stage, actor["email"] if actor else payload.approver_id, payload.decision, payload.comment),
+            (contract_id, version, payload.stage, approver_identity, payload.decision, payload.comment),
         )
         write_audit(db, company_id=row["company_id"], actor=actor,
                     entity_type="contract", entity_id=contract_id,
@@ -979,16 +1078,28 @@ def record_approval(
                     details={"stage": payload.stage, "decision": payload.decision})
         if payload.decision == "rejected":
             db.execute("UPDATE contracts SET status='draft',approved_version=NULL WHERE id=?", (contract_id,))
-            return {"status": "draft", "decision": "rejected", "stage": payload.stage}
-        decisions[payload.stage] = "approved"
-        if all(decisions.get(stage) == "approved" for stage in APPROVAL_STAGES):
-            db.execute(
-                "UPDATE contracts SET status='approved',approved_version=? WHERE id=?",
-                (version, contract_id),
-            )
-            return {"status": "approved", "approved_version": version}
-        return {"status": "review", "approved_stage": payload.stage,
-                "next_stage": APPROVAL_STAGES[len(decisions)]}
+            result = {"status": "draft", "decision": "rejected", "stage": payload.stage}
+        else:
+            decisions[payload.stage] = "approved"
+            if all(decisions.get(stage) == "approved" for stage in APPROVAL_STAGES):
+                db.execute(
+                    "UPDATE contracts SET status='approved',approved_version=? WHERE id=?",
+                    (version, contract_id),
+                )
+                result = {"status": "approved", "approved_version": version}
+            else:
+                next_stage = next(
+                    stage for stage in APPROVAL_STAGES if stage not in decisions
+                )
+                result = {
+                    "status": "review", "approved_stage": payload.stage,
+                    "next_stage": next_stage,
+                }
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=result,
+        )
+        return result
 
 
 @router.get("/contracts/{contract_id}/approvals")

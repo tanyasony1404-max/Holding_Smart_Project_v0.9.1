@@ -20,6 +20,7 @@ from pypdf import PdfReader
 import psycopg
 from fastapi.testclient import TestClient
 
+from app import commercial as commercial_module
 from app.auth import create_user_membership, set_authenticated_user_context
 from app.database import connect, is_postgres, TransientTransactionError
 from app.main import app
@@ -87,9 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 34
-            assert migration_names[-8:] == [
-                "027_receipt_quality_inspection.sql",
+            assert len(migration_names) == 37
+            assert migration_names[-10:] == [
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -97,6 +97,9 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -160,12 +163,59 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                      'company_memberships','auth_sessions','contract_documents','warehouses',
                      'contract_requests','contract_template_versions','contract_obligations',
                      'contract_signatures','contract_signature_reviews','stock_units',
-                     'stock_items','stock_item_units','stock_transfers','stock_transfer_items'
+                     'stock_items','stock_item_units','stock_transfers','stock_transfer_items',
+                     'document_write_intents'
                    )
                    ORDER BY c.relname"""
             ).fetchall()
-            assert len(protected_tables) == 30
+            assert len(protected_tables) == 31
             assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in protected_tables)
+            intent_columns = {
+                row["column_name"] for row in db.execute(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='contract_documents'"""
+                ).fetchall()
+            }
+            assert "intent_id" in intent_columns
+            intent_trigger = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_trigger t
+                       JOIN pg_class c ON c.oid=t.tgrelid
+                       WHERE c.relname='document_write_intents'
+                         AND t.tgname='trg_document_write_intents_guard_update'
+                         AND NOT t.tgisinternal
+                   ) AS present"""
+            ).fetchone()
+            assert intent_trigger["present"] is True
+            document_intent_trigger = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_trigger t
+                       JOIN pg_class c ON c.oid=t.tgrelid
+                       WHERE c.relname='contract_documents'
+                         AND t.tgname='trg_contract_documents_intent_match'
+                         AND NOT t.tgisinternal
+                   ) AS present"""
+            ).fetchone()
+            assert document_intent_trigger["present"] is True
+            intent_policy = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_policies
+                       WHERE schemaname='public' AND tablename='document_write_intents'
+                         AND policyname='tenant_scope_document_write_intents'
+                   ) AS present"""
+            ).fetchone()
+            assert intent_policy["present"] is True
+            intent_privileges = db.execute(
+                """SELECT
+                     has_table_privilege(current_user,'document_write_intents','SELECT') AS can_select,
+                     has_table_privilege(current_user,'document_write_intents','INSERT') AS can_insert,
+                     has_table_privilege(current_user,'document_write_intents','UPDATE') AS can_update,
+                     has_table_privilege(current_user,'document_write_intents','DELETE') AS can_delete"""
+            ).fetchone()
+            assert intent_privileges["can_select"] is True
+            assert intent_privileges["can_insert"] is True
+            assert intent_privileges["can_update"] is True
+            assert intent_privileges["can_delete"] is False
             throttle_privileges = db.execute(
                 """SELECT
                      has_table_privilege(current_user,'auth_login_throttle','SELECT') AS can_select,
@@ -1271,9 +1321,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 34
-            assert restored_migration_names[-8:] == [
-                "027_receipt_quality_inspection.sql",
+            assert len(restored_migration_names) == 37
+            assert restored_migration_names[-10:] == [
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -1281,6 +1330,9 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1474,9 +1526,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 34
-            assert restored_migration_names[-8:] == [
-                "027_receipt_quality_inspection.sql",
+            assert len(restored_migration_names) == 37
+            assert restored_migration_names[-10:] == [
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -1484,6 +1535,9 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -3363,6 +3417,27 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
         })
         assert source.status_code == destination.status_code == 201
 
+        # Synchronize only the two cross-operation stock races at the real
+        # warehouse-lock boundary. Idempotency barriers below intentionally
+        # remain at request entry because they test same-key replay instead.
+        original_inventory_lock = commercial_module._lock_inventory_warehouses
+        source_warehouse_id = int(source.json()["id"])
+        active_lock_barrier: Barrier | None = None
+
+        def synchronized_inventory_lock(db, lock_company_id, warehouse_ids):
+            barrier = active_lock_barrier
+            if (
+                barrier is not None
+                and lock_company_id == company
+                and source_warehouse_id in {int(value) for value in warehouse_ids}
+            ):
+                barrier.wait(timeout=10)
+            return original_inventory_lock(db, lock_company_id, warehouse_ids)
+
+        monkeypatch.setattr(
+            commercial_module, "_lock_inventory_warehouses", synchronized_inventory_lock
+        )
+
         def create_accepted_receipt(sku_suffix: str, idempotency_key: str | None = None):
             stock_item = client.post("/api/commercial/stock-items", headers=headers, json={
                 "company_id": company,
@@ -3504,21 +3579,21 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             "reason": "رقابت مرجوعی تأمین‌کننده با انتقال داخلی",
             "items": [{"receipt_item_id": returned_stock["receipt_item_id"], "quantity_milli": 7000}],
         }
-        return_transfer_barrier = Barrier(2)
-
         def post_return_race():
-            return_transfer_barrier.wait(timeout=10)
             return client.post(return_url, headers=headers, json=return_payload)
 
         def post_transfer_race():
-            return_transfer_barrier.wait(timeout=10)
             return client.post("/api/commercial/stock-transfers", headers=headers, json=transfer_payload)
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            return_future = executor.submit(post_return_race)
-            transfer_future = executor.submit(post_transfer_race)
-            return_response = return_future.result(timeout=30)
-            transfer_response = transfer_future.result(timeout=30)
+        active_lock_barrier = Barrier(2)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                return_future = executor.submit(post_return_race)
+                transfer_future = executor.submit(post_transfer_race)
+                return_response = return_future.result(timeout=30)
+                transfer_response = transfer_future.result(timeout=30)
+        finally:
+            active_lock_barrier = None
 
         assert sorted((return_response.status_code, transfer_response.status_code)) == [201, 409], (
             return_response.status_code, return_response.text,
@@ -3671,23 +3746,23 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             "destination_warehouse_id": destination.json()["id"],
             "items": [{"stock_item_id": quality_stock["stock_item"]["id"], "quantity_milli": 7000}],
         }
-        quality_transfer_barrier = Barrier(2)
-
         def reject_quality_race():
-            quality_transfer_barrier.wait(timeout=10)
             return client.patch(quality_url, headers=headers, json=quality_payload)
 
         def post_quality_transfer_race():
-            quality_transfer_barrier.wait(timeout=10)
             return client.post(
                 "/api/commercial/stock-transfers", headers=headers, json=quality_transfer_payload
             )
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            quality_future = executor.submit(reject_quality_race)
-            quality_transfer_future = executor.submit(post_quality_transfer_race)
-            quality_response = quality_future.result(timeout=30)
-            quality_transfer_response = quality_transfer_future.result(timeout=30)
+        active_lock_barrier = Barrier(2)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                quality_future = executor.submit(reject_quality_race)
+                quality_transfer_future = executor.submit(post_quality_transfer_race)
+                quality_response = quality_future.result(timeout=30)
+                quality_transfer_response = quality_transfer_future.result(timeout=30)
+        finally:
+            active_lock_barrier = None
 
         assert (quality_response.status_code, quality_transfer_response.status_code) in {
             (200, 409), (409, 201)
@@ -4022,3 +4097,930 @@ def test_postgres_authenticated_account_can_change_password_and_revoke_all_sessi
             assert row["details"]["revoked_sessions"] == 2
             assert password not in str(row["details"])
             assert new_password not in str(row["details"])
+
+
+
+def test_postgres_contract_approval_history_is_append_only(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-approval-ledger-" + uuid.uuid4().hex[:12]
+    suffix = uuid.uuid4().hex[:8]
+    creator_email = f"approval-creator-{suffix}@example.com"
+    reviewer_email = f"approval-reviewer-{suffix}@example.com"
+    creator_password = "Approval-Ledger-Creator-Password-2026!"
+    reviewer_password = "Approval-Ledger-Reviewer-Password-2026!"
+
+    create_user_membership(
+        creator_email, "Approval Ledger Creator", creator_password, company, "manager"
+    )
+    reviewer_user_id = create_user_membership(
+        reviewer_email, "Approval Ledger Reviewer", reviewer_password, company, "manager"
+    )
+
+    with TestClient(app) as client:
+        creator_login = client.post(
+            "/api/auth/login",
+            json={"email": creator_email, "password": creator_password},
+        )
+        reviewer_login = client.post(
+            "/api/auth/login",
+            json={"email": reviewer_email, "password": reviewer_password},
+        )
+        assert creator_login.status_code == reviewer_login.status_code == 200
+        creator_headers = {
+            "Authorization": "Bearer " + creator_login.json()["access_token"]
+        }
+        reviewer_headers = {
+            "Authorization": "Bearer " + reviewer_login.json()["access_token"]
+        }
+
+        contract = client.post(
+            "/api/contracts",
+            headers=creator_headers,
+            json={
+                "company_id": company,
+                "contract_number": "APPROVAL-LEDGER-" + suffix,
+                "title": "قرارداد آزمون سابقه تأیید غیرقابل‌تغییر",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}",
+            headers=creator_headers,
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        approval = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=reviewer_headers,
+            json={
+                "stage": "legal",
+                "approver_id": "ignored-authenticated-attribution",
+                "decision": "approved",
+                "comment": "نظر اولیه بازبین حقوقی",
+            },
+        )
+        assert approval.status_code == 200, approval.text
+
+        # Inspect as the database administrator so PostgreSQL's row trigger is
+        # exercised independently of the runtime role's revoked DML privileges.
+        admin_url = os.environ["DATABASE_ADMIN_URL"]
+        with psycopg.connect(admin_url) as admin:
+            trigger_names = {
+                row[0]
+                for row in admin.execute(
+                    """SELECT tgname FROM pg_trigger
+                       WHERE tgrelid='public.contract_approvals'::regclass
+                         AND NOT tgisinternal"""
+                ).fetchall()
+            }
+            assert {
+                "trg_contract_approvals_prevent_update",
+                "trg_contract_approvals_prevent_delete",
+            }.issubset(trigger_names)
+            assert admin.execute(
+                "SELECT has_table_privilege('holding_app','public.contract_approvals','UPDATE')"
+            ).fetchone()[0] is False
+            assert admin.execute(
+                "SELECT has_table_privilege('holding_app','public.contract_approvals','DELETE')"
+            ).fetchone()[0] is False
+
+        with pytest.raises(psycopg.Error, match="contract approval history is immutable"):
+            with psycopg.connect(admin_url) as admin:
+                admin.execute(
+                    """UPDATE public.contract_approvals
+                       SET comment=%s WHERE contract_id=%s AND version_number=1""",
+                    ("tampered approval comment", contract_id),
+                )
+
+        with pytest.raises(psycopg.Error, match="contract approval history is immutable"):
+            with psycopg.connect(admin_url) as admin:
+                admin.execute(
+                    """DELETE FROM public.contract_approvals
+                       WHERE contract_id=%s AND version_number=1""",
+                    (contract_id,),
+                )
+
+        history = client.get(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=reviewer_headers,
+        )
+        assert history.status_code == 200, history.text
+        assert len(history.json()) == 1
+        assert history.json()[0]["comment"] == "نظر اولیه بازبین حقوقی"
+        assert history.json()[0]["approver_id"] == reviewer_email
+
+
+def test_postgres_contract_allows_only_one_active_renewal_under_concurrency(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-single-renewal-" + uuid.uuid4().hex[:12]
+    email = "renewal-owner-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Renewal-Guard-Password-2026!"
+    create_user_membership(email, "Renewal Guard Owner", password, company, "manager")
+
+    with TestClient(app) as client:
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "PG-RENEWAL-GUARD-001",
+            "title": "قرارداد آزمون جلوگیری از پیگیری تمدید تکراری",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        url = f"/api/contracts/{contract_id}/obligations?company_id={company}"
+        payload = {
+            "title": "پیگیری تمدید هم‌زمان",
+            "obligation_type": "renewal",
+            "due_date": (date.today() + timedelta(days=30)).isoformat(),
+        }
+        barrier = Barrier(2)
+
+        def create_renewal():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_renewal), executor.submit(create_renewal)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert sorted(response.status_code for response in responses) == [201, 409], [
+            (response.status_code, response.text) for response in responses
+        ]
+        created = next(response for response in responses if response.status_code == 201)
+        duplicate = next(response for response in responses if response.status_code == 409)
+        assert created.json()["obligation_type"] == "renewal"
+        assert "پیگیری تمدید فعال" in duplicate.json()["detail"]
+
+        register = client.get(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}&status=open",
+            headers=headers,
+        )
+        assert register.status_code == 200, register.text
+        assert len([row for row in register.json() if row["obligation_type"] == "renewal"]) == 1
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=100", headers=headers)
+        assert audit.status_code == 200, audit.text
+        creation_events = [
+            event for event in audit.json()
+            if event["action"] == "contract_obligation.created"
+            and event["entity_id"] == str(created.json()["id"])
+        ]
+        assert len(creation_events) == 1
+
+
+def test_postgres_contract_request_idempotency_serializes_concurrent_same_key_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-request-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"contract-request-idem-{suffix}@example.com"
+    password = "Postgres-Contract-Request-Idempotency-2026!"
+
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            email, "Contract Request Specialist", password, company, "specialist"
+        )
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {
+            "Authorization": "Bearer " + login.json()["access_token"],
+            "Idempotency-Key": "postgres-contract-request-idem-" + suffix,
+        }
+        payload = {
+            "company_id": company,
+            "department": "فناوری اطلاعات",
+            "requester_name": "کارشناس درخواست",
+            "contract_type": "service",
+            "subject": "درخواست قرارداد خدمات پشتیبانی " + suffix,
+            "justification": "تداوم خدمت و رفع نیاز عملیاتی",
+            "proposed_counterparty_name": "شرکت خدمات نمونه",
+            "budget_reference": "BUD-1405-11",
+            "amount_minor": 1800000,
+            "currency": "irr",
+            "needed_by": "2027-02-01",
+            "priority": "high",
+            "conflict_of_interest": "not_declared",
+        }
+        barrier = Barrier(2)
+
+        def submit_same_request():
+            barrier.wait(timeout=10)
+            return client.post("/api/contract-requests", headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(submit_same_request),
+                executor.submit(submit_same_request),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            "/api/contract-requests",
+            headers=headers,
+            json={**payload, "subject": "درخواست با موضوع متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        listed = client.get(
+            f"/api/contract-requests?company_id={company}",
+            headers={"Authorization": headers["Authorization"]},
+        )
+        assert listed.status_code == 200, listed.text
+        assert len(listed.json()) == 1
+        request_id = responses[0].json()["id"]
+        with connect() as db:
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract_request' AND entity_id=?",
+                (company, str(request_id)),
+            ).fetchone()["total"]
+            idempotency_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? AND operation='contracts.request.create'",
+                (company, user_id),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert idempotency_count == 1
+
+
+def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-convert-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    author_email = f"contract-convert-author-{suffix}@example.com"
+    reviewer_email = f"contract-convert-reviewer-{suffix}@example.com"
+    publisher_email = f"contract-convert-publisher-{suffix}@example.com"
+    password = "Postgres-Contract-Convert-Idempotency-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            author_email, "Contract Template Author", password, company, "manager"
+        )
+        reviewer_user_id = create_user_membership(
+            reviewer_email, "Contract Conversion Manager", password, company, "manager"
+        )
+        create_user_membership(
+            publisher_email, "Independent Template Publisher", password, company, "senior_manager"
+        )
+        author_login = client.post(
+            "/api/auth/login", json={"email": author_email, "password": password}
+        )
+        reviewer_login = client.post(
+            "/api/auth/login", json={"email": reviewer_email, "password": password}
+        )
+        publisher_login = client.post(
+            "/api/auth/login", json={"email": publisher_email, "password": password}
+        )
+        assert author_login.status_code == 200, author_login.text
+        assert reviewer_login.status_code == 200, reviewer_login.text
+        assert publisher_login.status_code == 200, publisher_login.text
+        author_headers = {
+            "Authorization": "Bearer " + author_login.json()["access_token"]
+        }
+        headers = {
+            "Authorization": "Bearer " + reviewer_login.json()["access_token"]
+        }
+        publisher_headers = {
+            "Authorization": "Bearer " + publisher_login.json()["access_token"]
+        }
+
+        template = client.post("/api/templates", headers=author_headers, json={
+            "company_id": company,
+            "code": "CONVERT-" + suffix,
+            "name": "الگوی پایه تبدیل درخواست",
+            "category": "خدمات",
+            "body": "متن پایه الگوی قرارداد",
+            "scope": "company",
+        })
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+        submitted = client.post(
+            f"/api/templates/{template_id}/submit?company_id={company}",
+            headers=author_headers,
+        )
+        assert submitted.status_code == 200, submitted.text
+        approved_template = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company}",
+            headers=headers,
+        )
+        assert approved_template.status_code == 200, approved_template.text
+        published_template = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company}",
+            headers=publisher_headers,
+        )
+        assert published_template.status_code == 200, published_template.text
+
+        request_payload = {
+            "company_id": company,
+            "department": "فناوری اطلاعات",
+            "requester_name": "مدیر درخواست",
+            "contract_type": "service",
+            "subject": "تبدیل درخواست به پیش‌نویس " + suffix,
+            "justification": "تکمیل فرایند آزمایشی ایجاد قرارداد",
+            "proposed_counterparty_name": "شرکت خدمات آزمایشی",
+            "budget_reference": "PG-CONVERT-" + suffix,
+            "amount_minor": 2400000,
+            "currency": "IRR",
+            "needed_by": "2027-02-15",
+            "priority": "normal",
+            "conflict_of_interest": "not_declared",
+        }
+        created_request = client.post(
+            "/api/contract-requests", headers=headers, json=request_payload
+        )
+        assert created_request.status_code == 201, created_request.text
+        request_id = created_request.json()["id"]
+
+        started = client.post(
+            f"/api/contract-requests/{request_id}/start-review?company_id={company}",
+            headers=headers,
+        )
+        assert started.status_code == 200, started.text
+        decision = client.post(
+            f"/api/contract-requests/{request_id}/decision?company_id={company}",
+            headers=headers,
+            json={"decision": "approved", "comment": "تأیید برای آزمون تبدیل"},
+        )
+        assert decision.status_code == 200, decision.text
+
+        conversion_payload = {
+            "template_id": template_id,
+            "contract_number": "CTR-PG-CONVERT-" + suffix,
+            "title": "قرارداد تبدیل‌شده " + suffix,
+        }
+        conversion_headers = {
+            **headers,
+            "Idempotency-Key": "pg-contract-convert-idem-" + suffix,
+        }
+        url = (
+            f"/api/contract-requests/{request_id}/create-contract"
+            f"?company_id={company}"
+        )
+        barrier = Barrier(2)
+
+        def convert_same_request():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=conversion_headers, json=conversion_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(convert_same_request),
+                executor.submit(convert_same_request),
+            ]
+            responses = [future.result(timeout=45) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            url,
+            headers=conversion_headers,
+            json={**conversion_payload, "title": "موضوع تبدیل متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        contract_id = responses[0].json()["contract"]["id"]
+        linked = client.get(
+            f"/api/contract-requests?company_id={company}",
+            headers=headers,
+        )
+        assert linked.status_code == 200, linked.text
+        assert len(linked.json()) == 1
+        assert linked.json()[0]["contract_id"] == contract_id
+
+        with connect() as db:
+            set_authenticated_user_context(db, reviewer_user_id)
+            _set_signed_business_context(db, company, reviewer_user_id)
+            contract_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contracts "
+                "WHERE company_id=? AND id=?",
+                (company, contract_id),
+            ).fetchone()["total"]
+            creation_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract' AND entity_id=? "
+                "AND action='contract.created_from_request'",
+                (company, str(contract_id)),
+            ).fetchone()["total"]
+            conversion_records = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? AND operation='contracts.request.convert'",
+                (company, reviewer_user_id),
+            ).fetchone()["total"]
+        assert contract_count == 1
+        assert creation_audits == 1
+        assert conversion_records == 1
+
+
+def test_postgres_contract_request_review_and_decision_idempotency_serialize_concurrent_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-review-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"contract-review-idem-{suffix}@example.com"
+    password = "Postgres-Contract-Review-Idempotency-2026!"
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            email, "Contract Request Manager", password, company, "manager"
+        )
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        created = client.post("/api/contract-requests", headers=headers, json={
+            "company_id": company, "department": "امور قراردادها",
+            "requester_name": "مدیر درخواست", "contract_type": "service",
+            "subject": "آزمون گردش درخواست تکرارناپذیر " + suffix,
+            "justification": "آزمون ثبت مرحله بررسی و تصمیم",
+            "proposed_counterparty_name": "شرکت خدمات نمونه",
+            "budget_reference": "PG-REVIEW-" + suffix,
+            "amount_minor": 1500000, "currency": "IRR",
+            "needed_by": "2027-03-01", "priority": "normal",
+            "conflict_of_interest": "not_declared",
+        })
+        assert created.status_code == 201, created.text
+        request_id = created.json()["id"]
+        base_url = f"/api/contract-requests/{request_id}"
+        start_headers = {**headers, "Idempotency-Key": "pg-contract-start-review-" + suffix}
+        start_url = base_url + f"/start-review?company_id={company}"
+        start_barrier = Barrier(2)
+        def start_same_request():
+            start_barrier.wait(timeout=10)
+            return client.post(start_url, headers=start_headers)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(start_same_request), executor.submit(start_same_request)]
+            start_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in start_responses] == [200, 200], [
+            (response.status_code, response.text) for response in start_responses
+        ]
+        assert start_responses[0].json() == start_responses[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in start_responses) == 1
+        decision_headers = {**headers, "Idempotency-Key": "pg-contract-decision-" + suffix}
+        decision_url = base_url + f"/decision?company_id={company}"
+        decision_payload = {"decision": "approved", "comment": "تأیید برای آزمون هم‌زمان"}
+        decision_barrier = Barrier(2)
+        def decide_same_request():
+            decision_barrier.wait(timeout=10)
+            return client.post(decision_url, headers=decision_headers, json=decision_payload)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(decide_same_request), executor.submit(decide_same_request)]
+            decision_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in decision_responses] == [200, 200], [
+            (response.status_code, response.text) for response in decision_responses
+        ]
+        assert decision_responses[0].json() == decision_responses[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in decision_responses) == 1
+        mismatch = client.post(
+            decision_url, headers=decision_headers,
+            json={**decision_payload, "comment": "متن تصمیم متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+        with connect() as db:
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
+            start_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.review_started'",
+                (company, str(request_id)),
+            ).fetchone()["total"]
+            decision_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.approved'",
+                (company, str(request_id)),
+            ).fetchone()["total"]
+            records = db.execute(
+                "SELECT operation,COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? "
+                "AND operation IN ('contracts.request.start_review','contracts.request.decision') "
+                "GROUP BY operation",
+                (company, user_id),
+            ).fetchall()
+        assert start_audits == 1
+        assert decision_audits == 1
+        assert {row["operation"]: row["total"] for row in records} == {
+            "contracts.request.start_review": 1,
+            "contracts.request.decision": 1,
+        }
+
+
+def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_key_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-workflow-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    password = "Postgres-Contract-Workflow-Idempotency-2026!"
+    users = {}
+    for role, label in (
+        ("specialist", "Contract Author"),
+        ("manager", "Legal Reviewer"),
+        ("manager", "Finance Reviewer"),
+        ("senior_manager", "Executive Reviewer"),
+    ):
+        email = f"workflow-{role}-{len(users)}-{suffix}@example.com"
+        user_id = create_user_membership(email, label, password, company, role)
+        users[label] = {"email": email, "user_id": user_id}
+
+    with TestClient(app) as client:
+        for item in users.values():
+            login = client.post(
+                "/api/auth/login", json={"email": item["email"], "password": password}
+            )
+            assert login.status_code == 200, login.text
+            item["headers"] = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        author = users["Contract Author"]
+        legal = users["Legal Reviewer"]
+        finance = users["Finance Reviewer"]
+        executive = users["Executive Reviewer"]
+        contract = client.post("/api/contracts", headers=author["headers"], json={
+            "company_id": company,
+            "contract_number": "PG-WORKFLOW-IDEM-" + suffix,
+            "title": "آزمون گردش تأیید تکرارناپذیر",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submit_url = f"/api/contracts/{contract_id}/submit?company_id={company}"
+        submit_headers = {
+            **author["headers"],
+            "Idempotency-Key": "pg-contract-submit-" + suffix,
+        }
+        submit_barrier = Barrier(2)
+        def submit_same_contract():
+            submit_barrier.wait(timeout=10)
+            return client.post(submit_url, headers=submit_headers)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(submit_same_contract), executor.submit(submit_same_contract)]
+            submitted = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in submitted] == [200, 200], [
+            (response.status_code, response.text) for response in submitted
+        ]
+        assert submitted[0].json() == submitted[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in submitted) == 1
+
+        approvals_url = f"/api/contracts/{contract_id}/approvals?company_id={company}"
+        legal_key = "pg-contract-legal-" + suffix
+        legal_headers = {**legal["headers"], "Idempotency-Key": legal_key}
+        legal_payload = {
+            "stage": "legal", "approver_id": "ignored-identity",
+            "decision": "approved", "comment": "بررسی حقوقی انجام شد",
+        }
+        legal_barrier = Barrier(2)
+        def approve_legal_same_key():
+            legal_barrier.wait(timeout=10)
+            return client.post(approvals_url, headers=legal_headers, json=legal_payload)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(approve_legal_same_key), executor.submit(approve_legal_same_key)]
+            legal_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in legal_responses] == [200, 200], [
+            (response.status_code, response.text) for response in legal_responses
+        ]
+        assert legal_responses[0].json() == legal_responses[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in legal_responses) == 1
+
+        legal_mismatch = client.post(
+            approvals_url, headers=legal_headers,
+            json={**legal_payload, "comment": "توضیح حقوقی متفاوت"},
+        )
+        assert legal_mismatch.status_code == 409, legal_mismatch.text
+
+        finance_response = client.post(
+            approvals_url,
+            headers={**finance["headers"], "Idempotency-Key": "pg-contract-finance-" + suffix},
+            json={"stage": "finance", "approver_id": "ignored", "decision": "approved", "comment": "تأیید مالی"},
+        )
+        assert finance_response.status_code == 200, finance_response.text
+        assert finance_response.json()["next_stage"] == "executive"
+        executive_response = client.post(
+            approvals_url,
+            headers={**executive["headers"], "Idempotency-Key": "pg-contract-exec-" + suffix},
+            json={"stage": "executive", "approver_id": "ignored", "decision": "approved", "comment": "تصویب نهایی"},
+        )
+        assert executive_response.status_code == 200, executive_response.text
+        assert executive_response.json() == {
+            "status": "approved", "approved_version": 1
+        }
+
+        with connect() as db:
+            set_authenticated_user_context(db, author["user_id"])
+            _set_signed_business_context(db, company, author["user_id"])
+            approval_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_approvals WHERE contract_id=? AND version_number=1",
+                (contract_id,),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract' AND entity_id=? AND action='contract.approval_recorded'",
+                (company, str(contract_id)),
+            ).fetchone()["total"]
+            submit_records = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? AND operation='contracts.submit_for_approval'",
+                (company, author["user_id"]),
+            ).fetchone()["total"]
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            approval_records = admin.execute(
+                "SELECT COUNT(*) AS total FROM public.api_idempotency_records "
+                "WHERE company_id=%s AND operation='contracts.approval.record'",
+                (company,),
+            ).fetchone()[0]
+            approval_actor_counts = admin.execute(
+                "SELECT actor_id,COUNT(*) AS total FROM public.api_idempotency_records "
+                "WHERE company_id=%s AND operation='contracts.approval.record' "
+                "GROUP BY actor_id",
+                (company,),
+            ).fetchall()
+        assert approval_count == 3
+        assert audit_count == 3
+        assert submit_records == 1
+        assert approval_records == 3
+        assert len(approval_actor_counts) == 3
+        assert all(row[1] == 1 for row in approval_actor_counts)
+
+
+
+def test_postgres_document_write_intent_same_key_concurrent_requests_create_one_intent(
+    monkeypatch,
+):
+    """Concurrent retries must converge on one durable intent and stable document ID."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-intent-" + uuid.uuid4().hex[:12]
+    email = "intent-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Postgres-Document-Intent-Password-2026"
+    user_id = create_user_membership(
+        email, "Document Intent Test", password, company, "specialist"
+    )
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        contract = client.post(
+            "/api/contracts",
+            headers=headers,
+            json={
+                "company_id": company,
+                "contract_number": "INTENT-" + uuid.uuid4().hex[:8],
+                "title": "Concurrent durable document intent test",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = int(contract.json()["id"])
+
+    plaintext = b"one logical contract attachment"
+    plaintext_digest = hashlib.sha256(plaintext).hexdigest()
+    filename = "agreement.pdf"
+    media_type = "application/pdf"
+    operation = "upload"
+    idempotency_key = "pg-document-intent-" + uuid.uuid4().hex[:16]
+    from app.document_write_intents import (
+        create_or_get_document_write_intent,
+        document_request_fingerprint,
+    )
+
+    fingerprint = document_request_fingerprint(
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        operation_kind=operation,
+        plaintext_sha256=plaintext_digest,
+        size_bytes=len(plaintext),
+        media_type=media_type,
+        original_filename=filename,
+        created_by=email,
+    )
+
+    barrier = Barrier(2)
+
+    def reserve_intent(worker_index: int):
+        with connect() as db:
+            _set_signed_business_context(db, company, user_id)
+            barrier.wait(timeout=15)
+            intent = create_or_get_document_write_intent(
+                db,
+                company_id=company,
+                contract_id=contract_id,
+                version_number=1,
+                document_id=uuid.uuid4().hex,
+                object_key=f"{uuid.uuid4().hex[:2]}/{uuid.uuid4().hex}.enc",
+                operation_kind=operation,
+                idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint,
+                plaintext_sha256=plaintext_digest,
+                size_bytes=len(plaintext),
+                media_type=media_type,
+                original_filename=filename,
+                created_by=email,
+            )
+            db.commit()
+            return intent["id"], intent["document_id"], intent["state"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(reserve_intent, (1, 2)))
+
+    assert results[0] == results[1]
+    assert results[0][2] == "PREPARED"
+
+    with connect() as db:
+        _set_signed_business_context(db, company, user_id)
+        count = db.execute(
+            """SELECT COUNT(*) AS total
+               FROM document_write_intents
+               WHERE company_id=? AND created_by=? AND operation_kind=?
+                 AND idempotency_key=?""",
+            (company, email, operation, idempotency_key),
+        ).fetchone()
+        assert int(count["total"]) == 1
+
+
+def test_postgres_document_intent_reconciler_finalizes_prepared_object_for_service_identity(
+    monkeypatch, tmp_path
+):
+    """Supervisor recovery must finalize a valid staged object under tenant RLS."""
+    from app.document_write_intents import (
+        create_or_get_document_write_intent,
+        document_request_fingerprint,
+        get_document_write_intent,
+    )
+    from app.documents import EncryptedDocumentStore
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-reconcile-" + uuid.uuid4().hex[:12]
+    email = "reconcile-" + uuid.uuid4().hex[:10] + "@example.com"
+    password = "Postgres-Reconcile-Password-2026"
+    user_id = create_user_membership(
+        email, "Document Reconcile Manager", password, company, "senior_manager"
+    )
+    service_email = "reconcile-service-" + uuid.uuid4().hex[:8] + "@example.com"
+    service_password = "Postgres-Reconcile-Service-Password-2026"
+    create_user_membership(
+        service_email, "Document Reconciler Service", service_password,
+        company, "document_reconciler"
+    )
+    specialist_email = "reconcile-specialist-" + uuid.uuid4().hex[:8] + "@example.com"
+    specialist_password = "Postgres-Reconcile-Specialist-2026"
+    create_user_membership(
+        specialist_email,
+        "Document Reconcile Specialist",
+        specialist_password,
+        company,
+        "specialist",
+    )
+    document_key = base64.urlsafe_b64encode(
+        b"0123456789abcdef0123456789abcdef"
+    ).decode("ascii")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", document_key)
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "reconcile-documents"))
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        contract = client.post(
+            "/api/contracts",
+            headers=headers,
+            json={
+                "company_id": company,
+                "contract_number": "RECON-" + uuid.uuid4().hex[:8],
+                "title": "Supervisor document reconciliation",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = int(contract.json()["id"])
+
+        specialist_login = client.post(
+            "/api/auth/login",
+            json={"email": specialist_email, "password": specialist_password},
+        )
+        assert specialist_login.status_code == 200, specialist_login.text
+        specialist_headers = {
+            "Authorization": "Bearer " + specialist_login.json()["access_token"]
+        }
+        service_login = client.post(
+            "/api/auth/login",
+            json={"email": service_email, "password": service_password},
+        )
+        assert service_login.status_code == 200, service_login.text
+        service_headers = {
+            "Authorization": "Bearer " + service_login.json()["access_token"]
+        }
+        service_write = client.post(
+            "/api/contracts",
+            headers=service_headers,
+            json={"company_id": company, "contract_number": "SERVICE-DENIED",
+                  "title": "Service identity must not create contracts"},
+        )
+        assert service_write.status_code == 403, service_write.text
+        forbidden = client.post(
+            f"/api/companies/{company}/document-write-intents/reconcile?limit=10",
+            headers=specialist_headers,
+        )
+        assert forbidden.status_code == 403, forbidden.text
+
+    plaintext = b"%PDF-1.7\\nprepared document before metadata commit\\n%%EOF"
+    plaintext_digest = hashlib.sha256(plaintext).hexdigest()
+    document_id = uuid.uuid4().hex
+    object_key = f"{document_id[:2]}/{document_id}.enc"
+    fingerprint = document_request_fingerprint(
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        operation_kind="upload",
+        plaintext_sha256=plaintext_digest,
+        size_bytes=len(plaintext),
+        media_type="application/pdf",
+        original_filename="reconciled-agreement.pdf",
+        created_by=email,
+    )
+    with connect() as db:
+        _set_signed_business_context(db, company, user_id)
+        intent = create_or_get_document_write_intent(
+            db,
+            company_id=company,
+            contract_id=contract_id,
+            version_number=1,
+            document_id=document_id,
+            object_key=object_key,
+            operation_kind="upload",
+            idempotency_key="pg-reconcile-key-" + uuid.uuid4().hex[:16],
+            request_fingerprint=fingerprint,
+            plaintext_sha256=plaintext_digest,
+            size_bytes=len(plaintext),
+            media_type="application/pdf",
+            original_filename="reconciled-agreement.pdf",
+            created_by=email,
+        )
+        db.commit()
+
+    # Simulate a process crash after a durable PREPARED intent and object promotion,
+    # but before the OBJECT_WRITTEN state update or metadata transaction.
+    store = EncryptedDocumentStore()
+    ciphertext_digest = store.write(
+        object_key=object_key,
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        document_id=document_id,
+        plaintext=plaintext,
+    )
+
+    with TestClient(app) as client:
+        reconciled = client.post(
+            f"/api/companies/{company}/document-write-intents/reconcile?limit=10",
+            headers=service_headers,
+        )
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json()["counts"]["committed"] == 1
+        assert reconciled.json()["automatic_deletion"] is False
+
+    with connect() as db:
+        _set_signed_business_context(db, company, user_id)
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id=company
+        )
+        metadata = db.execute(
+            """SELECT id,object_key,intent_id,sha256,uploaded_by
+               FROM contract_documents WHERE intent_id=? AND company_id=?""",
+            (intent["id"], company),
+        ).fetchone()
+        assert current["state"] == "COMMITTED"
+        assert current["ciphertext_sha256"] == ciphertext_digest
+        assert metadata is not None
+        assert metadata["id"] == document_id
+        assert metadata["object_key"] == object_key
+        assert metadata["intent_id"] == intent["id"]
+        assert metadata["sha256"] == plaintext_digest
+        assert metadata["uploaded_by"] == email
+    assert store.read(
+        object_key=object_key,
+        company_id=company,
+        contract_id=contract_id,
+        version_number=1,
+        document_id=document_id,
+    ) == plaintext

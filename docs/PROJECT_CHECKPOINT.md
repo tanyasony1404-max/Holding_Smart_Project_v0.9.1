@@ -478,3 +478,54 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Development/pre-pilot only. ACT-013 / GO-LIVE remains NO-GO. Remaining gates include idempotency for other critical write routes, transactional outbox where external side effects require it, load/soak for 500+ users, SSO/MFA and recovery, production TLS/reverse proxy/secrets, independent review and penetration test, immutable off-site audit retention, backup/restore/DR, browser E2E, UAT, monitoring/runbooks and deployment rehearsal.
 - Windows Portable remains a single-machine SQLite/loopback package, not the PostgreSQL multi-user deployment for 20+ companies / 500+ users.
 - Overall weighted project progress remains NOT RECALCULATED / NOT OWNER-APPROVED.
+
+### Candidate 064 — idempotency ثبت درخواست قرارداد — 2026-12-12
+
+- مسیر `POST /api/contract-requests` اکنون از `Idempotency-Key` اختیاری پشتیبانی می‌کند؛ عملیات در محدوده شرکت، کاربر و نوع عملیات scope شده است.
+- ثبت درخواست، شماره پیگیری CR، audit event و serialized response در یک تراکنش ذخیره می‌شوند. همان کلید/محتوا پاسخ قبلی و `Idempotency-Replayed: true` می‌دهد؛ payload متفاوت با همان کلید HTTP 409 می‌گیرد.
+- SQLite از `BEGIN IMMEDIATE` استفاده می‌کند و آزمون race هم‌زمان به suite اضافه شده است؛ آزمون concurrency متناظر PostgreSQL 16 در `tests/test_postgres_integration.py` اضافه شده است.
+- داشبورد کلید و fingerprint را per-tab در sessionStorage حفظ می‌کند تا ارسال مجدد پس از timeout/refresh تکراری ثبت نشود.
+- دامنه عمداً محدود است: start-review، decision و تبدیل درخواست به قرارداد هنوز idempotency مستقل ندارند.
+- این Candidate تا موفقیت CI جدید روی commit آن تأییدشده محسوب نمی‌شود؛ PR #90 همچنان باید بازبینی مستقل شود و GO-LIVE برابر NO-GO است.
+
+### Candidate 067 — idempotency تبدیل درخواست تأییدشده به پیش‌نویس — 2026-12-13
+
+- مسیر `POST /api/contract-requests/{request_id}/create-contract` از کلید اختیاری `Idempotency-Key` استفاده می‌کند. fingerprint شامل شرکت، شناسه درخواست، الگو، شماره و عنوان قرارداد است.
+- ارسال مجدد با کلید/داده یکسان پاسخ HTTP 201 اولیه را replay می‌کند؛ کلید یکسان با محتوای متفاوت HTTP 409 می‌دهد.
+- ساخت قرارداد، نسخه اول و snapshot الگو، پیوند درخواست، دو رویداد ممیزی و پاسخ replay در یک تراکنش commit می‌شوند.
+- UI کلید pending را به تفکیک payload و tab ذخیره می‌کند؛ submit button در حال پردازش غیرفعال می‌شود و پس از موفقیت کلید پاک می‌شود.
+- آزمون SQLite برای replay و mismatch و آزمون PostgreSQL 16 برای دو تبدیل هم‌زمان با یک کلید اضافه شده‌اند. این Candidate تا تکمیل CI جدید بر commit نهایی تأییدشده نیست.
+- PR #90 همچنان نباید بدون بازبینی مستقل merge شود؛ GO-LIVE برابر NO-GO است.
+
+### Candidate 069 — جلوگیری از ثبت چندباره مراحل گردش درخواست — 2026-12-13
+
+- مسیر start-review با دامنه `contracts.request.start_review` و fingerprint شرکت/درخواست از idempotency پشتیبانی می‌کند.
+- مسیر decision با دامنه `contracts.request.decision` و fingerprint شرکت/درخواست/تصمیم/توضیح از idempotency پشتیبانی می‌کند.
+- Claim کلید بعد از authorize و کنترل وجود درخواست و پیش از کنترل وضعیت transition انجام می‌شود تا retry پس از commit همان پاسخ اولیه را replay کند.
+- تغییر وضعیت، audit event و پاسخ نهایی در یک تراکنش ذخیره می‌شوند. UI برای هر عملیات کلید pending جداگانه نگه می‌دارد.
+- آزمون‌های SQLite برای replay و mismatch و آزمون PostgreSQL برای دو درخواست هم‌زمان در هر دو مسیر افزوده شده‌اند. وضعیت اعتبار این Candidate منوط به CI تازه است.
+
+### Candidate 071 — idempotency گردش اصلی تأیید قرارداد — 2026-12-13
+
+- `POST /api/contracts/{contract_id}/submit` اکنون از کلید `Idempotency-Key` استفاده می‌کند. fingerprint شرکت، قرارداد و نسخه جاری را شامل می‌شود.
+- `POST /api/contracts/{contract_id}/approvals` نیز از همین سازوکار استفاده می‌کند؛ fingerprint شامل شرکت، قرارداد، نسخه جاری، مرحله، هویت تأییدکننده مؤثر، تصمیم و توضیح است. در احراز هویت فعال، هویت از نشست گرفته می‌شود و مقدار ارسالی کلاینت ملاک نیست.
+- Claim کلید پس از احراز نقش و بررسی وجود قرارداد و قبل از کنترل وضعیت گردش انجام می‌شود. قفل ردیف قرارداد، ثبت/تغییر وضعیت، سابقه append-only، audit event و پاسخ replay در یک تراکنش commit می‌شوند.
+- same-key/same-payload پاسخ قبلی HTTP 200 را replay می‌کند؛ تغییر fingerprint خطای HTTP 409 می‌دهد.
+- رابط کاربری کلیدهای pending را جداگانه برای ارسال و هر مرحله تأیید نگه می‌دارد و فقط پس از موفقیت پاک می‌کند. آزمون SQLite برای replay/mismatch و آزمون PostgreSQL برای رقابت هم‌زمان ارسال/تأیید و تکمیل سه مرحله اضافه شده است.
+- ترتیب حقوقی، مالی و مدیر ارشد، استقلال تأییدکنندگان، الزام نسخه جدید پس از رد و شرط عدم بایگانی قبل از تأیید و پذیرش شواهد امضا تغییری نکرده‌اند. وضعیت اعتبار این Candidate منوط به CI تازه است.
+
+### Candidate 073 — Idempotency بازبینی مدرک امضا و بایگانی — 2026-12-13
+
+- مسیر `POST /api/contracts/{contract_id}/signatures/{evidence_id}/review` کلید `Idempotency-Key` می‌پذیرد؛ fingerprint شرکت، قرارداد، مدرک و نسخه immutable آن، هویت بازبین، تصمیم و توضیح را پوشش می‌دهد.
+- Claim پس از احراز مجوز و یافتن منبع، اما پیش از کنترل وضعیت جاری انجام می‌شود؛ retry همان بررسی پس از ایجاد نسخه بعدی یا بایگانی نیز پاسخ اولیه را replay می‌کند. درخواست تازه همچنان باید نسخه جاریِ تأییدشده و استقلال بازبین را رعایت کند.
+- مسیر بایگانی `POST /api/contracts/{contract_id}/transition?target=archived` نیز idempotent شده است. fingerprint شرکت، قرارداد، نسخه جاری و نسخه تأییدشده را ثبت می‌کند؛ claim قبل از اجرای گیت بایگانی قرار دارد تا retry پس از commit همان پاسخ را بازگرداند.
+- درج بررسی، audit و پاسخ idempotency در همان تراکنش باقی می‌مانند؛ تغییرات در archive gate، ترتیب تأیید قرارداد، immutability شواهد و شرط پذیرش آخرین بررسی مستقل ایجاد نشده است.
+- تست SQLite برای replay، mismatch، replay پس از بایگانی و عدم ثبت audit/review تکراری افزوده شده است. تست PostgreSQL برای رقابت هم‌زمان بازبینی و بایگانی افزوده شده و تا اجرای CI معتبر نیست.
+
+### Candidate 074 — نگه‌داشتن cleanup فایل رمزگذاری‌شده تا پایان COMMIT — 2026-12-13
+
+- در مسیر upload سند قرارداد و تولید DOCX/PDF، فراخوانی `db.commit()` اکنون داخل همان بلوک `try/except` پاک‌سازی فایل قرار دارد. شکست قابل مشاهده‌ی COMMIT پس از نوشتن فایل رمزگذاری‌شده باعث حذف object تازه‌نوشته‌شده و rollback/بستن اتصال می‌شود.
+- پیش از این اصلاح، خطای COMMIT در `__exit__` context manager رخ می‌داد و از `except` داخلی می‌گذشت؛ در نتیجه امکان orphan شدن فایل رمزگذاری‌شده وجود داشت.
+- آزمون `test_document_upload_commit_failure_removes_encrypted_orphan` شکست COMMIT را شبیه‌سازی و عدم باقی‌ماندن metadata و فایل `.enc` را بررسی می‌کند. آزمون‌های documents/signatures/contracts در اجرای محلی: 25 passed.
+- این اصلاح atomicity توزیع‌شده فایل‌سیستم و DB را ادعا نمی‌کند؛ قطع برق/فرایند یا نتیجه COMMIT مبهم همچنان نیازمند reconciliation/outbox و job پاک‌سازی مستقل است.
+- Candidate 074 تا اجرای CI تازه روی commit نهایی تأییدشده نیست.

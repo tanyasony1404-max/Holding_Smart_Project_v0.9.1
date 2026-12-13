@@ -62,6 +62,24 @@ services:
       - ./backups:/backups
     restart: "no"
 
+
+  document-reconciler:
+    profiles: ["document-reconciler"]
+    build: .
+    image: holding-smart:dev
+    depends_on:
+      holding-smart:
+        condition: service_healthy
+    command: ["python", "-m", "scripts.document_reconciler"]
+    environment:
+      HOLDING_SMART_API_URL: http://holding-smart:8000
+      HOLDING_SMART_RECONCILER_EMAIL: ${HOLDING_SMART_RECONCILER_EMAIL:-}
+      HOLDING_SMART_RECONCILER_PASSWORD: ${HOLDING_SMART_RECONCILER_PASSWORD:-}
+      HOLDING_SMART_RECONCILER_COMPANY_ID: ${HOLDING_SMART_RECONCILER_COMPANY_ID:-}
+      HOLDING_SMART_RECONCILER_INTERVAL_SECONDS: ${HOLDING_SMART_RECONCILER_INTERVAL_SECONDS:-300}
+      HOLDING_SMART_RECONCILER_BATCH_LIMIT: ${HOLDING_SMART_RECONCILER_BATCH_LIMIT:-20}
+    restart: unless-stopped
+
   holding-smart:
     build: .
     image: holding-smart:dev
