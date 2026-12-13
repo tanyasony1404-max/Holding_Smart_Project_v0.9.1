@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -439,6 +440,17 @@ def test_supervisor_reconciler_quarantines_missing_object_after_object_written(
         )
         assert current["state"] == "QUARANTINED"
         assert current["last_error_code"] == "reconcile_written_object_missing"
+        audit = db.execute(
+            """SELECT action,details_json FROM audit_events
+               WHERE company_id=? AND entity_type='document_write_intent'
+                 AND entity_id=? ORDER BY id DESC LIMIT 1""",
+            ("intent-company", intent["id"]),
+        ).fetchone()
+        assert audit is not None
+        assert audit["action"] == "contract.document_write_quarantined"
+        details = json.loads(audit["details_json"])
+        assert details["error_code"] == "reconcile_written_object_missing"
+        assert details["previous_state"] == "OBJECT_WRITTEN"
 
 
 
@@ -592,4 +604,13 @@ def test_supervisor_reconciler_quarantines_plaintext_hash_mismatch_without_delet
         assert current["state"] == "QUARANTINED"
         assert current["last_error_code"] == "reconcile_plaintext_hash_mismatch"
         assert metadata_count == 0
+        audit = db.execute(
+            """SELECT action,details_json FROM audit_events
+               WHERE company_id=? AND entity_type='document_write_intent'
+                 AND entity_id=? ORDER BY id DESC LIMIT 1""",
+            ("intent-company", intent["id"]),
+        ).fetchone()
+        assert audit is not None
+        assert audit["action"] == "contract.document_write_quarantined"
+        assert json.loads(audit["details_json"])["error_code"] == "reconcile_plaintext_hash_mismatch"
     assert store.exists(intent["object_key"])
