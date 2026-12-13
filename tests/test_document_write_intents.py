@@ -246,4 +246,31 @@ def test_document_write_intent_lease_prevents_parallel_claim_and_allows_owner_re
             db.commit()
             assert renewed["lease_owner"] == "worker-test-owner-0001"
             assert renewed["attempt_count"] == 2
+            with pytest.raises(InvalidDocumentWriteIntentTransition, match="transferred"):
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent["id"],
+                    company_id="intent-company",
+                    expected_state="PREPARED",
+                    new_state="OBJECT_WRITTEN",
+                    ciphertext_sha256=hashlib.sha256(b"ciphertext").hexdigest(),
+                    lease_owner="worker-test-owner-0002",
+                    lease_expires_at=renewed["lease_expires_at"],
+                    expected_lease_owner="worker-test-owner-0002",
+                )
+
+            written = transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                expected_state="PREPARED",
+                new_state="OBJECT_WRITTEN",
+                ciphertext_sha256=hashlib.sha256(b"ciphertext").hexdigest(),
+                lease_owner="worker-test-owner-0001",
+                lease_expires_at=renewed["lease_expires_at"],
+                expected_lease_owner="worker-test-owner-0001",
+            )
+            db.commit()
+            assert written["state"] == "OBJECT_WRITTEN"
+            assert written["lease_owner"] == "worker-test-owner-0001"
 
