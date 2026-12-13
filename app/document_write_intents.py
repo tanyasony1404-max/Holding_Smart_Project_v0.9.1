@@ -274,7 +274,10 @@ def transition_document_write_intent(
     """
     if expected_state not in INTENT_STATES or new_state not in INTENT_STATES:
         raise ValueError("Unknown document write intent state")
-    if new_state not in ALLOWED_TRANSITIONS[expected_state]:
+    if (
+        new_state != expected_state
+        and new_state not in ALLOWED_TRANSITIONS[expected_state]
+    ):
         raise InvalidDocumentWriteIntentTransition(
             f"Transition {expected_state} -> {new_state} is not permitted"
         )
