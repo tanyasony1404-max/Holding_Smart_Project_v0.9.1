@@ -88,8 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 38
-            assert migration_names[-10:] == [
+            assert len(migration_names) == 39
+            assert migration_names[-11:] == [
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
@@ -100,6 +100,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "036_durable_document_write_intents.sql",
                 "037_document_reconciler_service_identity.sql",
                 "038_document_retention_review_controls.sql",
+                "039_rfq_award_decision_ledger.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -481,6 +482,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "company_id": company,
                 "po_number": "PG-PO-LINK-" + uuid.uuid4().hex[:8],
                 "quotation_id": linked_quote.json()["id"],
+                "award_reason": "تطبیق نیاز قرارداد و شرایط تجاری تأمین‌کننده",
             },
         )
         assert linked_order.status_code == 201, linked_order.text
@@ -777,6 +779,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "company_id": company,
             "po_number": "PG-PO-001",
             "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق مشخصات فنی و زمان تحویل موردنیاز سازمان",
         }
         purchase_order_headers = {
             **headers,
@@ -809,6 +812,29 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             response.headers.get("idempotency-replayed") == "true"
             for response in purchase_order_responses
         ) == 1
+        award_decision = client.get(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/award-decision?company_id={company}",
+            headers=headers,
+        )
+        assert award_decision.status_code == 200, award_decision.text
+        assert award_decision.json()["quotation_id"] == quotation.json()["id"]
+        assert award_decision.json()["award_reason"] == purchase_order_payload["award_reason"]
+        cross_company_decision = client.get(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/award-decision?company_id=another-company",
+            headers=headers,
+        )
+        assert cross_company_decision.status_code == 403
+        with connect() as db:
+            rows = db.execute(
+                "SELECT id FROM rfq_award_decisions WHERE company_id=? AND rfq_id=?",
+                (company, rfq.json()["id"]),
+            ).fetchall()
+            assert len(rows) == 1
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                db.execute(
+                    "UPDATE rfq_award_decisions SET award_reason='unauthorized change' WHERE id=?",
+                    (rows[0]["id"],),
+                )
         purchase_order = purchase_order_responses[0]
         order_id = purchase_order.json()["id"]
         mismatch_purchase_order = client.post(
@@ -848,6 +874,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "company_id": company,
                 "po_number": "PG-PO-DUPLICATE",
                 "quotation_id": quotation.json()["id"],
+                "award_reason": "آزمون جلوگیری از انتخاب دوم برای استعلام برنده‌شده",
             },
         )
         assert duplicate_award.status_code == 409
@@ -1321,8 +1348,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 38
-            assert restored_migration_names[-10:] == [
+            assert len(restored_migration_names) == 39
+            assert restored_migration_names[-11:] == [
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
@@ -2344,6 +2371,7 @@ def test_postgres_supplier_lifecycle_update_is_company_and_role_scoped(monkeypat
         assert new_rfq.status_code == 422
         blocked_order = client.post("/api/commercial/purchase-orders", headers=manager_headers, json={
             "company_id": company, "po_number": "PG-SUP-PO-1", "quotation_id": quotation.json()["id"],
+            "award_reason": "آزمون جلوگیری از سفارش به تأمین‌کننده غیرفعال",
         })
         assert blocked_order.status_code == 409
         listed = client.get("/api/commercial/suppliers?company_id=" + company, headers=reader_headers)
@@ -2714,7 +2742,8 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         assert quotation.status_code == 201, quotation.text
         order = client.post("/api/commercial/purchase-orders", headers=headers, json={
             "company_id": company, "po_number": "STOCK-PO-" + suffix,
-            "quotation_id": quotation.json()["id"]
+            "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق مشخصات فنی و قیمت مورد تأیید",
         })
         assert order.status_code == 201, order.text
         line = client.post(
@@ -2950,6 +2979,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
             "company_id": company,
             "po_number": "STOCK-RECEIPT-RACE-PO-" + suffix,
             "quotation_id": receipt_quote.json()["id"],
+            "award_reason": "تطبیق کیفیت و زمان تحویل با نیاز انبار",
         })
         assert receipt_order.status_code == 201, receipt_order.text
         receipt_line = client.post(
@@ -3352,6 +3382,7 @@ def test_postgres_commercial_catalog_pagination_and_company_scope(monkeypatch):
                 "company_id": company,
                 "po_number": f"PG-CAT-PO-{index:02d}-" + uuid.uuid4().hex[:4],
                 "quotation_id": quotation.json()["id"],
+                "award_reason": "تطبیق فنی و اقتصادی برای آزمون صفحه‌بندی",
             })
             assert order.status_code == 201, order.text
             order_ids.append(order.json()["id"])
@@ -3468,6 +3499,7 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
                 "company_id": company,
                 "po_number": "CROSS-RACE-PO-" + sku_suffix + "-" + suffix,
                 "quotation_id": quotation.json()["id"],
+                "award_reason": "تطبیق مشخصات سفارش با پیشنهاد تأمین‌کننده",
             })
             assert order.status_code == 201, order.text
             order_item = client.post(
