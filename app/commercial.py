@@ -4,134 +4,19 @@ Authentication is required when HOLDING_SMART_ENV=production or
 HOLDING_SMART_AUTH_REQUIRED=true. Development mode remains intentionally open
 for local sample data only.
 """
-from datetime import date, datetime, timedelta, timezone
-from dataclasses import dataclass
-import hashlib
-import json
-import re
+from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api/commercial", tags=["commercial-affairs"])
-
-
-@dataclass(frozen=True)
-class IdempotencyReplay:
-    status_code: int
-    body: Any
-
-
-_IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._~:-]{16,128}$")
-
-
-def _claim_idempotency(
-    db,
-    *,
-    company_id: str,
-    actor: dict | None,
-    operation: str,
-    key: str | None,
-    payload: BaseModel,
-) -> IdempotencyReplay | None:
-    """Reserve a key inside the business transaction, or return its committed response.
-
-    The reservation and business write share one database transaction. A competing
-    request blocks on the unique key until the first transaction commits or rolls
-    back, so a visible row always contains a completed response.
-    """
-    if key is None:
-        return None
-    if not _IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
-        raise HTTPException(
-            422,
-            "کلید Idempotency باید ۱۶ تا ۱۲۸ نویسهٔ انگلیسی مجاز و بدون فاصله داشته باشد",
-        )
-
-    actor_id = int(actor["user_id"]) if actor is not None else 0
-    payload_json = json.dumps(
-        jsonable_encoder(payload.model_dump(mode="json")),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    request_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
-
-    # Keys are guaranteed for seven days. Reusing an expired key starts a new
-    # operation; callers must generate a new key for each intentional action.
-    now_utc = datetime.now(timezone.utc).isoformat()
-    expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-    db.execute(
-        """DELETE FROM api_idempotency_records
-           WHERE company_id=? AND expires_at <= ?""",
-        (company_id, now_utc),
-    )
-    inserted = db.execute(
-        """INSERT INTO api_idempotency_records(
-               company_id,actor_id,operation,idempotency_key,request_hash,expires_at
-           ) VALUES(?,?,?,?,?,?)
-           ON CONFLICT(company_id,actor_id,operation,idempotency_key) DO NOTHING""",
-        (company_id, actor_id, operation, key, request_hash, expires_at),
-    )
-    if inserted.rowcount == 1:
-        return None
-
-    existing = db.execute(
-        """SELECT request_hash,response_status,response_body
-           FROM api_idempotency_records
-           WHERE company_id=? AND actor_id=? AND operation=? AND idempotency_key=?""",
-        (company_id, actor_id, operation, key),
-    ).fetchone()
-    if existing is None:
-        raise HTTPException(
-            503,
-            "وضعیت درخواست تکراری قابل بازیابی نیست؛ پیش از ارسال مجدد موجودی عملیات را بررسی کنید",
-        )
-    if existing["request_hash"] != request_hash:
-        raise HTTPException(409, "این کلید Idempotency قبلاً برای محتوای متفاوتی استفاده شده است")
-    if existing["response_status"] is None or existing["response_body"] is None:
-        raise HTTPException(409, "درخواست دارای این کلید هنوز پاسخ نهایی ندارد؛ وضعیت عملیات را بررسی کنید")
-    return IdempotencyReplay(
-        status_code=int(existing["response_status"]),
-        body=json.loads(existing["response_body"]),
-    )
-
-
-def _complete_idempotency(
-    db,
-    *,
-    company_id: str,
-    actor: dict | None,
-    operation: str,
-    key: str | None,
-    status_code: int,
-    body: Any,
-) -> None:
-    if key is None:
-        return
-    actor_id = int(actor["user_id"]) if actor is not None else 0
-    response_json = json.dumps(
-        jsonable_encoder(body),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    updated = db.execute(
-        """UPDATE api_idempotency_records
-           SET response_status=?,response_body=?
-           WHERE company_id=? AND actor_id=? AND operation=? AND idempotency_key=?
-             AND response_status IS NULL""",
-        (status_code, response_json, company_id, actor_id, operation, key),
-    )
-    if updated.rowcount != 1:
-        raise RuntimeError("Idempotency response could not be committed with the business operation")
 
 
 def _set_catalog_page_headers(
@@ -240,6 +125,46 @@ def initialize_commercial() -> None:
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ux_purchase_order_quotation
             ON purchase_orders(quotation_id) WHERE quotation_id IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS rfq_award_decisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id TEXT NOT NULL,
+            rfq_id INTEGER NOT NULL REFERENCES rfqs(id) ON DELETE RESTRICT,
+            quotation_id INTEGER NOT NULL REFERENCES quotations(id) ON DELETE RESTRICT,
+            supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+            purchase_order_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE RESTRICT,
+            award_reason TEXT NOT NULL CHECK(length(trim(award_reason)) BETWEEN 10 AND 2000),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id >= 0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(company_id, rfq_id),
+            UNIQUE(company_id, purchase_order_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_rfq_award_decisions_company_time
+            ON rfq_award_decisions(company_id, created_at DESC, id DESC);
+        CREATE TRIGGER IF NOT EXISTS guard_rfq_award_decision_insert
+        BEFORE INSERT ON rfq_award_decisions
+        BEGIN
+            SELECT CASE WHEN NOT EXISTS (
+                SELECT 1
+                FROM rfqs r
+                JOIN quotations q ON q.rfq_id=r.id
+                JOIN purchase_orders p ON p.rfq_id=r.id
+                WHERE r.id=NEW.rfq_id AND r.company_id=NEW.company_id
+                  AND q.id=NEW.quotation_id AND q.supplier_id=NEW.supplier_id
+                  AND p.id=NEW.purchase_order_id AND p.company_id=NEW.company_id
+                  AND p.quotation_id=NEW.quotation_id AND p.supplier_id=NEW.supplier_id
+                  AND r.status='awarded' AND p.status='draft'
+            ) THEN RAISE(ABORT, 'RFQ award decision must match the awarded quotation and draft purchase order') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_rfq_award_decision_update
+        BEFORE UPDATE ON rfq_award_decisions
+        BEGIN
+            SELECT RAISE(ABORT, 'RFQ award decisions are append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS prevent_rfq_award_decision_delete
+        BEFORE DELETE ON rfq_award_decisions
+        BEGIN
+            SELECT RAISE(ABORT, 'RFQ award decisions are append-only');
+        END;
         CREATE TABLE IF NOT EXISTS purchase_order_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
@@ -793,6 +718,19 @@ class SupplierCreate(BaseModel):
     email: str = Field(default="", max_length=254)
     phone: str = Field(default="", max_length=40)
 
+    @field_validator(
+        "company_id", "supplier_code", "name", "national_id",
+        "contact_name", "email", "phone", mode="before"
+    )
+    @classmethod
+    def normalize_text(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.lower()
+
 
 class SupplierUpdate(BaseModel):
     """Allowlisted supplier profile changes; company and supplier code stay immutable."""
@@ -816,6 +754,20 @@ class RfqCreate(BaseModel):
     response_due_date: date | None = None
     supplier_ids: list[int] = Field(min_length=1)
 
+    @field_validator("company_id", "rfq_number", "title", "description", mode="before")
+    @classmethod
+    def normalize_text(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("supplier_ids")
+    @classmethod
+    def validate_supplier_ids(cls, values: list[int]) -> list[int]:
+        if any(supplier_id <= 0 for supplier_id in values):
+            raise ValueError("شناسه تأمین‌کننده باید عددی مثبت باشد")
+        if len(values) != len(set(values)):
+            raise ValueError("هر تأمین‌کننده فقط یک بار می‌تواند به استعلام اضافه شود")
+        return values
+
 
 class QuotationCreate(BaseModel):
     supplier_id: int
@@ -824,6 +776,20 @@ class QuotationCreate(BaseModel):
     delivery_days: int = Field(ge=0)
     notes: str = Field(default="", max_length=4000)
 
+    @field_validator("currency", mode="before")
+    @classmethod
+    def normalize_currency(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip().upper()
+            if len(value) != 3 or not value.isascii() or not value.isalpha():
+                raise ValueError("کد ارز باید دقیقاً سه حرف لاتین باشد")
+        return value
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def normalize_notes(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
 
 class QuotationSubmissionFingerprint(BaseModel):
     rfq_id: int = Field(gt=0)
@@ -831,9 +797,24 @@ class QuotationSubmissionFingerprint(BaseModel):
 
 
 class PurchaseOrderCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     company_id: str = Field(min_length=1, max_length=80)
     po_number: str = Field(min_length=1, max_length=100)
-    quotation_id: int
+    quotation_id: int = Field(gt=0)
+    award_reason: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("company_id", "po_number", "award_reason", mode="before")
+    @classmethod
+    def normalize_text(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("award_reason")
+    @classmethod
+    def validate_award_reason(cls, value: str) -> str:
+        if len(value) < 10:
+            raise ValueError("برای تعیین برنده، شرح دلیل انتخاب حداقل ۱۰ نویسه غیرخالی باشد")
+        return value
 
 class PurchaseOrderIssueFingerprint(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
@@ -890,10 +871,33 @@ def _decorate_rfq(row):
 
 
 @router.post("/suppliers", status_code=201)
-def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_supplier(
+    payload: SupplierCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
+    """Create a supplier once when a client retries after an uncertain response."""
     try:
         with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             authorize_company(db, actor, payload.company_id, "specialist")
+            operation = "commercial.supplier.create"
+            replay = _claim_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                payload=payload,
+            )
+            if replay is not None:
+                return JSONResponse(
+                    status_code=replay.status_code,
+                    content=replay.body,
+                    headers={"Idempotency-Replayed": "true"},
+                )
             cur = db.execute(
                 """INSERT INTO suppliers(company_id,supplier_code,name,national_id,contact_name,email,phone)
                    VALUES(?,?,?,?,?,?,?)""",
@@ -904,7 +908,19 @@ def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(curren
                         entity_type="supplier", entity_id=cur.lastrowid,
                         action="supplier.created",
                         details={"supplier_code": payload.supplier_code, "name": payload.name})
-            return dict(db.execute("SELECT * FROM suppliers WHERE id=?", (cur.lastrowid,)).fetchone())
+            result = dict(
+                db.execute("SELECT * FROM suppliers WHERE id=?", (cur.lastrowid,)).fetchone()
+            )
+            _complete_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                status_code=201,
+                body=result,
+            )
+            return result
     except Exception as exc:
         _unique_error(exc, "کد تأمین‌کننده در این شرکت تکراری است")
 
@@ -1359,6 +1375,15 @@ def create_purchase_order(
             _unique_error(exc, "شماره سفارش خرید یا پیشنهاد برنده قبلاً استفاده شده است")
 
         db.execute("UPDATE rfqs SET status='awarded' WHERE id=?", (quotation["rfq_id"],))
+        award_cur = db.execute(
+            """INSERT INTO rfq_award_decisions(
+                   company_id,rfq_id,quotation_id,supplier_id,purchase_order_id,
+                   award_reason,actor_user_id
+               ) VALUES(?,?,?,?,?,?,?)""",
+            (payload.company_id, quotation["rfq_id"], payload.quotation_id,
+             quotation["supplier_id"], cur.lastrowid, payload.award_reason,
+             int(actor["user_id"]) if actor is not None else 0),
+        )
         write_audit(
             db, company_id=payload.company_id, actor=actor,
             entity_type="rfq", entity_id=quotation["rfq_id"],
@@ -1367,6 +1392,7 @@ def create_purchase_order(
                 "quotation_id": payload.quotation_id,
                 "supplier_id": quotation["supplier_id"],
                 "purchase_order_id": cur.lastrowid,
+                "award_decision_id": award_cur.lastrowid,
             },
         )
         write_audit(db, company_id=payload.company_id, actor=actor,
@@ -1387,6 +1413,8 @@ def create_purchase_order(
                 (cur.lastrowid,),
             ).fetchone()
         )
+        result["award_decision_id"] = int(award_cur.lastrowid)
+        result["award_reason"] = payload.award_reason
         _complete_idempotency(
             db,
             company_id=payload.company_id,
@@ -1399,11 +1427,43 @@ def create_purchase_order(
         return result
 
 
+@router.get("/rfqs/{rfq_id}/award-decision")
+def get_rfq_award_decision(
+    rfq_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "user")
+        row = db.execute(
+            """SELECT d.id,d.company_id,d.rfq_id,d.quotation_id,d.supplier_id,
+                      s.name AS supplier_name,d.purchase_order_id,p.po_number,
+                      d.award_reason,d.actor_user_id,d.created_at
+               FROM rfq_award_decisions d
+               JOIN suppliers s ON s.id=d.supplier_id AND s.company_id=d.company_id
+               JOIN purchase_orders p ON p.id=d.purchase_order_id AND p.company_id=d.company_id
+               WHERE d.rfq_id=? AND d.company_id=?""",
+            (rfq_id, company_id),
+        ).fetchone()
+        if row is None:
+            rfq = db.execute(
+                "SELECT id,status FROM rfqs WHERE id=? AND company_id=?",
+                (rfq_id, company_id),
+            ).fetchone()
+            if rfq is None:
+                raise HTTPException(404, "استعلام یافت نشد")
+            raise HTTPException(404, "تصمیم انتخاب برنده برای این استعلام ثبت نشده است")
+        return dict(row)
+
+
 @router.post("/purchase-orders/{order_id}/items", status_code=201)
 def add_purchase_order_item(
     order_id: int,
     payload: PurchaseOrderItemCreate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -1415,6 +1475,23 @@ def add_purchase_order_item(
         ).fetchone()
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
+
+        # Include the route resource in the operation scope. The order row lock
+        # serializes concurrent inserts on PostgreSQL before the key is claimed.
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.purchase-order.item.add:{order_id}",
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if order["status"] != "draft":
             raise HTTPException(409, "اقلام فقط پیش از صدور سفارش قابل افزودن هستند")
 
@@ -1487,9 +1564,19 @@ def add_purchase_order_item(
                 "stock_item_id": payload.stock_item_id,
             },
         )
-        return dict(
+        result = dict(
             db.execute("SELECT * FROM purchase_order_items WHERE id=?", (cur.lastrowid,)).fetchone()
         )
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.purchase-order.item.add:{order_id}",
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/purchase-orders/{order_id}/items")

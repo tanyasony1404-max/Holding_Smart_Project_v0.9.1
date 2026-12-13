@@ -66,6 +66,7 @@ def test_supplier_edit_and_deactivation_preserve_history_and_block_new_procureme
         blocked_order = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-supplier-lifecycle", "po_number": "PO-LIFE-01",
             "quotation_id": quote.json()["id"],
+            "award_reason": "آزمون جلوگیری از سفارش به تأمین‌کننده غیرفعال",
         })
         assert blocked_order.status_code == 409
         assert client.get("/api/commercial/suppliers?company_id=co-supplier-lifecycle").json()[0]["status"] == "inactive"

@@ -552,3 +552,124 @@ def test_archive_requires_latest_independent_review_for_every_signature_evidence
         )
         assert archived.status_code == 200, archived.text
         assert archived.json()["archive_status"] == "archived"
+
+
+def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
+    monkeypatch, tmp_path
+):
+    """Committed review/archive retries replay exactly once without weakening gates."""
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "signature-idempotency"
+
+    with TestClient(app) as client:
+        contract = create_approved_contract(client, company, "SIG-IDEM-001")
+        signed_copy = upload_signed_copy(client, contract["id"], company)
+        evidence = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=signature_payload(signed_copy["id"]),
+        )
+        assert evidence.status_code == 201, evidence.text
+
+        reviewer_email = "signature-idem-reviewer@example.com"
+        reviewer_password = "Signature-Idempotency-Password-2026!"
+        create_user_membership(
+            reviewer_email, "Signature Idempotency Reviewer", reviewer_password,
+            company, "manager"
+        )
+        monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": reviewer_password
+        })
+        assert login.status_code == 200, login.text
+        reviewer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        review_url = (
+            f"/api/contracts/{contract['id']}/signatures/{evidence.json()['id']}"
+            f"/review?company_id={company}"
+        )
+        review_headers = {
+            **reviewer_headers,
+            "Idempotency-Key": "signature-review-idempotency-0001",
+        }
+        review_payload = {
+            "decision": "accepted",
+            "review_note": "مدرک با نسخه مصوب تطبیق داده شد",
+        }
+
+        first_review = client.post(review_url, headers=review_headers, json=review_payload)
+        assert first_review.status_code == 200, first_review.text
+        assert first_review.json()["review_status"] == "accepted"
+        review_replay = client.post(review_url, headers=review_headers, json=review_payload)
+        assert review_replay.status_code == 200, review_replay.text
+        assert review_replay.headers.get("idempotency-replayed") == "true"
+        assert review_replay.json() == first_review.json()
+
+        review_mismatch = client.post(
+            review_url,
+            headers=review_headers,
+            json={**review_payload, "review_note": "توضیح متفاوت"},
+        )
+        assert review_mismatch.status_code == 409, review_mismatch.text
+
+        archive_url = (
+            f"/api/contracts/{contract['id']}/transition"
+            f"?target=archived&company_id={company}"
+        )
+        archive_headers = {
+            **reviewer_headers,
+            "Idempotency-Key": "signature-archive-idempotency-0001",
+        }
+        first_archive = client.post(archive_url, headers=archive_headers)
+        assert first_archive.status_code == 200, first_archive.text
+        assert first_archive.json()["archive_status"] == "archived"
+        archive_replay = client.post(archive_url, headers=archive_headers)
+        assert archive_replay.status_code == 200, archive_replay.text
+        assert archive_replay.headers.get("idempotency-replayed") == "true"
+        assert archive_replay.json() == first_archive.json()
+
+        # A retry of the original review remains replayable after downstream archive.
+        review_after_archive = client.post(
+            review_url, headers=review_headers, json=review_payload
+        )
+        assert review_after_archive.status_code == 200, review_after_archive.text
+        assert review_after_archive.headers.get("idempotency-replayed") == "true"
+        assert review_after_archive.json() == first_review.json()
+
+        # New work is still blocked after archive; idempotency does not bypass lifecycle gates.
+        new_review = client.post(
+            review_url,
+            headers={
+                **reviewer_headers,
+                "Idempotency-Key": "signature-review-new-action-0001",
+            },
+            json=review_payload,
+        )
+        assert new_review.status_code == 409, new_review.text
+        new_archive = client.post(
+            archive_url,
+            headers={
+                **reviewer_headers,
+                "Idempotency-Key": "signature-archive-new-action-0001",
+            },
+        )
+        assert new_archive.status_code == 409, new_archive.text
+
+        with connect() as db:
+            review_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_signature_reviews WHERE signature_id=?",
+                (evidence.json()["id"],),
+            ).fetchone()["total"]
+            review_audit_count = db.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_signature'
+                     AND entity_id=? AND action='contract.signature_evidence_reviewed'""",
+                (company, evidence.json()["id"]),
+            ).fetchone()["total"]
+            archive_audit_count = db.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=? AND entity_type='contract'
+                     AND entity_id=? AND action='contract.archived'""",
+                (company, str(contract["id"])),
+            ).fetchone()["total"]
+        assert review_count == 1
+        assert review_audit_count == 1
+        assert archive_audit_count == 1
