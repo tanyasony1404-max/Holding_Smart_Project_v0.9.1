@@ -39,3 +39,10 @@ The upload, DOCX and PDF write routes now use the same durable intent path. The 
 When final COMMIT acknowledgement is ambiguous, the route reads the intent on a fresh connection. A committed result is replayed; otherwise the object is retained and the API returns HTTP 503 so the same Idempotency-Key can resume. It does not delete the encrypted object in this case.
 
 **Not yet complete:** no scheduled reconciler, cleanup worker, grace-period policy, object-store adapter, or full crash/restart fault matrix exists. Clients should send a stable Idempotency-Key for retryable document writes. Candidate 075-B is not a production release; GO-LIVE remains NO-GO.
+
+
+## Candidate 075-C — supervisor-triggered reconciliation
+
+A bounded tenant-scoped API endpoint is added for a senior manager of the company: `POST /api/companies/{company_id}/document-write-intents/reconcile?limit=N` (N=1..100). It claims pending PREPARED/OBJECT_WRITTEN intents using the existing lease primitive, verifies the encrypted object and hashes, resumes a valid object through metadata + audit + COMMITTED in one transaction, leaves PREPARED intents without an object available for client retry, quarantines missing/mismatched OBJECT_WRITTEN objects, and marks changed/archived contract versions CLEANUP_PENDING.
+
+The operation never deletes encrypted objects. CLEANUP_PENDING and QUARANTINED require a separate reviewed retention process. This is a manually triggered API; no scheduled worker, monitoring/alerting or cleanup service is included yet. Production must keep authentication enabled and PostgreSQL tenant RLS in force.
