@@ -496,3 +496,11 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - UI کلید pending را به تفکیک payload و tab ذخیره می‌کند؛ submit button در حال پردازش غیرفعال می‌شود و پس از موفقیت کلید پاک می‌شود.
 - آزمون SQLite برای replay و mismatch و آزمون PostgreSQL 16 برای دو تبدیل هم‌زمان با یک کلید اضافه شده‌اند. این Candidate تا تکمیل CI جدید بر commit نهایی تأییدشده نیست.
 - PR #90 همچنان نباید بدون بازبینی مستقل merge شود؛ GO-LIVE برابر NO-GO است.
+
+### Candidate 069 — جلوگیری از ثبت چندباره مراحل گردش درخواست — 2026-12-13
+
+- مسیر start-review با دامنه `contracts.request.start_review` و fingerprint شرکت/درخواست از idempotency پشتیبانی می‌کند.
+- مسیر decision با دامنه `contracts.request.decision` و fingerprint شرکت/درخواست/تصمیم/توضیح از idempotency پشتیبانی می‌کند.
+- Claim کلید بعد از authorize و کنترل وجود درخواست و پیش از کنترل وضعیت transition انجام می‌شود تا retry پس از commit همان پاسخ اولیه را replay کند.
+- تغییر وضعیت، audit event و پاسخ نهایی در یک تراکنش ذخیره می‌شوند. UI برای هر عملیات کلید pending جداگانه نگه می‌دارد.
+- آزمون‌های SQLite برای replay و mismatch و آزمون PostgreSQL برای دو درخواست هم‌زمان در هر دو مسیر افزوده شده‌اند. وضعیت اعتبار این Candidate منوط به CI تازه است.

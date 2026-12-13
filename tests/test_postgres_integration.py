@@ -4481,3 +4481,96 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
         assert contract_count == 1
         assert creation_audits == 1
         assert conversion_records == 1
+
+
+def test_postgres_contract_request_review_and_decision_idempotency_serialize_concurrent_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "pg-contract-review-idem-" + uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:8]
+    email = f"contract-review-idem-{suffix}@example.com"
+    password = "Postgres-Contract-Review-Idempotency-2026!"
+    with TestClient(app) as client:
+        user_id = create_user_membership(
+            email, "Contract Request Manager", password, company, "manager"
+        )
+        login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        created = client.post("/api/contract-requests", headers=headers, json={
+            "company_id": company, "department": "امور قراردادها",
+            "requester_name": "مدیر درخواست", "contract_type": "service",
+            "subject": "آزمون گردش درخواست تکرارناپذیر " + suffix,
+            "justification": "آزمون ثبت مرحله بررسی و تصمیم",
+            "proposed_counterparty_name": "شرکت خدمات نمونه",
+            "budget_reference": "PG-REVIEW-" + suffix,
+            "amount_minor": 1500000, "currency": "IRR",
+            "needed_by": "2027-03-01", "priority": "normal",
+            "conflict_of_interest": "not_declared",
+        })
+        assert created.status_code == 201, created.text
+        request_id = created.json()["id"]
+        base_url = f"/api/contract-requests/{request_id}"
+        start_headers = {**headers, "Idempotency-Key": "pg-contract-start-review-" + suffix}
+        start_url = base_url + f"/start-review?company_id={company}"
+        start_barrier = Barrier(2)
+        def start_same_request():
+            start_barrier.wait(timeout=10)
+            return client.post(start_url, headers=start_headers)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(start_same_request), executor.submit(start_same_request)]
+            start_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in start_responses] == [200, 200], [
+            (response.status_code, response.text) for response in start_responses
+        ]
+        assert start_responses[0].json() == start_responses[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in start_responses) == 1
+        decision_headers = {**headers, "Idempotency-Key": "pg-contract-decision-" + suffix}
+        decision_url = base_url + f"/decision?company_id={company}"
+        decision_payload = {"decision": "approved", "comment": "تأیید برای آزمون هم‌زمان"}
+        decision_barrier = Barrier(2)
+        def decide_same_request():
+            decision_barrier.wait(timeout=10)
+            return client.post(decision_url, headers=decision_headers, json=decision_payload)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(decide_same_request), executor.submit(decide_same_request)]
+            decision_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in decision_responses] == [200, 200], [
+            (response.status_code, response.text) for response in decision_responses
+        ]
+        assert decision_responses[0].json() == decision_responses[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in decision_responses) == 1
+        mismatch = client.post(
+            decision_url, headers=decision_headers,
+            json={**decision_payload, "comment": "متن تصمیم متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+        with connect() as db:
+            set_authenticated_user_context(db, user_id)
+            _set_signed_business_context(db, company, user_id)
+            start_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.review_started'",
+                (company, str(request_id)),
+            ).fetchone()["total"]
+            decision_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.approved'",
+                (company, str(request_id)),
+            ).fetchone()["total"]
+            records = db.execute(
+                "SELECT operation,COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND actor_id=? "
+                "AND operation IN ('contracts.request.start_review','contracts.request.decision') "
+                "GROUP BY operation",
+                (company, user_id),
+            ).fetchall()
+        assert start_audits == 1
+        assert decision_audits == 1
+        assert {row["operation"]: row["total"] for row in records} == {
+            "contracts.request.start_review": 1,
+            "contracts.request.decision": 1,
+        }

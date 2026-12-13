@@ -415,3 +415,80 @@ def test_contract_request_sqlite_upgrade_adds_contract_link_to_existing_table():
             ("CR-LEGACY-001",),
         ).fetchone()
         assert old["contract_id"] is None
+
+
+def test_contract_request_start_review_idempotency_replays_and_conflicts_on_other_request():
+    with TestClient(app) as client:
+        first_request = client.post(
+            "/api/contract-requests", json=request_payload(subject="درخواست نخست")
+        ).json()
+        second_request = client.post(
+            "/api/contract-requests", json=request_payload(subject="درخواست دوم")
+        ).json()
+        key = "contract-request-start-review-idem-2026"
+        headers = {"Idempotency-Key": key}
+        url = f"/api/contract-requests/{first_request['id']}/start-review?company_id=request-company"
+        first = client.post(url, headers=headers)
+        assert first.status_code == 200, first.text
+        replay = client.post(url, headers=headers)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+        other_request_reuse = client.post(
+            f"/api/contract-requests/{second_request['id']}/start-review?company_id=request-company",
+            headers=headers,
+        )
+        assert other_request_reuse.status_code == 409, other_request_reuse.text
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.review_started'",
+                (first_request["id"],),
+            ).fetchone()["total"]
+            idempotency_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.request.start_review'",
+                ("request-company",),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert idempotency_count == 1
+
+
+def test_contract_request_decision_idempotency_replays_and_rejects_payload_mismatch():
+    with TestClient(app) as client:
+        request_row = client.post(
+            "/api/contract-requests", json=request_payload()
+        ).json()
+        request_id = request_row["id"]
+        started = client.post(
+            f"/api/contract-requests/{request_id}/start-review?company_id=request-company"
+        )
+        assert started.status_code == 200, started.text
+        url = f"/api/contract-requests/{request_id}/decision?company_id=request-company"
+        headers = {"Idempotency-Key": "contract-request-decision-idem-2026"}
+        payload = {"decision": "approved", "comment": "تأیید برای انعقاد"}
+        first = client.post(url, headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "comment": "متن متفاوت"}
+        )
+        assert mismatch.status_code == 409, mismatch.text
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.approved'",
+                (request_id,),
+            ).fetchone()["total"]
+            idempotency_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.request.decision'",
+                ("request-company",),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert idempotency_count == 1
