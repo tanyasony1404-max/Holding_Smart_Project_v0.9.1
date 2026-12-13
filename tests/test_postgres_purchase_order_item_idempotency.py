@@ -62,6 +62,7 @@ def test_postgres_purchase_order_item_add_is_idempotent_under_concurrency(monkey
             "company_id": company,
             "po_number": "PO-" + suffix,
             "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق فنی و قیمت پیشنهادی قابل قبول",
         })
         assert order.status_code == 201, order.text
 
