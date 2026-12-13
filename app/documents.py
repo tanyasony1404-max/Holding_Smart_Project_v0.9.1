@@ -45,6 +45,87 @@ def initialize_documents() -> None:
         return
     with connect() as db:
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS document_write_intents (
+            id TEXT PRIMARY KEY,
+            company_id TEXT NOT NULL,
+            contract_id INTEGER NOT NULL,
+            version_number INTEGER NOT NULL CHECK(version_number > 0),
+            document_id TEXT NOT NULL UNIQUE,
+            object_key TEXT NOT NULL UNIQUE,
+            operation_kind TEXT NOT NULL CHECK(
+                operation_kind IN ('upload','generate_docx','generate_pdf')
+            ),
+            idempotency_key TEXT,
+            request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
+            plaintext_sha256 TEXT NOT NULL CHECK(length(plaintext_sha256)=64),
+            ciphertext_sha256 TEXT CHECK(
+                ciphertext_sha256 IS NULL OR length(ciphertext_sha256)=64
+            ),
+            size_bytes INTEGER NOT NULL CHECK(size_bytes > 0 AND size_bytes <= 10485760),
+            media_type TEXT NOT NULL,
+            original_filename TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'PREPARED' CHECK(state IN (
+                'PREPARED','OBJECT_WRITTEN','COMMITTED',
+                'CLEANUP_PENDING','QUARANTINED','FAILED'
+            )),
+            lease_owner TEXT,
+            lease_expires_at TEXT,
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+            next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_error_code TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            committed_at TEXT,
+            FOREIGN KEY(contract_id,version_number)
+                REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT,
+            UNIQUE(company_id,created_by,operation_kind,idempotency_key)
+        );
+        CREATE INDEX IF NOT EXISTS ix_document_write_intents_pending
+            ON document_write_intents(state,next_attempt_at,created_at);
+        CREATE INDEX IF NOT EXISTS ix_document_write_intents_company_contract
+            ON document_write_intents(company_id,contract_id,created_at DESC);
+        CREATE TRIGGER IF NOT EXISTS trg_document_write_intents_state_guard
+        BEFORE UPDATE OF state ON document_write_intents
+        WHEN NOT (
+            OLD.state = NEW.state
+            OR (OLD.state='PREPARED' AND NEW.state IN (
+                'OBJECT_WRITTEN','CLEANUP_PENDING','QUARANTINED','FAILED'
+            ))
+            OR (OLD.state='OBJECT_WRITTEN' AND NEW.state IN (
+                'COMMITTED','CLEANUP_PENDING','QUARANTINED','FAILED'
+            ))
+            OR (OLD.state='CLEANUP_PENDING' AND NEW.state IN ('FAILED','QUARANTINED'))
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'invalid document write intent state transition');
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_document_write_intents_identity_guard
+        BEFORE UPDATE ON document_write_intents
+        WHEN
+            OLD.id IS NOT NEW.id
+            OR OLD.company_id IS NOT NEW.company_id
+            OR OLD.contract_id IS NOT NEW.contract_id
+            OR OLD.version_number IS NOT NEW.version_number
+            OR OLD.document_id IS NOT NEW.document_id
+            OR OLD.object_key IS NOT NEW.object_key
+            OR OLD.operation_kind IS NOT NEW.operation_kind
+            OR OLD.idempotency_key IS NOT NEW.idempotency_key
+            OR OLD.request_fingerprint IS NOT NEW.request_fingerprint
+            OR OLD.plaintext_sha256 IS NOT NEW.plaintext_sha256
+            OR OLD.size_bytes IS NOT NEW.size_bytes
+            OR OLD.media_type IS NOT NEW.media_type
+            OR OLD.original_filename IS NOT NEW.original_filename
+            OR OLD.created_by IS NOT NEW.created_by
+            OR OLD.created_at IS NOT NEW.created_at
+        BEGIN
+            SELECT RAISE(ABORT, 'document write intent identity is immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_document_write_intents_no_delete
+        BEFORE DELETE ON document_write_intents
+        BEGIN
+            SELECT RAISE(ABORT, 'document write intent history is immutable');
+        END;
         CREATE TABLE IF NOT EXISTS contract_documents (
             id TEXT PRIMARY KEY,
             company_id TEXT NOT NULL,
@@ -56,20 +137,35 @@ def initialize_documents() -> None:
             size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
             sha256 TEXT NOT NULL,
             uploaded_by TEXT NOT NULL,
+            intent_id TEXT REFERENCES document_write_intents(id) ON DELETE RESTRICT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(contract_id,version_number)
                 REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT
         );
         CREATE INDEX IF NOT EXISTS ix_contract_documents_company_contract
             ON contract_documents(company_id,contract_id,version_number,created_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_contract_documents_intent_id
+            ON contract_documents(intent_id) WHERE intent_id IS NOT NULL;
         CREATE TRIGGER IF NOT EXISTS trg_contract_documents_insert_guard
         BEFORE INSERT ON contract_documents
         WHEN
             (SELECT archive_status FROM contracts WHERE id=NEW.contract_id) = 'archived'
             OR (SELECT status FROM contracts WHERE id=NEW.contract_id) = 'archived'
             OR (SELECT current_version FROM contracts WHERE id=NEW.contract_id) != NEW.version_number
+            OR (
+                NEW.intent_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM document_write_intents i
+                    WHERE i.id=NEW.intent_id
+                      AND i.company_id=NEW.company_id
+                      AND i.contract_id=NEW.contract_id
+                      AND i.version_number=NEW.version_number
+                      AND i.document_id=NEW.id
+                      AND i.object_key=NEW.object_key
+                      AND i.state='OBJECT_WRITTEN'
+                )
+            )
         BEGIN
-            SELECT RAISE(ABORT, 'documents can only be attached to the current unarchived contract version');
+            SELECT RAISE(ABORT, 'documents can only be attached to the current version and a matching written intent');
         END;
         CREATE TRIGGER IF NOT EXISTS trg_contract_documents_no_update
         BEFORE UPDATE ON contract_documents
@@ -80,6 +176,34 @@ def initialize_documents() -> None:
         BEFORE DELETE ON contract_documents
         BEGIN
             SELECT RAISE(ABORT, 'contract document metadata is immutable');
+        END;
+        """)
+        # Existing local databases predate the intent ledger. Keep their document
+        # metadata readable and add a nullable linkage without rewriting history.
+        document_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(contract_documents)")
+        }
+        if "intent_id" not in document_columns:
+            db.execute("ALTER TABLE contract_documents ADD COLUMN intent_id TEXT")
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_contract_documents_intent_id "
+            "ON contract_documents(intent_id) WHERE intent_id IS NOT NULL"
+        )
+        db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS trg_contract_documents_intent_match
+        BEFORE INSERT ON contract_documents
+        WHEN NEW.intent_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM document_write_intents i
+            WHERE i.id=NEW.intent_id
+              AND i.company_id=NEW.company_id
+              AND i.contract_id=NEW.contract_id
+              AND i.version_number=NEW.version_number
+              AND i.document_id=NEW.id
+              AND i.object_key=NEW.object_key
+              AND i.state='OBJECT_WRITTEN'
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'document metadata must reference a matching OBJECT_WRITTEN intent');
         END;
         """)
 
