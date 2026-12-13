@@ -246,6 +246,7 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
             json={
                 "company_id": company, "po_number": "SEC-PO-DENIED",
                 "quotation_id": quote.json()["id"],
+                "award_reason": "دلیل تصمیم مدیر برای سفارش خرید آزمون",
             },
         )
         assert denied_award.status_code == 403
