@@ -548,3 +548,16 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 ### Release boundary
 - Windows Portable remains a single-machine SQLite/localhost demonstration package. It is not the PostgreSQL deployment for 20+ companies / 500+ users.
 - Organizational GO-LIVE remains NO-GO pending independent security review and penetration test, SSO/MFA, TLS and production secrets, PostgreSQL backup/restore and failover rehearsal, 500+ user soak test, UAT, monitoring, rollout controls and operational ownership.
+
+
+## Current implementation checkpoint — 2026-12-13 (Candidate 083 — signature evidence registration idempotency; awaiting CI)
+
+- Baseline is Candidate 082 CI-validated head `9054feb35d1ec3a5926f948ca795e93ef3a2e184`, PR #95 remains open and unmerged.
+- Added optional `Idempotency-Key` to `POST /api/contracts/{contract_id}/signatures`.
+- Fingerprint is bound to the tenant, contract, immutable document/version/hash, signer identity/capacity/authority reference, signing method and normalized UTC signing time.
+- Idempotency reservation, immutable signature evidence row, audit event and HTTP 201 response are stored in the same transaction.
+- Replay occurs only after authorization, contract ownership and immutable document association are verified; it precedes live lifecycle gates so a committed record can be replayed after archival or later version creation.
+- New operations remain blocked unless the contract is active and the document belongs to the currently approved version. Independent review and archive readiness gates are unchanged.
+- UI preserves a pending key per company/contract/document and clears it only after a successful response.
+- Added SQLite replay/mismatch/post-archive tests and PostgreSQL concurrent-retry coverage. CI on the final candidate commit is pending; do not treat this increment as merged or release-approved.
+- GO-LIVE remains NO-GO pending independent review, security, recovery, load, UAT and operational release gates.
