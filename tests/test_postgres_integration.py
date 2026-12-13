@@ -2018,23 +2018,53 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         )
         assert uploaded.status_code == 201, uploaded.text
 
-        evidence_response = client.post(
-            f"/api/contracts/{contract_id}/signatures?company_id={company}",
-            headers=tokens["author"],
-            json={
-                "signer_name": "Authorized Representative",
-                "signer_capacity": "Chief Executive Officer",
-                "authority_reference": "board-resolution-test-001",
-                "signing_method": "manual",
-                "signed_at": datetime.now(timezone.utc).isoformat(),
-                "evidence_document_id": uploaded.json()["id"],
-            },
-        )
-        assert evidence_response.status_code == 201, evidence_response.text
-        evidence = evidence_response.json()
+        evidence_url = f"/api/contracts/{contract_id}/signatures?company_id={company}"
+        evidence_payload = {
+            "signer_name": "Authorized Representative",
+            "signer_capacity": "Chief Executive Officer",
+            "authority_reference": "board-resolution-test-001",
+            "signing_method": "manual",
+            "signed_at": datetime.now(timezone.utc).isoformat(),
+            "evidence_document_id": uploaded.json()["id"],
+        }
+        evidence_headers = {
+            **tokens["author"],
+            "Idempotency-Key": "postgres-signature-evidence-" + suffix,
+        }
+        evidence_barrier = Barrier(2)
+
+        def post_same_signature_evidence():
+            evidence_barrier.wait(timeout=10)
+            return client.post(
+                evidence_url, headers=evidence_headers, json=evidence_payload
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(post_same_signature_evidence),
+                executor.submit(post_same_signature_evidence),
+            ]
+            evidence_responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in evidence_responses] == [201, 201], [
+            (response.status_code, response.text) for response in evidence_responses
+        ]
+        assert evidence_responses[0].json() == evidence_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in evidence_responses
+        ) == 1
+        evidence = evidence_responses[0].json()
         assert evidence["verification_status"] == "recorded_unverified"
         assert evidence["evidence_sha256"] == uploaded.json()["sha256"]
         assert evidence["version_number"] == contract.json()["current_version"]
+
+        mismatched_evidence_retry = client.post(
+            evidence_url,
+            headers=evidence_headers,
+            json={**evidence_payload, "authority_reference": "different-board-resolution"},
+        )
+        assert mismatched_evidence_retry.status_code == 409
 
         second_signer = client.post(
             f"/api/contracts/{contract_id}/signatures?company_id={company}",
