@@ -1,4 +1,21 @@
-# Checkpoint — 2026-12-13 (Candidate 087 implementation)
+# Checkpoint — 2026-12-13 (Candidate 087 CI verified)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Candidate 087 code commit: `6431d78ecb9f68f507b1c0d6800f70cae9137c98`; GitHub Actions run `49129880441` completed SUCCESS in all three jobs.
+- Verified gap: purchase receipt and supplier return API endpoints supported Idempotency-Key but the dashboard forms did not send one.
+- Implemented: SHA-256 payload-fingerprinted per-company/order keys (receipt scope additionally includes receipt ID); sessionStorage-safe replay; clear the active key only for HTTP 409; keep it through network/timeout/5xx uncertainty; disable the relevant submit button during the write.
+- No database schema or server-side amount, quantity, quality, stock, warehouse locking, company authorization or audit behavior was changed.
+- CI: Linux 221 passed / 37 skipped / 1 warning; Windows SQLite 221 passed / 37 skipped / 1 warning; PostgreSQL 16 integration SUCCESS; Docker application and maintenance image builds SUCCESS; Windows launcher and standalone portable EXE smoke SUCCESS.
+- Source Manifest: 158/158 SHA-256 entries verified with no missing files or mismatches. Windows Portable Manifest: 1,510/1,510 entries verified with no missing files or mismatches. Both ZIP archives passed integrity tests.
+- Source ZIP SHA-256: `0dce2d07ffeffd6895f82fd8ea9371fb34a8283c3b8f6d9914ec4a6754d06a89`.
+- Windows Portable ZIP SHA-256: `fa49cf7c2595073b9f6f2aa918c477ff2e7098cadc4635fd4c014a39b407506e`.
+- Release bundle SHA-256: `ed1064d80bb0dc9f7b06665f721031d5732c6fd0c0464ef7e0993fcbdbd8b4aa`.
+- PR #100 is OPEN / UNMERGED, based on Candidate 086. PR #99 (Candidate 086) and PR #98 (Candidate 085) are also OPEN / UNMERGED; merge order and independent review are required.
+- Main branch was rechecked after CI and remains `a4c7fae2e170236595d1859374a579edee843a3e`; no Candidate 087 change was merged to `main`.
+- A documentation-only commit will follow to persist final run and checksum details; its CI rerun must complete independently.
+- Production GO-LIVE remains NO-GO pending independent security review, identity/SSO/MFA, PostgreSQL backup/restore/failover, 500+ user soak, UAT, monitoring and operational ownership.
+
+---
 
 - Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
 - Base: Candidate 086 CI-verified head `6a9b81dc9edb767442894ba3fa9678c509ab1bbf`; Candidate 086 code CI run `49128091256` succeeded (Linux 218 passed / Windows 218 passed; PostgreSQL 16, Docker, Windows launcher and portable EXE smoke all succeeded).

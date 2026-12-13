@@ -25,6 +25,20 @@ The dashboard forms did not send either key. These operations affect purchase re
 - Node browser-helper test checks stable reuse, isolated scopes, payload fingerprint rotation, sessionStorage reload and single-scope clearing.
 - Dashboard static regression checks both forms send Idempotency-Key, clear only on 409 and re-enable submit controls.
 
+## Validation results
+
+GitHub Actions run `49129880441` completed SUCCESS on commit `6431d78ecb9f68f507b1c0d6800f70cae9137c98`:
+
+- Linux: 221 passed, 37 skipped, 1 warning.
+- Windows SQLite: 221 passed, 37 skipped, 1 warning.
+- PostgreSQL 16 integration: SUCCESS.
+- Docker application and PostgreSQL maintenance image builds: SUCCESS.
+- Windows launcher and standalone portable EXE smoke: SUCCESS.
+- Source Manifest: 158/158 verified; Windows Portable Manifest: 1,510/1,510 verified, no missing entries or hash mismatches.
+- Source ZIP SHA-256: `0dce2d07ffeffd6895f82fd8ea9371fb34a8283c3b8f6d9914ec4a6754d06a89`.
+- Windows Portable ZIP SHA-256: `fa49cf7c2595073b9f6f2aa918c477ff2e7098cadc4635fd4c014a39b407506e`.
+- Release bundle ZIP SHA-256: `ed1064d80bb0dc9f7b06665f721031d5732c6fd0c0464ef7e0993fcbdbd8b4aa`.
+
 ## Release boundary
 
 This is a dashboard resilience enhancement. It does not change commercial calculations or any database schema. Candidate 087 is stacked on Candidate 086 and requires all CI jobs and independent review before merge.
