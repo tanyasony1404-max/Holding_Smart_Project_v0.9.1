@@ -274,3 +274,47 @@ def test_document_write_intent_lease_prevents_parallel_claim_and_allows_owner_re
             assert written["state"] == "OBJECT_WRITTEN"
             assert written["lease_owner"] == "worker-test-owner-0001"
 
+
+
+def test_document_write_intent_ciphertext_digest_and_commit_time_are_immutable():
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        with connect() as db:
+            intent = create_or_get_document_write_intent(
+                db, **_intent_values(contract["id"])
+            )
+            transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                expected_state="PREPARED",
+                new_state="OBJECT_WRITTEN",
+                ciphertext_sha256=hashlib.sha256(b"first ciphertext").hexdigest(),
+            )
+            db.commit()
+
+        with connect() as db:
+            with pytest.raises(sqlite3.IntegrityError, match="identity is immutable"):
+                db.execute(
+                    "UPDATE document_write_intents SET ciphertext_sha256=? WHERE id=?",
+                    (hashlib.sha256(b"replacement ciphertext").hexdigest(), intent["id"]),
+                )
+            db.rollback()
+
+        with connect() as db:
+            transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                expected_state="OBJECT_WRITTEN",
+                new_state="COMMITTED",
+            )
+            db.commit()
+
+        with connect() as db:
+            with pytest.raises(sqlite3.IntegrityError, match="identity is immutable"):
+                db.execute(
+                    "UPDATE document_write_intents SET committed_at=? WHERE id=?",
+                    ("2099-01-01T00:00:00+00:00", intent["id"]),
+                )
+            db.rollback()
