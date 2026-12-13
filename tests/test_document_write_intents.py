@@ -8,8 +8,10 @@ from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
 from app.document_write_intents import (
+    DocumentWriteIntentError,
     IdempotencyFingerprintMismatch,
     InvalidDocumentWriteIntentTransition,
+    claim_document_write_intent,
     create_or_get_document_write_intent,
     document_request_fingerprint,
     get_document_write_intent,
@@ -196,3 +198,52 @@ def test_document_write_intent_identity_and_delete_are_protected():
             )
             assert row is not None
             assert row["object_key"] == intent["object_key"]
+
+
+def test_document_write_intent_lease_prevents_parallel_claim_and_allows_owner_renewal():
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        with connect() as db:
+            intent = create_or_get_document_write_intent(
+                db, **_intent_values(contract["id"])
+            )
+            db.commit()
+
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            claimed = claim_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                lease_owner="worker-test-owner-0001",
+                lease_seconds=120,
+            )
+            db.commit()
+            assert claimed["lease_owner"] == "worker-test-owner-0001"
+            assert claimed["attempt_count"] == 1
+
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            with pytest.raises(DocumentWriteIntentError, match="currently leased"):
+                claim_document_write_intent(
+                    db,
+                    intent_id=intent["id"],
+                    company_id="intent-company",
+                    lease_owner="worker-test-owner-0002",
+                    lease_seconds=120,
+                )
+            db.rollback()
+
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            renewed = claim_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id="intent-company",
+                lease_owner="worker-test-owner-0001",
+                lease_seconds=180,
+            )
+            db.commit()
+            assert renewed["lease_owner"] == "worker-test-owner-0001"
+            assert renewed["attempt_count"] == 2
+
