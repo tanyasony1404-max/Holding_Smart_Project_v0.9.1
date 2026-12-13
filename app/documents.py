@@ -152,20 +152,8 @@ def initialize_documents() -> None:
             (SELECT archive_status FROM contracts WHERE id=NEW.contract_id) = 'archived'
             OR (SELECT status FROM contracts WHERE id=NEW.contract_id) = 'archived'
             OR (SELECT current_version FROM contracts WHERE id=NEW.contract_id) != NEW.version_number
-            OR (
-                NEW.intent_id IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM document_write_intents i
-                    WHERE i.id=NEW.intent_id
-                      AND i.company_id=NEW.company_id
-                      AND i.contract_id=NEW.contract_id
-                      AND i.version_number=NEW.version_number
-                      AND i.document_id=NEW.id
-                      AND i.object_key=NEW.object_key
-                      AND i.state='OBJECT_WRITTEN'
-                )
-            )
         BEGIN
-            SELECT RAISE(ABORT, 'documents can only be attached to the current version and a matching written intent');
+            SELECT RAISE(ABORT, 'documents can only be attached to the current unarchived contract version');
         END;
         CREATE TRIGGER IF NOT EXISTS trg_contract_documents_no_update
         BEFORE UPDATE ON contract_documents
