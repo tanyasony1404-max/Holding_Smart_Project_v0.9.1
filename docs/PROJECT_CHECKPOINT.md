@@ -1,3 +1,17 @@
+# Checkpoint — 2026-12-13 (Candidate 087 implementation)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Base: Candidate 086 CI-verified head `6a9b81dc9edb767442894ba3fa9678c509ab1bbf`; Candidate 086 code CI run `49128091256` succeeded (Linux 218 passed / Windows 218 passed; PostgreSQL 16, Docker, Windows launcher and portable EXE smoke all succeeded).
+- Problem: the commercial API accepted Idempotency-Key for purchase receipt and supplier return writes, but their dashboard forms omitted it.
+- Implemented: per-company/order (and receipt for returns) SHA-256-fingerprinted browser keys; sessionStorage-backed safe replay; 409-only scoped clear; disabled submit buttons during requests.
+- Added tests: API replay/mismatch/state-change/row+audit uniqueness; Node helper behavior for stable key, scope isolation, fingerprint rotation, reload persistence and one-scope clearing; form assertions for both receipt and return paths.
+- No database schema or server-side amount/inventory/quality gates changed. Commercial validation and server-side idempotency implementation are preserved.
+- Candidate 087 CI status is pending after code commit. Release and checksums must be recorded only after CI artifacts are downloaded and verified.
+- Candidate 086 PR #99 and Candidate 085 PR #98 remain open/unmerged. Do not merge to main without appropriate review and dependency order.
+- Production GO-LIVE remains NO-GO pending independent security review, identity/SSO/MFA, PostgreSQL backup/restore/failover, 500+ user soak, UAT, monitoring and operational ownership.
+
+---
+
 # Checkpoint — 2026-12-13 (Candidate 086 CI verified)
 
 - Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
