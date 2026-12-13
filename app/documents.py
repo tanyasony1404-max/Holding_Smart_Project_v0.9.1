@@ -394,6 +394,21 @@ class EncryptedDocumentStore:
             pass
 
 
+def _current_contract_version(
+    *, company_id: str, contract_id: int, actor: dict | None
+) -> int:
+    """Read the current version for fingerprinting; write path re-locks and revalidates."""
+    with connect() as db:
+        authorize_company(db, actor, company_id, "specialist")
+        row = db.execute(
+            "SELECT current_version FROM contracts WHERE id=? AND company_id=?",
+            (contract_id, company_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        return int(row["current_version"])
+
+
 def _document_metadata_for_intent(db, *, intent_id: str, company_id: str):
     row = db.execute(
         """SELECT id,company_id,contract_id,version_number,original_filename,
@@ -832,9 +847,9 @@ def _persist_contract_document(
 @router.post("/contracts/{contract_id}/documents", status_code=201)
 async def upload_contract_document(
     contract_id: int,
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
     file: UploadFile = File(...),
-    response: Response = None,
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
     ),
