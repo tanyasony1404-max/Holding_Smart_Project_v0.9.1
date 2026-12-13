@@ -61,7 +61,7 @@ def _intent_values(contract_id: int, *, key: str | None = "test-upload-key-0001"
         "idempotency_key": key,
         "request_fingerprint": fingerprint,
         "plaintext_sha256": plaintext_digest,
-        "size_bytes": len(b"contract attachment"),
+        "size_bytes": len(plaintext),
         "media_type": media_type,
         "original_filename": filename,
         "created_by": created_by,
@@ -334,7 +334,6 @@ def test_supervisor_reconciler_finalizes_valid_prepared_object(monkeypatch, tmp_
     from app.documents import EncryptedDocumentStore
 
     store_root = tmp_path / "reconcile-store"
-    key = hashlib.sha256(b"reconcile document key").digest()
     configure_document_store(monkeypatch, store_root)
     with TestClient(app) as client:
         contract = _create_contract(client)
@@ -377,6 +376,7 @@ def test_supervisor_reconciler_finalizes_valid_prepared_object(monkeypatch, tmp_
         assert row["object_key"] == intent["object_key"]
         assert row["intent_id"] == intent["id"]
         assert row["sha256"] == intent["plaintext_sha256"]
+        assert row["size_bytes"] == intent["size_bytes"]
     assert store.exists(intent["object_key"])
 
 
