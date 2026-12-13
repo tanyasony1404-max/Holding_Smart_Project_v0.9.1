@@ -22,11 +22,14 @@ The DOCX/PDF generation endpoints accepted `Idempotency-Key`, but rendered the d
 - The regression test generates from a published template containing `{{generated_at}}`, retries after a 1.1-second boundary, verifies the same document ID and encrypted download bytes, confirms the timestamp appears in the Word text, and verifies one reservation and one contract-document row.
 - The reservation test also runs two SQLite workers against the same key and verifies they converge on one timestamp and one database row.
 
-## Validation not yet completed locally
+## Validation not completed locally (CI validation passed)
 
 - PostgreSQL integration execution was not available in this local container because `psycopg` is not installed. Installing project extras could not complete because package-index networking is unavailable in this container.
 - The non-PostgreSQL full suite exceeded the local command time limit before completion; no full-suite pass is claimed.
-- PostgreSQL migration 040, retry coverage, Windows portable smoke and full cross-platform CI must be confirmed by GitHub Actions before release acceptance.
+- GitHub Actions run `49124117453` completed SUCCESS on commit `f593c1c023203dbe0b59045b237ceb0cc5515aba`: Linux 215 passed / 37 skipped / 1 warning; Windows SQLite 215 passed / 37 skipped / 1 warning; PostgreSQL 16 integration SUCCESS; Docker builds and Windows launcher/standalone portable EXE smoke SUCCESS.
+- Source archive manifest: 155/155 files verified, no mismatches or missing entries. Windows portable package manifest: 1,510/1,510 files verified, no mismatches or missing entries.
+- Source ZIP SHA-256: `073fe68a8477441c343fb8c310a567e8a44056a2b9bc449aff7a0bc6d12ece26`. Windows portable ZIP SHA-256: `ee71316170f3c16533e250eece47aa72680cb58b2d25fa1cd169ff9b664c6d2d`.
+- The code CI is green; this documentation-only checkpoint update will receive its own branch CI run.
 
 ## Release boundaries
 
