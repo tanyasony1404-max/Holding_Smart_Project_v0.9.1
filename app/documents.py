@@ -430,11 +430,37 @@ def _document_intent_contract(db, *, contract_id: int, company_id: str):
     return db.execute(statement, (contract_id, company_id)).fetchone()
 
 
+def _release_document_intent_lease(
+    *,
+    intent_id: str,
+    company_id: str,
+    actor: dict | None,
+    lease_owner: str,
+) -> None:
+    """Release only this request's lease; a newer worker's lease is never cleared."""
+    try:
+        with connect() as db:
+            authorize_company(db, actor, company_id, "specialist")
+            db.execute(
+                """UPDATE document_write_intents
+                   SET lease_owner=NULL,lease_expires_at=NULL,
+                       updated_at=CURRENT_TIMESTAMP
+                   WHERE id=? AND company_id=? AND lease_owner=?
+                     AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                (intent_id, company_id, lease_owner),
+            )
+            db.commit()
+    except Exception:
+        # Lease expiry remains the safe fallback if immediate release is unavailable.
+        pass
+
+
 def _read_committed_document_after_reconnect(
     *,
     intent_id: str,
     company_id: str,
     actor: dict | None,
+    release_lease_owner: str | None = None,
 ):
     """Read an uncertain final COMMIT using a fresh connection; never delete here."""
     try:
@@ -444,6 +470,21 @@ def _read_committed_document_after_reconnect(
                 db, intent_id=intent_id, company_id=company_id
             )
             if intent is None or intent["state"] != "COMMITTED":
+                if (
+                    intent is not None
+                    and release_lease_owner is not None
+                    and intent["lease_owner"] == release_lease_owner
+                    and intent["state"] in {"PREPARED", "OBJECT_WRITTEN"}
+                ):
+                    db.execute(
+                        """UPDATE document_write_intents
+                           SET lease_owner=NULL,lease_expires_at=NULL,
+                               updated_at=CURRENT_TIMESTAMP
+                           WHERE id=? AND company_id=? AND lease_owner=?
+                             AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                        (intent_id, company_id, release_lease_owner),
+                    )
+                    db.commit()
                 return None
             return _document_metadata_for_intent(
                 db, intent_id=intent_id, company_id=company_id
@@ -609,7 +650,8 @@ def _persist_contract_document(
             db.commit()
     except DocumentWriteIntentError as exc:
         committed = _read_committed_document_after_reconnect(
-            intent_id=intent["id"], company_id=company_id, actor=actor
+            intent_id=intent["id"], company_id=company_id, actor=actor,
+            release_lease_owner=lease_owner,
         )
         if committed is not None:
             return committed, intent["id"], True
@@ -704,6 +746,10 @@ def _persist_contract_document(
         except Exception as exc:
             # PREPARED remains durable; a later retry can inspect the key and
             # resume. Do not remove a possibly promoted object on uncertainty.
+            _release_document_intent_lease(
+                intent_id=intent["id"], company_id=company_id,
+                actor=actor, lease_owner=lease_owner,
+            )
             raise HTTPException(
                 503,
                 "ثبت پایدار سند آغاز شده اما نوشتن فایل کامل تأیید نشد؛ با همان کلید Idempotency تلاش کنید",
@@ -740,8 +786,12 @@ def _persist_contract_document(
                     )
                 db.commit()
         except Exception as exc:
-            # The object is kept. A retry/reconciler must inspect it rather than
-            # assuming that a failed state update means no object was written.
+            # The object is kept. Release only this worker's lease after verifying
+            # the database state; a future retry can inspect the same object key.
+            _read_committed_document_after_reconnect(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                release_lease_owner=lease_owner,
+            )
             raise HTTPException(
                 503,
                 "فایل رمزگذاری‌شده نوشته شد اما ثبت وضعیت آن در پایگاه داده تأیید نشد؛ با همان کلید Idempotency تلاش کنید",
@@ -845,7 +895,8 @@ def _persist_contract_document(
         # COMMIT may have succeeded even if its acknowledgement was lost.
         # Read-after-reconnect decides; the encrypted object is never deleted.
         committed = _read_committed_document_after_reconnect(
-            intent_id=intent["id"], company_id=company_id, actor=actor
+            intent_id=intent["id"], company_id=company_id, actor=actor,
+            release_lease_owner=lease_owner,
         )
         if committed is not None:
             return committed, intent["id"], True
