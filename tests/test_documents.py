@@ -211,7 +211,7 @@ def test_document_upload_requires_key_and_cannot_attach_to_archived_contract(mon
         )
         assert archived_upload.status_code == 409
 
-def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tmp_path):
+def test_document_upload_commit_failure_resumes_same_intent(monkeypatch, tmp_path):
     """A database COMMIT error must not leave an encrypted object without metadata."""
     import app.documents as documents_module
 
@@ -259,18 +259,30 @@ def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tm
             "connect",
             lambda: FailFinalCommitConnection(original_connect()),
         )
+        idempotency_key = "upload-commit-failure-key-0001"
         response = client.post(
             f"/api/contracts/{contract['id']}/documents?company_id=document-commit-failure-company",
+            headers={"Idempotency-Key": idempotency_key},
             files={"file": ("commit-failure.pdf", document_bytes, "application/pdf")},
         )
         assert response.status_code == 503
+
+        # Retry after the failed COMMIT acknowledgement using the same key.
+        monkeypatch.setattr(documents_module, "connect", original_connect)
+        replay = client.post(
+            f"/api/contracts/{contract['id']}/documents?company_id=document-commit-failure-company",
+            headers={"Idempotency-Key": idempotency_key},
+            files={"file": ("commit-failure.pdf", document_bytes, "application/pdf")},
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("Idempotency-Replayed") == "true"
 
     with connect() as db:
         row = db.execute(
             "SELECT COUNT(*) AS total FROM contract_documents WHERE company_id=?",
             ("document-commit-failure-company",),
         ).fetchone()
-        assert row["total"] == 0
+        assert row["total"] == 1
     encrypted_objects = list(store_root.rglob("*.enc"))
     assert len(encrypted_objects) == 1
     with connect() as db:
@@ -279,11 +291,11 @@ def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tm
             ("document-commit-failure-company",),
         ).fetchone()
         assert intent is not None
-        assert intent["state"] == "OBJECT_WRITTEN"
+        assert intent["state"] == "COMMITTED"
 
 
 
-def _assert_generated_document_commit_failure_removes_encrypted_orphan(
+def _assert_generated_document_commit_failure_resumes_same_intent(
     monkeypatch, tmp_path, *, document_format: str
 ):
     """Generated DOCX/PDF writes must clean encrypted objects on COMMIT failure."""
@@ -384,19 +396,31 @@ def _assert_generated_document_commit_failure_removes_encrypted_orphan(
             "connect",
             lambda: FailFinalCommitConnection(original_connect()),
         )
+        idempotency_key = f"generated-{document_format}-commit-failure-0001"
         response = client.post(
             f"/api/contracts/{contract.json()['id']}/documents/{route}"
-            f"?company_id={company_id}"
+            f"?company_id={company_id}",
+            headers={"Idempotency-Key": idempotency_key},
         )
         assert response.status_code == 503, response.text
 
-    # Use the unpatched test-module connection to inspect committed state.
+        # Resume the same PREPARED/OBJECT_WRITTEN operation without rewriting
+        # the encrypted object or allocating another document ID.
+        monkeypatch.setattr(documents_module, "connect", original_connect)
+        replay = client.post(
+            f"/api/contracts/{contract.json()['id']}/documents/{route}"
+            f"?company_id={company_id}",
+            headers={"Idempotency-Key": idempotency_key},
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("Idempotency-Replayed") == "true"
+
     with connect() as db:
         row = db.execute(
             "SELECT COUNT(*) AS total FROM contract_documents WHERE company_id=?",
             (company_id,),
         ).fetchone()
-        assert row["total"] == 0
+        assert row["total"] == 1
     encrypted_objects = list(store_root.rglob("*.enc"))
     assert len(encrypted_objects) == 1
     with connect() as db:
@@ -404,16 +428,16 @@ def _assert_generated_document_commit_failure_removes_encrypted_orphan(
             "SELECT state FROM document_write_intents WHERE company_id=?", (company_id,)
         ).fetchone()
         assert intent is not None
-        assert intent["state"] == "OBJECT_WRITTEN"
+        assert intent["state"] == "COMMITTED"
 
 
-def test_generated_docx_commit_failure_removes_encrypted_orphan(monkeypatch, tmp_path):
-    _assert_generated_document_commit_failure_removes_encrypted_orphan(
+def test_generated_docx_commit_failure_resumes_same_intent(monkeypatch, tmp_path):
+    _assert_generated_document_commit_failure_resumes_same_intent(
         monkeypatch, tmp_path, document_format="docx"
     )
 
 
-def test_generated_pdf_commit_failure_removes_encrypted_orphan(monkeypatch, tmp_path):
-    _assert_generated_document_commit_failure_removes_encrypted_orphan(
+def test_generated_pdf_commit_failure_resumes_same_intent(monkeypatch, tmp_path):
+    _assert_generated_document_commit_failure_resumes_same_intent(
         monkeypatch, tmp_path, document_format="pdf"
     )
