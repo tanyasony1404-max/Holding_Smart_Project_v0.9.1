@@ -14,7 +14,7 @@ from .commercial import router as commercial_router, initialize_commercial
 from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company, auth_required
 from .audit import router as audit_router, initialize_audit
 from .documents import router as documents_router, initialize_documents
-from .contract_requests import router as contract_requests_router, initialize_contract_requests
+from .document_retention import (\n    router as document_retention_router,\n    initialize_document_retention,\n)\nfrom .contract_requests import router as contract_requests_router, initialize_contract_requests
 from .contract_obligations import router as contract_obligations_router, initialize_contract_obligations
 from .contract_assignments import router as contract_assignments_router, initialize_contract_assignments
 from .contract_amendments import router as contract_amendments_router, initialize_contract_amendments
@@ -34,6 +34,7 @@ async def lifespan(_: FastAPI):
     initialize_auth()
     initialize_audit()
     initialize_documents()
+    initialize_document_retention()
     initialize_contract_requests()
     initialize_contract_obligations()
     initialize_contract_assignments()
@@ -127,6 +128,7 @@ app.include_router(commercial_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(documents_router)
+app.include_router(document_retention_router)
 app.include_router(contract_requests_router)
 app.include_router(contract_obligations_router)
 app.include_router(contract_assignments_router)
