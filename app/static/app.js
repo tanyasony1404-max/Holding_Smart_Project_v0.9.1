@@ -2630,17 +2630,27 @@ $("#contract-signature-form").addEventListener("submit",async e=>{
     return;
   }
   const payload={
-    signer_name:form.elements.signer_name.value,
-    signer_capacity:form.elements.signer_capacity.value,
-    authority_reference:form.elements.authority_reference.value,
+    signer_name:form.elements.signer_name.value.trim(),
+    signer_capacity:form.elements.signer_capacity.value.trim(),
+    authority_reference:form.elements.authority_reference.value.trim(),
     signing_method:form.elements.signing_method.value,
     signed_at:signedAt.toISOString(),
     evidence_document_id:form.elements.evidence_document_id.value
   };
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const scope="signature-evidence:"+company+":"+contractId+":"+payload.evidence_document_id;
   try{
-    const row=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`,{
-      method:"POST",body:JSON.stringify(payload)
+    const idempotencyKey=await contractWorkflowIdempotencyKey(scope,{
+      company_id:company,contract_id:contractId,...payload
     });
+    const row=await request(`/api/contracts/${contractId}/signatures?company_id=${encodeURIComponent(company)}`,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractWorkflowIdempotencyKey(scope);
     result.textContent="شاهد امضا برای نسخه "+row.version_number+
       " ثبت شد. وضعیت اعتبارسنجی: انجام نشده. SHA-256: "+row.evidence_sha256;
     form.elements.signer_name.value="";
@@ -2652,7 +2662,7 @@ $("#contract-signature-form").addEventListener("submit",async e=>{
   }catch(err){
     result.textContent=err.message;
     toast(err.message);
-  }
+  }finally{if(submit)submit.disabled=false;}
 });
 $("#refresh-contract-signatures").addEventListener("click",loadContractSignatures);
 $("#check-contract-archive-readiness").addEventListener("click",async()=>{

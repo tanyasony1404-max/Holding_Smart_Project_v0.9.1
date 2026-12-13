@@ -48,6 +48,19 @@ class SignatureEvidenceCreate(BaseModel):
         return self
 
 
+class SignatureEvidenceCreateIdempotency(BaseModel):
+    company_id: str
+    contract_id: int
+    evidence_version: int
+    signer_name: str
+    signer_capacity: str
+    authority_reference: str
+    signing_method: Literal["manual", "electronic"]
+    signed_at: datetime
+    evidence_document_id: str
+    evidence_sha256: str
+
+
 class SignatureEvidenceReview(BaseModel):
     decision: Literal["accepted", "rejected"]
     review_note: str = Field(min_length=1, max_length=2000)
@@ -293,6 +306,9 @@ def record_contract_signature_evidence(
     payload: SignatureEvidenceCreate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict[str, Any] | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         if not is_postgres():
@@ -301,27 +317,59 @@ def record_contract_signature_evidence(
         contract = _signature_for_contract(db, company_id, contract_id, lock=True)
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
-        if contract["archive_status"] == "archived" or contract["status"] == "archived":
-            raise HTTPException(409, "برای قرارداد بایگانی‌شده مدرک امضای جدید ثبت نمی‌شود")
-        if contract["status"] != "approved" or contract["approved_version"] != contract["current_version"]:
-            raise HTTPException(409, "ثبت مدرک امضا فقط برای نسخه جاریِ تأییدشده مجاز است")
-
+        # Resolve the immutable document association before checking the live
+        # contract state. A committed request must remain replayable if the
+        # contract is archived or a later version is created after the response
+        # was lost in transit.
         document = db.execute(
             """SELECT id,company_id,contract_id,version_number,object_key,
                       media_type,sha256,size_bytes
                FROM contract_documents
-               WHERE id=? AND company_id=? AND contract_id=? AND version_number=?""",
-            (
-                payload.evidence_document_id,
-                company_id,
-                contract_id,
-                contract["current_version"],
-            ),
+               WHERE id=? AND company_id=? AND contract_id=?""",
+            (payload.evidence_document_id, company_id, contract_id),
         ).fetchone()
         if document is None:
-            raise HTTPException(404, "سند امضا برای همین شرکت، قرارداد و نسخه یافت نشد")
+            raise HTTPException(404, "سند امضا برای همین شرکت و قرارداد یافت نشد")
         if document["media_type"] not in ALLOWED_EVIDENCE_MEDIA_TYPES:
             raise HTTPException(415, "مدرک امضا باید PDF یا تصویر PNG/JPEG باشد")
+
+        signed_at = payload.signed_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+        fingerprint = SignatureEvidenceCreateIdempotency(
+            company_id=company_id,
+            contract_id=contract_id,
+            evidence_version=int(document["version_number"]),
+            signer_name=payload.signer_name,
+            signer_capacity=payload.signer_capacity,
+            authority_reference=payload.authority_reference,
+            signing_method=payload.signing_method,
+            signed_at=signed_at,
+            evidence_document_id=payload.evidence_document_id,
+            evidence_sha256=document["sha256"],
+        )
+        operation = "contracts.signature_evidence.create"
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        if contract["archive_status"] == "archived" or contract["status"] == "archived":
+            raise HTTPException(409, "برای قرارداد بایگانی‌شده مدرک امضای جدید ثبت نمی‌شود")
+        if (
+            contract["status"] != "approved"
+            or contract["approved_version"] != contract["current_version"]
+            or int(document["version_number"]) != int(contract["current_version"])
+        ):
+            raise HTTPException(409, "ثبت مدرک امضا فقط برای سند نسخه جاریِ تأییدشده مجاز است")
 
         # Verify the stored encrypted object and its actual bytes, not just
         # the caller-supplied document ID or the metadata digest.
@@ -329,7 +377,7 @@ def record_contract_signature_evidence(
             object_key=document["object_key"],
             company_id=company_id,
             contract_id=contract_id,
-            version_number=contract["current_version"],
+            version_number=int(document["version_number"]),
             document_id=payload.evidence_document_id,
         )
         actual_digest = hashlib.sha256(plaintext).hexdigest()
@@ -337,7 +385,6 @@ def record_contract_signature_evidence(
             raise HTTPException(409, "هش محتوای سند با متادیتای ثبت‌شده مطابقت ندارد")
 
         evidence_id = uuid.uuid4().hex
-        signed_at = payload.signed_at.astimezone(timezone.utc).isoformat(timespec="seconds")
         recorded_by = actor["email"] if actor else "development"
         try:
             db.execute(
@@ -385,7 +432,20 @@ def record_contract_signature_evidence(
                 "verification_status": "recorded_unverified",
             },
         )
-        return dict(row)
+        # Store the exact public response representation, not the raw DB row.
+        # FastAPI's response model adds defaults and normalizes datetime values;
+        # replay must be byte-for-byte equivalent at the JSON data level.
+        result = SignatureEvidenceResponse.model_validate(dict(row)).model_dump(mode="json")
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return JSONResponse(status_code=201, content=result)
 
 
 @router.get(
