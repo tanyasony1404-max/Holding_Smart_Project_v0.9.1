@@ -564,8 +564,25 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
     with TestClient(app) as client:
         contract = create_approved_contract(client, company, "SIG-IDEM-001")
         signed_copy = upload_signed_copy(client, contract["id"], company)
+
+        recorder_email = "signature-idem-recorder@example.com"
+        recorder_password = "Signature-Recorder-Password-2026!"
+        create_user_membership(
+            recorder_email, "Signature Evidence Recorder", recorder_password,
+            company, "manager"
+        )
+        monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+        recorder_login = client.post("/api/auth/login", json={
+            "email": recorder_email, "password": recorder_password
+        })
+        assert recorder_login.status_code == 200, recorder_login.text
+        recorder_headers = {"Authorization": "Bearer " + recorder_login.json()["access_token"]}
+
         evidence_url = f"/api/contracts/{contract['id']}/signatures?company_id={company}"
-        evidence_headers = {"Idempotency-Key": "signature-evidence-create-idempotency-2026"}
+        evidence_headers = {
+            **recorder_headers,
+            "Idempotency-Key": "signature-evidence-create-idempotency-2026",
+        }
         evidence_payload = signature_payload(signed_copy["id"])
         evidence = client.post(
             evidence_url, headers=evidence_headers, json=evidence_payload,
@@ -590,7 +607,6 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
             reviewer_email, "Signature Idempotency Reviewer", reviewer_password,
             company, "manager"
         )
-        monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
         login = client.post("/api/auth/login", json={
             "email": reviewer_email, "password": reviewer_password
         })
