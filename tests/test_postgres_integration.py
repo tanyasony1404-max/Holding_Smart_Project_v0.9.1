@@ -1323,7 +1323,6 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             assert restored_migration_names == sorted(restored_migration_names)
             assert len(restored_migration_names) == 37
             assert restored_migration_names[-10:] == [
-                "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -1333,6 +1332,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "034_self_service_password_change.sql",
                 "035_contract_approval_history_append_only.sql",
                 "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1528,7 +1528,6 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             assert restored_migration_names == sorted(restored_migration_names)
             assert len(restored_migration_names) == 37
             assert restored_migration_names[-10:] == [
-                "027_receipt_quality_inspection.sql",
                 "028_receipt_return_quality_guard.sql",
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -1538,6 +1537,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "034_self_service_password_change.sql",
                 "035_contract_approval_history_append_only.sql",
                 "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
