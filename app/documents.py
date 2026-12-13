@@ -947,31 +947,14 @@ def _persist_contract_document(
             or contract["status"] == "archived"
             or int(contract["current_version"]) != int(version_number)
         ):
-            if intent is not None and intent["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
-                previous_state = intent["state"]
-                transition_document_write_intent(
-                    db,
-                    intent_id=intent["id"],
-                    company_id=company_id,
-                    expected_state=previous_state,
-                    new_state="CLEANUP_PENDING",
-                    error_code="contract_version_changed",
-                )
-                write_audit(
-                    db,
-                    company_id=company_id,
-                    actor=actor,
-                    entity_type="document_write_intent",
-                    entity_id=intent["id"],
-                    action="contract.document_write_cleanup_pending",
-                    version_number=int(intent["version_number"]),
-                    details={
-                        "error_code": "contract_version_changed",
-                        "previous_state": previous_state,
-                    },
-                )
-                db.commit()
-            raise HTTPException(409, "افزودن سند فقط برای نسخه جاری و بایگانی‌نشده قرارداد مجاز است")
+            # Do not change a pending intent here: another worker may still own
+            # its lease while writing the encrypted object. The supervisor
+            # reconciler will acquire the lease and mark CLEANUP_PENDING safely.
+            raise HTTPException(
+                409,
+                "افزودن سند فقط برای نسخه جاری و بایگانی‌نشده قرارداد مجاز است؛ "
+                "عملیات قبلی در صورت وجود از مسیر بازیابی مدیر شرکت تعیین‌تکلیف می‌شود",
+            )
 
         document_id = intent["document_id"] if intent is not None else uuid.uuid4().hex
         object_key = (
