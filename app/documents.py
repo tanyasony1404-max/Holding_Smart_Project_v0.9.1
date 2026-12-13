@@ -458,6 +458,7 @@ def _quarantine_document_intent(
     company_id: str,
     actor: dict | None,
     error_code: str,
+    expected_lease_owner: str | None = None,
 ) -> None:
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -473,6 +474,7 @@ def _quarantine_document_intent(
                 expected_state=current["state"],
                 new_state="QUARANTINED",
                 error_code=error_code,
+                expected_lease_owner=expected_lease_owner,
             )
         db.commit()
 
@@ -637,12 +639,14 @@ def _persist_contract_document(
             _quarantine_document_intent(
                 intent_id=intent["id"], company_id=company_id, actor=actor,
                 error_code="encrypted_object_invalid",
+                expected_lease_owner=lease_owner,
             )
             raise HTTPException(409, "فایل رمزگذاری‌شده ناسازگار است و به قرنطینه منتقل شد") from exc
         if hashlib.sha256(stored_plaintext).hexdigest() != digest:
             _quarantine_document_intent(
                 intent_id=intent["id"], company_id=company_id, actor=actor,
                 error_code="plaintext_hash_mismatch",
+                expected_lease_owner=lease_owner,
             )
             raise HTTPException(409, "محتوای فایل با اثرانگشت عملیات مطابقت ندارد؛ فایل قرنطینه شد")
         if (
@@ -652,6 +656,7 @@ def _persist_contract_document(
             _quarantine_document_intent(
                 intent_id=intent["id"], company_id=company_id, actor=actor,
                 error_code="ciphertext_hash_mismatch",
+                expected_lease_owner=lease_owner,
             )
             raise HTTPException(409, "تمامیت فایل رمزگذاری‌شده تأیید نشد؛ فایل قرنطینه شد")
     else:
@@ -659,6 +664,7 @@ def _persist_contract_document(
             _quarantine_document_intent(
                 intent_id=intent["id"], company_id=company_id, actor=actor,
                 error_code="written_object_missing",
+                expected_lease_owner=lease_owner,
             )
             raise HTTPException(409, "فایلی که قبلاً ثبت شده بود در مخزن پیدا نشد؛ عملیات قرنطینه شد")
         try:
@@ -685,12 +691,14 @@ def _persist_contract_document(
                 _quarantine_document_intent(
                     intent_id=intent["id"], company_id=company_id, actor=actor,
                     error_code="encrypted_object_race_invalid",
+                    expected_lease_owner=lease_owner,
                 )
                 raise HTTPException(409, "فایل ایجادشده توسط درخواست هم‌زمان معتبر نیست") from exc
             if hashlib.sha256(stored_plaintext).hexdigest() != digest:
                 _quarantine_document_intent(
                     intent_id=intent["id"], company_id=company_id, actor=actor,
                     error_code="concurrent_plaintext_mismatch",
+                    expected_lease_owner=lease_owner,
                 )
                 raise HTTPException(409, "محتوای فایل هم‌زمان با درخواست جاری متفاوت است")
         except Exception as exc:
@@ -719,6 +727,9 @@ def _persist_contract_document(
                         expected_state="PREPARED",
                         new_state="OBJECT_WRITTEN",
                         ciphertext_sha256=ciphertext_digest,
+                        lease_owner=lease_owner,
+                        lease_expires_at=claimed["lease_expires_at"],
+                        expected_lease_owner=lease_owner,
                     )
                 elif (
                     current["state"] != "OBJECT_WRITTEN"
@@ -816,6 +827,7 @@ def _persist_contract_document(
                 company_id=company_id,
                 expected_state="OBJECT_WRITTEN",
                 new_state="COMMITTED",
+                expected_lease_owner=lease_owner,
             )
             metadata = db.execute(
                 """SELECT id,company_id,contract_id,version_number,original_filename,
