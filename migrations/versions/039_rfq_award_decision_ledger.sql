@@ -23,10 +23,8 @@ ALTER TABLE public.rfq_award_decisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rfq_award_decisions FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope_rfq_award_decisions
     ON public.rfq_award_decisions
-    USING (company_id = NULLIF(current_setting('holding.company_id', true), '')
-           OR current_setting('holding.allow_unscoped', true) = 'true')
-    WITH CHECK (company_id = NULLIF(current_setting('holding.company_id', true), '')
-                OR current_setting('holding.allow_unscoped', true) = 'true');
+    USING (company_id = holding_private.current_company_id())
+    WITH CHECK (company_id = holding_private.current_company_id());
 
 CREATE OR REPLACE FUNCTION public.guard_rfq_award_decision_insert()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
