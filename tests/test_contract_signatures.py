@@ -564,11 +564,25 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
     with TestClient(app) as client:
         contract = create_approved_contract(client, company, "SIG-IDEM-001")
         signed_copy = upload_signed_copy(client, contract["id"], company)
+        evidence_url = f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+        evidence_headers = {"Idempotency-Key": "signature-evidence-create-idempotency-2026"}
+        evidence_payload = signature_payload(signed_copy["id"])
         evidence = client.post(
-            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
-            json=signature_payload(signed_copy["id"]),
+            evidence_url, headers=evidence_headers, json=evidence_payload,
         )
         assert evidence.status_code == 201, evidence.text
+        evidence_replay = client.post(
+            evidence_url, headers=evidence_headers, json=evidence_payload,
+        )
+        assert evidence_replay.status_code == 201, evidence_replay.text
+        assert evidence_replay.headers.get("idempotency-replayed") == "true"
+        assert evidence_replay.json() == evidence.json()
+
+        evidence_mismatch = client.post(
+            evidence_url, headers=evidence_headers,
+            json={**evidence_payload, "authority_reference": "different-authority-reference"},
+        )
+        assert evidence_mismatch.status_code == 409, evidence_mismatch.text
 
         reviewer_email = "signature-idem-reviewer@example.com"
         reviewer_password = "Signature-Idempotency-Password-2026!"
@@ -625,6 +639,19 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
         assert archive_replay.status_code == 200, archive_replay.text
         assert archive_replay.headers.get("idempotency-replayed") == "true"
         assert archive_replay.json() == first_archive.json()
+
+        # Registration is also replayable after the lifecycle moves to archived.
+        evidence_after_archive = client.post(
+            evidence_url, headers=evidence_headers, json=evidence_payload,
+        )
+        assert evidence_after_archive.status_code == 201, evidence_after_archive.text
+        assert evidence_after_archive.headers.get("idempotency-replayed") == "true"
+        assert evidence_after_archive.json() == evidence.json()
+        evidence_mismatch_after_archive = client.post(
+            evidence_url, headers=evidence_headers,
+            json={**evidence_payload, "signer_capacity": "Different authority"},
+        )
+        assert evidence_mismatch_after_archive.status_code == 409
 
         # A retry of the original review remains replayable after downstream archive.
         review_after_archive = client.post(
