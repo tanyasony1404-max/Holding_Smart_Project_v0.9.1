@@ -133,6 +133,11 @@ def initialize_documents() -> None:
             OR OLD.original_filename IS NOT NEW.original_filename
             OR OLD.created_by IS NOT NEW.created_by
             OR OLD.created_at IS NOT NEW.created_at
+            OR (OLD.ciphertext_sha256 IS NOT NULL
+                AND OLD.ciphertext_sha256 IS NOT NEW.ciphertext_sha256)
+            OR (OLD.committed_at IS NOT NULL
+                AND OLD.committed_at IS NOT NEW.committed_at)
+            OR NEW.attempt_count < OLD.attempt_count
         BEGIN
             SELECT RAISE(ABORT, 'document write intent identity is immutable');
         END;
