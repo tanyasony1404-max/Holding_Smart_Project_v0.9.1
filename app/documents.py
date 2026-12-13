@@ -948,13 +948,27 @@ def _persist_contract_document(
             or int(contract["current_version"]) != int(version_number)
         ):
             if intent is not None and intent["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
+                previous_state = intent["state"]
                 transition_document_write_intent(
                     db,
                     intent_id=intent["id"],
                     company_id=company_id,
-                    expected_state=intent["state"],
+                    expected_state=previous_state,
                     new_state="CLEANUP_PENDING",
                     error_code="contract_version_changed",
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent["id"],
+                    action="contract.document_write_cleanup_pending",
+                    version_number=int(intent["version_number"]),
+                    details={
+                        "error_code": "contract_version_changed",
+                        "previous_state": previous_state,
+                    },
                 )
                 db.commit()
             raise HTTPException(409, "افزودن سند فقط برای نسخه جاری و بایگانی‌نشده قرارداد مجاز است")
@@ -1189,6 +1203,20 @@ def _persist_contract_document(
                     expected_state="OBJECT_WRITTEN",
                     new_state="CLEANUP_PENDING",
                     error_code="contract_version_changed_before_finalize",
+                    expected_lease_owner=lease_owner,
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent["id"],
+                    action="contract.document_write_cleanup_pending",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": "contract_version_changed_before_finalize",
+                        "previous_state": "OBJECT_WRITTEN",
+                    },
                 )
                 db.commit()
                 raise HTTPException(409, "نسخه قرارداد هنگام ذخیره سند تغییر کرده است؛ عملیات برای پاک‌سازی کنترل‌شده علامت‌گذاری شد")
