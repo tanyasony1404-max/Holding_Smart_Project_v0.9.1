@@ -21,3 +21,12 @@
 ## آزمون
 
 آزمون `test_document_upload_commit_failure_removes_encrypted_orphan` خطای شبیه‌سازی‌شده هنگام commit را اعمال می‌کند و سه شرط را می‌سنجد: پاسخ خطای API، عدم درج metadata و حذف فایل رمزگذاری‌شده. آزمون‌های عادی upload/list/download، رمزنگاری و کنترل tenant نیز کنار آن اجرا می‌شوند.
+
+
+## Candidate 076 — expanded regression coverage
+
+The R9 Candidate 076 change adds route-level failure-injection tests for generated DOCX and PDF documents. The tests exercise published-template creation, the real generation route, encrypted object write, metadata insert, simulated COMMIT failure, and cleanup. They assert HTTP 500, no committed metadata row, and no remaining encrypted object. These tests are part of CI run #908, which completed successfully on Linux, PostgreSQL 16, and Windows, including portable EXE smoke outside the source checkout.
+
+## Candidate 075-A — durable intent ledger foundation (not yet wired to document routes)
+
+A separate candidate branch now introduces migration 036, the SQLite equivalent, a tenant-scoped `document_write_intents` ledger, forward-only state-transition rules, a nullable metadata `intent_id` link, and state helper functions. This first slice is database and state-machine infrastructure only. It does **not** yet change upload/DOCX/PDF route persistence and does not provide a reconciliation worker. Until the follow-on slice wires all three routes and tests crash/ambiguous-COMMIT recovery, the original filesystem/database atomicity limitation remains.
