@@ -1033,7 +1033,7 @@ def generate_contract_docx(
             raise HTTPException(500, "تولید سند Word خروجی خالی ایجاد کرد")
         if len(generated) > MAX_DOCUMENT_BYTES:
             raise HTTPException(413, "حجم سند تولیدشده از سقف ۱۰ مگابایت بیشتر است")
-        if not generated.startswith(b"PK\\x03\\x04"):
+        if not generated.startswith(b"PK\x03\x04"):
             raise HTTPException(500, "ساختار فایل DOCX تولیدشده معتبر نیست")
 
         filename_token = re.sub(r"[^A-Za-z0-9._-]+", "_", str(contract["contract_number"]))
