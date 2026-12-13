@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
+import time
 from pathlib import Path
 
 import pytest
@@ -443,6 +445,100 @@ def test_generated_pdf_commit_failure_resumes_same_intent(monkeypatch, tmp_path)
     _assert_generated_document_commit_failure_resumes_same_intent(
         monkeypatch, tmp_path, document_format="pdf"
     )
+
+
+
+def test_generated_docx_same_key_reuses_the_original_render_timestamp(
+    monkeypatch, tmp_path
+):
+    """A retry must reproduce generated_at placeholders byte-for-byte."""
+    from docx import Document
+
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company_id = "document-generation-replay-company"
+    idempotency_key = "generated-docx-replay-key-0001"
+
+    with TestClient(app) as client:
+        template = client.post(
+            "/api/templates",
+            json={
+                "company_id": company_id,
+                "code": "GEN-REPLAY",
+                "name": "Stable generation timestamp fixture",
+                "body": "زمان تولید: {{generated_at}}",
+                "category": "خدمات",
+            },
+        )
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+        assert client.post(
+            f"/api/templates/{template_id}/submit?company_id={company_id}"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/approve?company_id={company_id}"
+        ).status_code == 200
+        assert client.post(
+            f"/api/templates/{template_id}/publish?company_id={company_id}"
+        ).status_code == 200
+
+        contract = client.post(
+            f"/api/templates/{template_id}/contracts",
+            json={
+                "company_id": company_id,
+                "contract_number": "GEN-REPLAY-001",
+                "title": "قرارداد آزمون زمان ثابت تولید",
+                "created_by": "document-generation-replay-test",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        url = (
+            f"/api/contracts/{contract_id}/documents/generate-docx"
+            f"?company_id={company_id}"
+        )
+
+        first = client.post(url, headers={"Idempotency-Key": idempotency_key})
+        assert first.status_code == 201, first.text
+        first_metadata = first.json()
+        first_download = client.get(
+            f"/api/contracts/{contract_id}/documents/{first_metadata['id']}/download"
+            f"?company_id={company_id}"
+        )
+        assert first_download.status_code == 200
+
+        # Cross a second boundary so an implementation using datetime.now() on
+        # every retry would produce a different placeholder and fingerprint.
+        time.sleep(1.1)
+        replay = client.post(url, headers={"Idempotency-Key": idempotency_key})
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("Idempotency-Replayed") == "true"
+        assert replay.json()["id"] == first_metadata["id"]
+
+        replay_download = client.get(
+            f"/api/contracts/{contract_id}/documents/{first_metadata['id']}/download"
+            f"?company_id={company_id}"
+        )
+        assert replay_download.status_code == 200
+        assert replay_download.content == first_download.content
+        document = Document(io.BytesIO(replay_download.content))
+        document_text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+        with connect() as db:
+            reservation = db.execute(
+                """SELECT rendered_at FROM document_generation_requests
+                   WHERE company_id=? AND idempotency_key=?""",
+                (company_id, idempotency_key),
+            ).fetchone()
+            assert reservation is not None
+            assert reservation["rendered_at"] in document_text
+            assert db.execute(
+                "SELECT COUNT(*) AS total FROM contract_documents WHERE company_id=?",
+                (company_id,),
+            ).fetchone()["total"] == 1
+            assert db.execute(
+                "SELECT COUNT(*) AS total FROM document_generation_requests "
+                "WHERE company_id=? AND idempotency_key=?",
+                (company_id, idempotency_key),
+            ).fetchone()["total"] == 1
 
 
 def test_encrypted_document_store_never_overwrites_an_existing_object_key(monkeypatch, tmp_path):

@@ -1,3 +1,17 @@
+# Checkpoint — 2026-12-13 (Candidate 084 CI verified)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Candidate 084 working base: Candidate 083 branch head `7d57426b873fa53b1d929fb000502111e2493900`; Candidate 083 doc-only CI run `49120636541` was verified successful across `test`, `postgres-integration` and `windows-smoke` jobs.
+- Current change: stable idempotent timestamps for generated DOCX/PDF documents; immutable tenant-scoped generation reservation; deterministic DOCX ZIP member timestamps; PostgreSQL migration 040; regression tests and updated documentation.
+- Local checks: Python compileall passed; **33 targeted document/write-intent tests passed**; 4 release-manifest tests passed; Node syntax checks and whitespace checks passed.
+- Local full-suite limitations: PostgreSQL tests could not be collected because `psycopg` is absent, package installation could not reach the package index, and a non-PostgreSQL full-suite attempt exceeded the local command time limit. These local limitations were covered by successful GitHub Actions validation on commit `f593c1c023203dbe0b59045b237ceb0cc5515aba`.
+- Candidate 084 PR #97: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/97 (OPEN, UNMERGED), stacked on Candidate 083 / PR #96. CI run `49124117453` completed SUCCESS across `test`, `postgres-integration` and `windows-smoke`: Linux 215 passed / 37 skipped / 1 warning; Windows SQLite 215 passed / 37 skipped / 1 warning; PostgreSQL 16 integration SUCCESS; Windows launcher and standalone portable EXE smoke SUCCESS (database, authenticated health, dashboard HTML and API routes verified). Source manifest: 155/155 files verified. Windows Portable manifest: 1,510/1,510 entries verified with no missing/mismatches. Source ZIP SHA-256 `073fe68a8477441c343fb8c310a567e8a44056a2b9bc449aff7a0bc6d12ece26`; Windows Portable ZIP SHA-256 `ee71316170f3c16533e250eece47aa72680cb58b2d25fa1cd169ff9b664c6d2d`.
+- Latest observed `main` tip (2026-12-13): `a4c7fae2e170236595d1859374a579edee843a3e` (`feat(auth): add secure self-service password change`). PRs #94, #95, #96 and #97 remain open/unmerged (verified 2026-12-13); Candidate 084 has not been merged to `main`.
+- Prior PRs #94, #95 and #96 remain open/unmerged (verified 2026-12-13); `main` was unchanged at the last remote inspection.
+- Archive/approval/signature review gates remain unchanged. Production GO-LIVE remains NO-GO pending the gates in `docs/SECURITY_AND_RELEASE_GATES.md`.
+
+---
+
 # Holding Smart Project v0.9.1 — وضعیت مرجع پروژه
 
 تاریخ بازبینی جاری: 2026-12-10
