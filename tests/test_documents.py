@@ -210,3 +210,57 @@ def test_document_upload_requires_key_and_cannot_attach_to_archived_contract(mon
             files={"file": ("agreement.pdf", document_bytes, "application/pdf")},
         )
         assert archived_upload.status_code == 409
+
+def test_document_upload_commit_failure_removes_encrypted_orphan(monkeypatch, tmp_path):
+    """A database COMMIT error must not leave an encrypted object without metadata."""
+    import app.documents as documents_module
+
+    store_root = tmp_path / "encrypted-store"
+    configure_document_store(monkeypatch, store_root)
+    document_bytes = b"%PDF-1.7\\ncommit failure cleanup check\\n"
+    original_connect = documents_module.connect
+
+    class FailCommitConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            try:
+                if exc_type is None:
+                    self.connection.commit()
+                else:
+                    self.connection.rollback()
+            finally:
+                self.connection.close()
+            return False
+
+        def commit(self):
+            self.connection.rollback()
+            raise RuntimeError("simulated database commit failure")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_contract(client, "document-commit-failure-company")
+        monkeypatch.setattr(
+            documents_module,
+            "connect",
+            lambda: FailCommitConnection(original_connect()),
+        )
+        response = client.post(
+            f"/api/contracts/{contract['id']}/documents?company_id=document-commit-failure-company",
+            files={"file": ("commit-failure.pdf", document_bytes, "application/pdf")},
+        )
+        assert response.status_code == 500
+
+    with connect() as db:
+        row = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE company_id=?",
+            ("document-commit-failure-company",),
+        ).fetchone()
+        assert row["total"] == 0
+    assert not list(store_root.rglob("*.enc"))
