@@ -87,6 +87,117 @@ def document_request_fingerprint(
     return hashlib.sha256(encoded).hexdigest()
 
 
+
+def document_generation_request_fingerprint(
+    *,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    operation_kind: str,
+    template_id: int,
+    template_version: int,
+    contract: dict[str, Any],
+    template: dict[str, Any],
+    body_snapshot: str,
+) -> str:
+    """Fingerprint immutable inputs before rendering a generated document."""
+    if operation_kind not in {"generate_docx", "generate_pdf"}:
+        raise ValueError("Unsupported document generation operation")
+    contract_fields = (
+        "company_id", "contract_number", "title", "contract_type",
+        "counterparty_name", "counterparty_registration_no",
+        "responsible_person", "amount_minor", "currency",
+        "start_date", "end_date", "notes", "created_at",
+    )
+    template_fields = ("code", "name_snapshot", "category_snapshot", "version_number")
+    canonical = {
+        "company_id": company_id,
+        "contract_id": int(contract_id),
+        "version_number": int(version_number),
+        "operation_kind": operation_kind,
+        "template_id": int(template_id),
+        "template_version": int(template_version),
+        "contract": {key: contract.get(key) for key in contract_fields},
+        "template": {key: template.get(key) for key in template_fields},
+        "body_snapshot": body_snapshot,
+    }
+    encoded = json.dumps(
+        canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _normalize_rendered_at(value: Any) -> str:
+    """Normalize a timestamp to second-precision UTC ISO-8601."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
+        raise ValueError("rendered_at must be an aware datetime or ISO-8601 string")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def reserve_document_generation_request(
+    db,
+    *,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    operation_kind: str,
+    idempotency_key: str,
+    request_fingerprint: str,
+    created_by: str,
+) -> str:
+    """Reserve one stable render timestamp for a logical generation request.
+
+    The caller owns a company-authorized transaction. Concurrent requests with
+    the same key converge on the first timestamp; changed inputs fail closed.
+    """
+    if operation_kind not in {"generate_docx", "generate_pdf"}:
+        raise ValueError("Unsupported document generation operation")
+    if not re.fullmatch(r"[A-Za-z0-9._~:-]{16,128}", idempotency_key):
+        raise ValueError("idempotency_key must contain 16-128 allowed ASCII characters")
+    if not _SHA256_RE.fullmatch(request_fingerprint):
+        raise ValueError("request_fingerprint must be a lowercase SHA-256 digest")
+
+    rendered_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    db.execute(
+        """INSERT INTO document_generation_requests(
+               id,company_id,contract_id,version_number,operation_kind,
+               idempotency_key,request_fingerprint,rendered_at,created_by
+           ) VALUES(?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(company_id,created_by,operation_kind,idempotency_key)
+           DO NOTHING""",
+        (
+            uuid.uuid4().hex, company_id, int(contract_id), int(version_number),
+            operation_kind, idempotency_key, request_fingerprint, rendered_at, created_by,
+        ),
+    )
+    row = db.execute(
+        """SELECT contract_id,version_number,request_fingerprint,rendered_at
+           FROM document_generation_requests
+           WHERE company_id=? AND created_by=? AND operation_kind=?
+             AND idempotency_key=?""",
+        (company_id, created_by, operation_kind, idempotency_key),
+    ).fetchone()
+    if row is None:
+        raise DocumentWriteIntentNotFound(
+            "The stable document generation request could not be loaded after reservation"
+        )
+    if (
+        int(row["contract_id"]) != int(contract_id)
+        or int(row["version_number"]) != int(version_number)
+        or row["request_fingerprint"] != request_fingerprint
+    ):
+        raise IdempotencyFingerprintMismatch(
+            "The document generation idempotency key was reused with different source inputs"
+        )
+    return _normalize_rendered_at(row["rendered_at"])
+
+
 def get_document_write_intent(
     db, *, intent_id: str, company_id: str, for_update: bool = False
 ):

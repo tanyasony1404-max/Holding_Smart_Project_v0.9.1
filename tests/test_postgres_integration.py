@@ -88,8 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 39
-            assert migration_names[-11:] == [
+            assert len(migration_names) == 40
+            assert migration_names[-12:] == [
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
@@ -101,6 +101,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "037_document_reconciler_service_identity.sql",
                 "038_document_retention_review_controls.sql",
                 "039_rfq_award_decision_ledger.sql",
+                "040_stable_document_generation_request_time.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -114,6 +115,23 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "end_date", "notes", "source_template_id", "source_template_version",
                 "archive_status", "archived_at", "archived_by",
             }.issubset(contract_columns)
+
+            generation_request_columns = {
+                row["column_name"] for row in db.execute(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_schema='public' AND table_name='document_generation_requests'"""
+                ).fetchall()
+            }
+            assert {
+                "company_id", "contract_id", "version_number", "operation_kind",
+                "idempotency_key", "request_fingerprint", "rendered_at", "created_by",
+            }.issubset(generation_request_columns)
+            generation_request_policy = db.execute(
+                """SELECT 1 FROM pg_policies
+                   WHERE schemaname='public' AND tablename='document_generation_requests'
+                     AND policyname='tenant_scope_document_generation_requests'"""
+            ).fetchone()
+            assert generation_request_policy is not None
 
             rfq_columns = {
                 row["column_name"] for row in db.execute(
@@ -386,7 +404,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "name": "الگوی درخواست PostgreSQL",
             "category": "خدمات",
             "scope": "company",
-            "body": "متن الگوی قرارداد ایجادشده از درخواست",
+            "body": "متن الگوی قرارداد ایجادشده از درخواست\nزمان تولید: {{generated_at}}",
         })
         assert template.status_code == 201
         template_id = template.json()["id"]
@@ -515,12 +533,21 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
 
         # Generate a Word draft from the exact published template snapshot and
         # exercise the PostgreSQL tenant context plus encrypted document store.
+        generated_docx_key = "pg-generated-docx-" + uuid.uuid4().hex[:16]
         generated_docx = client.post(
             f"/api/contracts/{converted_contract['id']}/documents/generate-docx?company_id={company}",
-            headers=headers,
+            headers={**headers, "Idempotency-Key": generated_docx_key},
         )
         assert generated_docx.status_code == 201, generated_docx.text
         generated_metadata = generated_docx.json()
+        time.sleep(1.1)
+        generated_docx_replay = client.post(
+            f"/api/contracts/{converted_contract['id']}/documents/generate-docx?company_id={company}",
+            headers={**headers, "Idempotency-Key": generated_docx_key},
+        )
+        assert generated_docx_replay.status_code == 201, generated_docx_replay.text
+        assert generated_docx_replay.headers.get("Idempotency-Replayed") == "true"
+        assert generated_docx_replay.json()["id"] == generated_metadata["id"]
         assert generated_metadata["media_type"] == (
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         )
@@ -536,12 +563,21 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert "متن الگوی قرارداد ایجادشده از درخواست" in generated_text
         assert "پیش‌نویس" in generated_word.sections[0].footer.paragraphs[0].text
 
+        generated_pdf_key = "pg-generated-pdf-" + uuid.uuid4().hex[:16]
         generated_pdf = client.post(
             f"/api/contracts/{converted_contract['id']}/documents/generate-pdf?company_id={company}",
-            headers=headers,
+            headers={**headers, "Idempotency-Key": generated_pdf_key},
         )
         assert generated_pdf.status_code == 201, generated_pdf.text
         generated_pdf_metadata = generated_pdf.json()
+        time.sleep(1.1)
+        generated_pdf_replay = client.post(
+            f"/api/contracts/{converted_contract['id']}/documents/generate-pdf?company_id={company}",
+            headers={**headers, "Idempotency-Key": generated_pdf_key},
+        )
+        assert generated_pdf_replay.status_code == 201, generated_pdf_replay.text
+        assert generated_pdf_replay.headers.get("Idempotency-Replayed") == "true"
+        assert generated_pdf_replay.json()["id"] == generated_pdf_metadata["id"]
         assert generated_pdf_metadata["media_type"] == "application/pdf"
         assert generated_pdf_metadata["version_number"] == 1
         generated_pdf_download = client.get(

@@ -1,3 +1,16 @@
+# Checkpoint — 2026-12-13 (Candidate 084 local implementation)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Candidate 084 working base: Candidate 083 branch head `7d57426b873fa53b1d929fb000502111e2493900`; Candidate 083 doc-only CI run `49120636541` was verified successful across `test`, `postgres-integration` and `windows-smoke` jobs.
+- Current change: stable idempotent timestamps for generated DOCX/PDF documents; immutable tenant-scoped generation reservation; deterministic DOCX ZIP member timestamps; PostgreSQL migration 040; regression tests and updated documentation.
+- Local checks: Python compileall passed; **33 targeted document/write-intent tests passed**; 4 release-manifest tests passed; Node syntax checks and whitespace checks passed.
+- Local full-suite limitations: PostgreSQL tests could not be collected because `psycopg` is absent, package installation could not reach the package index, and a non-PostgreSQL full-suite attempt exceeded the local command time limit. Do not mark the full suite or PostgreSQL validation passed until CI confirms them.
+- Candidate 084 branch/PR and CI results must be appended here after GitHub push and workflow completion.
+- Prior PRs #94, #95 and #96 remain open/unmerged (verified 2026-12-13); `main` was unchanged at the last remote inspection.
+- Archive/approval/signature review gates remain unchanged. Production GO-LIVE remains NO-GO pending the gates in `docs/SECURITY_AND_RELEASE_GATES.md`.
+
+---
+
 # Holding Smart Project v0.9.1 — وضعیت مرجع پروژه
 
 تاریخ بازبینی جاری: 2026-12-10

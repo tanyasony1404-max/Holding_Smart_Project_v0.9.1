@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import re
+import zipfile
 from datetime import datetime, timezone
 from typing import Any
 
@@ -134,6 +135,38 @@ def _set_paragraph_rtl(paragraph) -> None:
     bidi.set(qn("w:val"), "1")
 
 
+
+
+def _normalize_docx_zip_timestamps(payload: bytes) -> bytes:
+    """Remove wall-clock ZIP member times so identical Word content hashes identically.
+
+    DOCX is an Open Packaging Convention ZIP file. python-docx stamps every
+    archive member with the current time, even when the rendered XML is
+    unchanged. Fixed DOS epoch timestamps keep the encrypted document ledger's
+    content hash stable across retries while preserving each member's content
+    and compression method.
+    """
+    source_buffer = io.BytesIO(payload)
+    normalized_buffer = io.BytesIO()
+    with zipfile.ZipFile(source_buffer, "r") as source:
+        with zipfile.ZipFile(normalized_buffer, "w") as normalized:
+            normalized.comment = source.comment
+            for original in source.infolist():
+                stable = zipfile.ZipInfo(
+                    original.filename, date_time=(1980, 1, 1, 0, 0, 0)
+                )
+                stable.compress_type = original.compress_type
+                stable.comment = original.comment
+                stable.create_system = original.create_system
+                stable.create_version = original.create_version
+                stable.extract_version = original.extract_version
+                stable.external_attr = original.external_attr
+                stable.internal_attr = original.internal_attr
+                stable.flag_bits = original.flag_bits
+                normalized.writestr(stable, source.read(original.filename))
+    return normalized_buffer.getvalue()
+
+
 def render_contract_docx(
     *,
     contract: dict[str, Any],
@@ -209,4 +242,4 @@ def render_contract_docx(
 
     output = io.BytesIO()
     document.save(output)
-    return output.getvalue()
+    return _normalize_docx_zip_timestamps(output.getvalue())

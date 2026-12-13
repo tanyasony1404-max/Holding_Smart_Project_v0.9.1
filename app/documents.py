@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -31,6 +32,8 @@ from .document_write_intents import (
     claim_document_write_intent,
     create_or_get_document_write_intent,
     document_request_fingerprint,
+    document_generation_request_fingerprint,
+    reserve_document_generation_request,
     get_document_write_intent,
     transition_document_write_intent,
 )
@@ -101,6 +104,48 @@ def initialize_documents() -> None:
             CHECK((state='COMMITTED' AND committed_at IS NOT NULL)
                 OR (state<>'COMMITTED' AND committed_at IS NULL))
         );
+        CREATE TABLE IF NOT EXISTS document_generation_requests (
+            id TEXT PRIMARY KEY,
+            company_id TEXT NOT NULL,
+            contract_id INTEGER NOT NULL,
+            version_number INTEGER NOT NULL CHECK(version_number > 0),
+            operation_kind TEXT NOT NULL CHECK(
+                operation_kind IN ('generate_docx','generate_pdf')
+            ),
+            idempotency_key TEXT NOT NULL CHECK(
+                length(idempotency_key) BETWEEN 16 AND 128
+            ),
+            request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
+            rendered_at TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(contract_id,version_number)
+                REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT,
+            UNIQUE(company_id,created_by,operation_kind,idempotency_key)
+        );
+        CREATE INDEX IF NOT EXISTS ix_document_generation_requests_company_contract
+            ON document_generation_requests(company_id,contract_id,created_at DESC);
+        CREATE TRIGGER IF NOT EXISTS trg_document_generation_requests_contract_guard
+        BEFORE INSERT ON document_generation_requests
+        WHEN NOT EXISTS (
+            SELECT 1 FROM contracts c
+            JOIN contract_versions cv ON cv.contract_id=c.id
+            WHERE c.id=NEW.contract_id AND c.company_id=NEW.company_id
+              AND cv.version_number=NEW.version_number
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'document generation reservation must match a company contract version');
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_document_generation_requests_no_update
+        BEFORE UPDATE ON document_generation_requests
+        BEGIN
+            SELECT RAISE(ABORT, 'document generation request reservations are immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_document_generation_requests_no_delete
+        BEFORE DELETE ON document_generation_requests
+        BEGIN
+            SELECT RAISE(ABORT, 'document generation request reservations are immutable');
+        END;
         CREATE INDEX IF NOT EXISTS ix_document_write_intents_pending
             ON document_write_intents(state,next_attempt_at,created_at);
         CREATE INDEX IF NOT EXISTS ix_document_write_intents_company_contract
@@ -1362,6 +1407,53 @@ async def upload_contract_document(
     return metadata
 
 
+
+def _reserve_generated_document_time(
+    db,
+    *,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    operation_kind: str,
+    idempotency_key: str | None,
+    actor: dict | None,
+    contract: dict,
+    template: dict,
+    body_snapshot: str,
+) -> str:
+    """Use one immutable timestamp for all retries of a generated document."""
+    if idempotency_key is None:
+        return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    if not re.fullmatch(r"[A-Za-z0-9._~:-]{16,128}", idempotency_key):
+        raise HTTPException(422, "هدر Idempotency-Key باید ۱۶ تا ۱۲۸ نویسه معتبر داشته باشد")
+    fingerprint = document_generation_request_fingerprint(
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=version_number,
+        operation_kind=operation_kind,
+        template_id=int(contract["source_template_id"]),
+        template_version=int(contract["source_template_version"]),
+        contract=contract,
+        template=template,
+        body_snapshot=body_snapshot,
+    )
+    try:
+        return reserve_document_generation_request(
+            db,
+            company_id=company_id,
+            contract_id=contract_id,
+            version_number=version_number,
+            operation_kind=operation_kind,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+            created_by=actor["email"] if actor else "development",
+        )
+    except IdempotencyFingerprintMismatch as exc:
+        raise HTTPException(
+            409, "کلید Idempotency تولید سند قبلاً برای ورودی متفاوتی استفاده شده است"
+        ) from exc
+
+
 @router.post("/contracts/{contract_id}/documents/generate-docx", status_code=201)
 def generate_contract_docx(
     contract_id: int,
@@ -1424,11 +1516,25 @@ def generate_contract_docx(
         }
         contract_data = dict(contract)
         contract_data["title"] = contract["title_snapshot"]
+        version_number = int(contract["current_version"])
+        generated_at = _reserve_generated_document_time(
+            db,
+            company_id=company_id,
+            contract_id=contract_id,
+            version_number=version_number,
+            operation_kind="generate_docx",
+            idempotency_key=idempotency_key,
+            actor=actor,
+            contract=contract_data,
+            template=template_data,
+            body_snapshot=contract["body_snapshot"],
+        )
         try:
             generated = render_contract_docx(
                 contract=contract_data,
                 template=template_data,
                 body_snapshot=contract["body_snapshot"],
+                generated_at=generated_at,
             )
         except TemplateRenderError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -1532,11 +1638,25 @@ def generate_contract_pdf(
         }
         contract_data = dict(contract)
         contract_data["title"] = contract["title_snapshot"]
+        version_number = int(contract["current_version"])
+        generated_at = _reserve_generated_document_time(
+            db,
+            company_id=company_id,
+            contract_id=contract_id,
+            version_number=version_number,
+            operation_kind="generate_pdf",
+            idempotency_key=idempotency_key,
+            actor=actor,
+            contract=contract_data,
+            template=template_data,
+            body_snapshot=contract["body_snapshot"],
+        )
         try:
             generated = render_contract_pdf(
                 contract=contract_data,
                 template=template_data,
                 body_snapshot=contract["body_snapshot"],
+                generated_at=generated_at,
             )
         except TemplateRenderError as exc:
             raise HTTPException(422, str(exc)) from exc

@@ -4,6 +4,8 @@ import base64
 import hashlib
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +18,7 @@ from app.document_write_intents import (
     claim_document_write_intent,
     create_or_get_document_write_intent,
     document_request_fingerprint,
+    reserve_document_generation_request,
     get_document_write_intent,
     transition_document_write_intent,
 )
@@ -81,6 +84,85 @@ def _create_contract(client):
     assert response.status_code == 201, response.text
     return response.json()
 
+
+
+def test_document_generation_reservation_reuses_timestamp_and_rejects_changed_inputs():
+    """The first render time is durable and immutable for one generation key."""
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+
+    values = {
+        "company_id": "intent-company",
+        "contract_id": contract["id"],
+        "version_number": 1,
+        "operation_kind": "generate_docx",
+        "idempotency_key": "generated-reservation-key-0001",
+        "created_by": "intent-test@example.com",
+    }
+    with connect() as db:
+        first = reserve_document_generation_request(
+            db, request_fingerprint="a" * 64, **values
+        )
+        db.commit()
+    with connect() as db:
+        replay = reserve_document_generation_request(
+            db, request_fingerprint="a" * 64, **values
+        )
+        db.commit()
+    assert replay == first
+
+    with connect() as db:
+        with pytest.raises(IdempotencyFingerprintMismatch):
+            reserve_document_generation_request(
+                db, request_fingerprint="b" * 64, **values
+            )
+
+    with connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="reservations are immutable"):
+            db.execute(
+                "UPDATE document_generation_requests SET rendered_at='2026-01-01T00:00:00+00:00' "
+                "WHERE company_id=? AND idempotency_key=?",
+                (values["company_id"], values["idempotency_key"]),
+            )
+
+
+def test_document_generation_reservation_concurrent_same_key_converges():
+    """Concurrent workers reserve one timestamp for one generation identity."""
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+
+    barrier = Barrier(2)
+    values = {
+        "company_id": "intent-company",
+        "contract_id": contract["id"],
+        "version_number": 1,
+        "operation_kind": "generate_pdf",
+        "idempotency_key": "generated-reservation-concurrent-0001",
+        "request_fingerprint": "c" * 64,
+        "created_by": "intent-concurrent@example.com",
+    }
+
+    def reserve():
+        barrier.wait(timeout=10)
+        with connect() as db:
+            return reserve_document_generation_request(db, **values)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(reserve), executor.submit(reserve)]
+        timestamps = [future.result(timeout=30) for future in futures]
+
+    assert timestamps[0] == timestamps[1]
+    with connect() as db:
+        count = db.execute(
+            """SELECT COUNT(*) AS total FROM document_generation_requests
+               WHERE company_id=? AND created_by=? AND operation_kind=?
+                 AND idempotency_key=?""",
+            (
+                values["company_id"], values["created_by"],
+                values["operation_kind"], values["idempotency_key"],
+            ),
+        ).fetchone()["total"]
+    assert count == 1
 
 def test_document_write_intent_state_machine_is_forward_only():
     with TestClient(app) as client:
