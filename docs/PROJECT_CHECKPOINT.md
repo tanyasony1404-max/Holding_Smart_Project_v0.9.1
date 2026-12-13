@@ -9,10 +9,9 @@
 - Source Manifest: 158/158 SHA-256 entries verified with no missing files or mismatches. Windows Portable Manifest: 1,510/1,510 entries verified with no missing files or mismatches. Both ZIP archives passed integrity tests.
 - Source ZIP SHA-256: `0dce2d07ffeffd6895f82fd8ea9371fb34a8283c3b8f6d9914ec4a6754d06a89`.
 - Windows Portable ZIP SHA-256: `fa49cf7c2595073b9f6f2aa918c477ff2e7098cadc4635fd4c014a39b407506e`.
-- Release bundle SHA-256: `ed1064d80bb0dc9f7b06665f721031d5732c6fd0c0464ef7e0993fcbdbd8b4aa`.
 - PR #100 is OPEN / UNMERGED, based on Candidate 086. PR #99 (Candidate 086) and PR #98 (Candidate 085) are also OPEN / UNMERGED; merge order and independent review are required.
 - Main branch was rechecked after CI and remains `a4c7fae2e170236595d1859374a579edee843a3e`; no Candidate 087 change was merged to `main`.
-- A documentation-only commit will follow to persist final run and checksum details; its CI rerun must complete independently.
+- Documentation checkpoint commit `2e06053f7f032442eddb9474f7ed5f99db2e72e4` passed GitHub Actions run `49130730019` in all three jobs. The release bundle SHA-256 is kept in the external `.sha256` file rather than embedded in this source checkpoint.
 - Production GO-LIVE remains NO-GO pending independent security review, identity/SSO/MFA, PostgreSQL backup/restore/failover, 500+ user soak, UAT, monitoring and operational ownership.
 
 ---
