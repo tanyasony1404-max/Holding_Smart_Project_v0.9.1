@@ -834,6 +834,10 @@ async def upload_contract_document(
     contract_id: int,
     company_id: str = Query(min_length=1, max_length=80),
     file: UploadFile = File(...),
+    response: Response = None,
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
     actor: dict | None = Depends(current_actor_optional),
 ):
     filename = _safe_original_name(file.filename)
@@ -844,67 +848,27 @@ async def upload_contract_document(
         raise HTTPException(413, "حداکثر حجم مجاز هر سند ۱۰ مگابایت است")
     media_type = _detect_media_type(filename, file.content_type, data)
     store = EncryptedDocumentStore()
-
-    with connect() as db:
-        authorize_company(db, actor, company_id, "specialist")
-        contract = db.execute(
-            "SELECT id,status,archive_status,current_version FROM contracts WHERE id=? AND company_id=?",
-            (contract_id, company_id),
-        ).fetchone()
-        if contract is None:
-            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
-        if contract["archive_status"] == "archived" or contract["status"] == "archived":
-            raise HTTPException(409, "برای قرارداد بایگانی‌شده نمی‌توان سند جدید افزود")
-
-        document_id = uuid.uuid4().hex
-        object_key = f"{document_id[:2]}/{document_id}.enc"
-        digest = hashlib.sha256(data).hexdigest()
-        uploaded_by = actor["email"] if actor else "development"
-        store.write(
-            object_key=object_key,
-            company_id=company_id,
-            contract_id=contract_id,
-            version_number=contract["current_version"],
-            document_id=document_id,
-            plaintext=data,
-        )
-        try:
-            db.execute(
-                """INSERT INTO contract_documents(
-                       id,company_id,contract_id,version_number,object_key,
-                       original_filename,media_type,size_bytes,sha256,uploaded_by
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    document_id, company_id, contract_id, contract["current_version"],
-                    object_key, filename, media_type, len(data), digest, uploaded_by,
-                ),
-            )
-            write_audit(
-                db, company_id=company_id, actor=actor,
-                entity_type="contract_document", entity_id=document_id,
-                action="contract.document_uploaded",
-                version_number=contract["current_version"],
-                details={
-                    "contract_id": contract_id,
-                    "filename": filename,
-                    "size_bytes": len(data),
-                    "sha256": digest,
-                },
-            )
-            row = db.execute(
-                """SELECT id,company_id,contract_id,version_number,original_filename,
-                          media_type,size_bytes,sha256,uploaded_by,created_at
-                   FROM contract_documents WHERE id=?""",
-                (document_id,),
-            ).fetchone()
-            # Keep COMMIT inside the object-cleanup boundary. A commit-time
-            # failure after returning from this try block would otherwise leave
-            # an encrypted file with no committed metadata row.
-            db.commit()
-            return dict(row)
-        except Exception:
-            store.remove(object_key)
-            raise
+    metadata, intent_id, replayed = _persist_contract_document(
+        store=store,
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=_current_contract_version(
+            company_id=company_id, contract_id=contract_id, actor=actor
+        ),
+        plaintext=data,
+        filename=filename,
+        media_type=media_type,
+        operation_kind="upload",
+        idempotency_key=idempotency_key,
+        actor=actor,
+        audit_action="contract.document_uploaded",
+        audit_details={},
+    )
+    if response is not None:
+        response.headers["X-Document-Write-Intent"] = intent_id
+        if replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+    return metadata
 
 
 @router.post("/contracts/{contract_id}/documents/generate-docx", status_code=201)
