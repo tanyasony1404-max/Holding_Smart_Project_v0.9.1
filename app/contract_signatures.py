@@ -432,7 +432,10 @@ def record_contract_signature_evidence(
                 "verification_status": "recorded_unverified",
             },
         )
-        result = dict(row)
+        # Store the exact public response representation, not the raw DB row.
+        # FastAPI's response model adds defaults and normalizes datetime values;
+        # replay must be byte-for-byte equivalent at the JSON data level.
+        result = SignatureEvidenceResponse.model_validate(dict(row)).model_dump(mode="json")
         _complete_idempotency(
             db,
             company_id=company_id,
@@ -442,7 +445,7 @@ def record_contract_signature_evidence(
             status_code=201,
             body=result,
         )
-        return result
+        return JSONResponse(status_code=201, content=result)
 
 
 @router.get(
