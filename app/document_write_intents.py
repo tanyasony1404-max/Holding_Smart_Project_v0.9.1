@@ -10,7 +10,10 @@ import hashlib
 import json
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
+
+from .database import is_postgres
 
 INTENT_STATES = frozenset({
     "PREPARED",
@@ -187,6 +190,68 @@ def create_or_get_document_write_intent(
     if row is None:
         raise DocumentWriteIntentNotFound("Existing document intent is not visible")
     return row
+
+
+def claim_document_write_intent(
+    db,
+    *,
+    intent_id: str,
+    company_id: str,
+    lease_owner: str,
+    lease_seconds: int = 120,
+) -> dict[str, Any]:
+    """Claim or renew a short lease for PREPARED/OBJECT_WRITTEN recovery work.
+
+    The caller must commit the transaction before performing filesystem I/O.
+    PostgreSQL serializes claimants with row locking; SQLite callers should
+    start the transaction with BEGIN IMMEDIATE before invoking this function.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{16,128}", lease_owner):
+        raise ValueError("lease_owner must be a non-empty opaque ASCII identifier")
+    if not 5 <= int(lease_seconds) <= 900:
+        raise ValueError("lease_seconds must be between 5 and 900")
+
+    statement = """SELECT id,company_id,state,lease_owner,lease_expires_at,
+                          attempt_count
+                   FROM document_write_intents
+                   WHERE id=? AND company_id=?"""
+    if is_postgres():
+        statement += " FOR UPDATE"
+    row = db.execute(statement, (intent_id, company_id)).fetchone()
+    if row is None:
+        raise DocumentWriteIntentNotFound("Document write intent was not found")
+    if row["state"] not in {"PREPARED", "OBJECT_WRITTEN"}:
+        raise InvalidDocumentWriteIntentTransition(
+            f"Intent in {row['state']} state cannot be claimed"
+        )
+
+    now = datetime.now(timezone.utc)
+    current_owner = row["lease_owner"]
+    expires_at = row["lease_expires_at"]
+    if expires_at is not None:
+        if isinstance(expires_at, str):
+            expires_at = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at > now and current_owner != lease_owner:
+            raise DocumentWriteIntentError("Document write intent is currently leased")
+
+    lease_expiry = (now + timedelta(seconds=int(lease_seconds))).isoformat()
+    db.execute(
+        """UPDATE document_write_intents
+           SET lease_owner=?,lease_expires_at=?,
+               attempt_count=attempt_count+1,updated_at=CURRENT_TIMESTAMP
+           WHERE id=? AND company_id=? AND state=?""",
+        (lease_owner, lease_expiry, intent_id, company_id, row["state"]),
+    )
+    claimed = get_document_write_intent(
+        db, intent_id=intent_id, company_id=company_id
+    )
+    if claimed is None or claimed["lease_owner"] != lease_owner:
+        raise InvalidDocumentWriteIntentTransition(
+            "Document write intent lease changed concurrently"
+        )
+    return claimed
 
 
 def transition_document_write_intent(
