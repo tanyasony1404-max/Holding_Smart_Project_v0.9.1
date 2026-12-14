@@ -1250,3 +1250,90 @@ def test_purchase_order_issue_form_sends_idempotency_key_and_preserves_uncertain
     assert "if(err.status===409&&pendingScope)" in handler
     assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
     assert 'method:"POST"' in handler
+
+
+
+def test_rfq_quotation_idempotency_helper_reuses_scopes_and_rotates_changed_payload():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the RFQ quotation idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const RFQ_QUOTATION_PENDING_KEY=");
+const end = source.indexOf('$("#quotation-form").addEventListener("submit"', start);
+assert.ok(start >= 0 && end > start, "RFQ quotation idempotency helper was not found");
+const helperSource = source.slice(start, end);
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const makeApi = () => vm.runInNewContext(
+  helperSource + ";({rfqQuotationIdempotencyKey,clearRfqQuotationIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+(async()=>{
+  const api = makeApi();
+  const payload = {supplier_id:7,amount_minor:10000,currency:"IRR",delivery_days:3,notes:"پیشنهاد پایه"};
+  const first = await api.rfqQuotationIdempotencyKey("company-a",12,7,payload);
+  assert.match(first,/^rfq-quotation-ui-[0-9a-f]{48}$/);
+  assert.equal(await api.rfqQuotationIdempotencyKey("company-a",12,7,payload),first,
+    "same company/RFQ/supplier/payload must preserve the key");
+  assert.notEqual(await api.rfqQuotationIdempotencyKey("company-a",12,8,{...payload,supplier_id:8}),first,
+    "different suppliers must be isolated");
+  assert.notEqual(await api.rfqQuotationIdempotencyKey("company-b",12,7,payload),first,
+    "different companies must be isolated");
+  assert.notEqual(await api.rfqQuotationIdempotencyKey("company-a",13,7,payload),first,
+    "different RFQs must be isolated");
+  const reloaded = await makeApi().rfqQuotationIdempotencyKey("company-a",12,7,payload);
+  assert.equal(reloaded,first,"pending key must survive page reload");
+  const changed = await api.rfqQuotationIdempotencyKey("company-a",12,7,{...payload,amount_minor:20000});
+  assert.notEqual(changed,first,"changed quotation payload must rotate the key");
+  api.clearRfqQuotationIdempotencyKey("company-a",12,7);
+  const retry = await api.rfqQuotationIdempotencyKey("company-a",12,7,{...payload,amount_minor:20000});
+  assert.notEqual(retry,changed,"clearing a definitive completion/conflict must permit a new attempt");
+  assert.notEqual(await api.rfqQuotationIdempotencyKey("company-a",12,8,{...payload,supplier_id:8}),first,
+    "clearing one supplier's quote must not clear another supplier's scope");
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_rfq_quotation_form_sends_idempotency_key_and_preserves_uncertain_retries():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    form_start = index_html.index('id="quotation-form"')
+    form = index_html[form_start:index_html.index("</form>", form_start)]
+    assert '<button type="submit" class="primary wide">ثبت پیشنهاد</button>' in form
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    start = script.index('$("#quotation-form").addEventListener("submit"')
+    handler = script[start:]
+    assert "if(submit?.disabled)return" in handler
+    assert "submit.disabled=true" in handler
+    assert "rfqQuotationIdempotencyKey(company,rfqId,supplierId,payload)" in handler
+    assert 'headers:{"Idempotency-Key":key}' in handler
+    assert "clearRfqQuotationIdempotencyKey(company,rfqId,supplierId)" in handler
+    assert "if(err.status===409&&pendingScope)" in handler
+    assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
+    assert 'method:"POST"' in handler
