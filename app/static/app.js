@@ -1814,7 +1814,7 @@ $("#password-change-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
   const data=formData(form);
-  const submit=form.querySelector("button");
+  const submit=form.querySelector('button[type="submit"]');
   submit.disabled=true;
   try{
     const result=await request("/api/auth/change-password",{
