@@ -1674,23 +1674,81 @@ $("#rfq-comparison-table").addEventListener("click",e=>{
   navigate("orders");
   toast("پیشنهاد انتخاب شد؛ شماره سفارش را بررسی و ایجاد سفارش را اجرا کنید. تعیین برنده با تأیید مدیر انجام می‌شود.");
 });
+const RFQ_CREATE_PENDING_KEY="holdingSmart.rfqCreate.pending.v1";
+let pendingRfqCreateFallbacks={};
+async function rfqCreateIdempotencyKey(payload){
+  const company=String(payload?.company_id||"").trim();
+  const rfqNumber=String(payload?.rfq_number||"").trim();
+  const canonicalPayload={
+    ...payload,
+    company_id:company,
+    rfq_number:rfqNumber,
+    supplier_ids:Array.isArray(payload?.supplier_ids)
+      ? [...payload.supplier_ids].map(Number).sort((left,right)=>left-right)
+      : []
+  };
+  const storageKey=RFQ_CREATE_PENDING_KEY+":"+encodeURIComponent(company)+":"+encodeURIComponent(rfqNumber);
+  const fingerprintInput=JSON.stringify(canonicalPayload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingRfqCreateFallbacks[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint||typeof pending.key!=="string"||pending.key.length<16){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"rfq-create-ui-"+token};
+    pendingRfqCreateFallbacks[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearRfqCreateIdempotencyKey(companyId,rfqNumber){
+  const storageKey=RFQ_CREATE_PENDING_KEY+":"+encodeURIComponent(String(companyId||"").trim())+":"+encodeURIComponent(String(rfqNumber||"").trim());
+  delete pendingRfqCreateFallbacks[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 $("#rfq-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
-  data.supplier_ids=selectedRfqSupplierIds();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  const data=formData(form);
+  data.company_id=String(data.company_id||"").trim();
+  data.rfq_number=String(data.rfq_number||"").trim();
+  data.supplier_ids=selectedRfqSupplierIds().sort((left,right)=>left-right);
   data.contract_id=data.contract_id?Number(data.contract_id):null;
   data.response_due_date=data.response_due_date||null;
+  if(!data.company_id||!data.rfq_number||!String(data.title||"").trim()){
+    toast("شناسه شرکت، شماره و عنوان استعلام را بررسی کنید.");
+    return;
+  }
   if(!data.supplier_ids.length){
     $("#rfq-supplier-error").textContent="برای ایجاد استعلام، دست‌کم یک تأمین‌کننده فعال را انتخاب کنید.";
     toast("انتخاب دست‌کم یک تأمین‌کننده الزامی است.");
     return;
   }
+  if(submit)submit.disabled=true;
+  let pendingScope=null;
   try{
-    const result=await request("/api/commercial/rfqs",{method:"POST",body:JSON.stringify(data)});
+    const key=await rfqCreateIdempotencyKey(data);
+    pendingScope={company:data.company_id,rfqNumber:data.rfq_number};
+    const result=await request("/api/commercial/rfqs",{
+      method:"POST",headers:{"Idempotency-Key":key},body:JSON.stringify(data)
+    });
+    clearRfqCreateIdempotencyKey(data.company_id,data.rfq_number);
     $("#rfq-result").textContent="استعلام با شناسه "+result.id+" ایجاد شد.";
     toast("استعلام ایجاد شد");
     await loadRfqs();
-  }catch(err){toast(err.message)}
+  }catch(err){
+    toast(err.message);
+    if(err.status===409&&pendingScope){
+      clearRfqCreateIdempotencyKey(pendingScope.company,pendingScope.rfqNumber);
+    }
+  }finally{
+    if(submit)submit.disabled=false;
+  }
 });
 const roleOrder={user:0,specialist:1,manager:2,senior_manager:3};
 const roleNames={user:"کاربر",specialist:"کارشناس",manager:"مدیر",senior_manager:"مدیر ارشد"};

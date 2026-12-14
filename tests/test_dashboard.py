@@ -1342,3 +1342,120 @@ def test_rfq_quotation_form_sends_idempotency_key_and_preserves_uncertain_retrie
     assert "if(err.status===409&&pendingScope)" in handler
     assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
     assert 'method:"POST"' in handler
+
+
+
+def test_rfq_create_idempotency_helper_reuses_company_number_scope_and_canonical_invitation_set():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the RFQ create idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const RFQ_CREATE_PENDING_KEY=");
+const end = source.indexOf('$("#rfq-form").addEventListener("submit"', start);
+assert.ok(start >= 0 && end > start, "RFQ create idempotency helper was not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const makeApi = () => vm.runInNewContext(
+  helperSource + ";({rfqCreateIdempotencyKey,clearRfqCreateIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+const payload = {
+  company_id:"company-a",rfq_number:"RFQ-2026-001",title:"مواد اولیه",
+  description:"شرح استعلام",contract_id:null,response_due_date:"2026-12-31",
+  supplier_ids:[9,3,7]
+};
+
+(async()=>{
+  const api = makeApi();
+  const first = await api.rfqCreateIdempotencyKey(payload);
+  assert.match(first,/^rfq-create-ui-[0-9a-f]{48}$/);
+  assert.equal(
+    await api.rfqCreateIdempotencyKey({...payload,supplier_ids:[7,9,3]}),
+    first,
+    "supplier invitation ordering must not change the logical create-request key"
+  );
+  assert.notEqual(
+    await api.rfqCreateIdempotencyKey({...payload,company_id:"company-b"}),
+    first,
+    "different companies must use different RFQ keys"
+  );
+  assert.notEqual(
+    await api.rfqCreateIdempotencyKey({...payload,rfq_number:"RFQ-2026-002"}),
+    first,
+    "different RFQ numbers must use different keys"
+  );
+
+  const afterReload = await makeApi().rfqCreateIdempotencyKey(payload);
+  assert.equal(afterReload,first,"pending RFQ create key must survive page reload");
+
+  const changed = await api.rfqCreateIdempotencyKey({...payload,title:"عنوان اصلاح شده"});
+  assert.notEqual(changed,first,"changed RFQ content must rotate the key");
+
+  const storageKey = "holdingSmart.rfqCreate.pending.v1:company-a:RFQ-2026-001";
+  const stored = JSON.parse(storage.get(storageKey));
+  storage.set(storageKey,JSON.stringify({...stored,key:""}));
+  const repaired = await api.rfqCreateIdempotencyKey({...payload,title:"عنوان اصلاح شده"});
+  assert.notEqual(repaired,changed,"invalid persisted keys must be regenerated");
+
+  api.clearRfqCreateIdempotencyKey("company-a","RFQ-2026-001");
+  const next = await api.rfqCreateIdempotencyKey({...payload,title:"عنوان اصلاح شده"});
+  assert.notEqual(next,repaired,"success or definitive conflict must permit a fresh command");
+  assert.equal(
+    await api.rfqCreateIdempotencyKey({...payload,company_id:"company-b"}),
+    await makeApi().rfqCreateIdempotencyKey({...payload,company_id:"company-b"}),
+    "clearing one company's RFQ must not disturb the other company's pending key"
+  );
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_rfq_create_form_sends_idempotency_key_and_preserves_uncertain_retries():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    form_start = index_html.index('id="rfq-form"')
+    form = index_html[form_start:index_html.index("</form>", form_start)]
+    assert '<button type="submit" class="primary wide">ایجاد استعلام</button>' in form
+
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    start = script.index('const RFQ_CREATE_PENDING_KEY=')
+    handler_start = script.index('$("#rfq-form").addEventListener("submit"', start)
+    handler_end = script.index("const roleOrder=", handler_start)
+    helper_and_handler = script[start:handler_end]
+    handler = script[handler_start:handler_end]
+    assert "supplier_ids:Array.isArray(payload?.supplier_ids)" in helper_and_handler
+    assert 'method:"POST",headers:{"Idempotency-Key":key}' in handler
+    assert "rfqCreateIdempotencyKey(data)" in handler
+    assert "if(submit?.disabled)return" in handler
+    assert "submit.disabled=true" in handler
+    assert "clearRfqCreateIdempotencyKey(data.company_id,data.rfq_number)" in handler
+    assert "if(err.status===409&&pendingScope)" in handler
+    assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
+    assert 'method:"POST"' in handler

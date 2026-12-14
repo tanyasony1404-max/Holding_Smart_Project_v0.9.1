@@ -682,3 +682,24 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Full local suite was not completed in this container because the local environment previously lacked psycopg and package-index network access. Exact candidate was verified by the three successful GitHub Actions jobs.
 - PR #102 remains OPEN / UNMERGED and targets Candidate 088 / PR #101. Main remains `a4c7fae2e170236595d1859374a579edee843a3e`; no candidate code was merged to main.
 - Organizational GO-LIVE remains NO-GO pending independent security review, production identity/TLS/secrets, audit/WORM retention, backup/restore/DR rehearsal, 500+ user load/soak, browser E2E, UAT, monitoring and operational ownership.
+
+
+## Checkpoint — 2026-12-14 (Candidate 090 CI verified)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Candidate: PR #104 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/104 (OPEN / UNMERGED).
+- Branch: `feature/holding-smart-c090-rfq-create-ui-idempotency-2026-12-14`.
+- Application code head verified by GitHub Actions run #49268512421: `4a02568e9e8cc3d58760b63af58cd4fc99f8fff5`.
+- Parent dependency: Candidate 089 / PR #102; PR #104 targets the Candidate 089 branch, not `main`.
+- Verified gap: backend `POST /api/commercial/rfqs` already supported transaction-scoped `Idempotency-Key`, but RFQ creation UI did not send it and did not block overlapping submits.
+- UI implementation: pending key scoped by company/RFQ number; SHA-256 fingerprint of full request; supplier IDs sorted numerically before hashing and POST to mirror the server's invitation-set semantics; pending key persisted in sessionStorage and replayed after reload; changed RFQ payload rotates the key; success or HTTP 409 clears only that scope; network/timeout/5xx uncertainty preserves it; submit button disabled during request.
+- Explicit `type="submit"` added. No backend RFQ eligibility, company authorization, due-date checks, lifecycle, schema or audit behavior changed.
+- Regression tests cover canonical invitation set order, stable replay, company/RFQ-number isolation, reload persistence, payload rotation, invalid stored-key repair, scoped clearing and form/header/in-flight wiring.
+- GitHub Actions run #49268512421 completed SUCCESS: Linux **227 passed / 37 skipped / 1 warning**; Windows SQLite **227 passed / 37 skipped / 1 warning**; PostgreSQL 16 integration **SUCCESS**.
+- Docker application and PostgreSQL maintenance image builds passed; Docker Compose smoke passed and confirmed runtime role `holding_app`.
+- Windows launcher and standalone Portable EXE smoke passed outside source checkout.
+- Source SHA-256 manifest **161/161** and extracted source archive manifest **161 files** verified. Windows Portable ZIP SHA-256: `4bcd62cbf469f5d19083989fc6fda5d9c9d88b0da0a8e7e5f9a8f6bd6b770e18`.
+- CI artifacts: source bundle `16742595168`, source manifest `16742321256`, Windows Portable `16741524235`; expire 2027-01-13.
+- Local targeted checks: dashboard RFQ-create tests **2 passed**; existing backend RFQ idempotency test **1 passed**; compileall and dashboard JS syntax checks passed.
+- PR #104 remains OPEN / UNMERGED pending parent order and independent review. Main remains `a4c7fae2e170236595d1859374a579edee843a3e`; no candidate changes merged to main.
+- Organizational GO-LIVE remains NO-GO pending independent security review, production SSO/MFA and TLS/secrets, immutable/off-site audit retention, backup/restore/DR rehearsal, 500+ concurrent user load/soak, browser E2E, UAT, monitoring and operational ownership.
