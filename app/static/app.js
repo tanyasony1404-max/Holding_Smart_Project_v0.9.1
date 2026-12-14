@@ -1313,8 +1313,8 @@ $("#template-form").addEventListener("submit", async e => {
     clearTemplateCreateIdempotencyKey(scope);
     $("#template-result").textContent =
       "الگو با شناسه " + result.id + " و نسخه ۱ (پیش‌نویس) ثبت شد.";
-    $("#template-contract-form [name=company_id]").value = data.company_id;
-    $("#template-form [name=company_id]").value = data.company_id;
+    $("#template-contract-form [name=company_id]").value = payload.company_id;
+    $("#template-form [name=company_id]").value = payload.company_id;
     await loadTemplates();
     toast("نسخه اول الگوی قرارداد ثبت شد");
   } catch (err) {
