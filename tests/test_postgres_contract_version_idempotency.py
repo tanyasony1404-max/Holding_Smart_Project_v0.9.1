@@ -274,3 +274,83 @@ def test_postgres_template_revision_replay_is_serialized(monkeypatch):
         assert [(row["version_number"], row["status"]) for row in versions.json()] == [
             (2, "DRAFT"), (1, "PUBLISHED")
         ]
+
+
+def test_postgres_template_creation_is_idempotent_under_concurrency(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-template-create-idem-" + suffix
+    password = "Template-Create-" + suffix + "-Aa!"
+    author_email = "template-create-" + suffix + "@example.com"
+    other_email = "template-create-other-" + suffix + "@example.com"
+    create_user_membership(author_email, "Template Creator", password, company, "manager")
+    create_user_membership(other_email, "Other Template Creator", password, company, "manager")
+
+    with TestClient(app) as client:
+        author = _login(client, author_email, password)
+        other_author = _login(client, other_email, password)
+        payload = {
+            "company_id": company,
+            "code": "PG-TEMPLATE-CREATE-" + suffix,
+            "name": "الگوی آزمون ایجاد تکرارناپذیر PostgreSQL",
+            "body": "متن الگوی اولیه برای آزمون هم‌زمانی",
+            "category": "خدمات",
+            "scope": "company",
+        }
+        key = "pg-template-create-" + uuid.uuid4().hex
+        headers = {**author, "Idempotency-Key": key}
+        barrier = Barrier(2)
+
+        def create_template_request():
+            barrier.wait(timeout=10)
+            return client.post("/api/templates", headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_template_request) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            "/api/templates",
+            headers=headers,
+            json={**payload, "body": "متن متفاوت برای همان کلید"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        # The same tenant key is scoped to the authenticated actor; another
+        # manager does not receive the first user's stored response.
+        cross_actor = client.post(
+            "/api/templates",
+            headers={**other_author, "Idempotency-Key": key},
+            json={**payload, "code": "PG-TEMPLATE-CREATE-OTHER-" + suffix},
+        )
+        assert cross_actor.status_code == 201, cross_actor.text
+        assert cross_actor.json()["id"] != responses[0].json()["id"]
+
+        template_id = responses[0].json()["id"]
+        versions = client.get(
+            f"/api/templates/{template_id}/versions?company_id={company}",
+            headers=author,
+        )
+        assert versions.status_code == 200, versions.text
+        assert [row["version_number"] for row in versions.json()] == [1]
+
+        audit = client.get(
+            f"/api/audit?company_id={company}&limit=100",
+            headers=author,
+        )
+        assert audit.status_code == 200, audit.text
+        created_events = [
+            event for event in audit.json()
+            if event["action"] == "template.created"
+            and event["entity_id"] == str(template_id)
+        ]
+        assert len(created_events) == 1
