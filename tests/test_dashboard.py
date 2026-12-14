@@ -1692,3 +1692,113 @@ def test_rfq_transition_ui_clears_definitive_conflict_and_preserves_uncertain_re
     assert "if(err.status===409)clearRfqTransitionIdempotencyKey(scope)" in handler
     assert "finally{button.disabled=false}" in handler
     assert 'method:"POST"' in handler
+
+
+
+def test_stock_transfer_create_idempotency_helper_fingerprints_company_transfer_and_inventory_lines():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the stock transfer idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const STOCK_TRANSFER_CREATE_PENDING_KEY=");
+const end = source.indexOf('$("#stock-transfer-form")?.addEventListener', start);
+assert.ok(start >= 0 && end > start, "stock transfer idempotency helper was not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key,value) { storage.set(key,String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm,data) {
+      assert.equal(algorithm,"SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const makeApi = () => vm.runInNewContext(
+  helperSource+";({stockTransferCreateIdempotencyKey,clearStockTransferCreateIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+const payload = {
+  company_id:"company-a",transfer_number:"TR-2026-001",
+  source_warehouse_id:4,destination_warehouse_id:8,notes:"انتقال بین انبارها",
+  items:[{stock_item_id:17,quantity_milli:2500},{stock_item_id:18,quantity_milli:1000}]
+};
+
+(async()=>{
+  const api=makeApi();
+  const first=await api.stockTransferCreateIdempotencyKey(payload);
+  assert.match(first,/^stock-transfer-ui-[0-9a-f]{48}$/);
+  assert.equal(
+    await api.stockTransferCreateIdempotencyKey({...payload,company_id:" company-a ",transfer_number:" TR-2026-001 "}),
+    first,"trimmed company/transfer identity must preserve the logical key"
+  );
+  assert.equal(
+    await makeApi().stockTransferCreateIdempotencyKey(payload),
+    first,"pending transfer key must survive page reload"
+  );
+
+  const otherCompany=await api.stockTransferCreateIdempotencyKey({...payload,company_id:"company-b"});
+  const otherTransfer=await api.stockTransferCreateIdempotencyKey({...payload,transfer_number:"TR-2026-002"});
+  const otherDestination=await api.stockTransferCreateIdempotencyKey({...payload,destination_warehouse_id:9});
+  const changedItems=await api.stockTransferCreateIdempotencyKey({
+    ...payload,items:[{stock_item_id:17,quantity_milli:3500},{stock_item_id:18,quantity_milli:1000}]
+  });
+  const reorderedItems=await api.stockTransferCreateIdempotencyKey({...payload,items:[...payload.items].reverse()});
+  assert.notEqual(otherCompany,first,"company scopes must be isolated");
+  assert.notEqual(otherTransfer,first,"transfer numbers must be isolated");
+  assert.notEqual(otherDestination,first,"warehouse destination must be fingerprinted");
+  assert.notEqual(changedItems,first,"line quantity changes must rotate the request key");
+  assert.notEqual(reorderedItems,first,"the exact submitted line order is included in the request fingerprint");
+
+  const storageKey="holdingSmart.stockTransferCreate.pending.v1:company-a:TR-2026-001";
+  const pending=JSON.parse(storage.get(storageKey));
+  storage.set(storageKey,JSON.stringify({...pending,key:""}));
+  const repaired=await api.stockTransferCreateIdempotencyKey(payload);
+  assert.notEqual(repaired,first,"invalid persisted key must be regenerated");
+  api.clearStockTransferCreateIdempotencyKey("company-a","TR-2026-001");
+  const next=await api.stockTransferCreateIdempotencyKey(payload);
+  assert.notEqual(next,repaired,"a completed/definitively conflicted scope may start a fresh command");
+  assert.equal(
+    await api.stockTransferCreateIdempotencyKey({...payload,company_id:"company-b"}),otherCompany,
+    "clearing one company must preserve another company's pending key"
+  );
+  assert.equal(
+    await api.stockTransferCreateIdempotencyKey({...payload,transfer_number:"TR-2026-002"}),otherTransfer,
+    "clearing one transfer must preserve another transfer's pending key"
+  );
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_stock_transfer_form_sends_idempotency_key_and_preserves_uncertain_retries():
+    script=(Path(__file__).resolve().parents[1]/"app"/"static"/"app.js").read_text(encoding="utf-8")
+    start=script.index('$("#stock-transfer-form")?.addEventListener')
+    end=script.index('$("#stock-transfer-form [name=company_id]")?.addEventListener',start)
+    handler=script[start:end]
+    assert "stockTransferCreateIdempotencyKey(payload)" in handler
+    assert "headers:{'Idempotency-Key':key}" in handler
+    assert "if(submit?.disabled)return" in handler
+    assert "submit.disabled=true" in handler
+    assert "clearStockTransferCreateIdempotencyKey(payload.company_id,payload.transfer_number)" in handler
+    assert "if(err.status===409&&pendingScope)" in handler
+    assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
+    assert "method:'POST'" in handler

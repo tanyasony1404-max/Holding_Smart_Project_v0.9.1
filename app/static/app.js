@@ -2535,9 +2535,51 @@ async function loadStockTransfers(companyOverride){
     }).join(''):'<tr><td colspan="5">هنوز حواله انتقالی ثبت نشده است.</td></tr>';
   }catch(err){$("#stock-transfers-table").innerHTML='<tr><td colspan="5">'+escapeHtml(err.message)+'</td></tr>';toast(err.message)}
 }
+const STOCK_TRANSFER_CREATE_PENDING_KEY="holdingSmart.stockTransferCreate.pending.v1";
+let pendingStockTransferCreateFallbacks={};
+async function stockTransferCreateIdempotencyKey(payload){
+  const company=String(payload?.company_id||"").trim();
+  const transferNumber=String(payload?.transfer_number||"").trim();
+  const canonicalPayload={
+    ...payload,
+    company_id:company,
+    transfer_number:transferNumber,
+    source_warehouse_id:Number(payload?.source_warehouse_id),
+    destination_warehouse_id:Number(payload?.destination_warehouse_id),
+    notes:String(payload?.notes||""),
+    items:Array.isArray(payload?.items)?payload.items.map(item=>({
+      stock_item_id:Number(item?.stock_item_id),
+      quantity_milli:Number(item?.quantity_milli)
+    })):[]
+  };
+  const storageKey=STOCK_TRANSFER_CREATE_PENDING_KEY+":"+encodeURIComponent(company)+":"+encodeURIComponent(transferNumber);
+  const fingerprintInput=JSON.stringify(canonicalPayload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingStockTransferCreateFallbacks[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint||typeof pending.key!=="string"||pending.key.length<16){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"stock-transfer-ui-"+token};
+    pendingStockTransferCreateFallbacks[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearStockTransferCreateIdempotencyKey(companyId,transferNumber){
+  const storageKey=STOCK_TRANSFER_CREATE_PENDING_KEY+":"+encodeURIComponent(String(companyId||"").trim())+":"+encodeURIComponent(String(transferNumber||"").trim());
+  delete pendingStockTransferCreateFallbacks[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 $("#stock-transfer-form")?.addEventListener('submit',async e=>{
   e.preventDefault();
-  const form=e.currentTarget,company=String(form.elements.company_id.value||'').trim();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  const company=String(form.elements.company_id.value||'').trim();
   const lines=[...form.querySelectorAll('[data-stock-transfer-line]')].map(line=>({
     stock_item_id:Number(line.querySelector('.transfer-stock-item').value),
     quantity_milli:Number(line.querySelector('.transfer-stock-quantity').value)
@@ -2549,14 +2591,32 @@ $("#stock-transfer-form")?.addEventListener('submit',async e=>{
     source_warehouse_id:Number(form.elements.source_warehouse_id.value),
     destination_warehouse_id:Number(form.elements.destination_warehouse_id.value),
     notes:form.elements.notes.value||'',items:lines};
+  if(!company||!payload.transfer_number){
+    toast('شرکت و شماره حواله انتقال را بررسی کنید');return;
+  }
+  if(submit)submit.disabled=true;
+  let pendingScope=null;
   try{
-    const result=await request('/api/commercial/stock-transfers',{method:'POST',body:JSON.stringify(payload)});
+    const key=await stockTransferCreateIdempotencyKey(payload);
+    pendingScope={company,transferNumber:payload.transfer_number};
+    const result=await request('/api/commercial/stock-transfers',{
+      method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)
+    });
+    clearStockTransferCreateIdempotencyKey(payload.company_id,payload.transfer_number);
     $("#stock-transfer-result").textContent='حواله '+result.transfer_number+' قطعی شد؛ '+result.items.length+' قلم ثبت شد.';
     form.elements.transfer_number.value='';form.elements.notes.value='';
     form.querySelectorAll('.transfer-stock-quantity').forEach(input=>input.value='');
     toast('حواله انتقال ثبت شد');
     await loadWarehouses();
-  }catch(err){$("#stock-transfer-result").textContent=err.message;toast(err.message)}
+  }catch(err){
+    $("#stock-transfer-result").textContent=err.message;
+    toast(err.message);
+    if(err.status===409&&pendingScope){
+      clearStockTransferCreateIdempotencyKey(pendingScope.company,pendingScope.transferNumber);
+    }
+  }finally{
+    if(submit)submit.disabled=false;
+  }
 });
 $("#stock-transfer-form [name=company_id]")?.addEventListener('change',e=>loadStockTransferOptions(e.target.value));
 $("#refresh-stock-transfers")?.addEventListener('click',()=>loadStockTransfers());
