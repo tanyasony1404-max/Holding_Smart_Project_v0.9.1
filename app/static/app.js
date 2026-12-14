@@ -1227,17 +1227,101 @@ $("#template-revision-form").addEventListener("submit", async e => {
     if (submit) submit.disabled = false;
   }
 });
-$("#template-form").addEventListener("submit",async e=>{
+const TEMPLATE_CREATE_PENDING_KEYS = "holdingSmart.templateCreate.pending.v1";
+let templateCreatePendingFallback = {};
+
+function readTemplateCreatePending() {
+  let pending = templateCreatePendingFallback;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(TEMPLATE_CREATE_PENDING_KEYS) || "{}");
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+      pending = { ...templateCreatePendingFallback, ...stored };
+    }
+  } catch {}
+  return pending;
+}
+
+async function templateCreateIdempotencyKey(scope, payload) {
+  const canonical = JSON.stringify(payload);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  const fingerprint = Array.from(
+    new Uint8Array(digest),
+    value => value.toString(16).padStart(2, "0")
+  ).join("");
+  const pending = readTemplateCreatePending();
+  const current = pending[scope];
+  if (
+    !current ||
+    current.fingerprint !== fingerprint ||
+    !/^[A-Za-z0-9._~:-]{16,128}$/.test(current.key || "")
+  ) {
+    const randomBytes = new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token = Array.from(
+      randomBytes,
+      value => value.toString(16).padStart(2, "0")
+    ).join("");
+    pending[scope] = {
+      fingerprint,
+      key: "template-create-ui-" + token
+    };
+  }
+  templateCreatePendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_CREATE_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+  return pending[scope].key;
+}
+
+function clearTemplateCreateIdempotencyKey(scope) {
+  const pending = readTemplateCreatePending();
+  delete pending[scope];
+  templateCreatePendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_CREATE_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+}
+
+$("#template-form").addEventListener("submit", async e => {
   e.preventDefault();
-  const data=formData(e.currentTarget);
-  try{
-    const result=await request("/api/templates",{method:"POST",body:JSON.stringify(data)});
-    $("#template-result").textContent="الگو با شناسه "+result.id+" و نسخه ۱ (پیش‌نویس) ثبت شد.";
-    $("#template-contract-form [name=company_id]").value=data.company_id;
-    $("#template-form [name=company_id]").value=data.company_id;
+  const form = e.currentTarget;
+  const submit = form.querySelector('button[type="submit"],button:not([type])');
+  if (submit?.disabled) return;
+  if (submit) submit.disabled = true;
+
+  try {
+    const data = formData(form);
+    const payload = {
+      ...data,
+      company_id: String(data.company_id || "").trim(),
+      code: String(data.code || "").trim(),
+      name: String(data.name || "").trim(),
+      body: String(data.body || "").trim(),
+      category: String(data.category || "عمومی").trim() || "عمومی",
+      scope: data.scope === "personal" ? "personal" : "company"
+    };
+    if (!payload.company_id || !payload.code || !payload.name || !payload.body) {
+      throw new Error("شرکت، کد، نام و متن الگو الزامی است.");
+    }
+    const scope = payload.company_id + ":" + payload.scope + ":" + payload.code;
+    const idempotencyKey = await templateCreateIdempotencyKey(scope, payload);
+    const result = await request("/api/templates", {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(payload)
+    });
+    clearTemplateCreateIdempotencyKey(scope);
+    $("#template-result").textContent =
+      "الگو با شناسه " + result.id + " و نسخه ۱ (پیش‌نویس) ثبت شد.";
+    $("#template-contract-form [name=company_id]").value = data.company_id;
+    $("#template-form [name=company_id]").value = data.company_id;
     await loadTemplates();
     toast("نسخه اول الگوی قرارداد ثبت شد");
-  }catch(err){toast(err.message)}
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (submit) submit.disabled = false;
+  }
 });
 $("#refresh-templates").addEventListener("click",loadTemplates);
 $("#template-category-filter").addEventListener("change",loadTemplates);
