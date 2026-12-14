@@ -210,9 +210,9 @@ def test_postgres_template_revision_replay_is_serialized(monkeypatch):
     suffix = uuid.uuid4().hex[:12]
     company = "pg-template-rev-" + suffix
     password = "TmpPass-" + suffix + "-Aa!"
-    author_email = "author-" + suffix + "@example.test"
-    approver_email = "approver-" + suffix + "@example.test"
-    publisher_email = "publisher-" + suffix + "@example.test"
+    author_email = "author-" + suffix + "@example.com"
+    approver_email = "approver-" + suffix + "@example.com"
+    publisher_email = "publisher-" + suffix + "@example.com"
     create_user_membership(author_email, "Author", password, company, "manager")
     create_user_membership(approver_email, "Approver", password, company, "manager")
     create_user_membership(publisher_email, "Publisher", password, company, "senior_manager")
