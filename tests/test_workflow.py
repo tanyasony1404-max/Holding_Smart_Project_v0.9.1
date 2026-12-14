@@ -1453,7 +1453,7 @@ def test_contract_workflow_ui_scopes_pending_keys_and_requests_to_version():
     assert 'contract_id:id,action:"submit",\n        version_number:versionNumber' in handler
     assert 'contract_id:id,version_number:versionNumber,' in handler
     assert "versionQuery" in handler
-    assert "version_number=+" in handler
+    assert '&version_number="+encodeURIComponent' in handler
     assert 'Keep the same version-scoped key after uncertain network/timeout failures.' in handler
 
 
