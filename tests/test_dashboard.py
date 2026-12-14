@@ -1250,3 +1250,114 @@ def test_purchase_order_issue_form_sends_idempotency_key_and_preserves_uncertain
     assert "if(err.status===409&&pendingScope)" in handler
     assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
     assert 'method:"POST"' in handler
+
+
+
+def test_quotation_submission_idempotency_helper_reuses_fingerprinted_company_rfq_supplier_scope():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the quotation idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const QUOTATION_SUBMISSION_PENDING_KEY=");
+const end = source.indexOf('$("#quotation-form").addEventListener("submit"', start);
+assert.ok(start >= 0 && end > start, "quotation submission idempotency helper was not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const makeApi = () => vm.runInNewContext(
+  helperSource + ";({quotationSubmissionIdempotencyKey,clearQuotationSubmissionIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+const payload = {
+  supplier_id: 7, amount_minor: 250000, currency: "IRR",
+  delivery_days: 4, notes: "پیشنهاد اولیه"
+};
+
+(async()=>{
+  const api = makeApi();
+  const first = await api.quotationSubmissionIdempotencyKey("company-a",51,payload);
+  assert.match(first,/^quotation-ui-[0-9a-f]{48}$/);
+  const replay = await api.quotationSubmissionIdempotencyKey("company-a",51,payload);
+  assert.equal(replay,first,"same RFQ/supplier/payload must reuse the pending key");
+
+  const otherRfq = await api.quotationSubmissionIdempotencyKey("company-a",52,payload);
+  const otherCompany = await api.quotationSubmissionIdempotencyKey("company-b",51,payload);
+  const otherSupplier = await api.quotationSubmissionIdempotencyKey(
+    "company-a",51,{...payload,supplier_id:8}
+  );
+  assert.notEqual(otherRfq,first,"different RFQs must use independent keys");
+  assert.notEqual(otherCompany,first,"different companies must use independent keys");
+  assert.notEqual(otherSupplier,first,"different supplier scopes must use independent keys");
+
+  const afterReload = await makeApi().quotationSubmissionIdempotencyKey("company-a",51,payload);
+  assert.equal(afterReload,first,"uncertain submission key must survive page reload");
+
+  const changedPayload = await api.quotationSubmissionIdempotencyKey(
+    "company-a",51,{...payload,amount_minor:payload.amount_minor+1}
+  );
+  assert.notEqual(changedPayload,first,"changed payload must rotate the pending key");
+
+  api.clearQuotationSubmissionIdempotencyKey("company-a",51,7);
+  const nextAttempt = await api.quotationSubmissionIdempotencyKey("company-a",51,payload);
+  assert.notEqual(nextAttempt,first,"success or definitive conflict must permit a new attempt key");
+  assert.equal(
+    await api.quotationSubmissionIdempotencyKey("company-a",52,payload),otherRfq,
+    "clearing one RFQ must not clear a different RFQ"
+  );
+  assert.equal(
+    await api.quotationSubmissionIdempotencyKey("company-b",51,payload),otherCompany,
+    "clearing one company must not clear another company"
+  );
+  assert.equal(
+    await api.quotationSubmissionIdempotencyKey("company-a",51,{...payload,supplier_id:8}),otherSupplier,
+    "clearing one supplier scope must not clear another supplier scope"
+  );
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_quotation_submission_form_sends_idempotency_key_and_preserves_uncertain_retries():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    form_start = index_html.index('id="quotation-form"')
+    quotation_form = index_html[form_start:index_html.index("</form>", form_start)]
+    assert '<button type="submit" class="primary wide">ثبت پیشنهاد</button>' in quotation_form
+
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    start = script.index('$("#quotation-form").addEventListener("submit"')
+    handler = script[start:script.index('const PURCHASE_ORDER_ITEM_PENDING_KEY=', start)]
+    assert "if(submit?.disabled)return" in handler
+    assert "submit.disabled=true" in handler
+    assert "quotationSubmissionIdempotencyKey(company,rfqId,payload)" in handler
+    assert 'headers:{"Idempotency-Key":key}' in handler
+    assert "clearQuotationSubmissionIdempotencyKey(company,rfqId,supplierId)" in handler
+    assert "if(err.status===409&&pendingScope)" in handler
+    assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
+    assert handler.count("clearQuotationSubmissionIdempotencyKey(") == 2
