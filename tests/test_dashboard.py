@@ -1574,3 +1574,121 @@ def test_purchase_order_create_form_sends_idempotency_key_and_preserves_uncertai
     assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
     assert "award_reason:String(d.award_reason||\"\").trim()" in handler
     assert "const PURCHASE_ORDER_CREATE_PENDING_KEY=" in helper_and_handler
+
+
+
+def test_rfq_transition_idempotency_helper_survives_unavailable_storage_and_clears_one_scope():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the RFQ transition idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf('const RFQ_TRANSITION_PENDING_KEYS=');
+const end = source.indexOf("async function loadRfqs()", start);
+assert.ok(start >= 0 && end > start, "RFQ transition idempotency helpers were not found");
+const helperSource = source.slice(start, end);
+
+let nonce = 0;
+const unavailableStorage = {
+  getItem() { throw new Error("Storage is disabled"); },
+  setItem() { throw new Error("Storage is disabled"); },
+  removeItem() { throw new Error("Storage is disabled"); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const makeApi = storage => vm.runInNewContext(
+  helperSource + ";({rfqTransitionIdempotencyKey,clearRfqTransitionIdempotencyKey})",
+  {crypto,sessionStorage:storage,TextEncoder,Uint8Array}
+);
+
+(async()=>{
+  const fallbackApi = makeApi(unavailableStorage);
+  const closeScope = "close:company-a:21";
+  const cancelScope = "cancel:company-a:21";
+  const otherCompanyScope = "close:company-b:21";
+  const payload = {company_id:"company-a",rfq_id:21};
+
+  const closeFirst = await fallbackApi.rfqTransitionIdempotencyKey(closeScope,payload);
+  assert.match(closeFirst,/^rfq-transition-ui-[0-9a-f]{48}$/);
+  assert.equal(
+    await fallbackApi.rfqTransitionIdempotencyKey(closeScope,payload),
+    closeFirst,
+    "the in-memory fallback must preserve a key when browser storage is unavailable"
+  );
+  const cancelFirst = await fallbackApi.rfqTransitionIdempotencyKey(cancelScope,payload);
+  const otherCompanyFirst = await fallbackApi.rfqTransitionIdempotencyKey(
+    otherCompanyScope,{company_id:"company-b",rfq_id:21}
+  );
+  assert.notEqual(cancelFirst,closeFirst,"close and cancel are separate commands");
+  assert.notEqual(otherCompanyFirst,closeFirst,"company scopes must be independent");
+
+  fallbackApi.clearRfqTransitionIdempotencyKey(closeScope);
+  const newClose = await fallbackApi.rfqTransitionIdempotencyKey(closeScope,payload);
+  assert.notEqual(newClose,closeFirst,"clearing one scope must permit a new command");
+  assert.equal(
+    await fallbackApi.rfqTransitionIdempotencyKey(cancelScope,payload),
+    cancelFirst,
+    "clearing close must preserve cancel pending key"
+  );
+  assert.equal(
+    await fallbackApi.rfqTransitionIdempotencyKey(otherCompanyScope,{company_id:"company-b",rfq_id:21}),
+    otherCompanyFirst,
+    "clearing one company must preserve another company's pending key"
+  );
+
+  const stored = new Map();
+  const storage = {
+    getItem(key) { return stored.has(key) ? stored.get(key) : null; },
+    setItem(key,value) { stored.set(key,String(value)); },
+    removeItem(key) { stored.delete(key); }
+  };
+  const storedApi = makeApi(storage);
+  const storedScope = "close:company-c:31";
+  const storedPayload = {company_id:"company-c",rfq_id:31};
+  const storedKey = await storedApi.rfqTransitionIdempotencyKey(storedScope,storedPayload);
+  const storageKey = "holdingSmart.rfqTransition.pending.v1";
+  const pending = JSON.parse(stored.get(storageKey));
+  pending[storedScope].key = "";
+  stored.set(storageKey,JSON.stringify(pending));
+  const repaired = await storedApi.rfqTransitionIdempotencyKey(storedScope,storedPayload);
+  assert.notEqual(repaired,storedKey,"invalid persisted keys must be regenerated");
+  assert.equal(
+    await makeApi(storage).rfqTransitionIdempotencyKey(storedScope,storedPayload),
+    repaired,
+    "repaired key must persist through page reload"
+  );
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_rfq_transition_ui_clears_definitive_conflict_and_preserves_uncertain_retry():
+    script = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
+        encoding="utf-8"
+    )
+    start = script.index('$("#rfqs-table").addEventListener("click"')
+    end = script.index('$("#rfq-comparison-table").addEventListener("click"', start)
+    handler = script[start:end]
+    assert "rfqTransitionIdempotencyKey(scope,transitionPayload)" in handler
+    assert 'headers:{"Idempotency-Key":idempotencyKey}' in handler
+    assert "clearRfqTransitionIdempotencyKey(scope)" in handler
+    assert "if(err.status===409)clearRfqTransitionIdempotencyKey(scope)" in handler
+    assert "finally{button.disabled=false}" in handler
+    assert 'method:"POST"' in handler

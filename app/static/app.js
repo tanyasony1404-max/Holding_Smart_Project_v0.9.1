@@ -1543,27 +1543,38 @@ async function loadRfqContractOptions(){
 }
 const RFQ_TRANSITION_PENDING_KEYS="holdingSmart.rfqTransition.pending.v1";
 let rfqTransitionPendingFallback={};
+function rfqTransitionPendingStore(){
+  let stored=null;
+  try{
+    const raw=sessionStorage.getItem(RFQ_TRANSITION_PENDING_KEYS);
+    stored=raw?JSON.parse(raw):null;
+  }catch{}
+  if(!stored||typeof stored!=="object"||Array.isArray(stored))stored={};
+  const fallback=rfqTransitionPendingFallback;
+  return {
+    ...(fallback&&typeof fallback==="object"&&!Array.isArray(fallback)?fallback:{}),
+    ...stored
+  };
+}
 async function rfqTransitionIdempotencyKey(scope,payload){
   const canonical=JSON.stringify(payload);
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
   const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
-  let pending={};
-  try{pending=JSON.parse(sessionStorage.getItem(RFQ_TRANSITION_PENDING_KEYS)||"{}")}catch{}
-  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=rfqTransitionPendingFallback;
-  if(!pending[scope]||pending[scope].fingerprint!==fingerprint){
+  const pending=rfqTransitionPendingStore();
+  const current=pending[scope];
+  if(!current||current.fingerprint!==fingerprint||
+     typeof current.key!=="string"||current.key.length<16){
     const bytes=new Uint8Array(24);
     crypto.getRandomValues(bytes);
     const token=Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
     pending[scope]={fingerprint,key:"rfq-transition-ui-"+token};
-    rfqTransitionPendingFallback=pending;
-    try{sessionStorage.setItem(RFQ_TRANSITION_PENDING_KEYS,JSON.stringify(pending))}catch{}
   }
+  rfqTransitionPendingFallback=pending;
+  try{sessionStorage.setItem(RFQ_TRANSITION_PENDING_KEYS,JSON.stringify(pending))}catch{}
   return pending[scope].key;
 }
 function clearRfqTransitionIdempotencyKey(scope){
-  let pending={};
-  try{pending=JSON.parse(sessionStorage.getItem(RFQ_TRANSITION_PENDING_KEYS)||"{}")}catch{}
-  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=rfqTransitionPendingFallback;
+  const pending=rfqTransitionPendingStore();
   delete pending[scope];
   rfqTransitionPendingFallback=pending;
   try{sessionStorage.setItem(RFQ_TRANSITION_PENDING_KEYS,JSON.stringify(pending))}catch{}
@@ -1658,8 +1669,11 @@ $("#rfqs-table").addEventListener("click",async e=>{
     $("#rfq-result").textContent=action==="close"?"استعلام بسته شد.":"استعلام لغو شد.";
     toast("وضعیت استعلام ثبت شد.");
     await loadRfqs();
-  }catch(err){$("#rfq-result").textContent=err.message;toast(err.message)}
-  finally{button.disabled=false}
+  }catch(err){
+    $("#rfq-result").textContent=err.message;
+    toast(err.message);
+    if(err.status===409)clearRfqTransitionIdempotencyKey(scope);
+  }finally{button.disabled=false}
 });
 $("#rfq-comparison-table").addEventListener("click",e=>{
   const button=e.target.closest("[data-quotation-award]");
