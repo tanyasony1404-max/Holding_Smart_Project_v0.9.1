@@ -1128,18 +1128,104 @@ $("#template-governance-actions").addEventListener("click",async e=>{
     await loadTemplates();
   }catch(err){toast(err.message)}
 });
-$("#template-revision-form").addEventListener("submit",async e=>{
+const TEMPLATE_REVISION_PENDING_KEYS = "holdingSmart.templateRevision.pending.v1";
+let templateRevisionPendingFallback = {};
+
+function readTemplateRevisionPending() {
+  let pending = templateRevisionPendingFallback;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(TEMPLATE_REVISION_PENDING_KEYS) || "{}");
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+      pending = { ...templateRevisionPendingFallback, ...stored };
+    }
+  } catch {}
+  return pending;
+}
+
+async function templateRevisionIdempotencyKey(scope, payload) {
+  const canonical = JSON.stringify(payload);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  const fingerprint = Array.from(
+    new Uint8Array(digest),
+    value => value.toString(16).padStart(2, "0")
+  ).join("");
+  const pending = readTemplateRevisionPending();
+  const current = pending[scope];
+  if (
+    !current ||
+    current.fingerprint !== fingerprint ||
+    !/^[A-Za-z0-9._~:-]{16,128}$/.test(current.key || "")
+  ) {
+    const randomBytes = new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token = Array.from(
+      randomBytes,
+      value => value.toString(16).padStart(2, "0")
+    ).join("");
+    pending[scope] = {
+      fingerprint,
+      key: "template-revision-ui-" + token
+    };
+  }
+  templateRevisionPendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_REVISION_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+  return pending[scope].key;
+}
+
+function clearTemplateRevisionIdempotencyKey(scope) {
+  const pending = readTemplateRevisionPending();
+  delete pending[scope];
+  templateRevisionPendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_REVISION_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+}
+
+$("#template-revision-form").addEventListener("submit", async e => {
   e.preventDefault();
-  if(!selectedContractTemplate)return;
-  const data=formData(e.currentTarget);
-  const company=($("#template-form [name=company_id]")?.value||"").trim();
-  try{
-    const version=await request("/api/templates/"+selectedContractTemplate.id+"/revisions?company_id="+encodeURIComponent(company),{method:"POST",body:JSON.stringify(data)});
-    $("#template-governance-status").textContent="نسخه پیش‌نویس "+version.version_number+" ایجاد شد. نسخه منتشرشده قبلی تا انتشار نسخه جدید بدون تغییر باقی می‌ماند.";
-    e.currentTarget.classList.add("hidden");
+  if (!selectedContractTemplate) return;
+  const form = e.currentTarget;
+  const submit = form.querySelector('button[type="submit"],button:not([type])');
+  if (submit?.disabled) return;
+  if (submit) submit.disabled = true;
+
+  try {
+    const data = formData(form);
+    const payload = {
+      name: String(data.name || "").trim(),
+      body: String(data.body || "").trim(),
+      category: String(data.category || "عمومی").trim() || "عمومی"
+    };
+    if (!payload.name || !payload.body) {
+      throw new Error("نام الگو و متن نسخه جدید الزامی است.");
+    }
+    const company = ($("#template-form [name=company_id]")?.value || "").trim();
+    if (!company) throw new Error("شرکت برای ثبت نسخه الگو مشخص نشده است.");
+    const templateId = Number(selectedContractTemplate.id);
+    const scope = company + ":" + String(templateId);
+    const idempotencyKey = await templateRevisionIdempotencyKey(scope, payload);
+    const version = await request(
+      "/api/templates/" + templateId + "/revisions?company_id=" + encodeURIComponent(company),
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(payload)
+      }
+    );
+    clearTemplateRevisionIdempotencyKey(scope);
+    $("#template-governance-status").textContent =
+      "نسخه پیش‌نویس " + version.version_number +
+      " ایجاد شد. نسخه منتشرشده قبلی تا انتشار نسخه جدید بدون تغییر باقی می‌ماند.";
+    form.classList.add("hidden");
     await loadTemplates();
     toast("نسخه جدید الگو ثبت شد");
-  }catch(err){toast(err.message)}
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (submit) submit.disabled = false;
+  }
 });
 $("#template-form").addEventListener("submit",async e=>{
   e.preventDefault();
