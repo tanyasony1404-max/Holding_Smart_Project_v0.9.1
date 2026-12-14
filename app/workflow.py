@@ -287,6 +287,15 @@ class TemplateRevisionCreate(BaseModel):
 
 
 
+class TemplateTransitionCommand(BaseModel):
+    """Stable request fingerprint for a version-scoped template lifecycle action."""
+
+    company_id: str = Field(min_length=1, max_length=80)
+    template_id: int = Field(gt=0)
+    version_number: int = Field(gt=0)
+    action: Literal["submit", "approve", "publish", "retire"]
+
+
 class ContractFromTemplate(ContractMetadata):
     company_id: str = Field(min_length=1, max_length=80)
     contract_number: str = Field(min_length=1, max_length=100)
@@ -327,10 +336,14 @@ def _template_actor_identity(actor: dict | None, fallback: str = "anonymous-deve
     return str(actor["email"]) if actor and actor.get("email") else fallback
 
 
-def _template_for_company(db, template_id: int, company_id: str, *, lock: bool = False):
+def _template_for_company(
+    db, template_id: int, company_id: str, *, lock: bool = False,
+    include_inactive: bool = False,
+):
+    active_filter = "" if include_inactive else " AND active=1"
     return db.execute(
-        "SELECT * FROM contract_templates WHERE id=? AND company_id=? AND active=1" +
-        (" FOR UPDATE" if lock and is_postgres() else ""),
+        "SELECT * FROM contract_templates WHERE id=? AND company_id=?" +
+        active_filter + (" FOR UPDATE" if lock and is_postgres() else ""),
         (template_id, company_id),
     ).fetchone()
 
@@ -715,71 +728,180 @@ def list_template_versions(
         return [dict(row) for row in rows]
 
 
+
+def _claim_template_transition(
+    db,
+    *,
+    company_id: str,
+    actor: dict | None,
+    template_id: int,
+    version_number: int,
+    action: Literal["submit", "approve", "publish", "retire"],
+    key: str | None,
+):
+    command = TemplateTransitionCommand(
+        company_id=company_id,
+        template_id=template_id,
+        version_number=version_number,
+        action=action,
+    )
+    return _claim_idempotency(
+        db,
+        company_id=company_id,
+        actor=actor,
+        operation=f"templates.transition.{action}:{template_id}",
+        key=key,
+        payload=command,
+    )
+
+
+def _complete_template_transition(
+    db,
+    *,
+    company_id: str,
+    actor: dict | None,
+    template_id: int,
+    action: Literal["submit", "approve", "publish", "retire"],
+    key: str | None,
+    body,
+):
+    _complete_idempotency(
+        db,
+        company_id=company_id,
+        actor=actor,
+        operation=f"templates.transition.{action}:{template_id}",
+        key=key,
+        status_code=200,
+        body=body,
+    )
+
+
+def _template_transition_replay_response(replay):
+    if replay is None:
+        return None
+    return JSONResponse(
+        status_code=replay.status_code,
+        content=replay.body,
+        headers={"Idempotency-Replayed": "true"},
+    )
+
+
 @router.post("/templates/{template_id}/submit")
 def submit_template_for_review(
     template_id: int,
     company_id: str = Query(min_length=1, max_length=80),
+    version_number: int | None = Query(default=None, ge=1),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
-        template = _template_for_company(db, template_id, company_id, lock=True)
+        template = _template_for_company(
+            db, template_id, company_id, lock=True, include_inactive=True
+        )
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
         _template_owner_required(template, actor)
         if template["scope"] != "company":
             raise HTTPException(409, "الگوی شخصی برای استفاده مالک منتشر می‌شود و مسیر تأیید شرکتی ندارد")
+        if idempotency_key is not None and version_number is None:
+            raise HTTPException(422, "برای درخواست قابل‌بازیابی، شماره نسخه الزامی است")
+        target_version = int(version_number or template["current_version"])
         version = db.execute(
-            "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
-            (template_id,template["current_version"]),
+            """SELECT * FROM contract_template_versions
+               WHERE company_id=? AND template_id=? AND version_number=?""",
+            (company_id, template_id, target_version),
         ).fetchone()
-        if version is None or version["status"] != "DRAFT":
+        if version is None:
+            raise HTTPException(404, "نسخه الگو یافت نشد")
+        replay = _claim_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            version_number=target_version, action="submit", key=idempotency_key,
+        )
+        replay_response = _template_transition_replay_response(replay)
+        if replay_response is not None:
+            return replay_response
+        if template["active"] != 1:
+            raise HTTPException(409, "الگوی غیرفعال قابل ارسال برای بررسی نیست")
+        if target_version != int(template["current_version"]):
+            raise HTTPException(409, "فقط نسخه جاری الگو قابل ارسال برای بررسی است")
+        if version["status"] != "DRAFT":
             raise HTTPException(409, "فقط نسخه پیش‌نویس قابل ارسال برای بررسی است")
         submitted_by = _template_actor_identity(actor, "development-specialist")
         db.execute(
             """UPDATE contract_template_versions
                SET status='REVIEW',submitted_by=?,submitted_at=CURRENT_TIMESTAMP
-               WHERE template_id=? AND version_number=?""",
-            (submitted_by,template_id,template["current_version"]),
+               WHERE company_id=? AND template_id=? AND version_number=? AND status='DRAFT'""",
+            (submitted_by,company_id,template_id,target_version),
         )
         write_audit(
             db, company_id=company_id, actor=actor,
             entity_type="contract_template", entity_id=template_id,
-            action="template.submitted", version_number=template["current_version"],
+            action="template.submitted", version_number=target_version,
             details={"scope":template["scope"],"status":"REVIEW"},
         )
-        return dict(_template_with_status(db,template_id))
+        result = dict(_template_with_status(db,template_id))
+        _complete_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            action="submit", key=idempotency_key, body=result,
+        )
+        return result
 
 
 @router.post("/templates/{template_id}/approve")
 def approve_template_version(
     template_id: int,
     company_id: str = Query(min_length=1, max_length=80),
+    version_number: int | None = Query(default=None, ge=1),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "manager")
-        template = _template_for_company(db, template_id, company_id, lock=True)
+        template = _template_for_company(
+            db, template_id, company_id, lock=True, include_inactive=True
+        )
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
         if template["scope"] != "company":
             raise HTTPException(409, "نسخه شخصی نیازمند تأیید مدیر شرکت نیست")
+        if idempotency_key is not None and version_number is None:
+            raise HTTPException(422, "برای درخواست قابل‌بازیابی، شماره نسخه الزامی است")
+        target_version = int(version_number or template["current_version"])
         version = db.execute(
-            "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
-            (template_id,template["current_version"]),
+            """SELECT * FROM contract_template_versions
+               WHERE company_id=? AND template_id=? AND version_number=?""",
+            (company_id,template_id,target_version),
         ).fetchone()
-        if version is None or version["status"] != "REVIEW":
-            raise HTTPException(409, "فقط نسخه در حال بررسی قابل تأیید است")
+        if version is None:
+            raise HTTPException(404, "نسخه الگو یافت نشد")
         approved_by = _template_actor_identity(actor, "development-manager")
         if actor is not None and approved_by == version["created_by"]:
             raise HTTPException(403, "ایجادکننده نسخه مجاز به تأیید همان نسخه نیست")
+        replay = _claim_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            version_number=target_version, action="approve", key=idempotency_key,
+        )
+        replay_response = _template_transition_replay_response(replay)
+        if replay_response is not None:
+            return replay_response
+        if template["active"] != 1:
+            raise HTTPException(409, "الگوی غیرفعال قابل تأیید نیست")
+        if target_version != int(template["current_version"]):
+            raise HTTPException(409, "فقط نسخه جاری الگو قابل تأیید است")
+        if version["status"] != "REVIEW":
+            raise HTTPException(409, "فقط نسخه در حال بررسی قابل تأیید است")
         db.execute(
             """UPDATE contract_template_versions
                SET status='APPROVED',approved_by=?,approved_at=CURRENT_TIMESTAMP
-               WHERE template_id=? AND version_number=?""",
-            (approved_by,template_id,template["current_version"]),
+               WHERE company_id=? AND template_id=? AND version_number=? AND status='REVIEW'""",
+            (approved_by,company_id,template_id,target_version),
         )
         db.execute(
             "UPDATE contract_templates SET approved_by=? WHERE id=? AND company_id=?",
@@ -788,93 +910,148 @@ def approve_template_version(
         write_audit(
             db, company_id=company_id, actor=actor,
             entity_type="contract_template", entity_id=template_id,
-            action="template.approved", version_number=template["current_version"],
+            action="template.approved", version_number=target_version,
             details={"status":"APPROVED"},
         )
-        return dict(_template_with_status(db,template_id))
+        result = dict(_template_with_status(db,template_id))
+        _complete_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            action="approve", key=idempotency_key, body=result,
+        )
+        return result
 
 
 @router.post("/templates/{template_id}/publish")
 def publish_template_version(
     template_id: int,
     company_id: str = Query(min_length=1, max_length=80),
+    version_number: int | None = Query(default=None, ge=1),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         # Establish the tenant RLS context before reading the template row.
         authorize_company(db, actor, company_id, "user")
-        template = _template_for_company(db, template_id, company_id, lock=True)
+        template = _template_for_company(
+            db, template_id, company_id, lock=True, include_inactive=True
+        )
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
+        if idempotency_key is not None and version_number is None:
+            raise HTTPException(422, "برای درخواست قابل‌بازیابی، شماره نسخه الزامی است")
+        target_version = int(version_number or template["current_version"])
+        version = db.execute(
+            """SELECT * FROM contract_template_versions
+               WHERE company_id=? AND template_id=? AND version_number=?""",
+            (company_id,template_id,target_version),
+        ).fetchone()
+        if version is None:
+            raise HTTPException(404, "نسخه الگو یافت نشد")
         if template["scope"] == "personal":
             authorize_company(db, actor, company_id, "specialist")
             _template_owner_required(template, actor)
-            version = db.execute(
-                "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
-                (template_id,template["current_version"]),
-            ).fetchone()
-            if version is None or version["status"] != "DRAFT":
-                raise HTTPException(409, "فقط پیش‌نویس شخصی قابل انتشار است")
             publisher = _template_actor_identity(actor, "development-personal-owner")
-            new_status = "PUBLISHED"
             official = 0
         else:
             authorize_company(db, actor, company_id, "senior_manager")
-            version = db.execute(
-                "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
-                (template_id,template["current_version"]),
-            ).fetchone()
-            if version is None or version["status"] != "APPROVED":
-                raise HTTPException(409, "انتشار قالب شرکتی فقط پس از تأیید مدیر مجاز است")
             publisher = _template_actor_identity(actor, "development-senior-manager")
             if publisher == version["created_by"] or publisher == version["approved_by"]:
                 raise HTTPException(403, "انتشار باید توسط مدیر ارشد مستقل از ایجادکننده و تأییدکننده انجام شود")
-            new_status = "PUBLISHED"
             official = 1
+        replay = _claim_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            version_number=target_version, action="publish", key=idempotency_key,
+        )
+        replay_response = _template_transition_replay_response(replay)
+        if replay_response is not None:
+            return replay_response
+        if template["active"] != 1:
+            raise HTTPException(409, "الگوی غیرفعال قابل انتشار نیست")
+        if target_version != int(template["current_version"]):
+            raise HTTPException(409, "فقط نسخه جاری الگو قابل انتشار است")
+        if version["status"] == "DRAFT" and template["scope"] == "personal":
+            new_status = "PUBLISHED"
+        elif version["status"] == "APPROVED" and template["scope"] == "company":
+            new_status = "PUBLISHED"
+        elif template["scope"] == "personal":
+            raise HTTPException(409, "فقط پیش‌نویس شخصی قابل انتشار است")
+        else:
+            raise HTTPException(409, "انتشار قالب شرکتی فقط پس از تأیید مدیر مجاز است")
         db.execute(
             """UPDATE contract_template_versions
                SET status='RETIRED'
                WHERE template_id=? AND company_id=? AND status='PUBLISHED'
                  AND version_number<>?""",
-            (template_id,company_id,template["current_version"]),
+            (template_id,company_id,target_version),
         )
         db.execute(
             """UPDATE contract_template_versions
                SET status=?,published_by=?,published_at=CURRENT_TIMESTAMP
                WHERE template_id=? AND company_id=? AND version_number=?""",
-            (new_status,publisher,template_id,company_id,template["current_version"]),
+            (new_status,publisher,template_id,company_id,target_version),
         )
         db.execute(
             """UPDATE contract_templates
-               SET published_version=current_version,is_official=?,published_by=?
+               SET published_version=?,is_official=?,published_by=?
                WHERE id=? AND company_id=?""",
-            (official,publisher,template_id,company_id),
+            (target_version,official,publisher,template_id,company_id),
         )
         write_audit(
             db, company_id=company_id, actor=actor,
             entity_type="contract_template", entity_id=template_id,
-            action="template.published", version_number=template["current_version"],
+            action="template.published", version_number=target_version,
             details={"scope":template["scope"],"official":bool(official)},
         )
-        return dict(_template_with_status(db,template_id))
+        result = dict(_template_with_status(db,template_id))
+        _complete_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            action="publish", key=idempotency_key, body=result,
+        )
+        return result
 
 
 @router.post("/templates/{template_id}/retire")
 def retire_template(
     template_id: int,
     company_id: str = Query(min_length=1, max_length=80),
+    version_number: int | None = Query(default=None, ge=1),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        # Bind RLS context before reading or updating the tenant template.
         authorize_company(db, actor, company_id, "senior_manager")
-        template = _template_for_company(db, template_id, company_id, lock=True)
+        template = _template_for_company(
+            db, template_id, company_id, lock=True, include_inactive=True
+        )
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
+        if idempotency_key is not None and version_number is None:
+            raise HTTPException(422, "برای درخواست قابل‌بازیابی، شماره نسخه الزامی است")
+        target_version = int(version_number or template["current_version"])
+        version = db.execute(
+            """SELECT * FROM contract_template_versions
+               WHERE company_id=? AND template_id=? AND version_number=?""",
+            (company_id,template_id,target_version),
+        ).fetchone()
+        if version is None:
+            raise HTTPException(404, "نسخه الگو یافت نشد")
+        replay = _claim_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            version_number=target_version, action="retire", key=idempotency_key,
+        )
+        replay_response = _template_transition_replay_response(replay)
+        if replay_response is not None:
+            return replay_response
         if template["active"] != 1:
             raise HTTPException(409, "الگو قبلاً از چرخه فعال خارج شده است")
+        if target_version != int(template["current_version"]):
+            raise HTTPException(409, "برای خروج الگو از چرخه فعال، نسخه جاری را مشخص کنید")
         db.execute(
             """UPDATE contract_template_versions
                SET status='RETIRED'
@@ -891,10 +1068,15 @@ def retire_template(
         write_audit(
             db, company_id=company_id, actor=actor,
             entity_type="contract_template", entity_id=template_id,
-            action="template.retired", version_number=template["current_version"],
+            action="template.retired", version_number=target_version,
             details={"scope":template["scope"]},
         )
-        return {"template_id":template_id,"active":False,"retired":True}
+        result = {"template_id":template_id,"active":False,"retired":True}
+        _complete_template_transition(
+            db, company_id=company_id, actor=actor, template_id=template_id,
+            action="retire", key=idempotency_key, body=result,
+        )
+        return result
 
 
 @router.post("/templates/{template_id}/contracts", status_code=201)
