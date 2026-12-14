@@ -272,6 +272,7 @@ def change_contract_status(
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
     ),
+    expected_current_version: int | None = Query(default=None, ge=1),
 ):
     with connect() as db:
         # Serialize SQLite archive/version transitions; PostgreSQL uses SELECT FOR UPDATE below.
@@ -298,6 +299,16 @@ def change_contract_status(
         )
 
         if target == "archived":
+            # The readiness panel and the write must refer to the same immutable version.
+            # Reject a stale precondition before claiming the idempotency key.
+            if (
+                expected_current_version is not None
+                and expected_current_version != int(row["current_version"])
+            ):
+                raise HTTPException(
+                    409,
+                    "نسخه قرارداد از زمان بررسی آمادگی بایگانی تغییر کرده است؛ شرایط را دوباره بررسی کنید",
+                )
             operation = "contracts.archive"
             fingerprint = ContractArchiveIdempotency(
                 company_id=company_id,

@@ -156,19 +156,79 @@ def test_archive_is_blocked_until_current_version_approved_and_signature_reviewe
         assert unchanged["approved_version"] == unchanged["current_version"]
         assert unchanged["archive_status"] == "active"
 
-        archived = client.post(f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a")
-        assert archived.status_code == 200
+        archive_key = "contract-archive-version-precondition-0001"
+        archive_url = (
+            f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a"
+        )
+        stale_readiness = client.post(
+            archive_url + "&expected_current_version=2",
+            headers={"Idempotency-Key": archive_key},
+        )
+        assert stale_readiness.status_code == 409
+        with connect() as db:
+            assert db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id='company-a' AND actor_id=0
+                     AND operation='contracts.archive' AND idempotency_key=?""",
+                (archive_key,),
+            ).fetchone()["n"] == 0
+
+        expected_version = item["current_version"]
+        archived_url = archive_url + f"&expected_current_version={expected_version}"
+        archived = client.post(
+            archived_url,
+            headers={"Idempotency-Key": archive_key},
+        )
+        assert archived.status_code == 200, archived.text
         assert archived.json()["status"] == "approved"
         assert archived.json()["archive_status"] == "archived"
         assert archived.json()["archived_at"]
         assert archived.json()["archived_by"] == "development-archive"
+
+        # A retry after the committed archive returns the original body.
+        replayed_archive = client.post(
+            archived_url,
+            headers={"Idempotency-Key": archive_key},
+        )
+        assert replayed_archive.status_code == 200, replayed_archive.text
+        assert replayed_archive.headers.get("idempotency-replayed") == "true"
+        assert replayed_archive.json() == archived.json()
+
+        with connect() as db:
+            assert db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id='company-a' AND actor_id=0
+                     AND operation='contracts.archive' AND idempotency_key=?""",
+                (archive_key,),
+            ).fetchone()["n"] == 1
+            assert db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id='company-a' AND entity_type='contract'
+                     AND entity_id=? AND action='contract.archived'""",
+                (str(item["id"]),),
+            ).fetchone()["n"] == 1
+
         assert client.get("/api/contracts?company_id=company-a&status=archived").json()[0]["id"] == item["id"]
         assert client.get("/api/contracts?company_id=company-a&archive_status=archived").json()[0]["id"] == item["id"]
         assert client.get("/api/contracts?company_id=company-a&archive_status=active").json() == []
-        duplicate_archive = client.post(f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a")
+        duplicate_archive = client.post(archive_url)
         assert duplicate_archive.status_code == 409
         post_archive_transition = client.post(f"/api/contracts/{item['id']}/transition?target=review&company_id=company-a")
         assert post_archive_transition.status_code == 409
+
+
+def test_archive_readiness_ui_sends_the_version_precondition():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "static" / "app.js"
+    ).read_text(encoding="utf-8")
+    start = source.index('$("#archive-contract-from-readiness").addEventListener("click",async e=>{')
+    end = source.index('$("#contract-signatures-table").addEventListener("click",e=>{', start)
+    handler = source[start:end]
+    assert 'expected_current_version="+encodeURIComponent(String(readiness.current_version))' in handler
+    assert 'current_version:Number(readiness.current_version)' in handler
+    assert 'headers:{"Idempotency-Key":archiveKey}' in handler
 
 
 def test_duplicate_contract_number_within_company_is_rejected():

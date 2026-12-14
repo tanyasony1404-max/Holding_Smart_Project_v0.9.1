@@ -2116,13 +2116,65 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         assert preserved[1] == preserved[2]
         assert preserved[3] == "active"
 
-        archived = client.post(
-            f"/api/contracts/{contract_id}/transition?company_id={company}&target=archived",
-            headers=tokens["author"],
+        # Archive only the exact version whose approvals/signature evidence were checked.
+        archive_key = "pg-contract-archive-version-pinned-" + suffix
+        archive_base_url = (
+            f"/api/contracts/{contract_id}/transition"
+            f"?company_id={company}&target=archived"
         )
-        assert archived.status_code == 200, archived.text
-        assert archived.json()["archive_status"] == "archived"
+        expected_version = int(contract.json()["current_version"])
+        stale_precondition = client.post(
+            archive_base_url + f"&expected_current_version={expected_version + 1}",
+            headers={**tokens["author"], "Idempotency-Key": archive_key},
+        )
+        assert stale_precondition.status_code == 409, stale_precondition.text
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            assert admin.execute(
+                """SELECT COUNT(*) FROM api_idempotency_records
+                   WHERE company_id=%s AND operation='contracts.archive'
+                     AND idempotency_key=%s""",
+                (company, archive_key),
+            ).fetchone()[0] == 0
+
+        archive_url = archive_base_url + f"&expected_current_version={expected_version}"
+        archive_headers = {**tokens["author"], "Idempotency-Key": archive_key}
+        archive_barrier = Barrier(2)
+
+        def archive_current_version():
+            archive_barrier.wait(timeout=10)
+            return client.post(archive_url, headers=archive_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            archive_futures = [
+                executor.submit(archive_current_version),
+                executor.submit(archive_current_version),
+            ]
+            archive_responses = [future.result(timeout=30) for future in archive_futures]
+
+        assert [response.status_code for response in archive_responses] == [200, 200], [
+            response.text for response in archive_responses
+        ]
+        assert archive_responses[0].json() == archive_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in archive_responses
+        ) == 1
+        assert archive_responses[0].json()["archive_status"] == "archived"
         assert independent_review.json()["last_reviewed_by"] == accounts["legal"][0]
+
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            assert admin.execute(
+                """SELECT COUNT(*) FROM api_idempotency_records
+                   WHERE company_id=%s AND operation='contracts.archive'
+                     AND idempotency_key=%s""",
+                (company, archive_key),
+            ).fetchone()[0] == 1
+            assert admin.execute(
+                """SELECT COUNT(*) FROM audit_events
+                   WHERE company_id=%s AND entity_type='contract'
+                     AND entity_id=%s AND action='contract.archived'""",
+                (company, str(contract_id)),
+            ).fetchone()[0] == 1
 
         listed = client.get(
             f"/api/contracts/{contract_id}/signatures?company_id={company}",
