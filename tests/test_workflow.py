@@ -953,11 +953,6 @@ def test_template_creation_replays_exact_response_and_commits_side_effects_once(
             "scope": "company",
         }
         key = "template-create-replay-key-2026-0001"
-        first = client.post(
-            "/api/templates", headers={"Idempotency-Key": key}, json=payload
-        )
-        assert first.status_code == 201, first.text
-
         first_payload = {**payload, "category": "خدمات  پشتیبانی"}
         first = client.post(
             "/api/templates", headers={"Idempotency-Key": key}, json=first_payload
