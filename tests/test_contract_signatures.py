@@ -610,9 +610,11 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
         )
         assert review_mismatch.status_code == 409, review_mismatch.text
 
+        archive_version = int(contract["current_version"])
         archive_url = (
             f"/api/contracts/{contract['id']}/transition"
             f"?target=archived&company_id={company}"
+            f"&expected_current_version={archive_version}"
         )
         archive_headers = {
             **reviewer_headers,
