@@ -1311,3 +1311,176 @@ def test_inactive_template_lifecycle_legacy_requests_keep_not_found_behavior():
                 response.status_code,
                 response.text,
             )
+
+
+def test_contract_submit_and_rejection_replay_after_newer_contract_version():
+    company_id = "contract-version-pinned-replay"
+    with TestClient(app) as client:
+        created = client.post("/api/contracts", json={
+            "company_id": company_id,
+            "contract_number": "VERSION-PINNED-001",
+            "title": "قرارداد نسخه‌محور",
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        submit_key = "contract-submit-version-pinned-0001"
+        submit_url = (
+            f"/api/contracts/{contract_id}/submit"
+            f"?company_id={company_id}&version_number=1"
+        )
+        submitted = client.post(
+            submit_url, headers={"Idempotency-Key": submit_key}
+        )
+        assert submitted.status_code == 200, submitted.text
+        assert submitted.json()["version"] == 1
+        assert submitted.json()["status"] == "review"
+
+        approval_key = "contract-approval-version-pinned-0001"
+        approval_url = (
+            f"/api/contracts/{contract_id}/approvals"
+            f"?company_id={company_id}&version_number=1"
+        )
+        rejected_payload = {
+            "stage": "legal",
+            "approver_id": "legal-reviewer-v1",
+            "decision": "rejected",
+            "comment": "رد نسخه اول با ذکر ایرادهای حقوقی",
+        }
+        rejected = client.post(
+            approval_url,
+            headers={"Idempotency-Key": approval_key},
+            json=rejected_payload,
+        )
+        assert rejected.status_code == 200, rejected.text
+        assert rejected.json() == {
+            "status": "draft",
+            "decision": "rejected",
+            "stage": "legal",
+        }
+
+        # Rejection allows the author to create a new immutable version.
+        version_url = f"/api/contracts/{contract_id}/versions?company_id={company_id}"
+        new_version = client.post(
+            version_url,
+            headers={"Idempotency-Key": "contract-version-pinned-create-0002"},
+            json={
+                "title": "قرارداد پس از اصلاح",
+                "body": "متن اصلاح‌شده پس از رد نسخه اول",
+                "created_by": "contract-author",
+            },
+        )
+        assert new_version.status_code == 201, new_version.text
+        assert new_version.json()["version_number"] == 2
+
+        # Exact response recovery for old immutable version 1 must survive
+        # the contract current_version/status moving to version 2 / DRAFT.
+        submit_replay = client.post(
+            submit_url, headers={"Idempotency-Key": submit_key}
+        )
+        assert submit_replay.status_code == 200, submit_replay.text
+        assert submit_replay.headers.get("idempotency-replayed") == "true"
+        assert submit_replay.json() == submitted.json()
+
+        rejection_replay = client.post(
+            approval_url,
+            headers={"Idempotency-Key": approval_key},
+            json=rejected_payload,
+        )
+        assert rejection_replay.status_code == 200, rejection_replay.text
+        assert rejection_replay.headers.get("idempotency-replayed") == "true"
+        assert rejection_replay.json() == rejected.json()
+
+        # Reusing either key for version 2 is a fingerprint conflict. A fresh
+        # version-2 submission key creates a new, independent command.
+        for endpoint, key, payload in (
+            (submit_url, submit_key, None),
+            (approval_url, approval_key, rejected_payload),
+        ):
+            target = endpoint.replace("version_number=1", "version_number=2")
+            response = client.post(
+                target,
+                headers={"Idempotency-Key": key},
+                json=payload,
+            )
+            assert response.status_code == 409, response.text
+
+        submit_v2 = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company_id}&version_number=2",
+            headers={"Idempotency-Key": "contract-submit-version-pinned-0002"},
+        )
+        assert submit_v2.status_code == 200, submit_v2.text
+        assert submit_v2.json()["version"] == 2
+
+        with connect() as db:
+            approvals = db.execute(
+                """SELECT version_number,stage,decision FROM contract_approvals
+                   WHERE contract_id=? ORDER BY version_number,stage""",
+                (contract_id,),
+            ).fetchall()
+            submit_events = db.execute(
+                """SELECT version_number FROM audit_events
+                   WHERE company_id=? AND entity_type='contract'
+                     AND entity_id=? AND action='contract.submitted'
+                   ORDER BY id""",
+                (company_id, str(contract_id)),
+            ).fetchall()
+            approval_events = db.execute(
+                """SELECT version_number FROM audit_events
+                   WHERE company_id=? AND entity_type='contract'
+                     AND entity_id=? AND action='contract.approval_recorded'""",
+                (company_id, str(contract_id)),
+            ).fetchall()
+        assert [(row["version_number"], row["stage"], row["decision"]) for row in approvals] == [
+            (1, "legal", "rejected")
+        ]
+        assert [row["version_number"] for row in submit_events] == [1, 2]
+        assert [row["version_number"] for row in approval_events] == [1]
+
+
+def test_contract_workflow_ui_scopes_pending_keys_and_requests_to_version():
+    from pathlib import Path
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "static" / "app.js"
+    ).read_text(encoding="utf-8")
+    start = source.index('$("#contract-workflow-form").addEventListener("submit",async e=>{')
+    end = source.index("const SUPPLIER_CREATE_PENDING_KEY", start)
+    handler = source[start:end]
+    assert 'const versionNumber=Number(contract?.current_version);' in handler
+    assert 'const versionQuery=companyQuery+"&version_number="+encodeURIComponent(String(versionNumber));' in handler
+    assert 'const scope="submit:"+companyId+":"+id+":"+versionNumber;' in handler
+    assert 'const scope="approval:"+companyId+":"+id+":"+versionNumber+":"+data.stage;' in handler
+    assert 'contract_id:id,action:"submit",\n        version_number:versionNumber' in handler
+    assert 'contract_id:id,version_number:versionNumber,' in handler
+    assert "versionQuery" in handler
+    assert "version_number=+" in handler
+    assert 'Keep the same version-scoped key after uncertain network/timeout failures.' in handler
+
+
+def test_contract_submission_and_approval_legacy_calls_still_target_current_version():
+    company_id = "contract-version-pinned-legacy"
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": company_id,
+            "contract_number": "VERSION-PINNED-LEGACY",
+            "title": "سازگاری API قدیمی",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company_id}"
+        )
+        assert submitted.status_code == 200, submitted.text
+        assert submitted.json()["version"] == 1
+
+        approved = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company_id}",
+            json={
+                "stage": "legal",
+                "approver_id": "legacy-legal",
+                "decision": "approved",
+                "comment": "درخواست قدیمی بدون پارامتر نسخه",
+            },
+        )
+        assert approved.status_code == 200, approved.text
