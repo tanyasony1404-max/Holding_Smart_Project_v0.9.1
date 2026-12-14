@@ -1264,6 +1264,7 @@ def add_version(
 def submit_for_approval(
     contract_id: int,
     company_id: str = Query(min_length=1, max_length=80),
+    version_number: int | None = Query(default=None, ge=1),
     actor: dict | None = Depends(current_actor_optional),
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
@@ -1279,10 +1280,19 @@ def submit_for_approval(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
+
+        target_version = int(version_number or row["current_version"])
+        version_row = db.execute(
+            "SELECT version_number FROM contract_versions WHERE contract_id=? AND version_number=?",
+            (contract_id, target_version),
+        ).fetchone()
+        if version_row is None:
+            raise HTTPException(404, "نسخه قرارداد یافت نشد")
+
         operation = "contracts.submit_for_approval"
         fingerprint = ContractSubmitIdempotency(
             company_id=company_id, contract_id=contract_id,
-            version_number=int(row["current_version"]),
+            version_number=target_version,
         )
         replay = _claim_idempotency(
             db, company_id=company_id, actor=actor, operation=operation,
@@ -1293,21 +1303,25 @@ def submit_for_approval(
                 status_code=replay.status_code, content=replay.body,
                 headers={"Idempotency-Replayed": "true"},
             )
+        if target_version != int(row["current_version"]):
+            raise HTTPException(409, "فقط نسخه جاری قرارداد قابل ارسال برای تأیید است")
         if row["status"] != "draft":
             raise HTTPException(409, "فقط پیش‌نویس قابل ارسال برای تأیید است")
         rejected = db.execute(
             "SELECT 1 FROM contract_approvals WHERE contract_id=? AND version_number=? AND decision='rejected'",
-            (contract_id, row["current_version"]),
+            (contract_id, target_version),
         ).fetchone()
         if rejected:
             raise HTTPException(409, "پس از رد قرارداد، برای ارسال مجدد باید نسخه جدید ایجاد شود")
         db.execute("UPDATE contracts SET status='review' WHERE id=?", (contract_id,))
-        write_audit(db, company_id=row["company_id"], actor=actor,
-                    entity_type="contract", entity_id=contract_id,
-                    action="contract.submitted", version_number=row["current_version"],
-                    details={"status": "review"})
+        write_audit(
+            db, company_id=row["company_id"], actor=actor,
+            entity_type="contract", entity_id=contract_id,
+            action="contract.submitted", version_number=target_version,
+            details={"status": "review"},
+        )
         result = {
-            "contract_id": contract_id, "version": row["current_version"],
+            "contract_id": contract_id, "version": target_version,
             "required_stages": list(APPROVAL_STAGES), "status": "review",
         }
         _complete_idempotency(
@@ -1322,6 +1336,7 @@ def record_approval(
     contract_id: int,
     payload: ApprovalDecision,
     company_id: str = Query(min_length=1, max_length=80),
+    version_number: int | None = Query(default=None, ge=1),
     actor: dict | None = Depends(current_actor_optional),
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
@@ -1340,12 +1355,19 @@ def record_approval(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "قرارداد یافت نشد")
-        version = int(row["current_version"])
+
+        target_version = int(version_number or row["current_version"])
+        version_row = db.execute(
+            "SELECT created_by FROM contract_versions WHERE contract_id=? AND version_number=?",
+            (contract_id, target_version),
+        ).fetchone()
+        if version_row is None:
+            raise HTTPException(404, "نسخه قرارداد یافت نشد")
         approver_identity = actor["email"] if actor else payload.approver_id
         operation = "contracts.approval.record"
         fingerprint = ContractApprovalIdempotency(
             company_id=company_id, contract_id=contract_id,
-            version_number=version, stage=payload.stage,
+            version_number=target_version, stage=payload.stage,
             approver_id=approver_identity, decision=payload.decision,
             comment=payload.comment,
         )
@@ -1358,15 +1380,13 @@ def record_approval(
                 status_code=replay.status_code, content=replay.body,
                 headers={"Idempotency-Replayed": "true"},
             )
+        if target_version != int(row["current_version"]):
+            raise HTTPException(409, "فقط نسخه جاری قرارداد قابل تأیید است")
         if row["status"] != "review":
             raise HTTPException(409, "قرارداد در وضعیت بررسی نیست")
-        version_row = db.execute(
-            "SELECT created_by FROM contract_versions WHERE contract_id=? AND version_number=?",
-            (contract_id, version),
-        ).fetchone()
         prior = db.execute(
             "SELECT stage,decision,approver_id FROM contract_approvals WHERE contract_id=? AND version_number=?",
-            (contract_id, version),
+            (contract_id, target_version),
         ).fetchall()
         decisions = {item["stage"]: item["decision"] for item in prior}
         if actor is not None:
@@ -1380,12 +1400,14 @@ def record_approval(
         db.execute(
             """INSERT INTO contract_approvals(contract_id,version_number,stage,approver_id,decision,comment)
                VALUES(?,?,?,?,?,?)""",
-            (contract_id, version, payload.stage, approver_identity, payload.decision, payload.comment),
+            (contract_id, target_version, payload.stage, approver_identity, payload.decision, payload.comment),
         )
-        write_audit(db, company_id=row["company_id"], actor=actor,
-                    entity_type="contract", entity_id=contract_id,
-                    action="contract.approval_recorded", version_number=version,
-                    details={"stage": payload.stage, "decision": payload.decision})
+        write_audit(
+            db, company_id=row["company_id"], actor=actor,
+            entity_type="contract", entity_id=contract_id,
+            action="contract.approval_recorded", version_number=target_version,
+            details={"stage": payload.stage, "decision": payload.decision},
+        )
         if payload.decision == "rejected":
             db.execute("UPDATE contracts SET status='draft',approved_version=NULL WHERE id=?", (contract_id,))
             result = {"status": "draft", "decision": "rejected", "stage": payload.stage}
@@ -1394,9 +1416,9 @@ def record_approval(
             if all(decisions.get(stage) == "approved" for stage in APPROVAL_STAGES):
                 db.execute(
                     "UPDATE contracts SET status='approved',approved_version=? WHERE id=?",
-                    (version, contract_id),
+                    (target_version, contract_id),
                 )
-                result = {"status": "approved", "approved_version": version}
+                result = {"status": "approved", "approved_version": target_version}
             else:
                 next_stage = next(
                     stage for stage in APPROVAL_STAGES if stage not in decisions
