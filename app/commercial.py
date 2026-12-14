@@ -1703,6 +1703,16 @@ class StockUnitCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     dimension: str = Field(pattern=r"^(count|mass|volume|length|area|time|other)$")
 
+    @field_validator("company_id", "code", "name", mode="before")
+    @classmethod
+    def normalize_text(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("code")
+    @classmethod
+    def normalize_code(cls, value: str) -> str:
+        return value.upper()
+
 
 class StockItemCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
@@ -1776,14 +1786,35 @@ class PurchaseReturnCreate(BaseModel):
 
 
 @router.post("/stock-units", status_code=201)
-def create_stock_unit(payload: StockUnitCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_stock_unit(
+    payload: StockUnitCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "manager")
+        operation = "commercial.stock-unit.create"
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         try:
             cur = db.execute(
                 "INSERT INTO stock_units(company_id,code,name,dimension) VALUES(?,?,?,?)",
-                (payload.company_id, payload.code.strip().upper(), payload.name.strip(), payload.dimension),
+                (payload.company_id, payload.code, payload.name, payload.dimension),
             )
         except Exception as exc:
             _unique_error(exc, "کد واحد اندازه‌گیری در این شرکت تکراری است")
@@ -1792,6 +1823,15 @@ def create_stock_unit(payload: StockUnitCreate, actor: dict | None = Depends(cur
             db, company_id=payload.company_id, actor=actor, entity_type="stock_unit",
             entity_id=cur.lastrowid, action="stock_unit.created",
             details={"code": unit["code"], "dimension": unit["dimension"]},
+        )
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=unit,
         )
         return unit
 
