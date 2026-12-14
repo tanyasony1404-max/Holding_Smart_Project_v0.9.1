@@ -550,20 +550,52 @@ def create_template_revision(
     payload: TemplateRevisionCreate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
+    """Create one immutable template revision with safe response replay."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
-        template = _template_for_company(db, template_id, company_id, lock=True)
+
+        # Read and lock the template even when it has since been retired. A
+        # committed retry must remain replayable after the source changes state.
+        template = db.execute(
+            "SELECT * FROM contract_templates WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (template_id, company_id),
+        ).fetchone()
         if template is None:
             raise HTTPException(404, "الگو یافت نشد")
         _template_owner_required(template, actor)
+
+        operation = f"templates.revision.create:{template_id}"
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        if template["active"] != 1:
+            raise HTTPException(404, "الگو در چرخه فعال قرار ندارد")
+
         current = db.execute(
             "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
-            (template_id,template["current_version"]),
+            (template_id, template["current_version"]),
         ).fetchone()
         if current is None or current["status"] != "PUBLISHED":
             raise HTTPException(409, "تا زمانی که نسخه جاری منتشر نشده، نسخه جدید دیگری ایجاد نمی‌شود")
+
         number = int(template["current_version"]) + 1
         created_by = _template_actor_identity(actor)
         db.execute(
@@ -572,26 +604,36 @@ def create_template_revision(
                    category_snapshot,status,created_by
                ) VALUES(?,?,?,?,?,?,'DRAFT',?)""",
             (
-                company_id,template_id,number,payload.name,payload.body,
-                payload.category,created_by,
+                company_id, template_id, number, payload.name, payload.body,
+                payload.category, created_by,
             ),
         )
         db.execute(
             """UPDATE contract_templates
                SET name=?,body=?,category=?,current_version=?,approved_by=NULL,published_by=NULL
                WHERE id=? AND company_id=?""",
-            (payload.name,payload.body,payload.category,number,template_id,company_id),
+            (payload.name, payload.body, payload.category, number, template_id, company_id),
         )
         write_audit(
             db, company_id=company_id, actor=actor,
             entity_type="contract_template", entity_id=template_id,
             action="template.revision_created", version_number=number,
-            details={"status":"DRAFT"},
+            details={"status": "DRAFT"},
         )
-        return dict(db.execute(
+        result = dict(db.execute(
             "SELECT * FROM contract_template_versions WHERE template_id=? AND version_number=?",
-            (template_id,number),
+            (template_id, number),
         ).fetchone())
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/templates/{template_id}/versions")
