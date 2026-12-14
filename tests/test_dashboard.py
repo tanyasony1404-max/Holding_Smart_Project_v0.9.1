@@ -1308,6 +1308,11 @@ const makeApi = () => vm.runInNewContext(
     "different RFQs must be isolated");
   const reloaded = await makeApi().rfqQuotationIdempotencyKey("company-a",12,7,payload);
   assert.equal(reloaded,first,"pending key must survive page reload");
+  const storageKey = "holdingSmart.rfqQuotation.pending.v1:company-a:12:7";
+  const stored = JSON.parse(storage.get(storageKey));
+  storage.set(storageKey,JSON.stringify({...stored,key:""}));
+  const repaired = await api.rfqQuotationIdempotencyKey("company-a",12,7,payload);
+  assert.notEqual(repaired,first,"an invalid stored key must be replaced before sending a write");
   const changed = await api.rfqQuotationIdempotencyKey("company-a",12,7,{...payload,amount_minor:20000});
   assert.notEqual(changed,first,"changed quotation payload must rotate the key");
   api.clearRfqQuotationIdempotencyKey("company-a",12,7);

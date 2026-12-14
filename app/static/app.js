@@ -139,7 +139,7 @@ async function contractRequestIdempotencyKey(payload){
   let pending=null;
   try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_REQUEST_PENDING_KEY)||"null")}catch{}
   if(!pending)pending=pendingContractRequestFallback;
-  if(!pending||pending.fingerprint!==fingerprint){
+  if(!pending||pending.fingerprint!==fingerprint||typeof pending.key!=="string"||pending.key.length<16){
     const randomBytes=new Uint8Array(24);
     crypto.getRandomValues(randomBytes);
     const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
@@ -1860,7 +1860,7 @@ async function rfqQuotationIdempotencyKey(companyId,rfqId,supplierId,payload){
   const normalizedRfqId=Number(rfqId);
   const normalizedSupplierId=Number(supplierId);
   const storageKey=RFQ_QUOTATION_PENDING_KEY+":"+encodeURIComponent(company)+":"+String(normalizedRfqId)+":"+String(normalizedSupplierId);
-  const fingerprintInput=JSON.stringify({rfq_id:normalizedRfqId,quotation:payload});
+  const fingerprintInput=JSON.stringify({company_id:company,rfq_id:normalizedRfqId,quotation:payload});
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
   const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
   let pending=null;
