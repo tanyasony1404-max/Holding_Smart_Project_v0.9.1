@@ -698,7 +698,7 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - GitHub Actions run #49268512421 completed SUCCESS: Linux **227 passed / 37 skipped / 1 warning**; Windows SQLite **227 passed / 37 skipped / 1 warning**; PostgreSQL 16 integration **SUCCESS**.
 - Docker application and PostgreSQL maintenance image builds passed; Docker Compose smoke passed and confirmed runtime role `holding_app`.
 - Windows launcher and standalone Portable EXE smoke passed outside source checkout.
-- Source SHA-256 manifest **161/161** and extracted source archive manifest **161 files** verified. Windows Portable SHA-256: `805bb8b20c0c30a784494db3886476518b9af460f31a221731a0481272c9167a`.
+- Source SHA-256 manifest **161/161** and extracted source archive manifest **161 files** verified. Windows Portable ZIP SHA-256: `4bcd62cbf469f5d19083989fc6fda5d9c9d88b0da0a8e7e5f9a8f6bd6b770e18`.
 - CI artifacts: source bundle `16742595168`, source manifest `16742321256`, Windows Portable `16741524235`; expire 2027-01-13.
 - Local targeted checks: dashboard RFQ-create tests **2 passed**; existing backend RFQ idempotency test **1 passed**; compileall and dashboard JS syntax checks passed.
 - PR #104 remains OPEN / UNMERGED pending parent order and independent review. Main remains `a4c7fae2e170236595d1859374a579edee843a3e`; no candidate changes merged to main.
