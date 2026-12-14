@@ -23,13 +23,21 @@ The backend `POST /api/commercial/rfqs` already supports transaction-scoped `Ide
 - Dashboard regression: form submit type, idempotency header, in-flight duplicate guard and uncertain retry preservation.
 - Existing commercial API regression remains authoritative for backend replay, invitation set canonicalization, changed payload conflict and single RFQ creation.
 
-## Scope boundary
+## Validation results
 
-No RFQ authorization, company ownership, supplier eligibility, due date validation, invitation rules, database schema, audit fields or RFQ lifecycle behavior changed.
+GitHub Actions run `49268512421` completed **SUCCESS** on application code head `4a02568e9e8cc3d58760b63af58cd4fc99f8fff5`:
 
-## Validation status
-
-GitHub Actions on the exact candidate head is required: Linux/SQLite, PostgreSQL 16 integration and Windows portable smoke.
+- Linux test suite: **227 passed, 37 skipped, 1 warning**.
+- Windows SQLite test suite: **227 passed, 37 skipped, 1 warning**.
+- PostgreSQL 16 integration: **SUCCESS**.
+- Docker application and PostgreSQL maintenance image builds: **SUCCESS**.
+- Docker Compose PostgreSQL runtime smoke: **SUCCESS**; the application connected as the restricted runtime role `holding_app`.
+- Windows launcher and standalone Portable EXE smoke outside the source checkout: **SUCCESS**; SQLite initialization, authenticated health endpoint, dashboard HTML and API routes were verified.
+- Source SHA-256 manifest: **161/161 files verified**; extracted source archive manifest also verified 161 files.
+- Windows Portable package SHA-256: `805bb8b20c0c30a784494db3886476518b9af460f31a221731a0481272c9167a`.
+- CI artifacts: source bundle `16742595168`, source manifest `16742321256`, Windows Portable `16741524235`; expire on 2027-01-13.
+- Local targeted tests also passed: `tests/test_dashboard.py -k rfq_create` (**2 passed**) and the existing commercial RFQ idempotency regression (**1 passed**).
+- Test runs report the existing Starlette/httpx deprecation warning. PyInstaller reports an optional missing `psycopg_binary._uuid` hidden import; Portable EXE smoke nevertheless passed.
 
 ## Release boundary
 
