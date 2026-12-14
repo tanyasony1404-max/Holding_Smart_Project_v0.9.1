@@ -378,22 +378,51 @@ def _template_with_status(db, template_id: int):
 
 
 @router.post("/templates", status_code=201)
-def create_template(payload: TemplateCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_template(
+    payload: TemplateCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
+    """Create the first immutable template draft with safe response replay."""
     if payload.scope == "personal" and actor is None:
         raise HTTPException(401, "برای ایجاد الگوی شخصی ابتدا وارد شوید")
     try:
         with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             authorize_company(db, actor, payload.company_id, "specialist")
+
+            operation = "templates.create"
+            replay = _claim_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                payload=payload,
+            )
+            if replay is not None:
+                return JSONResponse(
+                    status_code=replay.status_code,
+                    content=replay.body,
+                    headers={"Idempotency-Replayed": "true"},
+                )
+
             created_by = _template_actor_identity(actor)
-            owner_user_id = int(actor["user_id"]) if actor and payload.scope == "personal" else None
+            owner_user_id = (
+                int(actor["user_id"])
+                if actor and payload.scope == "personal"
+                else None
+            )
             cur = db.execute(
                 """INSERT INTO contract_templates(
                        company_id,code,name,body,category,is_official,scope,
                        owner_user_id,current_version,published_version,created_by
                    ) VALUES(?,?,?,?,?,0,?,?,1,NULL,?)""",
                 (
-                    payload.company_id,payload.code,payload.name,payload.body,
-                    payload.category,payload.scope,owner_user_id,created_by,
+                    payload.company_id, payload.code, payload.name, payload.body,
+                    payload.category, payload.scope, owner_user_id, created_by,
                 ),
             )
             template_id = int(cur.lastrowid)
@@ -403,18 +432,30 @@ def create_template(payload: TemplateCreate, actor: dict | None = Depends(curren
                        body_snapshot,category_snapshot,status,created_by
                    ) VALUES(?,?,1,?,?,?,'DRAFT',?)""",
                 (
-                    payload.company_id,template_id,payload.name,payload.body,
-                    payload.category,created_by,
+                    payload.company_id, template_id, payload.name, payload.body,
+                    payload.category, created_by,
                 ),
             )
             write_audit(
                 db, company_id=payload.company_id, actor=actor,
                 entity_type="contract_template", entity_id=template_id,
                 action="template.created",
-                details={"code":payload.code,"category":payload.category,
-                         "scope":payload.scope,"version":1,"status":"DRAFT"},
+                details={
+                    "code": payload.code, "category": payload.category,
+                    "scope": payload.scope, "version": 1, "status": "DRAFT",
+                },
             )
-            return dict(_template_with_status(db, template_id))
+            result = dict(_template_with_status(db, template_id))
+            _complete_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                status_code=201,
+                body=result,
+            )
+            return result
     except Exception as exc:
         if "UNIQUE constraint failed" in str(exc) or "duplicate key value" in str(exc):
             raise HTTPException(409, "کد الگو در این شرکت تکراری است") from exc
