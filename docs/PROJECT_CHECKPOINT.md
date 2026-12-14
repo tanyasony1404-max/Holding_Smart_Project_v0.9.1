@@ -662,3 +662,23 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Local full-suite execution was not completed in this container: PostgreSQL test collection requires the missing local `psycopg` dependency, and a non-PostgreSQL aggregate run exceeded the local execution limit. The exact branch was fully validated by the three successful GitHub Actions jobs above.
 - PR #101 is OPEN / UNMERGED. Main remains at `a4c7fae2e170236595d1859374a579edee843a3e`; no candidate changes have been merged to main.
 - Production GO-LIVE remains NO-GO pending independent review, production identity/TLS/secrets, WORM/off-site audit retention, backup/restore/DR rehearsal, 500+ user load/soak, security testing, browser E2E, UAT, monitoring and operational ownership.
+
+
+## Checkpoint — 2026-12-14 (Candidate 089 CI verified)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Candidate: PR #102 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/102 (OPEN / UNMERGED).
+- Branch: `feature/holding-smart-c089-rfq-quotation-ui-idempotency-2026-12-14`.
+- Exact code head validated: `a937506ed015dd12b969c8dffb936a892d7443ef`; Candidate 089 is stacked on Candidate 088 / PR #101.
+- Verified gap: API `POST /api/commercial/rfqs/{rfq_id}/quotations` already supported `Idempotency-Key`; supplier quotation dashboard form did not supply it and permitted overlapping writes.
+- Implemented: browser key scoped by company/RFQ/supplier; SHA-256 fingerprint includes the normalized exact quotation payload; sessionStorage persistence; separate scopes for companies/RFQs/suppliers; stable replay on reload; key rotation on payload changes; clear only after success or definitive HTTP 409; retain through uncertain network/timeout/5xx; disable submit while in flight.
+- Explicit submit button type added to quotation form. No server-side quote eligibility, RFQ state/deadline, authorization, amounts, uniqueness, schema or audit logic changed.
+- Regression tests cover key reuse, scope isolation, payload rotation, reload, scoped clear, dashboard request header/submit guard; existing API test checks replay after RFQ closure, changed-payload 409 and single persisted quotation.
+- GitHub Actions run #49255453024 completed SUCCESS: Linux 225 passed / 37 skipped / 1 warning; Windows SQLite 225 passed / 37 skipped / 1 warning; PostgreSQL 16 integration SUCCESS.
+- Docker builds and Docker Compose runtime smoke passed; app DB identity was `holding_app`.
+- Windows launcher and standalone Portable EXE smoke passed outside the source checkout.
+- Source manifest 160/160 and extracted source archive manifest 160 files verified. Windows Portable ZIP SHA-256: `a3823a85cf31c37d85a9fdd95b33e6ff71ada76389940b8e9a98cb7d11692baf`.
+- CI artifact IDs: source bundle `16735861038`, source manifest `16735122817`, Windows Portable `16736175808`, expiry 2027-01-13.
+- Full local suite was not completed in this container because the local environment previously lacked psycopg and package-index network access. Exact candidate was verified by the three successful GitHub Actions jobs.
+- PR #102 remains OPEN / UNMERGED and targets Candidate 088 / PR #101. Main remains `a4c7fae2e170236595d1859374a579edee843a3e`; no candidate code was merged to main.
+- Organizational GO-LIVE remains NO-GO pending independent security review, production identity/TLS/secrets, audit/WORM retention, backup/restore/DR rehearsal, 500+ user load/soak, browser E2E, UAT, monitoring and operational ownership.

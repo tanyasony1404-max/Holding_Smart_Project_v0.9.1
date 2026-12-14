@@ -23,9 +23,22 @@ The API route `POST /api/commercial/rfqs/{rfq_id}/quotations` already supports t
 - Dashboard static regression: explicit submit button, header wiring, duplicate-submit guard, 409-only conflict clearing and `finally` re-enable.
 - Existing API replay regression in `tests/test_commercial.py` remains the server-side source of truth.
 
-## Validation
+## Validation results
 
-GitHub Actions validation on the exact candidate head is required: Linux/SQLite, PostgreSQL 16 integration and Windows portable smoke. Local targeted test and syntax results will be recorded after execution.
+GitHub Actions run `49255453024` completed **SUCCESS** on exact candidate code head `a937506ed015dd12b969c8dffb936a892d7443ef`:
+
+- Linux test suite: **225 passed, 37 skipped, 1 warning**.
+- Windows SQLite test suite: **225 passed, 37 skipped, 1 warning**.
+- PostgreSQL 16 integration: **SUCCESS**.
+- Docker application and PostgreSQL maintenance image builds: **SUCCESS**.
+- Docker Compose PostgreSQL runtime smoke: **SUCCESS**; the application connected as the restricted runtime role `holding_app`.
+- Windows launcher and standalone portable EXE smoke outside the source checkout: **SUCCESS**; SQLite initialization, authenticated health, dashboard HTML and API routes were verified.
+- Source SHA-256 manifest: **160/160 files verified**; extracted source archive manifest also verified 160 files.
+- Windows Portable archive SHA-256 (from the Windows CI job): `a3823a85cf31c37d85a9fdd95b33e6ff71ada76389940b8e9a98cb7d11692baf`.
+- GitHub Actions artifacts: source bundle `16735861038`, source manifest `16735122817`, Windows Portable `16736175808`; expire on 2027-01-13.
+- Test suites report the existing Starlette/httpx deprecation warning. PyInstaller reports an optional missing `psycopg_binary._uuid` hidden import; the standalone EXE smoke nevertheless passed.
+
+## Release boundary
 
 ## Release boundary
 
