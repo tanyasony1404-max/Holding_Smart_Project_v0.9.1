@@ -958,8 +958,15 @@ def test_template_creation_replays_exact_response_and_commits_side_effects_once(
         )
         assert first.status_code == 201, first.text
 
+        first_payload = {**payload, "category": "خدمات  پشتیبانی"}
+        first = client.post(
+            "/api/templates", headers={"Idempotency-Key": key}, json=first_payload
+        )
+        assert first.status_code == 201, first.text
+
+        replay_payload = {**payload, "category": "خدمات پشتیبانی"}
         replay = client.post(
-            "/api/templates", headers={"Idempotency-Key": key}, json=payload
+            "/api/templates", headers={"Idempotency-Key": key}, json=replay_payload
         )
         assert replay.status_code == 201, replay.text
         assert replay.headers.get("idempotency-replayed") == "true"
@@ -1076,6 +1083,7 @@ def test_template_creation_dashboard_reuses_retry_key_and_prevents_parallel_subm
     ).read_text(encoding="utf-8")
     assert "TEMPLATE_CREATE_PENDING_KEYS" in source
     assert "templateCreateIdempotencyKey(scope, payload)" in source
+    assert 'replace(/\\s+/g, " ")' in source
     assert 'headers: { "Idempotency-Key": idempotencyKey }' in source
     assert "if (submit?.disabled) return;" in source
     assert "clearTemplateCreateIdempotencyKey(scope)" in source
