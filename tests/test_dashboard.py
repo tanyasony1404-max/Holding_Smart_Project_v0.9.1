@@ -1157,3 +1157,96 @@ def test_receipt_and_return_forms_send_scoped_idempotency_keys_and_retain_uncert
     assert 'const scope="receipt:"+String(d.company_id)+":"+orderId;' in receipt_handler
     assert 'const scope="return:"+String(d.company_id)+":"+orderId+":"+receiptId;' in return_handler
 
+
+
+
+def test_purchase_order_issue_idempotency_helper_reuses_and_clears_company_order_scopes():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the purchase-order issue idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const PURCHASE_ORDER_ISSUE_PENDING_KEY=");
+const end = source.indexOf('$("#issue-order-form").addEventListener("submit"', start);
+assert.ok(start >= 0 && end > start, "purchase-order issue idempotency helper was not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const makeApi = () => vm.runInNewContext(
+  helperSource + ";({purchaseOrderIssueIdempotencyKey,clearPurchaseOrderIssueIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+
+(async()=>{
+  const api = makeApi();
+  const first = await api.purchaseOrderIssueIdempotencyKey("company-a",41);
+  assert.match(first,/^po-issue-ui-[0-9a-f]{48}$/);
+  const replay = await api.purchaseOrderIssueIdempotencyKey("company-a",41);
+  assert.equal(replay,first,"same company/order issue must preserve its key");
+
+  const otherOrder = await api.purchaseOrderIssueIdempotencyKey("company-a",42);
+  const otherCompany = await api.purchaseOrderIssueIdempotencyKey("company-b",41);
+  assert.notEqual(otherOrder,first,"different orders must use independent keys");
+  assert.notEqual(otherCompany,first,"different companies must use independent keys");
+
+  const afterReload = await makeApi().purchaseOrderIssueIdempotencyKey("company-a",41);
+  assert.equal(afterReload,first,"pending issue key must survive page reload");
+
+  api.clearPurchaseOrderIssueIdempotencyKey("company-a",41);
+  const nextAttempt = await api.purchaseOrderIssueIdempotencyKey("company-a",41);
+  assert.notEqual(nextAttempt,first,"successful or definitive-conflict completion must allow a new key");
+  assert.equal(
+    await api.purchaseOrderIssueIdempotencyKey("company-a",42),otherOrder,
+    "clearing one purchase order must not clear a different order"
+  );
+  assert.equal(
+    await api.purchaseOrderIssueIdempotencyKey("company-b",41),otherCompany,
+    "clearing one company must not clear another company's pending key"
+  );
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_purchase_order_issue_form_sends_idempotency_key_and_preserves_uncertain_retries():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    issue_form_start = index_html.index('id="issue-order-form"')
+    issue_form = index_html[issue_form_start:index_html.index("</form>", issue_form_start)]
+    assert '<button type="submit" class="primary wide">صدور سفارش</button>' in issue_form
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    start = script.index('$("#issue-order-form").addEventListener("submit"')
+    handler = script[start:]
+    assert "if(submit?.disabled)return" in handler
+    assert "submit.disabled=true" in handler
+    assert "purchaseOrderIssueIdempotencyKey(company,orderId)" in handler
+    assert 'headers:{"Idempotency-Key":key}' in handler
+    assert "clearPurchaseOrderIssueIdempotencyKey(company,orderId)" in handler
+    assert "if(err.status===409&&pendingScope)" in handler
+    assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
+    assert 'method:"POST"' in handler
