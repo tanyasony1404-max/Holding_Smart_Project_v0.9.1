@@ -1459,3 +1459,118 @@ def test_rfq_create_form_sends_idempotency_key_and_preserves_uncertain_retries()
     assert "if(err.status===409&&pendingScope)" in handler
     assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
     assert 'method:"POST"' in handler
+
+
+
+def test_purchase_order_create_idempotency_helper_reuses_scoped_payload_and_recovers_invalid_storage():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the purchase-order create idempotency helper test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const PURCHASE_ORDER_CREATE_PENDING_KEY=");
+const end = source.indexOf('$("#purchase-order-form").addEventListener("submit"', start);
+assert.ok(start >= 0 && end > start, "purchase-order create idempotency helper was not found");
+const helperSource = source.slice(start, end);
+
+const storage = new Map();
+let nonce = 0;
+const sessionStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); },
+  removeItem(key) { storage.delete(key); }
+};
+const crypto = {
+  subtle: {
+    async digest(algorithm, data) {
+      assert.equal(algorithm, "SHA-256");
+      return nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    }
+  },
+  getRandomValues(bytes) {
+    nonce += 1;
+    bytes.fill(nonce);
+    return bytes;
+  }
+};
+const makeApi = () => vm.runInNewContext(
+  helperSource + ";({purchaseOrderCreateIdempotencyKey,clearPurchaseOrderCreateIdempotencyKey})",
+  {crypto,sessionStorage,TextEncoder,Uint8Array}
+);
+const payload = {
+  company_id:"company-a",po_number:"PO-2026-001",quotation_id:57,
+  award_reason:"تطبیق فنی و اقتصادی مناسب و زمان تحویل قابل قبول"
+};
+
+(async()=>{
+  const api = makeApi();
+  const first = await api.purchaseOrderCreateIdempotencyKey(payload);
+  assert.match(first,/^po-create-ui-[0-9a-f]{48}$/);
+  assert.equal(
+    await api.purchaseOrderCreateIdempotencyKey({...payload,company_id:" company-a ",po_number:" PO-2026-001 "}),
+    first,
+    "trimmed company and PO identity must remain stable"
+  );
+  const afterReload = await makeApi().purchaseOrderCreateIdempotencyKey(payload);
+  assert.equal(afterReload,first,"pending PO create key must survive reload");
+
+  const otherCompany = await api.purchaseOrderCreateIdempotencyKey({...payload,company_id:"company-b"});
+  const otherPo = await api.purchaseOrderCreateIdempotencyKey({...payload,po_number:"PO-2026-002"});
+  assert.notEqual(otherCompany,first,"companies must be isolated");
+  assert.notEqual(otherPo,first,"purchase-order numbers must be isolated");
+
+  const changedQuotation = await api.purchaseOrderCreateIdempotencyKey({...payload,quotation_id:58});
+  assert.notEqual(changedQuotation,first,"changed winner quotation must rotate the key");
+  const changedReason = await api.purchaseOrderCreateIdempotencyKey({...payload,award_reason:"دلیل انتخاب متفاوت با جزئیات کافی برای ثبت"});
+  assert.notEqual(changedReason,first,"changed award rationale must rotate the key");
+
+  const storageKey = "holdingSmart.purchaseOrderCreate.pending.v1:company-a:PO-2026-001";
+  const stored = JSON.parse(storage.get(storageKey));
+  storage.set(storageKey,JSON.stringify({...stored,key:""}));
+  const repaired = await api.purchaseOrderCreateIdempotencyKey(payload);
+  assert.notEqual(repaired,first,"invalid persisted key must be regenerated");
+
+  api.clearPurchaseOrderCreateIdempotencyKey("company-a","PO-2026-001");
+  const fresh = await api.purchaseOrderCreateIdempotencyKey(payload);
+  assert.notEqual(fresh,repaired,"success or definitive conflict must allow a fresh command");
+  assert.equal(
+    await api.purchaseOrderCreateIdempotencyKey({...payload,company_id:"company-b"}),otherCompany,
+    "clearing one company must not clear another company's pending order key"
+  );
+  assert.equal(
+    await api.purchaseOrderCreateIdempotencyKey({...payload,po_number:"PO-2026-002"}),otherPo,
+    "clearing one PO must not clear a different PO's pending key"
+  );
+})().catch(error=>{console.error(error);process.exit(1);});
+"""
+    subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_purchase_order_create_form_sends_idempotency_key_and_preserves_uncertain_retries():
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    form_start = index_html.index('id="purchase-order-form"')
+    form = index_html[form_start:index_html.index("</form>", form_start)]
+    assert '<button type="submit" class="primary wide">ایجاد سفارش خرید</button>' in form
+
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    helper_start = script.index("const PURCHASE_ORDER_CREATE_PENDING_KEY=")
+    handler_start = script.index('$("#purchase-order-form").addEventListener("submit"', helper_start)
+    handler_end = script.index('const PURCHASE_ORDER_ISSUE_PENDING_KEY=', handler_start)
+    helper_and_handler = script[helper_start:handler_end]
+    handler = script[handler_start:handler_end]
+    assert "purchaseOrderCreateIdempotencyKey(payload)" in handler
+    assert 'headers:{"Idempotency-Key":key}' in handler
+    assert "if(submit?.disabled)return" in handler
+    assert "submit.disabled=true" in handler
+    assert "clearPurchaseOrderCreateIdempotencyKey(payload.company_id,payload.po_number)" in handler
+    assert "if(err.status===409&&pendingScope)" in handler
+    assert "finally{\n    if(submit)submit.disabled=false;\n  }" in handler
+    assert "award_reason:String(d.award_reason||\"\").trim()" in handler
+    assert "const PURCHASE_ORDER_CREATE_PENDING_KEY=" in helper_and_handler
