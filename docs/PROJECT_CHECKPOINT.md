@@ -731,3 +731,20 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Main remains `a4c7fae2e170236595d1859374a579edee843a3e`. No Candidate 091/092 changes have been merged to main.
 - The earlier Candidate PR chain must be independently reviewed and merged only in parent dependency order. Mergeability status is not a substitute for independent review.
 - GO-LIVE remains NO-GO until independent security and permission review, SSO/MFA, TLS/secrets, immutable/off-site audit retention, backup/restore/DR rehearsal, 500+ concurrent user load/soak, browser E2E, UAT, monitoring and operational ownership are completed.
+
+## Checkpoint — 2026-12-14 (Candidate 093 CI verified)
+
+- Candidate: #093 — retry-safe stock transfer creation from the inventory dashboard.
+- PR #107: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/107 (OPEN / UNMERGED).
+- Branch: `feature/holding-smart-c093-stock-transfer-ui-idempotency-2026-12-14`.
+- Code head verified by CI run #49273200364: `34a8a19296fb1a9957f1878686a981e52c9db9dc`.
+- Parent dependency: Candidate 092 / PR #106; PR #107 targets the Candidate 092 branch.
+- Implemented: browser idempotency key scoped by company/transfer number; SHA-256 fingerprint includes source/destination warehouses, notes and ordered item/quantity lines; sessionStorage replay; payload-change rotation; success/HTTP 409-only scoped cleanup; retain on uncertain network/timeout/5xx; in-flight submit protection.
+- No backend inventory movement, balance, warehouse validation, authorization, transaction, schema or audit rules changed.
+- CI run #49273200364 SUCCESS: Linux **233 passed / 37 skipped / 1 warning**; Windows SQLite **233 passed / 37 skipped / 1 warning**; PostgreSQL 16 integration SUCCESS.
+- Docker images and Compose runtime passed; DB app role confirmed `holding_app`.
+- Windows launcher and standalone Portable EXE smoke passed outside the source checkout.
+- Source manifest **164/164** and extracted source archive manifest 164 files verified. Windows Portable ZIP SHA-256: `a0faea928539d0d927648ab0baef20cfbf6845d430847a0394edc05744a090e0`.
+- CI artifacts: source bundle `16742104665`, source manifest `16743571807`, Windows Portable `16743961152`; expire 2027-01-13.
+- PR #107 remains OPEN / UNMERGED. Main remains `a4c7fae2e170236595d1859374a579edee843a3e`; no Candidate 093 code is merged into main.
+- GO-LIVE remains NO-GO pending independent security review, SSO/MFA/TLS/secrets, immutable/off-site audit retention, backup/restore/DR rehearsal, 500+ concurrent user load/soak, browser E2E, UAT, monitoring and operations ownership.
