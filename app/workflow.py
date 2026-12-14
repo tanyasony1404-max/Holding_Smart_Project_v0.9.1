@@ -802,7 +802,7 @@ def submit_template_for_review(
         template = _template_for_company(
             db, template_id, company_id, lock=True, include_inactive=True
         )
-        if template is None:
+        if template is None or (template["active"] != 1 and idempotency_key is None):
             raise HTTPException(404, "الگو یافت نشد")
         _template_owner_required(template, actor)
         if template["scope"] != "company":
@@ -867,7 +867,7 @@ def approve_template_version(
         template = _template_for_company(
             db, template_id, company_id, lock=True, include_inactive=True
         )
-        if template is None:
+        if template is None or (template["active"] != 1 and idempotency_key is None):
             raise HTTPException(404, "الگو یافت نشد")
         if template["scope"] != "company":
             raise HTTPException(409, "نسخه شخصی نیازمند تأیید مدیر شرکت نیست")
@@ -938,7 +938,7 @@ def publish_template_version(
         template = _template_for_company(
             db, template_id, company_id, lock=True, include_inactive=True
         )
-        if template is None:
+        if template is None or (template["active"] != 1 and idempotency_key is None):
             raise HTTPException(404, "الگو یافت نشد")
         if idempotency_key is not None and version_number is None:
             raise HTTPException(422, "برای درخواست قابل‌بازیابی، شماره نسخه الزامی است")
@@ -1029,7 +1029,7 @@ def retire_template(
         template = _template_for_company(
             db, template_id, company_id, lock=True, include_inactive=True
         )
-        if template is None:
+        if template is None or (template["active"] != 1 and idempotency_key is None):
             raise HTTPException(404, "الگو یافت نشد")
         if idempotency_key is not None and version_number is None:
             raise HTTPException(422, "برای درخواست قابل‌بازیابی، شماره نسخه الزامی است")
