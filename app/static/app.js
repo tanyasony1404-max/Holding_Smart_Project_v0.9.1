@@ -1297,7 +1297,7 @@ $("#template-form").addEventListener("submit", async e => {
       code: String(data.code || "").trim(),
       name: String(data.name || "").trim(),
       body: String(data.body || "").trim(),
-      category: String(data.category || "عمومی").trim() || "عمومی",
+      category: String(data.category || "عمومی").trim().replace(/\s+/g, " ") || "عمومی",
       scope: data.scope === "personal" ? "personal" : "company"
     };
     if (!payload.company_id || !payload.code || !payload.name || !payload.body) {
