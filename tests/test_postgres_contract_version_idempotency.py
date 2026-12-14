@@ -354,3 +354,163 @@ def test_postgres_template_creation_is_idempotent_under_concurrency(monkeypatch)
             and event["entity_id"] == str(template_id)
         ]
         assert len(created_events) == 1
+
+
+def test_postgres_template_transitions_replay_after_state_changes_and_retirement(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-template-transition-" + suffix
+    password = "Template-Transition-" + suffix + "-Aa!"
+    author_email = "template-author-" + suffix + "@example.com"
+    approver_email = "template-approver-" + suffix + "@example.com"
+    publisher_email = "template-publisher-" + suffix + "@example.com"
+    create_user_membership(author_email, "Template Author", password, company, "manager")
+    create_user_membership(approver_email, "Template Approver", password, company, "manager")
+    create_user_membership(publisher_email, "Template Publisher", password, company, "senior_manager")
+
+    with TestClient(app) as client:
+        author = _login(client, author_email, password)
+        approver = _login(client, approver_email, password)
+        publisher = _login(client, publisher_email, password)
+        created = client.post("/api/templates", headers=author, json={
+            "company_id": company,
+            "code": "PG-TEMPLATE-TRANSITION-" + suffix,
+            "name": "الگوی آزمون انتقال امن",
+            "body": "متن نسخه اول",
+            "category": "خدمات",
+            "scope": "company",
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+
+        def transition(action: str, headers: dict[str, str], key: str, version: int = 1):
+            return client.post(
+                f"/api/templates/{template_id}/{action}"
+                f"?company_id={company}&version_number={version}",
+                headers={**headers, "Idempotency-Key": key},
+            )
+
+        submit_key = "pg-template-transition-submit-" + uuid.uuid4().hex
+        submitted = transition("submit", author, submit_key)
+        assert submitted.status_code == 200, submitted.text
+        submit_replay = transition("submit", author, submit_key)
+        assert submit_replay.status_code == 200, submit_replay.text
+        assert submit_replay.headers.get("idempotency-replayed") == "true"
+        assert submit_replay.json() == submitted.json()
+
+        approve_key = "pg-template-transition-approve-" + uuid.uuid4().hex
+        approved = transition("approve", approver, approve_key)
+        assert approved.status_code == 200, approved.text
+
+        publish_key = "pg-template-transition-publish-" + uuid.uuid4().hex
+        published = transition("publish", publisher, publish_key)
+        assert published.status_code == 200, published.text
+        assert published.json()["published_version"] == 1
+
+        # Exact results remain recoverable after later successful lifecycle actions.
+        assert transition("submit", author, submit_key).json() == submitted.json()
+        approved_replay = transition("approve", approver, approve_key)
+        assert approved_replay.status_code == 200, approved_replay.text
+        assert approved_replay.headers.get("idempotency-replayed") == "true"
+        assert approved_replay.json() == approved.json()
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id={company}",
+            headers=author,
+            json={
+                "name": "الگوی نسخه دوم",
+                "body": "متن نسخه دوم",
+                "category": "خدمات",
+            },
+        )
+        assert revision.status_code == 201, revision.text
+        assert revision.json()["version_number"] == 2
+
+        changed_version = transition("submit", author, submit_key, version=2)
+        assert changed_version.status_code == 409, changed_version.text
+
+        retire_key = "pg-template-transition-retire-" + uuid.uuid4().hex
+        retired = transition("retire", publisher, retire_key, version=2)
+        assert retired.status_code == 200, retired.text
+        retire_replay = transition("retire", publisher, retire_key, version=2)
+        assert retire_replay.status_code == 200, retire_replay.text
+        assert retire_replay.headers.get("idempotency-replayed") == "true"
+        assert retire_replay.json() == retired.json()
+
+        publish_replay = transition("publish", publisher, publish_key, version=1)
+        assert publish_replay.status_code == 200, publish_replay.text
+        assert publish_replay.headers.get("idempotency-replayed") == "true"
+        assert publish_replay.json() == published.json()
+
+        audit = client.get(
+            f"/api/audit?company_id={company}&limit=100",
+            headers=author,
+        )
+        assert audit.status_code == 200, audit.text
+        events = [
+            event for event in audit.json()
+            if event["entity_type"] == "contract_template"
+            and event["entity_id"] == str(template_id)
+        ]
+        for action in (
+            "template.submitted",
+            "template.approved",
+            "template.published",
+            "template.retired",
+        ):
+            assert sum(event["action"] == action for event in events) == 1
+
+
+def test_postgres_template_submit_transition_same_key_concurrency(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-template-transition-race-" + suffix
+    password = "Template-Race-" + suffix + "-Aa!"
+    email = "template-race-" + suffix + "@example.com"
+    create_user_membership(email, "Template Race Manager", password, company, "manager")
+
+    with TestClient(app) as client:
+        headers = _login(client, email, password)
+        created = client.post("/api/templates", headers=headers, json={
+            "company_id": company,
+            "code": "PG-TEMPLATE-RACE-" + suffix,
+            "name": "الگوی آزمون هم‌زمانی PostgreSQL",
+            "body": "متن پیش‌نویس",
+            "category": "خدمات",
+            "scope": "company",
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        key = "pg-template-transition-race-" + uuid.uuid4().hex
+        url = f"/api/templates/{template_id}/submit?company_id={company}&version_number=1"
+        request_headers = {**headers, "Idempotency-Key": key}
+        barrier = Barrier(2)
+
+        def submit():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=request_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(submit) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        audit = client.get(
+            f"/api/audit?company_id={company}&limit=100",
+            headers=headers,
+        )
+        assert audit.status_code == 200, audit.text
+        submit_events = [
+            event for event in audit.json()
+            if event["action"] == "template.submitted"
+            and event["entity_id"] == str(template_id)
+        ]
+        assert len(submit_events) == 1

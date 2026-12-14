@@ -1095,3 +1095,219 @@ def test_personal_template_creation_still_requires_authenticated_owner():
             "scope": "personal",
         })
         assert response.status_code == 401, response.text
+
+
+def test_template_lifecycle_transitions_replay_after_later_actions_and_retirement():
+    company_id = "template-transition-idem-replay"
+    with TestClient(app) as client:
+        created = client.post("/api/templates", json={
+            "company_id": company_id,
+            "code": "TPL-TRANSITION-IDEM-01",
+            "name": "الگوی آزمون بازیابی انتقال",
+            "body": "متن نسخه اول",
+            "category": "خدمات",
+            "scope": "company",
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+
+        def transition(action: str, key: str, version: int = 1):
+            return client.post(
+                f"/api/templates/{template_id}/{action}"
+                f"?company_id={company_id}&version_number={version}",
+                headers={"Idempotency-Key": key},
+            )
+
+        submit_key = "template-transition-submit-2026-0001"
+        submit_first = transition("submit", submit_key)
+        assert submit_first.status_code == 200, submit_first.text
+        assert submit_first.json()["current_version_status"] == "REVIEW"
+        submit_replay = transition("submit", submit_key)
+        assert submit_replay.status_code == 200, submit_replay.text
+        assert submit_replay.headers.get("idempotency-replayed") == "true"
+        assert submit_replay.json() == submit_first.json()
+
+        approve_key = "template-transition-approve-2026-0001"
+        approve_first = transition("approve", approve_key)
+        assert approve_first.status_code == 200, approve_first.text
+        assert approve_first.json()["current_version_status"] == "APPROVED"
+
+        publish_key = "template-transition-publish-2026-0001"
+        publish_first = transition("publish", publish_key)
+        assert publish_first.status_code == 200, publish_first.text
+        assert publish_first.json()["current_version_status"] == "PUBLISHED"
+
+        # Both prior commands must replay after the template moved to later states.
+        assert transition("submit", submit_key).json() == submit_first.json()
+        approved_replay = transition("approve", approve_key)
+        assert approved_replay.status_code == 200, approved_replay.text
+        assert approved_replay.headers.get("idempotency-replayed") == "true"
+        assert approved_replay.json() == approve_first.json()
+
+        revision = client.post(
+            f"/api/templates/{template_id}/revisions?company_id={company_id}",
+            json={
+                "name": "الگوی نسخه دوم",
+                "body": "متن نسخه دوم",
+                "category": "خدمات",
+            },
+        )
+        assert revision.status_code == 201, revision.text
+        assert revision.json()["version_number"] == 2
+
+        # The same action key cannot be reused for a different version.
+        changed_version = transition("submit", submit_key, version=2)
+        assert changed_version.status_code == 409, changed_version.text
+
+        retire_key = "template-transition-retire-2026-0001"
+        retired = transition("retire", retire_key, version=2)
+        assert retired.status_code == 200, retired.text
+        assert retired.json() == {
+            "template_id": template_id,
+            "active": False,
+            "retired": True,
+        }
+        retire_replay = transition("retire", retire_key, version=2)
+        assert retire_replay.status_code == 200, retire_replay.text
+        assert retire_replay.headers.get("idempotency-replayed") == "true"
+        assert retire_replay.json() == retired.json()
+
+        # Publish replay is recoverable even after retirement made the template inactive.
+        publish_replay_after_retire = transition("publish", publish_key, version=1)
+        assert publish_replay_after_retire.status_code == 200, publish_replay_after_retire.text
+        assert publish_replay_after_retire.headers.get("idempotency-replayed") == "true"
+        assert publish_replay_after_retire.json() == publish_first.json()
+
+        with connect() as db:
+            audit_counts = {
+                action: db.execute(
+                    """SELECT COUNT(*) AS n FROM audit_events
+                       WHERE company_id=? AND entity_type='contract_template'
+                         AND entity_id=? AND action=?""",
+                    (company_id, str(template_id), action),
+                ).fetchone()["n"]
+                for action in (
+                    "template.submitted",
+                    "template.approved",
+                    "template.published",
+                    "template.retired",
+                )
+            }
+            idem_counts = {
+                action: db.execute(
+                    """SELECT COUNT(*) AS n FROM api_idempotency_records
+                       WHERE company_id=? AND actor_id=0 AND operation=? AND idempotency_key=?""",
+                    (company_id, "templates.transition." + action + ":" + str(template_id), key),
+                ).fetchone()["n"]
+                for action, key in (
+                    ("submit", submit_key),
+                    ("approve", approve_key),
+                    ("publish", publish_key),
+                    ("retire", retire_key),
+                )
+            }
+        assert audit_counts == {
+            "template.submitted": 1,
+            "template.approved": 1,
+            "template.published": 1,
+            "template.retired": 1,
+        }
+        assert idem_counts == {
+            "submit": 1,
+            "approve": 1,
+            "publish": 1,
+            "retire": 1,
+        }
+
+
+def test_template_submit_same_key_concurrency_commits_one_audit_event():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    company_id = "template-transition-idem-concurrent"
+    with TestClient(app) as client:
+        created = client.post("/api/templates", json={
+            "company_id": company_id,
+            "code": "TPL-TRANSITION-IDEM-02",
+            "name": "الگوی آزمون هم‌زمانی ارسال",
+            "body": "متن پیش‌نویس",
+            "category": "خدمات",
+            "scope": "company",
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        key = "template-transition-submit-concurrent-2026-01"
+        url = f"/api/templates/{template_id}/submit?company_id={company_id}&version_number=1"
+        barrier = Barrier(2)
+
+        def submit():
+            barrier.wait(timeout=10)
+            return client.post(url, headers={"Idempotency-Key": key})
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(submit) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        with connect() as db:
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_template'
+                     AND entity_id=? AND action='template.submitted'""",
+                (company_id, str(template_id)),
+            ).fetchone()["n"]
+        assert audit_count == 1
+
+
+def test_template_lifecycle_dashboard_keeps_transition_keys_until_success():
+    from pathlib import Path
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "static" / "app.js"
+    ).read_text(encoding="utf-8")
+    handler_start = source.index('$("#template-governance-actions").addEventListener("click",async e=>{')
+    handler_end = source.index('const TEMPLATE_REVISION_PENDING_KEYS', handler_start)
+    handler = source[handler_start:handler_end]
+    assert "TEMPLATE_TRANSITION_PENDING_KEYS" in source
+    assert "templateTransitionIdempotencyKey(scope)" in handler
+    assert 'headers:{"Idempotency-Key":idempotencyKey}' in handler
+    assert '"&version_number="+encodeURIComponent(String(versionNumber))' in handler
+    assert "button.disabled=true;" in handler
+    assert "button.disabled=false;" in handler
+    assert "clearTemplateTransitionIdempotencyKey(scope);" in handler
+    assert "Retain the same key so a timeout or lost HTTP response can be replayed." in handler
+
+
+def test_inactive_template_lifecycle_legacy_requests_keep_not_found_behavior():
+    company_id = "template-transition-legacy-inactive"
+    with TestClient(app) as client:
+        created = client.post("/api/templates", json={
+            "company_id": company_id,
+            "code": "TPL-LEGACY-INACTIVE",
+            "name": "الگوی آزمون رفتار قدیمی",
+            "body": "متن الگو",
+            "category": "خدمات",
+            "scope": "company",
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        retired = client.post(
+            f"/api/templates/{template_id}/retire?company_id={company_id}"
+        )
+        assert retired.status_code == 200, retired.text
+
+        for action in ("submit", "approve", "publish", "retire"):
+            response = client.post(
+                f"/api/templates/{template_id}/{action}?company_id={company_id}"
+            )
+            assert response.status_code == 404, (
+                action,
+                response.status_code,
+                response.text,
+            )

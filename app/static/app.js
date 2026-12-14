@@ -1098,9 +1098,50 @@ $("#close-template-governance").addEventListener("click",()=>{
   $("#template-governance-panel").classList.add("hidden");
   selectedContractTemplate=null;
 });
+const TEMPLATE_TRANSITION_PENDING_KEYS = "holdingSmart.templateTransition.pending.v1";
+let templateTransitionPendingFallback = {};
+
+function readTemplateTransitionPending() {
+  let pending = templateTransitionPendingFallback;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(TEMPLATE_TRANSITION_PENDING_KEYS) || "{}");
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+      pending = { ...templateTransitionPendingFallback, ...stored };
+    }
+  } catch {}
+  return pending;
+}
+
+function templateTransitionIdempotencyKey(scope) {
+  const pending = readTemplateTransitionPending();
+  const current = pending[scope];
+  if (!current || !/^[A-Za-z0-9._~:-]{16,128}$/.test(current)) {
+    const randomBytes = new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    pending[scope] = "template-transition-ui-" + Array.from(
+      randomBytes,
+      value => value.toString(16).padStart(2, "0")
+    ).join("");
+  }
+  templateTransitionPendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_TRANSITION_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+  return pending[scope];
+}
+
+function clearTemplateTransitionIdempotencyKey(scope) {
+  const pending = readTemplateTransitionPending();
+  delete pending[scope];
+  templateTransitionPendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_TRANSITION_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+}
+
 $("#template-governance-actions").addEventListener("click",async e=>{
   const button=e.target.closest("[data-template-action]");
-  if(!button||!selectedContractTemplate)return;
+  if(!button||!selectedContractTemplate||button.disabled)return;
   const action=button.dataset.templateAction;
   const row=selectedContractTemplate;
   const company=($("#template-form [name=company_id]")?.value||"").trim();
@@ -1121,12 +1162,41 @@ $("#template-governance-actions").addEventListener("click",async e=>{
     }catch(err){toast(err.message)}
     return;
   }
+
+  const transitionActions=new Set(["submit","approve","publish","retire"]);
+  if(!transitionActions.has(action))return;
+  if(!company){
+    toast("ابتدا شرکت را انتخاب کنید");
+    return;
+  }
+  const versionNumber=Number(row.current_version);
+  if(!Number.isInteger(versionNumber)||versionNumber<1){
+    toast("نسخه جاری الگو برای این عملیات معتبر نیست");
+    return;
+  }
+  const scope=[company,String(row.id),action,String(versionNumber)].join(":");
+  const idempotencyKey=templateTransitionIdempotencyKey(scope);
+  button.disabled=true;
   try{
-    const result=await request("/api/templates/"+row.id+"/"+action+"?company_id="+encodeURIComponent(company),{method:"POST"});
-    $("#template-governance-status").textContent="عملیات انجام شد. وضعیت نسخه جاری: "+(templateStatusLabels[result.current_version_status]||result.current_version_status||result.status||"به‌روزرسانی شد");
+    const url="/api/templates/"+row.id+"/"+action+
+      "?company_id="+encodeURIComponent(company)+
+      "&version_number="+encodeURIComponent(String(versionNumber));
+    const result=await request(url,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey}
+    });
+    clearTemplateTransitionIdempotencyKey(scope);
+    $("#template-governance-status").textContent=
+      "عملیات انجام شد. وضعیت نسخه جاری: "+
+      (templateStatusLabels[result.current_version_status]||result.current_version_status||result.status||"به‌روزرسانی شد");
     toast(action==="submit"?"نسخه برای بررسی ارسال شد":action==="approve"?"نسخه الگو تأیید شد":action==="publish"?"نسخه الگو منتشر شد":"الگو از چرخه فعال خارج شد");
     await loadTemplates();
-  }catch(err){toast(err.message)}
+  }catch(err){
+    // Retain the same key so a timeout or lost HTTP response can be replayed.
+    toast(err.message);
+  }finally{
+    button.disabled=false;
+  }
 });
 const TEMPLATE_REVISION_PENDING_KEYS = "holdingSmart.templateRevision.pending.v1";
 let templateRevisionPendingFallback = {};
