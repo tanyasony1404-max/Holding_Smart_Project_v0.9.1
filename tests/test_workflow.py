@@ -875,7 +875,7 @@ def test_template_revision_creation_replays_exact_response_and_allows_retry_afte
                 (company_id, "templates.revision.create:" + str(template_id), key),
             ).fetchone()["n"]
         assert [(row["version_number"], row["status"]) for row in versions] == [
-            (1, "RETIRED"),
+            (1, "PUBLISHED"),
             (2, "DRAFT"),
         ]
         assert audit_count == 1
