@@ -1234,9 +1234,12 @@ const makeApi = () => vm.runInNewContext(
 
 
 def test_purchase_order_issue_form_sends_idempotency_key_and_preserves_uncertain_retries():
-    script = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.js").read_text(
-        encoding="utf-8"
-    )
+    root = Path(__file__).resolve().parents[1]
+    index_html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    issue_form_start = index_html.index('id="issue-order-form"')
+    issue_form = index_html[issue_form_start:index_html.index("</form>", issue_form_start)]
+    assert '<button type="submit" class="primary wide">صدور سفارش</button>' in issue_form
+    script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
     start = script.index('$("#issue-order-form").addEventListener("submit"')
     handler = script[start:]
     assert "if(submit?.disabled)return" in handler
