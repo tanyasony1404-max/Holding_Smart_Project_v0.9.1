@@ -2123,6 +2123,19 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
             f"?company_id={company}&target=archived"
         )
         expected_version = int(contract.json()["current_version"])
+        missing_version = client.post(
+            archive_base_url,
+            headers={**tokens["author"], "Idempotency-Key": archive_key},
+        )
+        assert missing_version.status_code == 422, missing_version.text
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            assert admin.execute(
+                """SELECT COUNT(*) FROM api_idempotency_records
+                   WHERE company_id=%s AND operation='contracts.archive'
+                     AND idempotency_key=%s""",
+                (company, archive_key),
+            ).fetchone()[0] == 0
+
         stale_precondition = client.post(
             archive_base_url + f"&expected_current_version={expected_version + 1}",
             headers={**tokens["author"], "Idempotency-Key": archive_key},
