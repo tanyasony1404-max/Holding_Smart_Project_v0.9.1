@@ -819,22 +819,54 @@ def create_from_template(
     template_id: int,
     payload: ContractFromTemplate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
+    """Create a contract from an immutable published template snapshot.
+
+    Idempotency reservation, contract, version snapshot, audit event and stored
+    response share one transaction. Template locking serializes creation with
+    publication so the contract always records one coherent published version.
+    """
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
-        template = _template_for_company(db, template_id, payload.company_id)
+
+        operation = f"contracts.template.create:{template_id}"
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        template = _template_for_company(
+            db, template_id, payload.company_id, lock=True
+        )
         if template is None:
             raise HTTPException(404, "الگوی فعال در شرکت موردنظر یافت نشد")
         _template_owner_required(template, actor)
-        if template["published_version"] is None:
+        published_version = template["published_version"]
+        if published_version is None:
             raise HTTPException(409, "ابتدا باید نسخه تأیید و منتشرشده الگو انتخاب شود")
+
         version = db.execute(
             """SELECT * FROM contract_template_versions
                WHERE company_id=? AND template_id=? AND version_number=? AND status='PUBLISHED'""",
-            (payload.company_id,template_id,template["published_version"]),
+            (payload.company_id, template_id, published_version),
         ).fetchone()
         if version is None:
             raise HTTPException(409, "نسخه منتشرشده الگو در دسترس نیست")
+
         try:
             cur = db.execute(
                 """INSERT INTO contracts(
@@ -845,7 +877,7 @@ def create_from_template(
                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     payload.company_id, payload.contract_number, payload.title,
-                    *payload.sql_values(),template_id,template["published_version"],
+                    *payload.sql_values(), template_id, published_version,
                 ),
             )
             contract_id = int(cur.lastrowid)
@@ -854,23 +886,36 @@ def create_from_template(
                 """INSERT INTO contract_versions(
                        contract_id,version_number,title_snapshot,body_snapshot,created_by
                    ) VALUES(?,?,?,?,?)""",
-                (contract_id,1,payload.title,version["body_snapshot"],created_by),
+                (contract_id, 1, payload.title, version["body_snapshot"], created_by),
             )
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc) or "duplicate key value" in str(exc):
                 raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
             raise
+
         write_audit(
             db, company_id=payload.company_id, actor=actor,
             entity_type="contract", entity_id=contract_id,
             action="contract.created_from_template", version_number=1,
             details={
-                "contract_number":payload.contract_number,
-                "template_id":template_id,
-                "template_version":template["published_version"],
+                "contract_number": payload.contract_number,
+                "template_id": template_id,
+                "template_version": published_version,
             },
         )
-        return dict(db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone())
+        result = dict(
+            db.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
+        )
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/contracts/{contract_id}/versions")

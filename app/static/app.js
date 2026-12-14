@@ -1157,13 +1157,96 @@ $("#refresh-templates").addEventListener("click",loadTemplates);
 $("#template-category-filter").addEventListener("change",loadTemplates);
 $("#template-form [name=company_id]").addEventListener("change",loadTemplates);
 $("#template-contract-form [name=company_id]").addEventListener("change",loadTemplates);
-$("#template-contract-form").addEventListener("submit",async e=>{
-  e.preventDefault();const data=formData(e.currentTarget);const templateId=Number(data.template_id);
-  try{
-    const result=await request(`/api/templates/${templateId}/contracts`,{method:"POST",body:JSON.stringify(contractPayload(data))});
-    $("#template-result").textContent="پرونده قرارداد از الگو ایجاد شد؛ شناسه: "+result.id;
-    toast("قرارداد از الگو ثبت شد");navigate("contracts");$("#contract-form [name=company_id]").value=data.company_id;loadContracts();
-  }catch(err){toast(err.message)}
+const TEMPLATE_CONTRACT_CREATE_PENDING_KEYS = "holdingSmart.templateContractCreate.pending.v1";
+let templateContractCreatePendingFallback = {};
+
+function readTemplateContractCreatePending() {
+  let pending = templateContractCreatePendingFallback;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(TEMPLATE_CONTRACT_CREATE_PENDING_KEYS) || "{}");
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+      pending = { ...templateContractCreatePendingFallback, ...stored };
+    }
+  } catch {}
+  return pending;
+}
+
+async function templateContractCreateIdempotencyKey(scope, payload) {
+  const canonical = JSON.stringify(payload);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  const fingerprint = Array.from(
+    new Uint8Array(digest),
+    value => value.toString(16).padStart(2, "0")
+  ).join("");
+  const pending = readTemplateContractCreatePending();
+  const current = pending[scope];
+  if (
+    !current ||
+    current.fingerprint !== fingerprint ||
+    !/^[A-Za-z0-9._~:-]{16,128}$/.test(current.key || "")
+  ) {
+    const randomBytes = new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token = Array.from(
+      randomBytes,
+      value => value.toString(16).padStart(2, "0")
+    ).join("");
+    pending[scope] = {
+      fingerprint,
+      key: "template-contract-ui-" + token
+    };
+  }
+  templateContractCreatePendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_CONTRACT_CREATE_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+  return pending[scope].key;
+}
+
+function clearTemplateContractCreateIdempotencyKey(scope) {
+  const pending = readTemplateContractCreatePending();
+  delete pending[scope];
+  templateContractCreatePendingFallback = pending;
+  try {
+    sessionStorage.setItem(TEMPLATE_CONTRACT_CREATE_PENDING_KEYS, JSON.stringify(pending));
+  } catch {}
+}
+
+$("#template-contract-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const submit = form.querySelector('button[type="submit"],button:not([type])');
+  if (submit?.disabled) return;
+  if (submit) submit.disabled = true;
+
+  try {
+    const data = formData(form);
+    const templateId = Number(data.template_id);
+    if (!Number.isSafeInteger(templateId) || templateId <= 0) {
+      throw new Error("الگوی قرارداد معتبر انتخاب نشده است.");
+    }
+    const payload = contractPayload(data);
+    const scope = String(payload.company_id) + ":" + String(templateId);
+    const idempotencyKey = await templateContractCreateIdempotencyKey(scope, payload);
+    const result = await request(
+      "/api/templates/" + templateId + "/contracts",
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(payload)
+      }
+    );
+    clearTemplateContractCreateIdempotencyKey(scope);
+    $("#template-result").textContent = "پرونده قرارداد از الگو ایجاد شد؛ شناسه: " + result.id;
+    toast("قرارداد از الگو ثبت شد");
+    navigate("contracts");
+    $("#contract-form [name=company_id]").value = data.company_id;
+    loadContracts();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (submit) submit.disabled = false;
+  }
 });
 const CONTRACT_WORKFLOW_PENDING_KEYS="holdingSmart.contractWorkflow.pending.v1";
 let contractWorkflowPendingFallback={};
