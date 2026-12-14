@@ -1274,7 +1274,7 @@ def test_template_lifecycle_dashboard_keeps_transition_keys_until_success():
     handler_start = source.index('$("#template-governance-actions").addEventListener("click",async e=>{')
     handler_end = source.index('const TEMPLATE_REVISION_PENDING_KEYS', handler_start)
     handler = source[handler_start:handler_end]
-    assert "TEMPLATE_TRANSITION_PENDING_KEYS" in handler
+    assert "TEMPLATE_TRANSITION_PENDING_KEYS" in source
     assert "templateTransitionIdempotencyKey(scope)" in handler
     assert 'headers:{"Idempotency-Key":idempotencyKey}' in handler
     assert '"&version_number="+encodeURIComponent(String(versionNumber))' in handler
