@@ -799,3 +799,143 @@ def test_contract_approval_idempotency_replays_and_rejects_changed_decision():
             ).fetchone()["total"]
         assert approval_count == 1
         assert audit_count == 1
+
+def _publish_template_for_revision_retry(client, company_id: str) -> int:
+    created = client.post("/api/templates", json={
+        "company_id": company_id,
+        "code": "REVISION-IDEM",
+        "name": "الگوی پایه برای آزمون تکرار نسخه",
+        "body": "متن نسخه منتشرشده اولیه",
+        "category": "خدمات",
+        "scope": "company",
+    })
+    assert created.status_code == 201, created.text
+    template_id = created.json()["id"]
+    for action in ("submit", "approve", "publish"):
+        response = client.post(
+            f"/api/templates/{template_id}/{action}?company_id={company_id}"
+        )
+        assert response.status_code == 200, response.text
+    return template_id
+
+
+def test_template_revision_creation_replays_exact_response_and_allows_retry_after_state_change():
+    company_id = "template-revision-idem-replay"
+    with TestClient(app) as client:
+        template_id = _publish_template_for_revision_retry(client, company_id)
+        url = f"/api/templates/{template_id}/revisions?company_id={company_id}"
+        key = "template-revision-replay-key-2026-0001"
+        payload = {
+            "name": "الگوی بازنگری‌شده",
+            "body": "متن نسخه دوم که پس از انتشار نسخه اول ایجاد می‌شود",
+            "category": "خدمات تخصصی",
+        }
+
+        first = client.post(url, headers={"Idempotency-Key": key}, json=payload)
+        assert first.status_code == 201, first.text
+        assert first.json()["version_number"] == 2
+        assert first.json()["status"] == "DRAFT"
+
+        # The template now has a DRAFT current version. A retry must replay
+        # the committed response instead of returning a state conflict.
+        replay = client.post(url, headers={"Idempotency-Key": key}, json=payload)
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        mismatch = client.post(
+            url,
+            headers={"Idempotency-Key": key},
+            json={**payload, "body": "متن متفاوت برای همان کلید"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        new_command = client.post(
+            url,
+            headers={"Idempotency-Key": "template-revision-new-command-2026-0001"},
+            json=payload,
+        )
+        assert new_command.status_code == 409, new_command.text
+
+        with connect() as db:
+            versions = db.execute(
+                "SELECT version_number,status FROM contract_template_versions "
+                "WHERE company_id=? AND template_id=? ORDER BY version_number",
+                (company_id, template_id),
+            ).fetchall()
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_template'
+                     AND entity_id=? AND action='template.revision_created'""",
+                (company_id, str(template_id)),
+            ).fetchone()["n"]
+            record_count = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation=? AND idempotency_key=?""",
+                (company_id, "templates.revision.create:" + str(template_id), key),
+            ).fetchone()["n"]
+        assert [(row["version_number"], row["status"]) for row in versions] == [
+            (1, "RETIRED"),
+            (2, "DRAFT"),
+        ]
+        assert audit_count == 1
+        assert record_count == 1
+
+
+def test_template_revision_creation_same_key_concurrency_creates_one_revision_and_audit_event():
+    company_id = "template-revision-idem-concurrent"
+    with TestClient(app) as client:
+        template_id = _publish_template_for_revision_retry(client, company_id)
+        url = f"/api/templates/{template_id}/revisions?company_id={company_id}"
+        key = "template-revision-concurrent-key-2026-0001"
+        payload = {
+            "name": "الگوی نسخه هم‌زمان",
+            "body": "یک نسخه جدید با دو درخواست هم‌زمان اما یک کلید",
+            "category": "خدمات",
+        }
+        barrier = __import__("threading").Barrier(2)
+
+        def create_revision():
+            barrier.wait(timeout=10)
+            return client.post(url, headers={"Idempotency-Key": key}, json=payload)
+
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_revision) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        with connect() as db:
+            version_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_template_versions "
+                "WHERE company_id=? AND template_id=?",
+                (company_id, template_id),
+            ).fetchone()["n"]
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_template'
+                     AND entity_id=? AND action='template.revision_created'""",
+                (company_id, str(template_id)),
+            ).fetchone()["n"]
+        assert version_count == 2
+        assert audit_count == 1
+
+
+def test_template_revision_dashboard_reuses_retry_key_and_blocks_parallel_submit():
+    from pathlib import Path
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "static" / "app.js"
+    ).read_text(encoding="utf-8")
+    assert "TEMPLATE_REVISION_PENDING_KEYS" in source
+    assert "templateRevisionIdempotencyKey(scope, payload)" in source
+    assert 'headers: { "Idempotency-Key": idempotencyKey }' in source
+    assert "if (submit?.disabled) return;" in source
+    assert "clearTemplateRevisionIdempotencyKey(scope)" in source
