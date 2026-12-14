@@ -1524,19 +1524,32 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
   const data=formData(form);
   const id=Number(data.contract_id);
   let result;
-  const companyId=$("#contract-form [name=company_id]")?.value||"company-demo";
+  const companyId=String($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   const companyQuery="?company_id="+encodeURIComponent(companyId);
   try{
+    let contract=contractRows.find(row=>Number(row.id)===id);
+    if(!contract){
+      await loadContracts();
+      contract=contractRows.find(row=>Number(row.id)===id);
+    }
+    const versionNumber=Number(contract?.current_version);
+    if(!Number.isSafeInteger(versionNumber)||versionNumber<1){
+      throw new Error("نسخه جاری قرارداد برای عملیات گردش قرارداد مشخص نیست.");
+    }
+    const versionQuery=companyQuery+"&version_number="+encodeURIComponent(String(versionNumber));
+
     if(data.action==="submit"){
-      const scope="submit:"+companyId+":"+id;
-      const key=await contractWorkflowIdempotencyKey(scope,{
-        company_id:companyId,contract_id:id,action:"submit"
-      });
-      result=await request(`/api/contracts/${id}/submit${companyQuery}`,{
+      const scope="submit:"+companyId+":"+id+":"+versionNumber;
+      const payload={
+        company_id:companyId,contract_id:id,action:"submit",
+        version_number:versionNumber
+      };
+      const key=await contractWorkflowIdempotencyKey(scope,payload);
+      result=await request(`/api/contracts/${id}/submit${versionQuery}`,{
         method:"POST",headers:{"Idempotency-Key":key}
       });
       clearContractWorkflowIdempotencyKey(scope);
-      $("#contract-workflow-result").textContent="قرارداد برای بررسی ارسال شد.";
+      $("#contract-workflow-result").textContent="نسخه "+versionNumber+" قرارداد برای بررسی ارسال شد.";
     }else if(data.action==="archive"){
       const readiness=await fetchContractArchiveReadiness(id,companyId);
       const scope="archive:"+companyId+":"+id;
@@ -1558,13 +1571,14 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     }else{
       const decision=data.action==="reject"?"rejected":"approved";
       const comment=data.comment||"";
-      const scope="approval:"+companyId+":"+id+":"+data.stage;
+      const scope="approval:"+companyId+":"+id+":"+versionNumber+":"+data.stage;
       const payload={
-        company_id:companyId,contract_id:id,stage:data.stage,
-        approver_id:data.approver_id||"local-approver",decision,comment
+        company_id:companyId,contract_id:id,version_number:versionNumber,
+        stage:data.stage,approver_id:data.approver_id||"local-approver",
+        decision,comment
       };
       const key=await contractWorkflowIdempotencyKey(scope,payload);
-      result=await request(`/api/contracts/${id}/approvals${companyQuery}`,{
+      result=await request(`/api/contracts/${id}/approvals${versionQuery}`,{
         method:"POST",
         headers:{"Idempotency-Key":key},
         body:JSON.stringify({
@@ -1573,11 +1587,13 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
         })
       });
       clearContractWorkflowIdempotencyKey(scope);
-      $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
+      $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"نسخه "+versionNumber+" قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله نسخه "+versionNumber+" ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();loadContractExpiryWatch();
-  }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
-  finally{if(submit)submit.disabled=false}
+  }catch(err){
+    // Keep the same version-scoped key after uncertain network/timeout failures.
+    $("#contract-workflow-result").textContent=err.message;toast(err.message);
+  }finally{if(submit)submit.disabled=false}
 });
 const SUPPLIER_CREATE_PENDING_KEY="holdingSmart.supplierCreate.pending.v1";
 let pendingSupplierCreateFallback=null;
