@@ -703,3 +703,31 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Local targeted checks: dashboard RFQ-create tests **2 passed**; existing backend RFQ idempotency test **1 passed**; compileall and dashboard JS syntax checks passed.
 - PR #104 remains OPEN / UNMERGED pending parent order and independent review. Main remains `a4c7fae2e170236595d1859374a579edee843a3e`; no candidate changes merged to main.
 - Organizational GO-LIVE remains NO-GO pending independent security review, production SSO/MFA and TLS/secrets, immutable/off-site audit retention, backup/restore/DR rehearsal, 500+ concurrent user load/soak, browser E2E, UAT, monitoring and operational ownership.
+
+
+## Checkpoint — 2026-12-14 (Candidate 091 and 092 CI verified)
+
+### Candidate 091 — purchase-order create / award UI idempotency
+- PR #105: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/105 (OPEN / UNMERGED).
+- Branch: `feature/holding-smart-c091-purchase-order-create-ui-idempotency-2026-12-14`.
+- CI run #49271278805 SUCCESS on code head `0b1c6bee669452d10d6355157dfccff677aeb903`.
+- The dashboard purchase-order creation command now uses a company + normalized PO number scope and fingerprints the selected quotation and award rationale. It persists and reuses the key across reload/network uncertainty, rotates on changed payload, clears only on success or definitive HTTP 409, and blocks concurrent submits.
+- Linux **229 passed / 37 skipped / 1 warning**; Windows SQLite **229 passed / 37 skipped / 1 warning**; PostgreSQL 16 integration SUCCESS; Docker Compose runtime smoke and Windows Portable smoke passed.
+- Windows launcher and standalone EXE were verified outside the source checkout. Source manifest: 162/162. Portable SHA-256: `43620b3e21bb1a7b9a903ed48930e9506ffc374de48e000be79b312b30f2e71a`.
+- No server award rules, company authorization, schema or audit semantics changed.
+
+### Candidate 092 — robust RFQ close/cancel UI retry recovery
+- PR #106: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/106 (OPEN / UNMERGED).
+- Branch: `feature/holding-smart-c092-rfq-transition-ui-retry-recovery-2026-12-14`.
+- CI run #49271720369 SUCCESS on code head `b76bbe15400cf7d9062e242ea678d4b855afa6ef`.
+- The RFQ transition helper now merges persisted and in-memory state, reliably reuses keys when browser storage is unavailable, validates persisted key records, clears only the targeted action/company/RFQ scope, and clears a definitive HTTP 409 key while retaining the key for uncertain network/timeout/5xx outcomes.
+- Linux **231 passed / 37 skipped / 1 warning**; Windows SQLite **231 passed / 37 skipped / 1 warning**; PostgreSQL 16 integration SUCCESS; Docker Compose and Windows Portable smoke passed.
+- Runtime database role confirmed as `holding_app`. Windows launcher and standalone Portable EXE passed outside source checkout. Source manifest: **163/163**; extracted source manifest also verified 163 files. Windows Portable ZIP SHA-256: `83fa921afaae5ce37b25667dcf35ab659c8d6a33455b4962347f7af547482733`.
+- Artifact IDs from CI run #49271720369: source bundle `16743260997`, source manifest `16743461613`, Windows Portable `16743510830`; expire 2027-01-13.
+- No backend RFQ lifecycle or audit rules changed.
+
+### Branch and release governance
+- PR #105 is stacked on Candidate 090 / PR #104; PR #106 is stacked on Candidate 091 / PR #105.
+- Main remains `a4c7fae2e170236595d1859374a579edee843a3e`. No Candidate 091/092 changes have been merged to main.
+- The earlier Candidate PR chain must be independently reviewed and merged only in parent dependency order. Mergeability status is not a substitute for independent review.
+- GO-LIVE remains NO-GO until independent security and permission review, SSO/MFA, TLS/secrets, immutable/off-site audit retention, backup/restore/DR rehearsal, 500+ concurrent user load/soak, browser E2E, UAT, monitoring and operational ownership are completed.
