@@ -641,3 +641,24 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - UI preserves a pending key per company/contract/document and clears it only after a successful response.
 - Added SQLite replay/mismatch/post-archive tests and PostgreSQL concurrent-retry coverage. CI run `49119954416` completed SUCCESS on application code commit `3ef1b542daa312f2fb63cf8972347bd5812aa9a8`: Linux 212 passed / 37 skipped / 1 warning; Windows 212 passed / 37 skipped / 1 warning; PostgreSQL 16 integration, Docker Compose runtime smoke and Windows Portable smoke all passed. Source Manifest and extracted source archive: 153/153. Windows Portable SHA-256 manifest: 1,510/1,510. PR #96 remains open and unmerged, stacked on PR #95; main is unchanged.
 - GO-LIVE remains NO-GO pending independent review, security, recovery, load, UAT and operational release gates.
+
+
+## Checkpoint — 2026-12-14 (Candidate 088 CI verified)
+
+- Repository: `tanyasony1404-max/Holding_Smart_Project_v0.9.1`.
+- Candidate: PR #101 — https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/101.
+- Candidate branch: `feature/holding-smart-c088-purchase-order-issue-ui-idempotency-2026-12-14`.
+- Exact validated head: `78b2b458794b7a5ea2319ab5895c33486ed066c8`.
+- Parent dependency: Candidate 087 / PR #100; PR #101 targets the Candidate 087 branch, not `main`.
+- Verified gap: the purchase-order issue dashboard form did not send the `Idempotency-Key` already supported by `POST /api/commercial/purchase-orders/{order_id}/issue`, and the form did not prevent overlapping submissions.
+- Implemented in `app/static/app.js`: sessionStorage-backed key scoped by company/order, SHA-256 fingerprint of company/order identity, stable replay after reload, isolated key scopes, request header, success/HTTP 409 cleanup only, preservation on uncertain network failures and in-flight button protection. `app/static/index.html` now explicitly marks the form button as submit.
+- Regression coverage in `tests/test_dashboard.py`: key format/reuse, company/order isolation, reload persistence, scoped clearing and issue-form wiring/submit guard.
+- No backend business rules, calculations, database schema, authorization, inventory logic or audit behavior changed.
+- GitHub Actions run #49252596960 completed SUCCESS on the exact head in all jobs: Linux 223 passed / 37 skipped / 1 warning; Windows SQLite 223 passed / 37 skipped / 1 warning; PostgreSQL 16 integration SUCCESS.
+- Docker app and PostgreSQL maintenance image builds passed. Docker Compose runtime smoke passed and confirmed application runtime database role `holding_app`.
+- Windows launcher and standalone Portable EXE smoke passed; database initialization, authenticated health endpoint, dashboard HTML and API paths were verified.
+- Source manifest verified 159/159; extracted source bundle manifest also verified 159 files. Windows Portable package SHA-256: `248e1219a8a7993c5ad4ff13e826348fabfc76338c1b3d20bf41caa567a51cb3`.
+- Artifacts from run #49252596960: source bundle `16734717298`, source manifest `16733354544`, Windows Portable `16735185759`; expire 2027-01-13.
+- Local full-suite execution was not completed in this container: PostgreSQL test collection requires the missing local `psycopg` dependency, and a non-PostgreSQL aggregate run exceeded the local execution limit. The exact branch was fully validated by the three successful GitHub Actions jobs above.
+- PR #101 is OPEN / UNMERGED. Main remains at `a4c7fae2e170236595d1859374a579edee843a3e`; no candidate changes have been merged to main.
+- Production GO-LIVE remains NO-GO pending independent review, production identity/TLS/secrets, WORM/off-site audit retention, backup/restore/DR rehearsal, 500+ user load/soak, security testing, browser E2E, UAT, monitoring and operational ownership.

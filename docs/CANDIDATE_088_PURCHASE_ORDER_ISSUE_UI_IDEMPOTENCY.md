@@ -22,10 +22,26 @@ The backend `POST /api/commercial/purchase-orders/{order_id}/issue` already supp
 - Dashboard static regression: issue form uses the helper and header, blocks concurrent submits, clears only on success/409, and releases the button after completion.
 - Existing API regression in `tests/test_commercial.py` continues to verify server-side issue replay and response equality.
 
-## Validation status
+## Validation results — GitHub Actions run 49252596960
 
-- Local validation before remote commit: `tests/test_dashboard.py` and `tests/test_commercial.py` passed; `compileall` and `node --check app/static/app.js` passed.
-- GitHub Actions: pending on the exact candidate head; Linux, PostgreSQL 16 and Windows jobs are required.
+Validated exact candidate head: `78b2b458794b7a5ea2319ab5895c33486ed066c8`.
+
+- Overall GitHub Actions result: **SUCCESS** in all three jobs.
+- Linux suite: **223 passed, 37 skipped, 1 warning**.
+- Windows SQLite suite: **223 passed, 37 skipped, 1 warning**.
+- PostgreSQL 16 integration: **SUCCESS**.
+- Docker application and PostgreSQL maintenance image builds: **SUCCESS**.
+- Docker Compose PostgreSQL runtime smoke: **SUCCESS**; application runtime database role verified as `holding_app`.
+- Windows launcher smoke: **SUCCESS**; local SQLite initialization, authenticated health, dashboard HTML and required API routes verified.
+- Standalone Windows Portable EXE smoke outside the source checkout: **SUCCESS**.
+- Source SHA-256 manifest: **159/159 files verified**; extracted source archive manifest also verified 159 files.
+- Windows Portable package ZIP SHA-256 calculated by the Windows CI job: `248e1219a8a7993c5ad4ff13e826348fabfc76338c1b3d20bf41caa567a51cb3`.
+- GitHub Actions artifacts: source bundle ID `16734717298`, source manifest ID `16733354544`, Windows Portable ID `16735185759`; all were unexpired at handover and expire on 2027-01-13.
+- One Starlette/httpx deprecation warning appears in each Python test suite. PyInstaller also reports an optional missing `psycopg_binary._uuid` hidden import; the standalone EXE smoke still passed.
+
+## Release boundary
+
+This is a dashboard reliability fix only. The server-side purchase-order issue transaction, role checks, item-total validation, order lifecycle and audit event remain unchanged. Candidate 088 is stacked on Candidate 087 / PR #100 and must not merge before its parent PR chain is reviewed. Organizational GO-LIVE remains NO-GO pending security, identity, backup/DR, 500+ user load/soak, browser E2E, UAT and operational gates.
 
 ## Release boundary
 
