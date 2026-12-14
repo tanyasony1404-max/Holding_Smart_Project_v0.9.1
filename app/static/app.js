@@ -2994,7 +2994,8 @@ $("#archive-contract-from-readiness").addEventListener("click",async e=>{
       current_version:Number(readiness.current_version),
       approved_version:readiness.approved_version==null?null:Number(readiness.approved_version)
     });
-    await request("/api/contracts/"+contractId+"/transition?target=archived&company_id="+encodeURIComponent(company),{
+    await request("/api/contracts/"+contractId+"/transition?target=archived&company_id="+encodeURIComponent(company)+
+      "&expected_current_version="+encodeURIComponent(String(readiness.current_version)),{
       method:"POST",headers:{"Idempotency-Key":archiveKey}
     });
     clearContractWorkflowIdempotencyKey(archiveScope);
