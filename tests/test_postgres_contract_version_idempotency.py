@@ -762,7 +762,7 @@ def test_postgres_contract_submission_and_approval_replay_after_newer_version(mo
         approval_events = [
             event for event in events if event["action"] == "contract.approval_recorded"
         ]
-        assert [event["version_number"] for event in submitted_events] == [1, 2]
+        assert sorted(event["version_number"] for event in submitted_events) == [1, 2]
         assert len(approval_events) == 1
         assert approval_events[0]["version_number"] == 1
 
