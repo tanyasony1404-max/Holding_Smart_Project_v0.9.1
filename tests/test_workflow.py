@@ -939,3 +939,156 @@ def test_template_revision_dashboard_reuses_retry_key_and_blocks_parallel_submit
     assert 'headers: { "Idempotency-Key": idempotencyKey }' in source
     assert "if (submit?.disabled) return;" in source
     assert "clearTemplateRevisionIdempotencyKey(scope)" in source
+
+
+def test_template_creation_replays_exact_response_and_commits_side_effects_once():
+    company_id = "template-create-idem-replay"
+    with TestClient(app) as client:
+        payload = {
+            "company_id": company_id,
+            "code": "TPL-CREATE-IDEM-01",
+            "name": "الگوی آزمون ایجاد تکرارناپذیر",
+            "body": "متن اولیه و تغییرناپذیر نسخه اول",
+            "category": "خدمات",
+            "scope": "company",
+        }
+        key = "template-create-replay-key-2026-0001"
+        first = client.post(
+            "/api/templates", headers={"Idempotency-Key": key}, json=payload
+        )
+        assert first.status_code == 201, first.text
+
+        replay = client.post(
+            "/api/templates", headers={"Idempotency-Key": key}, json=payload
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        mismatch = client.post(
+            "/api/templates",
+            headers={"Idempotency-Key": key},
+            json={**payload, "body": "متن متفاوت برای همان کلید"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        duplicate_code = client.post(
+            "/api/templates",
+            headers={"Idempotency-Key": "template-create-new-key-2026-0001"},
+            json={**payload, "name": "عنوان متفاوت با کد تکراری"},
+        )
+        assert duplicate_code.status_code == 409, duplicate_code.text
+
+        template_id = first.json()["id"]
+        with connect() as db:
+            template_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_templates "
+                "WHERE company_id=? AND code=?",
+                (company_id, payload["code"]),
+            ).fetchone()["n"]
+            version_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_template_versions "
+                "WHERE company_id=? AND template_id=?",
+                (company_id, template_id),
+            ).fetchone()["n"]
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_template'
+                     AND entity_id=? AND action='template.created'""",
+                (company_id, str(template_id)),
+            ).fetchone()["n"]
+            record_count = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='templates.create'
+                     AND idempotency_key=?""",
+                (company_id, key),
+            ).fetchone()["n"]
+        assert template_count == 1
+        assert version_count == 1
+        assert audit_count == 1
+        assert record_count == 1
+
+
+def test_template_creation_same_key_concurrency_creates_one_template_and_audit_event():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    company_id = "template-create-idem-concurrent"
+    with TestClient(app) as client:
+        payload = {
+            "company_id": company_id,
+            "code": "TPL-CREATE-IDEM-02",
+            "name": "الگوی ثبت هم‌زمان",
+            "body": "متن الگو برای دو درخواست هم‌زمان",
+            "category": "خدمات",
+            "scope": "company",
+        }
+        key = "template-create-concurrent-key-2026-0001"
+        barrier = Barrier(2)
+
+        def create_template_request():
+            barrier.wait(timeout=10)
+            return client.post(
+                "/api/templates",
+                headers={"Idempotency-Key": key},
+                json=payload,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_template_request) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        template_id = responses[0].json()["id"]
+        with connect() as db:
+            template_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_templates WHERE company_id=?",
+                (company_id,),
+            ).fetchone()["n"]
+            version_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_template_versions "
+                "WHERE company_id=? AND template_id=?",
+                (company_id, template_id),
+            ).fetchone()["n"]
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_template'
+                     AND entity_id=? AND action='template.created'""",
+                (company_id, str(template_id)),
+            ).fetchone()["n"]
+        assert template_count == 1
+        assert version_count == 1
+        assert audit_count == 1
+
+
+def test_template_creation_dashboard_reuses_retry_key_and_prevents_parallel_submit():
+    from pathlib import Path
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "static" / "app.js"
+    ).read_text(encoding="utf-8")
+    assert "TEMPLATE_CREATE_PENDING_KEYS" in source
+    assert "templateCreateIdempotencyKey(scope, payload)" in source
+    assert 'headers: { "Idempotency-Key": idempotencyKey }' in source
+    assert "if (submit?.disabled) return;" in source
+    assert "clearTemplateCreateIdempotencyKey(scope)" in source
+
+
+def test_personal_template_creation_still_requires_authenticated_owner():
+    with TestClient(app) as client:
+        response = client.post("/api/templates", json={
+            "company_id": "template-create-personal-auth",
+            "code": "PERSONAL-REQUIRES-LOGIN",
+            "name": "الگوی شخصی",
+            "body": "متن محرمانه الگوی شخصی",
+            "category": "شخصی",
+            "scope": "personal",
+        })
+        assert response.status_code == 401, response.text
