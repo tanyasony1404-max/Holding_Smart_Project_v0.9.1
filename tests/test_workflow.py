@@ -1282,3 +1282,32 @@ def test_template_lifecycle_dashboard_keeps_transition_keys_until_success():
     assert "button.disabled=false;" in handler
     assert "clearTemplateTransitionIdempotencyKey(scope);" in handler
     assert "Retain the same key so a timeout or lost HTTP response can be replayed." in handler
+
+
+def test_inactive_template_lifecycle_legacy_requests_keep_not_found_behavior():
+    company_id = "template-transition-legacy-inactive"
+    with TestClient(app) as client:
+        created = client.post("/api/templates", json={
+            "company_id": company_id,
+            "code": "TPL-LEGACY-INACTIVE",
+            "name": "الگوی آزمون رفتار قدیمی",
+            "body": "متن الگو",
+            "category": "خدمات",
+            "scope": "company",
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        retired = client.post(
+            f"/api/templates/{template_id}/retire?company_id={company_id}"
+        )
+        assert retired.status_code == 200, retired.text
+
+        for action in ("submit", "approve", "publish", "retire"):
+            response = client.post(
+                f"/api/templates/{template_id}/{action}?company_id={company_id}"
+            )
+            assert response.status_code == 404, (
+                action,
+                response.status_code,
+                response.text,
+            )
