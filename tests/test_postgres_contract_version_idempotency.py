@@ -203,3 +203,74 @@ def test_postgres_template_contract_creation_is_idempotent_under_concurrency(mon
             and event["entity_id"] == str(contract_id)
         ]
         assert len(creation_events) == 1
+
+
+def test_postgres_template_revision_replay_is_serialized(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-template-rev-" + suffix
+    password = "TmpPass-" + suffix + "-Aa!"
+    author_email = "author-" + suffix + "@example.test"
+    approver_email = "approver-" + suffix + "@example.test"
+    publisher_email = "publisher-" + suffix + "@example.test"
+    create_user_membership(author_email, "Author", password, company, "manager")
+    create_user_membership(approver_email, "Approver", password, company, "manager")
+    create_user_membership(publisher_email, "Publisher", password, company, "senior_manager")
+
+    with TestClient(app) as client:
+        author = _login(client, author_email, password)
+        approver = _login(client, approver_email, password)
+        publisher = _login(client, publisher_email, password)
+        created = client.post("/api/templates", headers=author, json={
+            "company_id": company, "code": "PG-REV-" + suffix,
+            "name": "الگوی پایه", "body": "متن نسخه منتشرشده",
+            "category": "خدمات", "scope": "company",
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        for action, headers in (
+            ("submit", author), ("approve", approver), ("publish", publisher)
+        ):
+            response = client.post(
+                f"/api/templates/{template_id}/{action}?company_id={company}",
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+
+        url = f"/api/templates/{template_id}/revisions?company_id={company}"
+        key = "pg-template-revision-" + uuid.uuid4().hex
+        headers = {**author, "Idempotency-Key": key}
+        payload = {
+            "name": "نسخه دوم", "body": "متن نسخه دوم", "category": "خدمات",
+        }
+        barrier = Barrier(2)
+
+        def create_revision():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_revision) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "body": "متن دیگر"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        versions = client.get(
+            f"/api/templates/{template_id}/versions?company_id={company}",
+            headers=author,
+        )
+        assert versions.status_code == 200, versions.text
+        assert [(row["version_number"], row["status"]) for row in versions.json()] == [
+            (2, "DRAFT"), (1, "PUBLISHED")
+        ]
