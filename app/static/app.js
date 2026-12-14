@@ -1942,9 +1942,60 @@ $("#purchase-order-form").addEventListener("submit",async e=>{
   if(payload.award_reason.length<10){toast("شرح دلیل انتخاب پیشنهاد برنده حداقل ۱۰ نویسه باشد.");return;}
   try{const r=await request("/api/commercial/purchase-orders",{method:"POST",body:JSON.stringify(payload)});showOrderResult("سفارش خرید ایجاد شد؛ شناسه سفارش: "+r.id+" — دلیل انتخاب در دفتر تصمیمات ثبت شد.");$("#order-company").value=d.company_id;$("#rfq-form [name=company_id]").value=d.company_id;loadRfqs();$("#purchase-order-item-form [name=company_id]").value=d.company_id;$("#purchase-order-item-form [name=order_id]").value=r.id;$("#issue-order-form [name=company_id]").value=d.company_id;$("#issue-order-form [name=order_id]").value=r.id;loadOrders();loadOrderItems()}catch(err){toast(err.message)}
 });
+const PURCHASE_ORDER_ISSUE_PENDING_KEY="holdingSmart.purchaseOrderIssue.pending.v1";
+let pendingPurchaseOrderIssueFallbacks={};
+async function purchaseOrderIssueIdempotencyKey(companyId,orderId){
+  const company=String(companyId||"").trim();
+  const normalizedOrderId=Number(orderId);
+  const storageKey=PURCHASE_ORDER_ISSUE_PENDING_KEY+":"+encodeURIComponent(company)+":"+String(normalizedOrderId);
+  const fingerprintInput=JSON.stringify({company_id:company,order_id:normalizedOrderId});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingPurchaseOrderIssueFallbacks[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"po-issue-ui-"+token};
+    pendingPurchaseOrderIssueFallbacks[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearPurchaseOrderIssueIdempotencyKey(companyId,orderId){
+  const storageKey=PURCHASE_ORDER_ISSUE_PENDING_KEY+":"+encodeURIComponent(String(companyId||"").trim())+":"+String(Number(orderId));
+  delete pendingPurchaseOrderIssueFallbacks[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 $("#issue-order-form").addEventListener("submit",async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
-  try{const r=await request(`/api/commercial/purchase-orders/${Number(d.order_id)}/issue?company_id=${encodeURIComponent(d.company_id)}`,{method:"POST"});showOrderResult("سفارش صادر شد: "+r.id);$("#order-company").value=d.company_id;loadOrders()}catch(err){toast(err.message)}
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"]');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const d=formData(form);
+  const company=String(d.company_id||"").trim();
+  const orderId=Number(d.order_id);
+  let pendingScope=null;
+  try{
+    if(!company||!Number.isSafeInteger(orderId)||orderId<=0)throw new Error("شناسه شرکت و سفارش را بررسی کنید.");
+    const key=await purchaseOrderIssueIdempotencyKey(company,orderId);
+    pendingScope={company,orderId};
+    const r=await request("/api/commercial/purchase-orders/"+orderId+"/issue?company_id="+encodeURIComponent(company),{
+      method:"POST",headers:{"Idempotency-Key":key}
+    });
+    clearPurchaseOrderIssueIdempotencyKey(company,orderId);
+    showOrderResult("سفارش صادر شد: "+r.id);
+    $("#order-company").value=company;
+    loadOrders();
+  }catch(err){
+    toast(err.message);
+    if(err.status===409&&pendingScope)clearPurchaseOrderIssueIdempotencyKey(pendingScope.company,pendingScope.orderId);
+  }finally{
+    if(submit)submit.disabled=false;
+  }
 });
 function allocationAmountMilli(quantityMilli, unitPriceMinor){
   return Math.floor((quantityMilli * unitPriceMinor + 500) / 1000);
