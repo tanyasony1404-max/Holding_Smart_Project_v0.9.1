@@ -2040,10 +2040,85 @@ $("#purchase-order-item-form").addEventListener("submit",async e=>{
   }catch(err){toast(err.message)}
   finally{if(submit)submit.disabled=false}
 });
+const PURCHASE_ORDER_CREATE_PENDING_KEY="holdingSmart.purchaseOrderCreate.pending.v1";
+let pendingPurchaseOrderCreateFallbacks={};
+async function purchaseOrderCreateIdempotencyKey(payload){
+  const company=String(payload?.company_id||"").trim();
+  const poNumber=String(payload?.po_number||"").trim();
+  const canonicalPayload={
+    ...payload,
+    company_id:company,
+    po_number:poNumber,
+    quotation_id:Number(payload?.quotation_id),
+    award_reason:String(payload?.award_reason||"").trim()
+  };
+  const storageKey=PURCHASE_ORDER_CREATE_PENDING_KEY+":"+encodeURIComponent(company)+":"+encodeURIComponent(poNumber);
+  const fingerprintInput=JSON.stringify(canonicalPayload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingPurchaseOrderCreateFallbacks[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint||typeof pending.key!=="string"||pending.key.length<16){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"po-create-ui-"+token};
+    pendingPurchaseOrderCreateFallbacks[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearPurchaseOrderCreateIdempotencyKey(companyId,poNumber){
+  const storageKey=PURCHASE_ORDER_CREATE_PENDING_KEY+":"+encodeURIComponent(String(companyId||"").trim())+":"+encodeURIComponent(String(poNumber||"").trim());
+  delete pendingPurchaseOrderCreateFallbacks[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 $("#purchase-order-form").addEventListener("submit",async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id),award_reason:String(d.award_reason||"").trim()};
-  if(payload.award_reason.length<10){toast("شرح دلیل انتخاب پیشنهاد برنده حداقل ۱۰ نویسه باشد.");return;}
-  try{const r=await request("/api/commercial/purchase-orders",{method:"POST",body:JSON.stringify(payload)});showOrderResult("سفارش خرید ایجاد شد؛ شناسه سفارش: "+r.id+" — دلیل انتخاب در دفتر تصمیمات ثبت شد.");$("#order-company").value=d.company_id;$("#rfq-form [name=company_id]").value=d.company_id;loadRfqs();$("#purchase-order-item-form [name=company_id]").value=d.company_id;$("#purchase-order-item-form [name=order_id]").value=r.id;$("#issue-order-form [name=company_id]").value=d.company_id;$("#issue-order-form [name=order_id]").value=r.id;loadOrders();loadOrderItems()}catch(err){toast(err.message)}
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  const d=formData(form);
+  const payload={
+    company_id:String(d.company_id||"").trim(),
+    po_number:String(d.po_number||"").trim(),
+    quotation_id:Number(d.quotation_id),
+    award_reason:String(d.award_reason||"").trim()
+  };
+  if(!payload.company_id||!payload.po_number||
+     !Number.isSafeInteger(payload.quotation_id)||payload.quotation_id<=0||
+     payload.award_reason.length<10){
+    toast("شرکت، شماره سفارش، پیشنهاد برنده و دلیل انتخاب را بررسی کنید.");
+    return;
+  }
+  if(submit)submit.disabled=true;
+  let pendingScope=null;
+  try{
+    const key=await purchaseOrderCreateIdempotencyKey(payload);
+    pendingScope={company:payload.company_id,poNumber:payload.po_number};
+    const r=await request("/api/commercial/purchase-orders",{
+      method:"POST",headers:{"Idempotency-Key":key},body:JSON.stringify(payload)
+    });
+    clearPurchaseOrderCreateIdempotencyKey(payload.company_id,payload.po_number);
+    showOrderResult("سفارش خرید ایجاد شد؛ شناسه سفارش: "+r.id+" — دلیل انتخاب در دفتر تصمیمات ثبت شد.");
+    $("#order-company").value=payload.company_id;
+    $("#rfq-form [name=company_id]").value=payload.company_id;
+    loadRfqs();
+    $("#purchase-order-item-form [name=company_id]").value=payload.company_id;
+    $("#purchase-order-item-form [name=order_id]").value=r.id;
+    $("#issue-order-form [name=company_id]").value=payload.company_id;
+    $("#issue-order-form [name=order_id]").value=r.id;
+    loadOrders();
+    loadOrderItems();
+  }catch(err){
+    toast(err.message);
+    if(err.status===409&&pendingScope){
+      clearPurchaseOrderCreateIdempotencyKey(pendingScope.company,pendingScope.poNumber);
+    }
+  }finally{
+    if(submit)submit.disabled=false;
+  }
 });
 const PURCHASE_ORDER_ISSUE_PENDING_KEY="holdingSmart.purchaseOrderIssue.pending.v1";
 let pendingPurchaseOrderIssueFallbacks={};
