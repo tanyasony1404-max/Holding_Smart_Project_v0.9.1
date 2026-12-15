@@ -81,20 +81,64 @@ def test_postgres_signature_review_and_archive_replay_under_concurrency(monkeypa
             files={"file": ("signed-copy.pdf", signed_bytes, "application/pdf")},
         )
         assert uploaded.status_code == 201, uploaded.text
-        evidence_response = client.post(
-            f"/api/contracts/{contract_id}/signatures?company_id={company}",
-            headers=headers["author"],
-            json={
-                "signer_name": "Authorized Representative",
-                "signer_capacity": "Chief Executive Officer",
-                "authority_reference": "board-resolution-idem-" + suffix,
-                "signing_method": "manual",
-                "signed_at": datetime.now(timezone.utc).isoformat(),
-                "evidence_document_id": uploaded.json()["id"],
-            },
+        signature_base_url = (
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
         )
-        assert evidence_response.status_code == 201, evidence_response.text
+        signature_headers = {
+            **headers["author"],
+            "Idempotency-Key": "pg-signature-create-" + suffix,
+        }
+        signature_payload = {
+            "signer_name": "Authorized Representative",
+            "signer_capacity": "Chief Executive Officer",
+            "authority_reference": "board-resolution-idem-" + suffix,
+            "signing_method": "manual",
+            "signed_at": datetime.now(timezone.utc).isoformat(),
+            "evidence_document_id": uploaded.json()["id"],
+        }
+
+        missing_version = client.post(
+            signature_base_url, headers=signature_headers, json=signature_payload
+        )
+        assert missing_version.status_code == 422, missing_version.text
+
+        stale_version = client.post(
+            signature_base_url + "&expected_current_version=2",
+            headers=signature_headers,
+            json=signature_payload,
+        )
+        assert stale_version.status_code == 409, stale_version.text
+
+        # The stale request must roll back its provisional idempotency reservation.
+        signature_url = signature_base_url + "&expected_current_version=1"
+        signature_barrier = Barrier(2)
+
+        def register_signature():
+            signature_barrier.wait(timeout=10)
+            return client.post(
+                signature_url, headers=signature_headers, json=signature_payload
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(register_signature), executor.submit(register_signature)]
+            evidence_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in evidence_responses] == [201, 201], [
+            (response.status_code, response.text) for response in evidence_responses
+        ]
+        assert evidence_responses[0].json() == evidence_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in evidence_responses
+        ) == 1
+        evidence_response = evidence_responses[0]
         evidence_id = evidence_response.json()["id"]
+
+        changed_signature = client.post(
+            signature_url,
+            headers=signature_headers,
+            json={**signature_payload, "authority_reference": "different-resolution"},
+        )
+        assert changed_signature.status_code == 409, changed_signature.text
 
         review_url = (
             f"/api/contracts/{contract_id}/signatures/{evidence_id}/review"
@@ -166,7 +210,53 @@ def test_postgres_signature_review_and_archive_replay_under_concurrency(monkeypa
         assert late_review_replay.headers.get("idempotency-replayed") == "true"
         assert late_review_replay.json() == review_responses[0].json()
 
+        # The original evidence registration can also be recovered after archive.
+        late_signature_replay = client.post(
+            signature_url, headers=signature_headers, json=signature_payload
+        )
+        assert late_signature_replay.status_code == 201, late_signature_replay.text
+        assert late_signature_replay.headers.get("idempotency-replayed") == "true"
+        assert late_signature_replay.json() == evidence_response.json()
+
+        archive_rejected_signature_key = "pg-signature-create-after-archive-" + suffix
+        new_signature_after_archive = client.post(
+            signature_url,
+            headers={
+                **signature_headers,
+                "Idempotency-Key": archive_rejected_signature_key,
+            },
+            json=signature_payload,
+        )
+        assert new_signature_after_archive.status_code == 409, (
+            new_signature_after_archive.status_code,
+            new_signature_after_archive.text,
+        )
+
         with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            signature_count = admin.execute(
+                "SELECT COUNT(*) FROM public.contract_signatures WHERE id=%s",
+                (evidence_id,),
+            ).fetchone()[0]
+            signature_audits = admin.execute(
+                """SELECT COUNT(*) FROM public.audit_events
+                   WHERE company_id=%s AND entity_type='contract_signature'
+                     AND entity_id=%s AND action='contract.signature_evidence_recorded'""",
+                (company, evidence_id),
+            ).fetchone()[0]
+            signature_idempotency_count = admin.execute(
+                """SELECT COUNT(*) FROM public.api_idempotency_records
+                   WHERE company_id=%s
+                     AND operation='contracts.signature_evidence.record'
+                     AND idempotency_key=%s""",
+                (company, signature_headers["Idempotency-Key"]),
+            ).fetchone()[0]
+            new_after_archive_key_count = admin.execute(
+                """SELECT COUNT(*) FROM public.api_idempotency_records
+                   WHERE company_id=%s
+                     AND operation='contracts.signature_evidence.record'
+                     AND idempotency_key=%s""",
+                (company, archive_rejected_signature_key),
+            ).fetchone()[0]
             review_count = admin.execute(
                 "SELECT COUNT(*) FROM public.contract_signature_reviews WHERE signature_id=%s",
                 (evidence_id,),
@@ -183,6 +273,10 @@ def test_postgres_signature_review_and_archive_replay_under_concurrency(monkeypa
                      AND entity_id=%s AND action='contract.archived'""",
                 (company, str(contract_id)),
             ).fetchone()[0]
+        assert signature_count == 1
+        assert signature_audits == 1
+        assert signature_idempotency_count == 1
+        assert new_after_archive_key_count == 0
         assert review_count == 1
         assert review_audits == 1
         assert archive_audits == 1

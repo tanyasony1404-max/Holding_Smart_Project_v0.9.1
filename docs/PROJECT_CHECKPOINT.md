@@ -529,3 +529,14 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - آزمون `test_document_upload_commit_failure_removes_encrypted_orphan` شکست COMMIT را شبیه‌سازی و عدم باقی‌ماندن metadata و فایل `.enc` را بررسی می‌کند. آزمون‌های documents/signatures/contracts در اجرای محلی: 25 passed.
 - این اصلاح atomicity توزیع‌شده فایل‌سیستم و DB را ادعا نمی‌کند؛ قطع برق/فرایند یا نتیجه COMMIT مبهم همچنان نیازمند reconciliation/outbox و job پاک‌سازی مستقل است.
 - Candidate 074 تا اجرای CI تازه روی commit نهایی تأییدشده نیست.
+
+
+### Candidate 100 / 101 — ثبت تکرارپذیر مدارک امضای قرارداد و گیت PostgreSQL — 2026-12-15
+
+- Candidate 100 از commit دقیق 1964354b0cfbc00c7713db53108f9cef318ed4af پیاده‌سازی شده است؛ مسیر POST /api/contracts/{contract_id}/signatures با Idempotency-Key و expected_current_version نسخه‌محور شده است.
+- درخواست کلیددار بدون نسخه مورد انتظار با HTTP 422 رد می‌شود؛ نسخه stale با HTTP 409 رد می‌شود و رزرو موقت کلید باید rollback شود.
+- ثبت مدرک، رویداد ممیزی و پاسخ HTTP 201 در یک تراکنش تکمیل می‌شوند؛ retry دقیق همان پاسخ را با Idempotency-Replayed: true بازیابی می‌کند. payload متفاوت با همان کلید 409 است.
+- Candidate 101 آزمون PostgreSQL امضا را به job صریح PostgreSQL 16 در CI متصل می‌کند و سناریوهای نبود نسخه، نسخه stale و rollback، ثبت هم‌زمان، mismatch، replay پس از archive، رد عملیات جدید پس از archive و شمارش رکوردهای signature/idempotency/audit را پوشش می‌دهد.
+- هیچ migration جدیدی اضافه نشده است؛ migration 033 و جدول idempotency موجود استفاده می‌شوند.
+- تغییرات روی شاخه مستقل feat/candidate-101-signature-evidence-postgres-ci-2026-12-15 و مبتنی بر commit 1964354b0cfbc00c7713db53108f9cef318ed4af نگهداری می‌شوند؛ main تغییر نکرده است.
+- وضعیت آزمون و انتشار فقط پس از اجرای CI روی همین commit و بررسی خروجی jobها قابل ارتقا است. Go-Live تا تکمیل گیت‌های امنیت، UAT، بازیابی و بار همچنان NO-GO است.
