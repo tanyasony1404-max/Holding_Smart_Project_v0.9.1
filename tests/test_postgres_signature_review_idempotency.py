@@ -177,8 +177,10 @@ def test_postgres_signature_review_and_archive_replay_under_concurrency(monkeypa
         )
         assert mismatch.status_code == 409, mismatch.text
 
+        # Archive writes are version-pinned; the contract is still on its approved v1 here.
         archive_url = (
-            f"/api/contracts/{contract_id}/transition?target=archived&company_id={company}"
+            f"/api/contracts/{contract_id}/transition"
+            f"?target=archived&company_id={company}&expected_current_version=1"
         )
         archive_headers = {
             **headers["author"],
