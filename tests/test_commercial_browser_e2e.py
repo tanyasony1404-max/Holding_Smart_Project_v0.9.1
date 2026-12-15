@@ -507,7 +507,18 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page.locator(
                 f'#receipts-table [data-quality-note="{receipt_item_id}"]'
             ).fill("تطبیق تعداد و مشخصات ظاهری انجام شد.")
-            quality_button.click()
+            with page.expect_response(
+                lambda response: response.request.method == "PATCH"
+                and "/quality" in response.url
+            ) as quality_response_info:
+                quality_button.click()
+            quality_response = quality_response_info.value
+            assert quality_response.status == 200, (
+                f"Quality disposition API returned {quality_response.status}: "
+                f"{quality_response.text()}"
+            )
+            quality_payload = quality_response.json()
+            assert quality_payload["quality_status"] == "accepted", quality_payload
             expect(page.locator("#receipts-table")).to_contain_text(
                 "تأییدشده"
             )
