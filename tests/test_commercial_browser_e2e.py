@@ -527,7 +527,9 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             quality_response = quality_response_info.value
             assert quality_response.status == 200, (
                 f"Quality disposition API returned {quality_response.status}: "
-                f"{quality_response.text()}"
+                f"{quality_response.text()}; "
+                f"request_body={quality_response.request.post_data_json!r}; "
+                f"clicked_button={quality_button.evaluate('(button) => ({status: button.dataset.qualityStatusAtSubmit, item: button.dataset.qualityItemAtSubmit, rowFound: button.dataset.qualityRowFound})')!r}"
             )
             quality_payload = quality_response.json()
             assert quality_payload["quality_status"] == "accepted", quality_payload
