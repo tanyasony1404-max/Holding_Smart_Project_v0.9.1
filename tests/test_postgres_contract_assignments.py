@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import os
 import time
 import uuid
+from threading import Barrier
+
+import psycopg
+from psycopg.rows import dict_row
 from datetime import date, timedelta
 
 import pytest
@@ -149,3 +154,179 @@ def test_postgres_assignment_directory_inbox_and_database_guard(monkeypatch):
             # The adapter exposes DB-API commit/rollback rather than psycopg.transaction().
             db.execute("ROLLBACK TO SAVEPOINT assignment_guard")
             db.execute("RELEASE SAVEPOINT assignment_guard")
+
+
+def test_postgres_obligation_create_assignment_and_transition_are_idempotent_under_concurrency(monkeypatch):
+    """The three high-impact obligation writes commit one business effect and one audit event."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-obligation-idem-" + suffix
+    password = "Obligation-Idempotency-" + suffix + "-Aa!"
+    manager_email = "obligation-manager-" + suffix + "@example.com"
+    assignee_email = "obligation-assignee-" + suffix + "@example.com"
+    manager_id = create_user_membership(
+        manager_email, "Obligation Idempotency Manager", password, company, "manager"
+    )
+    assignee_id = create_user_membership(
+        assignee_email, "Obligation Idempotency Assignee", password, company, "user"
+    )
+
+    with TestClient(app) as client:
+        headers = _login(client, manager_email, password)
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "PG-OBL-IDEM-" + suffix,
+            "title": "قرارداد آزمون تکرارناپذیری تعهدات",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        create_url = f"/api/contracts/{contract_id}/obligations?company_id={company}"
+        create_payload = {
+            "title": "تحویل مستندات فنی",
+            "obligation_type": "delivery",
+            "responsible_person": "واحد اجرا",
+            "due_date": (date.today() + timedelta(days=12)).isoformat(),
+        }
+        create_headers = {
+            **headers,
+            "Idempotency-Key": "pg-obligation-create-" + suffix,
+        }
+        create_barrier = Barrier(2)
+
+        def create_obligation():
+            create_barrier.wait(timeout=10)
+            return client.post(create_url, headers=create_headers, json=create_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            create_futures = [
+                executor.submit(create_obligation),
+                executor.submit(create_obligation),
+            ]
+            create_responses = [future.result(timeout=45) for future in create_futures]
+
+        assert [response.status_code for response in create_responses] == [201, 201], [
+            response.text for response in create_responses
+        ]
+        assert create_responses[0].json() == create_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in create_responses
+        ) == 1
+        mismatch_create = client.post(
+            create_url, headers=create_headers,
+            json={**create_payload, "title": "عنوان متفاوت"},
+        )
+        assert mismatch_create.status_code == 409, mismatch_create.text
+
+        obligation_id = create_responses[0].json()["id"]
+        assign_url = (
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/assignee"
+            f"?company_id={company}"
+        )
+        assign_payload = {"assigned_user_id": assignee_id}
+        assign_headers = {
+            **headers,
+            "Idempotency-Key": "pg-obligation-assign-" + suffix,
+        }
+        assign_barrier = Barrier(2)
+
+        def assign_obligation():
+            assign_barrier.wait(timeout=10)
+            return client.put(assign_url, headers=assign_headers, json=assign_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            assign_futures = [
+                executor.submit(assign_obligation),
+                executor.submit(assign_obligation),
+            ]
+            assign_responses = [future.result(timeout=45) for future in assign_futures]
+
+        assert [response.status_code for response in assign_responses] == [200, 200], [
+            response.text for response in assign_responses
+        ]
+        assert assign_responses[0].json() == assign_responses[1].json()
+        assert assign_responses[0].json()["assigned_user_id"] == assignee_id
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in assign_responses
+        ) == 1
+        mismatch_assign = client.put(
+            assign_url, headers=assign_headers, json={"assigned_user_id": None}
+        )
+        assert mismatch_assign.status_code == 409, mismatch_assign.text
+
+        transition_url = (
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=in_progress"
+        )
+        transition_headers = {
+            **headers,
+            "Idempotency-Key": "pg-obligation-transition-" + suffix,
+        }
+        transition_barrier = Barrier(2)
+
+        def start_obligation():
+            transition_barrier.wait(timeout=10)
+            return client.post(transition_url, headers=transition_headers, json={})
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            transition_futures = [
+                executor.submit(start_obligation),
+                executor.submit(start_obligation),
+            ]
+            transition_responses = [
+                future.result(timeout=45) for future in transition_futures
+            ]
+
+        assert [response.status_code for response in transition_responses] == [200, 200], [
+            response.text for response in transition_responses
+        ]
+        assert transition_responses[0].json() == transition_responses[1].json()
+        assert transition_responses[0].json()["status"] == "in_progress"
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in transition_responses
+        ) == 1
+        mismatch_transition = client.post(
+            transition_url, headers=transition_headers,
+            json={"resolution_note": "داده متفاوت"},
+        )
+        assert mismatch_transition.status_code == 409, mismatch_transition.text
+
+    with psycopg.connect(os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row) as admin:
+        counts = admin.execute(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM public.contract_obligations
+               WHERE company_id=%s AND contract_id=%s) AS obligations,
+              (SELECT COUNT(*) FROM public.audit_events
+               WHERE company_id=%s AND entity_type='contract_obligation'
+                 AND entity_id=%s AND action='contract_obligation.created') AS created_audits,
+              (SELECT COUNT(*) FROM public.audit_events
+               WHERE company_id=%s AND entity_type='contract_obligation'
+                 AND entity_id=%s AND action='contract_obligation.assigned') AS assignment_audits,
+              (SELECT COUNT(*) FROM public.audit_events
+               WHERE company_id=%s AND entity_type='contract_obligation'
+                 AND entity_id=%s AND action='contract_obligation.status_changed') AS transition_audits,
+              (SELECT COUNT(*) FROM public.api_idempotency_records
+               WHERE company_id=%s AND actor_id=%s
+                 AND operation IN (
+                   'contracts.obligation.create',
+                   'contracts.obligation.assign',
+                   'contracts.obligation.transition'
+                 )) AS idempotency_rows
+            """,
+            (
+                company, contract_id,
+                company, str(obligation_id),
+                company, str(obligation_id),
+                company, str(obligation_id),
+                company, manager_id,
+            ),
+        ).fetchone()
+    assert counts["obligations"] == 1
+    assert counts["created_audits"] == 1
+    assert counts["assignment_audits"] == 1
+    assert counts["transition_audits"] == 1
+    assert counts["idempotency_rows"] == 3
