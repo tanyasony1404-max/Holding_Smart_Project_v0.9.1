@@ -66,20 +66,20 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
 
     company_id = "browser-e2e-holding"
     accounts = {
-        "author": ("author.browser@example.test", "Browser Author 2026!", "specialist"),
+        "author": ("author.browser@holding-e2e.com", "Browser Author 2026!", "specialist"),
         "template_manager": (
-            "template.manager.browser@example.test",
+            "template.manager.browser@holding-e2e.com",
             "Template Manager 2026!",
             "manager",
         ),
-        "finance": ("finance.browser@example.test", "Finance Reviewer 2026!", "manager"),
+        "finance": ("finance.browser@holding-e2e.com", "Finance Reviewer 2026!", "manager"),
         "publisher": (
-            "publisher.browser@example.test",
+            "publisher.browser@holding-e2e.com",
             "Senior Publisher 2026!",
             "senior_manager",
         ),
         "independent_reviewer": (
-            "independent.reviewer.browser@example.test",
+            "independent.reviewer.browser@holding-e2e.com",
             "Independent Reviewer 2026!",
             "senior_manager",
         ),
