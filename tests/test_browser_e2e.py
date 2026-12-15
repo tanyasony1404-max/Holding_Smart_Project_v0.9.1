@@ -55,8 +55,14 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
     # Import after setting the isolated database and security configuration.
     from fastapi.testclient import TestClient
 
+    import app.database as database
     from app.auth import create_user_membership
     from app.main import app
+
+    # database.DB_PATH is resolved when app.database is first imported; pytest
+    # may have imported it during collection before this test sets environment.
+    # Pin the in-process provisioner to the same temporary file used by Uvicorn.
+    monkeypatch.setattr(database, "DB_PATH", database_path)
 
     company_id = "browser-e2e-holding"
     accounts = {
