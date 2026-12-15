@@ -151,6 +151,7 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page.set_default_timeout(20_000)
             browser_errors: list[str] = []
             stock_unit_responses: list[tuple[int, str]] = []
+            inventory_responses = []
             page.on(
                 "console",
                 lambda message: browser_errors.append(message.text)
