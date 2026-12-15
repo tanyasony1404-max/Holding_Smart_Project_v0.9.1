@@ -581,12 +581,33 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             return_form.locator('[name="reason"]').fill(
                 "مرجوعی آزمایشی پس از تحویل و کنترل کیفیت"
             )
-            with page.expect_response(
-                lambda response: response.request.method == "POST"
-                and "/returns" in response.url
-            ) as return_response_info:
-                return_form.locator("button.primary").click()
-            return_response = return_response_info.value
+            return_form_state = return_form.evaluate(
+                "(form) => ({valid: form.checkValidity(), "
+                "invalid: Array.from(form.elements).filter(element => !element.checkValidity())"
+                ".map(element => ({name: element.name, value: element.value, type: element.type, "
+                "validation: element.validationMessage})), "
+                "fields: Array.from(form.elements).map(element => ({name: element.name, "
+                "value: element.value, type: element.type, disabled: element.disabled})), "
+                "allocationHtml: document.querySelector('#return-allocation-list')?.innerHTML})"
+            )
+            assert return_form_state["valid"], (
+                f"Return form failed native validation: {return_form_state!r}"
+            )
+            try:
+                with page.expect_response(
+                    lambda response: response.request.method == "POST"
+                    and "/returns" in response.url,
+                    timeout=8_000,
+                ) as return_response_info:
+                    return_form.locator("button.primary").click()
+                return_response = return_response_info.value
+            except Exception as error:
+                raise AssertionError(
+                    f"Return form did not POST; "
+                    f"form_state={return_form_state!r}; "
+                    f"toast={page.locator('#toast').inner_text()!r}; "
+                    f"browser_errors={browser_errors!r}"
+                ) from error
             assert return_response.status == 201, (
                 f"Return registration failed ({return_response.status}): "
                 f"{return_response.text()}; "
