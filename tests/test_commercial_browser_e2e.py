@@ -581,7 +581,18 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             return_form.locator('[name="reason"]').fill(
                 "مرجوعی آزمایشی پس از تحویل و کنترل کیفیت"
             )
-            return_form.locator("button.primary").click()
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/returns" in response.url
+            ) as return_response_info:
+                return_form.locator("button.primary").click()
+            return_response = return_response_info.value
+            assert return_response.status == 201, (
+                f"Return registration failed ({return_response.status}): "
+                f"{return_response.text()}; "
+                f"request_body={return_response.request.post_data_json!r}; "
+                f"toast={page.locator('#toast').inner_text()!r}"
+            )
             expect_commercial_result("مرجوعی ثبت شد")
 
             # The accepted quantity is reversed from usable stock after return.
