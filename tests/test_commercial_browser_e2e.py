@@ -320,12 +320,17 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             stock_unit_form.locator('[name="dimension"]').select_option("count")
             stock_unit_form.locator("button.primary").click()
             unit_table = page.locator("#stock-units-table")
-            if "BROWSER-COM-PCS" not in unit_table.inner_text():
+            try:
+                # The UI refreshes its catalog asynchronously after the 201 write.
+                expect(unit_table).to_contain_text(
+                    "BROWSER-COM-PCS", timeout=15_000
+                )
+            except AssertionError as error:
                 form_state = stock_unit_form.evaluate(
                     "(form) => ({valid: form.checkValidity(), fields: Array.from(form.elements).map(el => ({name: el.name, value: el.value, valid: el.checkValidity(), message: el.validationMessage}))})"
                 )
                 raise AssertionError(
-                    "Stock unit missing; toast="
+                    "Stock unit missing after async catalog refresh; toast="
                     + page.locator("#toast").inner_text()
                     + "; form_state="
                     + repr(form_state)
@@ -333,7 +338,7 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                     + repr(stock_unit_responses)
                     + "; browser_errors="
                     + repr(browser_errors)
-                )
+                ) from error
 
             unit_options = page.locator(
                 '#stock-item-form [name="base_unit_id"] option'
