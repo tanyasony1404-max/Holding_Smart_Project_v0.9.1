@@ -2331,8 +2331,11 @@ $("#receipts-table").addEventListener("click",async e=>{
   const orderId=Number($("#receipt-form [name=order_id]")?.value||0);
   const receiptId=Number(button.dataset.receiptId||0);
   const itemId=Number(button.dataset.qualitySave||0);
-  const qualityStatus=$("[data-quality-select='"+itemId+"']")?.value;
-  const note=$("[data-quality-note='"+itemId+"']")?.value||"";
+  // Resolve controls from the clicked receipt-quality row. A document-wide
+  // selector can accidentally read another item's pending status.
+  const qualityRow=button.closest(".receipt-quality-item");
+  const qualityStatus=qualityRow?.querySelector("[data-quality-select]")?.value;
+  const note=qualityRow?.querySelector("[data-quality-note]")?.value||"";
   if(!company||!orderId||!receiptId||!itemId||!qualityStatus){toast("شناسه شرکت، سفارش و وضعیت بازرسی را بررسی کنید");return}
   try{
     await request(`/api/commercial/purchase-orders/${orderId}/receipts/${receiptId}/items/${itemId}/quality`,{
