@@ -61,6 +61,18 @@ class SignatureEvidenceReview(BaseModel):
         return value
 
 
+class SignatureEvidenceCreateIdempotency(BaseModel):
+    company_id: str
+    contract_id: int
+    expected_version: int
+    signer_name: str
+    signer_capacity: str
+    authority_reference: str
+    signing_method: Literal["manual", "electronic"]
+    signed_at_utc: str
+    evidence_document_id: str
+
+
 class SignatureEvidenceReviewIdempotency(BaseModel):
     company_id: str
     contract_id: int
@@ -292,7 +304,11 @@ def record_contract_signature_evidence(
     contract_id: int,
     payload: SignatureEvidenceCreate,
     company_id: str = Query(min_length=1, max_length=80),
+    expected_current_version: int | None = Query(default=None, ge=1),
     actor: dict[str, Any] | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         if not is_postgres():
@@ -301,6 +317,49 @@ def record_contract_signature_evidence(
         contract = _signature_for_contract(db, company_id, contract_id, lock=True)
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        if idempotency_key is not None and expected_current_version is None:
+            raise HTTPException(
+                422,
+                "برای ثبت تکرارپذیر مدرک امضا، expected_current_version الزامی است",
+            )
+
+        # A keyed retry is identified by the caller's explicit version, not by
+        # mutable contract state. Claim/replay before live lifecycle checks so a
+        # committed registration remains recoverable after later workflow changes.
+        target_version = (
+            expected_current_version
+            if expected_current_version is not None
+            else int(contract["current_version"])
+        )
+        operation = "contracts.signature_evidence.record"
+        fingerprint = SignatureEvidenceCreateIdempotency(
+            company_id=company_id,
+            contract_id=contract_id,
+            expected_version=target_version,
+            signer_name=payload.signer_name,
+            signer_capacity=payload.signer_capacity,
+            authority_reference=payload.authority_reference,
+            signing_method=payload.signing_method,
+            signed_at_utc=payload.signed_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            evidence_document_id=payload.evidence_document_id,
+        )
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        if int(contract["current_version"]) != target_version:
+            raise HTTPException(409, "نسخه قرارداد تغییر کرده است؛ مدرک امضا باید به نسخه جاری متصل شود")
         if contract["archive_status"] == "archived" or contract["status"] == "archived":
             raise HTTPException(409, "برای قرارداد بایگانی‌شده مدرک امضای جدید ثبت نمی‌شود")
         if contract["status"] != "approved" or contract["approved_version"] != contract["current_version"]:
@@ -315,7 +374,7 @@ def record_contract_signature_evidence(
                 payload.evidence_document_id,
                 company_id,
                 contract_id,
-                contract["current_version"],
+                target_version,
             ),
         ).fetchone()
         if document is None:
@@ -329,7 +388,7 @@ def record_contract_signature_evidence(
             object_key=document["object_key"],
             company_id=company_id,
             contract_id=contract_id,
-            version_number=contract["current_version"],
+            version_number=target_version,
             document_id=payload.evidence_document_id,
         )
         actual_digest = hashlib.sha256(plaintext).hexdigest()
@@ -348,7 +407,7 @@ def record_contract_signature_evidence(
                        verification_status,recorded_by
                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    evidence_id, company_id, contract_id, contract["current_version"],
+                    evidence_id, company_id, contract_id, target_version,
                     payload.signer_name, payload.signer_capacity, payload.authority_reference,
                     payload.signing_method, signed_at, payload.evidence_document_id,
                     actual_digest, "recorded_unverified", recorded_by,
@@ -373,7 +432,7 @@ def record_contract_signature_evidence(
             entity_type="contract_signature",
             entity_id=evidence_id,
             action="contract.signature_evidence_recorded",
-            version_number=contract["current_version"],
+            version_number=target_version,
             details={
                 "contract_id": contract_id,
                 "signer_name": payload.signer_name,
@@ -385,7 +444,17 @@ def record_contract_signature_evidence(
                 "verification_status": "recorded_unverified",
             },
         )
-        return dict(row)
+        result = dict(row)
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=SignatureEvidenceResponse.model_validate(result),
+        )
+        return result
 
 
 @router.get(

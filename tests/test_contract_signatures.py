@@ -564,11 +564,36 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
     with TestClient(app) as client:
         contract = create_approved_contract(client, company, "SIG-IDEM-001")
         signed_copy = upload_signed_copy(client, contract["id"], company)
+        signature_author_email = "signature-idem-author@example.com"
+        signature_author_password = "Signature-Idempotency-Author-Password-2026!"
+        create_user_membership(
+            signature_author_email, "Signature Idempotency Author", signature_author_password,
+            company, "manager"
+        )
+        monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+        signature_author_login = client.post("/api/auth/login", json={
+            "email": signature_author_email, "password": signature_author_password
+        })
+        assert signature_author_login.status_code == 200, signature_author_login.text
+        signature_headers = {
+            "Authorization": "Bearer " + signature_author_login.json()["access_token"],
+            "Idempotency-Key": "signature-evidence-create-idempotency-0001",
+        }
+        signature_url = (
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+            f"&expected_current_version={contract['current_version']}"
+        )
+        signature_payload_value = signature_payload(signed_copy["id"])
         evidence = client.post(
-            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
-            json=signature_payload(signed_copy["id"]),
+            signature_url, headers=signature_headers, json=signature_payload_value
         )
         assert evidence.status_code == 201, evidence.text
+        evidence_replay = client.post(
+            signature_url, headers=signature_headers, json=signature_payload_value
+        )
+        assert evidence_replay.status_code == 201, evidence_replay.text
+        assert evidence_replay.headers.get("idempotency-replayed") == "true"
+        assert evidence_replay.json() == evidence.json()
 
         reviewer_email = "signature-idem-reviewer@example.com"
         reviewer_password = "Signature-Idempotency-Password-2026!"
@@ -628,7 +653,14 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
         assert archive_replay.headers.get("idempotency-replayed") == "true"
         assert archive_replay.json() == first_archive.json()
 
-        # A retry of the original review remains replayable after downstream archive.
+        # Both the original registration and its review remain replayable after archive.
+        evidence_after_archive = client.post(
+            signature_url, headers=signature_headers, json=signature_payload_value
+        )
+        assert evidence_after_archive.status_code == 201, evidence_after_archive.text
+        assert evidence_after_archive.headers.get("idempotency-replayed") == "true"
+        assert evidence_after_archive.json() == evidence.json()
+
         review_after_archive = client.post(
             review_url, headers=review_headers, json=review_payload
         )
@@ -656,6 +688,16 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
         assert new_archive.status_code == 409, new_archive.text
 
         with connect() as db:
+            signature_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_signatures WHERE id=?",
+                (evidence.json()["id"],),
+            ).fetchone()["total"]
+            signature_audit_count = db.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_signature'
+                     AND entity_id=? AND action='contract.signature_evidence_recorded'""",
+                (company, evidence.json()["id"]),
+            ).fetchone()["total"]
             review_count = db.execute(
                 "SELECT COUNT(*) AS total FROM contract_signature_reviews WHERE signature_id=?",
                 (evidence.json()["id"],),
@@ -672,6 +714,72 @@ def test_signature_review_and_archive_are_idempotent_and_replay_after_archive(
                      AND entity_id=? AND action='contract.archived'""",
                 (company, str(contract["id"])),
             ).fetchone()["total"]
+        assert signature_count == 1
+        assert signature_audit_count == 1
         assert review_count == 1
         assert review_audit_count == 1
         assert archive_audit_count == 1
+
+
+def test_signature_evidence_registration_is_version_pinned_and_idempotent(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "signature-create-idempotency"
+    key = "signature-evidence-create-idempotent-0001"
+
+    with TestClient(app) as client:
+        contract = create_approved_contract(client, company, "SIG-IDEM-001")
+        signed_copy = upload_signed_copy(client, contract["id"], company)
+        payload = signature_payload(signed_copy["id"])
+        base_url = f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+        headers = {"Idempotency-Key": key}
+
+        missing_version = client.post(base_url, headers=headers, json=payload)
+        assert missing_version.status_code == 422, missing_version.text
+
+        stale_version = client.post(
+            base_url + "&expected_current_version=2", headers=headers, json=payload
+        )
+        assert stale_version.status_code == 409, stale_version.text
+
+        first = client.post(
+            base_url + "&expected_current_version=1", headers=headers, json=payload
+        )
+        assert first.status_code == 201, first.text
+        assert first.headers.get("idempotency-replayed") is None
+
+        replay = client.post(
+            base_url + "&expected_current_version=1", headers=headers, json=payload
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        payload_changed = {**payload, "authority_reference": "different-board-resolution"}
+        conflict = client.post(
+            base_url + "&expected_current_version=1",
+            headers=headers,
+            json=payload_changed,
+        )
+        assert conflict.status_code == 409, conflict.text
+
+        with connect() as db:
+            signature_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_signatures WHERE company_id=? AND contract_id=?",
+                (company, contract["id"]),
+            ).fetchone()["total"]
+            idempotency_count = db.execute(
+                """SELECT COUNT(*) AS total FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.signature_evidence.record'
+                     AND idempotency_key=?""",
+                (company, key),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_signature'
+                     AND entity_id=? AND action='contract.signature_evidence_recorded'""",
+                (company, first.json()["id"]),
+            ).fetchone()["total"]
+
+        assert signature_count == 1
+        assert idempotency_count == 1
+        assert audit_count == 1
