@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 from .contract_obligations import _contract_for_company, _decorate_obligation
 from .database import connect, is_postgres
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api", tags=["contract-obligation-assignments"])
 
@@ -130,6 +132,13 @@ class ObligationAssigneePayload(BaseModel):
     assigned_user_id: int | None = Field(..., gt=0)
 
 
+class ObligationAssigneeIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_id: int = Field(gt=0)
+    obligation_id: int = Field(gt=0)
+    payload: ObligationAssigneePayload
+
+
 @router.get("/contract-obligations/assignees")
 def list_contract_obligation_assignees(
     company_id: str = Query(min_length=1, max_length=80),
@@ -173,6 +182,9 @@ def assign_contract_obligation(
     payload: ObligationAssigneePayload,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     """Assign or unassign an open obligation to an active member of its company."""
     if actor is None:
@@ -181,6 +193,21 @@ def assign_contract_obligation(
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
+        operation = "contracts.obligation.assign"
+        idempotency_payload = ObligationAssigneeIdempotency(
+            company_id=company_id, contract_id=contract_id,
+            obligation_id=obligation_id, payload=payload,
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=idempotency_payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         contract = _contract_for_company(db, contract_id, company_id, lock=True)
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
@@ -208,7 +235,12 @@ def assign_contract_obligation(
                    WHERE o.id=? AND o.company_id=?""",
                 (obligation_id, company_id),
             ).fetchone()
-            return _decorate_obligation(result)
+            decorated = _decorate_obligation(result)
+            _complete_idempotency(
+                db, company_id=company_id, actor=actor, operation=operation,
+                key=idempotency_key, status_code=200, body=decorated,
+            )
+            return decorated
 
         updated_by = actor["email"] if actor else "local-development"
         db.execute(
@@ -241,4 +273,9 @@ def assign_contract_obligation(
                 "assigned_user_id": payload.assigned_user_id,
             },
         )
-        return _decorate_obligation(result)
+        decorated = _decorate_obligation(result)
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=decorated,
+        )
+        return decorated

@@ -189,3 +189,99 @@ def test_assignment_payload_requires_explicit_null_or_user_id():
             json={},
         )
         assert response.status_code == 422
+
+
+
+def test_obligation_assignment_idempotency_replays_after_close_and_handles_noop(monkeypatch):
+    manager_email = "obligation.idem.manager@example.com"
+    assignee_email = "obligation.idem.assignee@example.com"
+    password = "Obligation-Idempotency-2026!"
+    with TestClient(app) as client:
+        create_user_membership(
+            manager_email, "مدیر تخصیص آزمون", password,
+            "company-obligation-assignment-idem", "manager"
+        )
+        assignee_id = create_user_membership(
+            assignee_email, "مسئول تعهد آزمون", password,
+            "company-obligation-assignment-idem", "user"
+        )
+        headers = _login(client, manager_email, password)
+        company = "company-obligation-assignment-idem"
+        contract = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "OBL-ASSIGN-IDEM-001",
+            "title": "قرارداد آزمون تخصیص تکرارناپذیر",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        obligation = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            headers=headers,
+            json={
+                "title": "تحویل گزارش آزمون",
+                "obligation_type": "report",
+                "due_date": (date.today() + timedelta(days=8)).isoformat(),
+            },
+        )
+        assert obligation.status_code == 201, obligation.text
+        obligation_id = obligation.json()["id"]
+        url = (
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/assignee"
+            f"?company_id={company}"
+        )
+        assignment_payload = {"assigned_user_id": assignee_id}
+        assignment_headers = {"Idempotency-Key": "obligation-assignment-idempotency-2026"}
+
+        first = client.put(url, headers={**headers, **assignment_headers}, json=assignment_payload)
+        assert first.status_code == 200, first.text
+        assert first.json()["assigned_user_id"] == assignee_id
+        replay = client.put(url, headers={**headers, **assignment_headers}, json=assignment_payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        # An identical assignment is a real idempotent no-op with a stored response.
+        noop_headers = {"Idempotency-Key": "obligation-assignment-noop-2026"}
+        noop = client.put(url, headers={**headers, **noop_headers}, json=assignment_payload)
+        assert noop.status_code == 200, noop.text
+        noop_replay = client.put(url, headers={**headers, **noop_headers}, json=assignment_payload)
+        assert noop_replay.status_code == 200
+        assert noop_replay.headers.get("idempotency-replayed") == "true"
+        assert noop_replay.json() == noop.json()
+
+        completed = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=completed",
+            headers=headers,
+            json={"resolution_note": "گزارش دریافت و تأیید شد"},
+        )
+        assert completed.status_code == 200, completed.text
+
+        replay_after_close = client.put(
+            url, headers={**headers, **assignment_headers}, json=assignment_payload
+        )
+        assert replay_after_close.status_code == 200, replay_after_close.text
+        assert replay_after_close.headers.get("idempotency-replayed") == "true"
+        assert replay_after_close.json() == first.json()
+
+        mismatch = client.put(
+            url,
+            headers={**headers, **assignment_headers},
+            json={"assigned_user_id": None},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        with connect() as db:
+            assigned_events = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_obligation' AND entity_id=? "
+                "AND action='contract_obligation.assigned'",
+                (company, str(obligation_id)),
+            ).fetchone()["total"]
+            idem_rows = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.obligation.assign'",
+                (company,),
+            ).fetchone()["total"]
+        assert assigned_events == 1
+        assert idem_rows == 2

@@ -4,12 +4,14 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Literal, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 from .database import connect, is_postgres
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api", tags=["contract-obligations"])
 
@@ -108,6 +110,20 @@ class ContractObligationTransition(BaseModel):
     resolution_note: str = Field(default="", max_length=2000)
 
 
+class ContractObligationCreateIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_id: int = Field(gt=0)
+    payload: ContractObligationCreate
+
+
+class ContractObligationTransitionIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_id: int = Field(gt=0)
+    obligation_id: int = Field(gt=0)
+    target: Literal["open", "in_progress", "completed", "waived"]
+    payload: ContractObligationTransition
+
+
 def _date_value(value: Any) -> date:
     if isinstance(value, date):
         return value
@@ -148,6 +164,9 @@ def create_contract_obligation(
     payload: ContractObligationCreate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     if payload.reminder_date and payload.reminder_date > payload.due_date:
         raise HTTPException(422, "تاریخ یادآوری نمی‌تواند بعد از سررسید تعهد باشد")
@@ -157,6 +176,20 @@ def create_contract_obligation(
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
         _ = authorize_company(db, actor, company_id, "specialist")
+        operation = "contracts.obligation.create"
+        idempotency_payload = ContractObligationCreateIdempotency(
+            company_id=company_id, contract_id=contract_id, payload=payload
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=idempotency_payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         # PostgreSQL locks the parent contract row. Every renewal creation for
         # this contract serializes on that row before checking active follow-ups.
         contract = _contract_for_company(db, contract_id, company_id, lock=True)
@@ -216,7 +249,12 @@ def create_contract_obligation(
                 "reminder_date": payload.reminder_date.isoformat() if payload.reminder_date else None,
             },
         )
-        return _decorate_obligation(row)
+        result = _decorate_obligation(row)
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        return result
 
 
 @router.get("/contracts/{contract_id}/obligations")
@@ -516,10 +554,30 @@ def transition_contract_obligation(
     target: Literal["open", "in_progress", "completed", "waived"] = Query(...),
     payload: ContractObligationTransition = ContractObligationTransition(),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     required_role = "manager" if target == "waived" else "specialist"
     with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, required_role)
+        operation = "contracts.obligation.transition"
+        idempotency_payload = ContractObligationTransitionIdempotency(
+            company_id=company_id, contract_id=contract_id,
+            obligation_id=obligation_id, target=target, payload=payload,
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=idempotency_payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         contract = _contract_for_company(db, contract_id, company_id, lock=True)
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
@@ -564,4 +622,9 @@ def transition_contract_obligation(
                 "resolution_note": payload.resolution_note.strip(),
             },
         )
-        return _decorate_obligation(updated)
+        result = _decorate_obligation(updated)
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=result,
+        )
+        return result

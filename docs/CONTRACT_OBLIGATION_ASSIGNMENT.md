@@ -17,3 +17,18 @@ Database change is delivered by `migrations/versions/023_contract_obligation_ass
 ## Database privilege minimization
 
 Migration `031_restrict_obligation_lookup_privileges.sql` narrows the no-login `holding_auth_lookup` role's access to contractual obligations. Guard functions need only `company_id`, `assigned_user_id`, and `status` to prevent cross-company assignment and unsafe membership/account offboarding. The previous table-wide SELECT grant is revoked; these three columns are granted individually. PostgreSQL integration verifies that table-wide SELECT and `title` column access are denied.
+
+
+## Transaction-scoped idempotency for obligation writes
+
+The create, account-assignment/unassignment, and status-transition commands accept an optional `Idempotency-Key` header. The key is scoped by authenticated actor, company, operation, and a canonical request fingerprint containing the exact contract/obligation identifiers and payload.
+
+- Obligation creation commits the obligation row, append-only audit event, and replay response in one database transaction. A lost-response retry returns the original HTTP 201 response.
+- Assignment/unassignment commits the assignee change, audit event when the assignee actually changes, and HTTP 200 replay response together. An identical no-op assignment is also recorded as a completed idempotent operation but does not create an extra audit event.
+- Status transitions commit the new status, resolution note, audit event, and HTTP 200 replay response together.
+- Same key + same request replays the original response with `Idempotency-Replayed: true`, including when the obligation has since moved to another lifecycle state.
+- Same key + different target, assignee, contract, obligation, or payload returns HTTP 409. It does not duplicate the business effect or audit event.
+- Keys expire after the shared idempotency retention window of seven days. The browser keeps an unfinished key in per-tab `sessionStorage` and only clears it after a successful response.
+- The API uses the existing migration 033 table and shared idempotency helper; no schema migration is required.
+
+The optional key preserves compatibility with direct API clients that do not yet send it. Authentication, company membership, role thresholds, same-company assignee validation, and all existing status-transition rules remain enforced.

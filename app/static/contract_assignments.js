@@ -78,23 +78,62 @@
     await loadMine(company);
   }
 
+  const ASSIGNMENT_PENDING_PREFIX="holdingSmart.contractObligationAssignment.pending.v1:";
+  const assignmentPendingFallback={};
+  async function assignmentIdempotencyKey(scope,fingerprintPayload){
+    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(fingerprintPayload)));
+    const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+    const storageKey=ASSIGNMENT_PENDING_PREFIX+scope;
+    let pending=null;
+    try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+    if(!pending)pending=assignmentPendingFallback[storageKey];
+    if(!pending||pending.fingerprint!==fingerprint){
+      const randomBytes=new Uint8Array(24);
+      crypto.getRandomValues(randomBytes);
+      const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+      pending={fingerprint,key:"contract-obligation-assignment-ui-"+token};
+      assignmentPendingFallback[storageKey]=pending;
+      try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+    }
+    return pending.key;
+  }
+  function clearAssignmentIdempotencyKey(scope){
+    const storageKey=ASSIGNMENT_PENDING_PREFIX+scope;
+    delete assignmentPendingFallback[storageKey];
+    try{sessionStorage.removeItem(storageKey)}catch{}
+  }
+
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    const submit=form.querySelector('button[type="submit"],button:not([type])');
+    if(submit?.disabled)return;
     const obligationId = Number(form.elements.obligation_id.value);
     if (!obligationId) return setMessage("ابتدا یک تعهد باز یا در حال انجام انتخاب کنید.", true);
     const selected = state.obligations.find(row => Number(row.id) === obligationId);
     if (!selected) return setMessage("تعهد انتخاب‌شده دیگر در فهرست جاری نیست؛ فهرست را بروزرسانی کنید.", true);
     const rawId = String(form.elements.assigned_user_id.value || "").trim();
     const assignedUserId = rawId ? Number(rawId) : null;
+    const payload={assigned_user_id:assignedUserId};
+    const scope=state.company+":"+Number(selected.contract_id)+":"+obligationId;
+    if(submit)submit.disabled=true;
     try {
+      const idempotencyKey=await assignmentIdempotencyKey(scope,{
+        company_id:state.company,contract_id:Number(selected.contract_id),
+        obligation_id:obligationId,payload
+      });
       await request("/api/contracts/" + Number(selected.contract_id) + "/obligations/" + obligationId +
         "/assignee?company_id=" + encodeURIComponent(state.company), {
-          method:"PUT", body:JSON.stringify({assigned_user_id:assignedUserId})
+          method:"PUT",
+          headers:{"Idempotency-Key":idempotencyKey},
+          body:JSON.stringify(payload)
         });
+      clearAssignmentIdempotencyKey(scope);
       setMessage(assignedUserId === null ? "تخصیص حسابی تعهد برداشته شد." : "تعهد به عضو انتخاب‌شده تخصیص یافت.");
       await refresh();
     } catch (error) {
       setMessage(error.message, true);
+    } finally {
+      if(submit)submit.disabled=false;
     }
   });
 

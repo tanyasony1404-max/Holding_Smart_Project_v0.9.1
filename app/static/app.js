@@ -775,28 +775,73 @@ $("#close-contract-obligation-selected").addEventListener("click",()=>{
   selectedObligationContract=null;
   $("#contract-obligation-selected-panel").classList.add("hidden");
 });
+const CONTRACT_OBLIGATION_PENDING_PREFIX="holdingSmart.contractObligation.pending.v1:";
+const pendingContractObligationFallback={};
+async function contractObligationIdempotencyKey(scope,fingerprintPayload){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(fingerprintPayload)));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  const storageKey=CONTRACT_OBLIGATION_PENDING_PREFIX+scope;
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingContractObligationFallback[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-obligation-ui-"+token};
+    pendingContractObligationFallback[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractObligationIdempotencyKey(scope){
+  const storageKey=CONTRACT_OBLIGATION_PENDING_PREFIX+scope;
+  delete pendingContractObligationFallback[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 $("#contract-obligation-form").addEventListener("submit",async e=>{
   e.preventDefault();
   if(!selectedObligationContract)return;
   const form=e.currentTarget;
-  const data=formData(form);
-  const contractId=Number(data.contract_id);
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
   try{
-    const row=await request("/api/contracts/"+contractId+"/obligations?company_id="+encodeURIComponent(data.company_id),{
-      method:"POST",body:JSON.stringify({
-        title:data.title,obligation_type:data.obligation_type,description:data.description,
-        responsible_person:data.responsible_person,due_date:data.due_date,reminder_date:data.reminder_date||null
-      })
+    const data=formData(form);
+    const contractId=Number(data.contract_id);
+    const companyId=String(data.company_id||"").trim();
+    const payload={
+      title:data.title,
+      obligation_type:data.obligation_type,
+      description:data.description,
+      responsible_person:data.responsible_person,
+      due_date:data.due_date,
+      reminder_date:data.reminder_date||null
+    };
+    const scope="create:"+companyId+":"+contractId;
+    const idempotencyKey=await contractObligationIdempotencyKey(scope,{
+      company_id:companyId,contract_id:contractId,payload
     });
+    const row=await request("/api/contracts/"+contractId+"/obligations?company_id="+encodeURIComponent(companyId),{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractObligationIdempotencyKey(scope);
     $("#contract-obligation-result").textContent="تعهد «"+row.title+"» برای قرارداد ثبت شد.";
     form.reset();
-    form.elements.company_id.value=data.company_id;
+    form.elements.company_id.value=companyId;
     form.elements.contract_id.value=String(contractId);
     await loadSelectedContractObligations();
     await loadContractObligationRegister();
     await loadContractExpiryWatch();
     toast("تعهد و سررسید ثبت شد");
-  }catch(err){$("#contract-obligation-result").textContent=err.message;toast(err.message)}
+  }catch(err){
+    $("#contract-obligation-result").textContent=err.message;
+    toast(err.message);
+  }finally{
+    if(submit)submit.disabled=false;
+  }
 });
 $("#contract-obligations-table").addEventListener("click",async e=>{
   const select=e.target.closest("[data-obligation-select-contract]");
@@ -816,15 +861,27 @@ $("#contract-obligations-table").addEventListener("click",async e=>{
   const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   const contractId=Number(action.dataset.contractId);
   const obligationId=Number(action.dataset.obligationId);
+  const transitionPayload={resolution_note:resolutionNote};
+  const scope="transition:"+company+":"+contractId+":"+obligationId+":"+target;
+  if(action.disabled)return;
+  action.disabled=true;
   try{
-    await request("/api/contracts/"+contractId+"/obligations/"+obligationId+"/transition?company_id="+encodeURIComponent(company)+"&target="+target,{
-      method:"POST",body:JSON.stringify({resolution_note:resolutionNote})
+    const idempotencyKey=await contractObligationIdempotencyKey(scope,{
+      company_id:company,contract_id:contractId,obligation_id:obligationId,
+      target,payload:transitionPayload
     });
+    await request("/api/contracts/"+contractId+"/obligations/"+obligationId+"/transition?company_id="+encodeURIComponent(company)+"&target="+target,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(transitionPayload)
+    });
+    clearContractObligationIdempotencyKey(scope);
     await loadContractObligationRegister();
     if(selectedObligationContract&&selectedObligationContract.contractId===contractId)await loadSelectedContractObligations();
     await loadContractExpiryWatch();
     toast(target==="completed"?"تعهد تکمیل و نتیجه ثبت شد":"پیگیری تعهد آغاز شد");
   }catch(err){toast(err.message)}
+  finally{action.disabled=false}
 });
 async function loadContractVersions(){
   const company=($("#contract-version-form [name=company_id]")?.value||"company-demo").trim();
