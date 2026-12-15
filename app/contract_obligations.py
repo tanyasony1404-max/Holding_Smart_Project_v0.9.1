@@ -543,12 +543,7 @@ def update_contract_obligation(
             action="contract_obligation.updated",
             details=audit_details,
         )
-        result = _decorate_obligation(updated)
-        _complete_idempotency(
-            db, company_id=company_id, actor=actor, operation=operation,
-            key=idempotency_key, status_code=200, body=result,
-        )
-        return result
+        return _decorate_obligation(updated)
 
 
 @router.post("/contracts/{contract_id}/obligations/{obligation_id}/transition")
@@ -625,4 +620,9 @@ def transition_contract_obligation(
                 "resolution_note": payload.resolution_note.strip(),
             },
         )
-        return _decorate_obligation(updated)
+        result = _decorate_obligation(updated)
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=result,
+        )
+        return result
