@@ -312,9 +312,14 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             stock_unit_form.locator('[name="name"]').fill("عدد آزمایشی")
             stock_unit_form.locator('[name="dimension"]').select_option("count")
             stock_unit_form.locator("button.primary").click()
-            expect(page.locator("#stock-units-table")).to_contain_text(
-                "BROWSER-COM-PCS"
-            )
+            unit_table = page.locator("#stock-units-table")
+            if "BROWSER-COM-PCS" not in unit_table.inner_text():
+                raise AssertionError(
+                    "Stock unit missing; toast="
+                    + page.locator("#toast").inner_text()
+                    + "; code="
+                    + stock_unit_form.locator('[name="code"]').input_value()
+                )
 
             unit_options = page.locator(
                 '#stock-item-form [name="base_unit_id"] option'
