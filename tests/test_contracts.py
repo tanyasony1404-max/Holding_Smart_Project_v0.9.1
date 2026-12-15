@@ -230,12 +230,18 @@ def test_archive_is_blocked_until_current_version_approved_and_signature_reviewe
         assert post_archive_transition.status_code == 409
 
 
-def test_archive_readiness_ui_sends_the_version_precondition():
+def test_archive_readiness_ui_sends_the_version_precondition_and_fails_closed():
     from pathlib import Path
 
     source = (
         Path(__file__).resolve().parents[1] / "app" / "static" / "app.js"
     ).read_text(encoding="utf-8")
+    render_start = source.index("function renderContractArchiveReadiness(readiness){")
+    render_end = source.index("let contractArchiveReadinessRequestVersion=0;", render_start)
+    readiness_renderer = source[render_start:render_end]
+    assert 'archiveButton.classList.toggle("hidden",!readiness.ready)' in readiness_renderer
+    assert 'archiveButton.disabled=!readiness.ready' in readiness_renderer
+
     start = source.index('$("#archive-contract-from-readiness").addEventListener("click",async e=>{')
     end = source.index('$("#contract-signatures-table").addEventListener("click",e=>{', start)
     handler = source[start:end]
