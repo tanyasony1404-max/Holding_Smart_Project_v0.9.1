@@ -560,6 +560,8 @@ def transition_contract_obligation(
 ):
     required_role = "manager" if target == "waived" else "specialist"
     with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, required_role)
         operation = "contracts.obligation.transition"
         idempotency_payload = ContractObligationTransitionIdempotency(
