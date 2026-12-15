@@ -237,7 +237,7 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 form.locator('[name="stage"]').select_option(stage)
                 form.locator("button").click()
                 expect(page.locator("#contract-workflow-result")).to_contain_text(
-                    "مرحله نسخه"
+                    "همه مراحل تأیید شدند" if stage == "executive" else "مرحله نسخه"
                 )
 
             def check_readiness(contract_id: int):
