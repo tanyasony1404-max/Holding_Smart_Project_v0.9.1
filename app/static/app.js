@@ -2574,16 +2574,38 @@ async function loadPurchaseStockItemUnits(){
   }catch(err){unitSelect.innerHTML='<option value="">خطا در بارگذاری واحدها</option>';toast(err.message)}
 }
 $("#stock-unit-form").addEventListener('submit',async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
-  try{await request('/api/commercial/stock-units',{method:'POST',body:JSON.stringify({...d,code:String(d.code).trim().toUpperCase()})});
-    e.currentTarget.elements.code.value='';await loadStockCatalog(d.company_id);toast('واحد ثبت شد');
+  e.preventDefault();
+  const form=e.currentTarget;
+  const d=formData(form);
+  try{
+    await request('/api/commercial/stock-units',{
+      method:'POST',
+      body:JSON.stringify({...d,code:String(d.code).trim().toUpperCase()})
+    });
+    form.elements.code.value='';
+    await loadStockCatalog(d.company_id);
+    toast('واحد ثبت شد');
   }catch(err){toast(err.message)}
 });
 $("#stock-item-form").addEventListener('submit',async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
-  try{await request('/api/commercial/stock-items',{method:'POST',body:JSON.stringify({...d,base_unit_id:Number(d.base_unit_id),sku:String(d.sku).trim().toUpperCase()})});
-    e.currentTarget.elements.sku.value='';e.currentTarget.elements.name.value='';e.currentTarget.elements.description.value='';e.currentTarget.elements.category.value='';
-    await loadStockCatalog(d.company_id);toast('کالا به کاتالوگ افزوده شد');
+  e.preventDefault();
+  const form=e.currentTarget;
+  const d=formData(form);
+  try{
+    await request('/api/commercial/stock-items',{
+      method:'POST',
+      body:JSON.stringify({
+        ...d,
+        base_unit_id:Number(d.base_unit_id),
+        sku:String(d.sku).trim().toUpperCase()
+      })
+    });
+    form.elements.sku.value='';
+    form.elements.name.value='';
+    form.elements.description.value='';
+    form.elements.category.value='';
+    await loadStockCatalog(d.company_id);
+    toast('کالا به کاتالوگ افزوده شد');
   }catch(err){toast(err.message)}
 });
 $("#stock-item-unit-form").addEventListener('submit',async e=>{
