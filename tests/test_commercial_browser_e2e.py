@@ -150,12 +150,19 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
             page.set_default_timeout(20_000)
             browser_errors: list[str] = []
+            stock_unit_responses: list[tuple[int, str]] = []
             page.on(
                 "console",
                 lambda message: browser_errors.append(message.text)
                 if message.type == "error" else None,
             )
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.on(
+                "response",
+                lambda response: stock_unit_responses.append(
+                    (response.status, response.url)
+                ) if "/api/commercial/stock-units" in response.url else None,
+            )
 
             def login_as(account_key: str) -> None:
                 email, password, _role = accounts[account_key]
@@ -314,11 +321,18 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             stock_unit_form.locator("button.primary").click()
             unit_table = page.locator("#stock-units-table")
             if "BROWSER-COM-PCS" not in unit_table.inner_text():
+                form_state = stock_unit_form.evaluate(
+                    "(form) => ({valid: form.checkValidity(), fields: Array.from(form.elements).map(el => ({name: el.name, value: el.value, valid: el.checkValidity(), message: el.validationMessage}))})"
+                )
                 raise AssertionError(
                     "Stock unit missing; toast="
                     + page.locator("#toast").inner_text()
-                    + "; code="
-                    + stock_unit_form.locator('[name="code"]').input_value()
+                    + "; form_state="
+                    + repr(form_state)
+                    + "; unit_responses="
+                    + repr(stock_unit_responses)
+                    + "; browser_errors="
+                    + repr(browser_errors)
                 )
 
             unit_options = page.locator(
