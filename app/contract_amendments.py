@@ -10,12 +10,14 @@ import json
 from datetime import date
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 from .database import connect, is_postgres
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 
 router = APIRouter(prefix="/api", tags=["contract-amendments"])
@@ -71,6 +73,13 @@ class ContractAmendmentCreate(BaseModel):
         if self.start_date and self.end_date and self.end_date < self.start_date:
             raise ValueError("تاریخ پایان نمی‌تواند پیش از تاریخ شروع باشد")
         return self
+
+
+class ContractAmendmentIdempotency(BaseModel):
+    """Bind the request fingerprint to the tenant and exact parent contract."""
+    company_id: str = Field(min_length=1, max_length=80)
+    parent_contract_id: int = Field(gt=0)
+    payload: ContractAmendmentCreate
 
 
 def initialize_contract_amendments() -> None:
@@ -228,6 +237,9 @@ def create_contract_amendment(
     payload: ContractAmendmentCreate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict[str, Any] | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     if not company_id.strip():
         raise HTTPException(422, "شناسه شرکت الزامی است")
@@ -236,6 +248,30 @@ def create_contract_amendment(
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
+
+        # Claim/replay before checking mutable parent state. A client retry after
+        # an ambiguous response must recover the committed amendment, not create
+        # another child contract or be rejected by later lifecycle transitions.
+        operation = "contracts.amendment.create"
+        idempotency_payload = ContractAmendmentIdempotency(
+            company_id=company_id,
+            parent_contract_id=parent_contract_id,
+            payload=payload,
+        )
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=idempotency_payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
 
         parent = db.execute(
             "SELECT * FROM contracts WHERE id=? AND company_id=?"
@@ -391,7 +427,17 @@ def create_contract_amendment(
             _amendment_select() + " WHERE a.company_id=? AND a.amendment_contract_id=?",
             (company_id, amendment_contract_id),
         ).fetchone()
-        return dict(row)
+        result = dict(row)
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/contracts/{parent_contract_id}/amendments")
