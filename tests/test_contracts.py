@@ -989,3 +989,61 @@ def test_contract_obligation_transition_idempotency_replays_after_lifecycle_chan
                 (company, str(obligation_id)),
             ).fetchone()["total"]
         assert audits == 2
+
+
+
+def test_contract_obligation_transition_idempotency_serializes_concurrent_sqlite_requests():
+    with TestClient(app) as client:
+        company = "company-obligation-transition-race"
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "OBL-TRANS-RACE-001",
+            "title": "قرارداد آزمون رقابت تغییر وضعیت",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        created = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            json={
+                "title": "بازبینی صورت‌وضعیت",
+                "obligation_type": "report",
+                "due_date": (date.today() + timedelta(days=9)).isoformat(),
+            },
+        )
+        assert created.status_code == 201, created.text
+        obligation_id = created.json()["id"]
+        url = (
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=in_progress"
+        )
+        headers = {"Idempotency-Key": "contract-obligation-transition-race-2026"}
+        barrier = Barrier(2)
+
+        def start_same_obligation():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=headers, json={})
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(start_same_obligation),
+                executor.submit(start_same_obligation),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert responses[0].json()["status"] == "in_progress"
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_obligation' AND entity_id=? "
+                "AND action='contract_obligation.status_changed'",
+                (company, str(obligation_id)),
+            ).fetchone()["total"]
+        assert audit_count == 1
