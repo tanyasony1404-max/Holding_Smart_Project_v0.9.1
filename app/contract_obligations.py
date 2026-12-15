@@ -124,6 +124,13 @@ class ContractObligationTransitionIdempotency(BaseModel):
     payload: ContractObligationTransition
 
 
+class ContractObligationUpdateIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_id: int = Field(gt=0)
+    obligation_id: int = Field(gt=0)
+    payload: dict[str, Any]
+
+
 def _date_value(value: Any) -> date:
     if isinstance(value, date):
         return value
@@ -434,6 +441,9 @@ def update_contract_obligation(
     payload: ContractObligationUpdate,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
@@ -454,6 +464,23 @@ def update_contract_obligation(
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
+        operation = "contracts.obligation.update"
+        idempotency_payload = ContractObligationUpdateIdempotency(
+            company_id=company_id,
+            contract_id=contract_id,
+            obligation_id=obligation_id,
+            payload=dict(normalized),
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=idempotency_payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         contract = _contract_for_company(db, contract_id, company_id, lock=True)
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت انتخاب‌شده یافت نشد")
@@ -503,7 +530,12 @@ def update_contract_obligation(
                    WHERE o.id=? AND o.company_id=?""",
                 (obligation_id, company_id),
             ).fetchone()
-            return _decorate_obligation(result)
+            decorated = _decorate_obligation(result)
+            _complete_idempotency(
+                db, company_id=company_id, actor=actor, operation=operation,
+                key=idempotency_key, status_code=200, body=decorated,
+            )
+            return decorated
 
         allowed = {"title", "obligation_type", "description", "responsible_person", "due_date", "reminder_date"}
         if not set(changed).issubset(allowed):
@@ -543,7 +575,12 @@ def update_contract_obligation(
             action="contract_obligation.updated",
             details=audit_details,
         )
-        return _decorate_obligation(updated)
+        decorated = _decorate_obligation(updated)
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=decorated,
+        )
+        return decorated
 
 
 @router.post("/contracts/{contract_id}/obligations/{obligation_id}/transition")

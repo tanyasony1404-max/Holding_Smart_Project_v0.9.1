@@ -754,21 +754,34 @@ $("#contract-obligation-selected-table").addEventListener("click",event=>{
 $("#contract-obligation-edit-form").addEventListener("submit",async event=>{
   event.preventDefault();
   if(!selectedObligationContract)return;
-  const form=event.currentTarget,data=formData(form),id=Number(data.obligation_id);
+  const form=event.currentTarget,submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form),id=Number(data.obligation_id);
+  const companyId=String(data.company_id||"").trim();
+  const contractId=Number(selectedObligationContract.contractId);
+  const payload={
+    title:data.title,obligation_type:data.obligation_type,description:data.description,
+    responsible_person:data.responsible_person,due_date:data.due_date,
+    reminder_date:data.reminder_date||null
+  };
+  const keyScope="update:"+companyId+":"+contractId+":"+id;
   try{
-    await request("/api/contracts/"+selectedObligationContract.contractId+"/obligations/"+id+"?company_id="+encodeURIComponent(data.company_id),{
-      method:"PATCH",
-      body:JSON.stringify({
-        title:data.title,obligation_type:data.obligation_type,description:data.description,
-        responsible_person:data.responsible_person,due_date:data.due_date,
-        reminder_date:data.reminder_date||null
-      })
+    const idempotencyKey=await contractObligationIdempotencyKey(keyScope,{
+      company_id:companyId,contract_id:contractId,obligation_id:id,payload
     });
+    await request("/api/contracts/"+contractId+"/obligations/"+id+"?company_id="+encodeURIComponent(companyId),{
+      method:"PATCH",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractObligationIdempotencyKey(keyScope);
     closeContractObligationEditor();
     await loadSelectedContractObligations();
     await loadContractObligationRegister();
     toast("تعهد با موفقیت ویرایش شد");
   }catch(error){toast(error.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#contract-obligation-edit-cancel").addEventListener("click",closeContractObligationEditor);
 $("#close-contract-obligation-selected").addEventListener("click",()=>{

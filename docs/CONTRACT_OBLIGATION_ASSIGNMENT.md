@@ -32,3 +32,17 @@ The create, account-assignment/unassignment, and status-transition commands acce
 - The API uses the existing migration 033 table and shared idempotency helper; no schema migration is required.
 
 The optional key preserves compatibility with direct API clients that do not yet send it. Authentication, company membership, role thresholds, same-company assignee validation, and all existing status-transition rules remain enforced.
+
+## Idempotent edits to an existing obligation
+
+The `PATCH /api/contracts/{contract_id}/obligations/{obligation_id}` edit command also accepts an optional `Idempotency-Key`.
+
+- The fingerprint is scoped to the authenticated actor, company, exact contract and obligation IDs, and the normalized partial-update payload.
+- The edit, append-only audit event, and serialized HTTP 200 response are committed in the same database transaction.
+- A retry with the same key and payload replays the original response with `Idempotency-Replayed: true`, even if the obligation has subsequently been completed or waived.
+- Reusing the key with a different field value returns HTTP 409. It cannot apply a second payload under the original operation key.
+- A no-op edit also records its completed response for reliable retries, but does not add a duplicate audit event.
+- SQLite reserves the writer before reading lifecycle state; PostgreSQL uses transaction-scoped idempotency and the existing contract row lock.
+- The edit workbench keeps the pending key per tab and per exact obligation/payload and clears it only after a successful response.
+
+The feature uses migration 033 and the shared seven-day idempotency retention window. No migration or external notification behavior is introduced.

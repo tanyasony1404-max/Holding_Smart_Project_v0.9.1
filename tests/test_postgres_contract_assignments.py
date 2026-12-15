@@ -294,6 +294,73 @@ def test_postgres_obligation_create_assignment_and_transition_are_idempotent_und
         )
         assert mismatch_transition.status_code == 409, mismatch_transition.text
 
+        update_url = (
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}"
+            f"?company_id={company}"
+        )
+        update_payload = {
+            "responsible_person": "واحد حقوقی",
+            "description": "شرح بازبینی‌شده پس از دریافت مستندات",
+        }
+        update_headers = {
+            **headers,
+            "Idempotency-Key": "pg-obligation-update-" + suffix,
+        }
+        update_barrier = Barrier(2)
+
+        def update_obligation():
+            update_barrier.wait(timeout=10)
+            return client.patch(
+                update_url, headers=update_headers, json=update_payload
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            update_futures = [
+                executor.submit(update_obligation),
+                executor.submit(update_obligation),
+            ]
+            update_responses = [
+                future.result(timeout=45) for future in update_futures
+            ]
+
+        assert [response.status_code for response in update_responses] == [200, 200], [
+            response.text for response in update_responses
+        ]
+        assert update_responses[0].json() == update_responses[1].json()
+        assert update_responses[0].json()["responsible_person"] == "واحد حقوقی"
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in update_responses
+        ) == 1
+        mismatch_update = client.patch(
+            update_url, headers=update_headers,
+            json={**update_payload, "responsible_person": "واحد مالی"},
+        )
+        assert mismatch_update.status_code == 409, mismatch_update.text
+
+        # Closing the item must not make a committed edit retry fail.
+        complete_url = (
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=completed"
+        )
+        complete_headers = {
+            **headers,
+            "Idempotency-Key": "pg-obligation-complete-" + suffix,
+        }
+        completed = client.post(
+            complete_url, headers=complete_headers,
+            json={"resolution_note": "تعهد تکمیل و تأیید شد"},
+        )
+        assert completed.status_code == 200, completed.text
+        assert completed.json()["status"] == "completed"
+        update_after_close = client.patch(
+            update_url, headers=update_headers, json=update_payload
+        )
+        assert update_after_close.status_code == 200, update_after_close.text
+        assert update_after_close.headers.get("idempotency-replayed") == "true"
+        assert update_after_close.json() == update_responses[0].json()
+        assert update_after_close.json()["status"] == "in_progress"
+
     with psycopg.connect(os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row) as admin:
         counts = admin.execute(
             """
@@ -309,16 +376,21 @@ def test_postgres_obligation_create_assignment_and_transition_are_idempotent_und
               (SELECT COUNT(*) FROM public.audit_events
                WHERE company_id=%s AND entity_type='contract_obligation'
                  AND entity_id=%s AND action='contract_obligation.status_changed') AS transition_audits,
+              (SELECT COUNT(*) FROM public.audit_events
+               WHERE company_id=%s AND entity_type='contract_obligation'
+                 AND entity_id=%s AND action='contract_obligation.updated') AS update_audits,
               (SELECT COUNT(*) FROM public.api_idempotency_records
                WHERE company_id=%s AND actor_id=%s
                  AND operation IN (
                    'contracts.obligation.create',
                    'contracts.obligation.assign',
-                   'contracts.obligation.transition'
+                   'contracts.obligation.transition',
+                   'contracts.obligation.update'
                  )) AS idempotency_rows
             """,
             (
                 company, contract_id,
+                company, str(obligation_id),
                 company, str(obligation_id),
                 company, str(obligation_id),
                 company, str(obligation_id),
@@ -328,5 +400,6 @@ def test_postgres_obligation_create_assignment_and_transition_are_idempotent_und
     assert counts["obligations"] == 1
     assert counts["created_audits"] == 1
     assert counts["assignment_audits"] == 1
-    assert counts["transition_audits"] == 1
-    assert counts["idempotency_rows"] == 3
+    assert counts["transition_audits"] == 2
+    assert counts["update_audits"] == 1
+    assert counts["idempotency_rows"] == 5
