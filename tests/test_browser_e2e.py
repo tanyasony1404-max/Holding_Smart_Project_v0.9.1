@@ -1,0 +1,410 @@
+"""Real-browser contract lifecycle regression (Playwright).
+
+The suite is opt-in so ordinary unit/API test runs do not require a browser.
+CI runs this file in a dedicated Chromium job with authentication required.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("HOLDING_SMART_BROWSER_E2E") != "1",
+    reason="Run only in the dedicated Playwright browser-e2e job.",
+)
+
+
+def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
+    """Drive template governance, contract approvals, evidence review and archive in Chromium."""
+    database_path = tmp_path / "browser-e2e.sqlite3"
+    document_root = tmp_path / "encrypted-documents"
+    document_root.mkdir(mode=0o700)
+
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "HOLDING_SMART_DB": str(database_path),
+            "HOLDING_SMART_DOCUMENT_ROOT": str(document_root),
+            "HOLDING_SMART_DOCUMENT_KEY": base64.urlsafe_b64encode(
+                bytes(range(32))
+            ).decode("ascii"),
+            "HOLDING_SMART_AUTH_REQUIRED": "true",
+            "HOLDING_SMART_ENV": "development",
+            "HOLDING_RLS_SECRET": "browser-e2e-only-secret-0123456789abcdef0123456789abcdef",
+        }
+    )
+    for name, value in environment.items():
+        if name.startswith("HOLDING_"):
+            monkeypatch.setenv(name, value)
+
+    # Import after setting the isolated database and security configuration.
+    from fastapi.testclient import TestClient
+
+    from app.auth import create_user_membership
+    from app.main import app
+
+    company_id = "browser-e2e-holding"
+    accounts = {
+        "author": ("author.browser@example.test", "Browser Author 2026!", "specialist"),
+        "template_manager": (
+            "template.manager.browser@example.test",
+            "Template Manager 2026!",
+            "manager",
+        ),
+        "finance": ("finance.browser@example.test", "Finance Reviewer 2026!", "manager"),
+        "publisher": (
+            "publisher.browser@example.test",
+            "Senior Publisher 2026!",
+            "senior_manager",
+        ),
+        "independent_reviewer": (
+            "independent.reviewer.browser@example.test",
+            "Independent Reviewer 2026!",
+            "senior_manager",
+        ),
+    }
+
+    # Use the application's own startup lifecycle to create the isolated schema,
+    # then provision test memberships directly; all business operations below
+    # are performed through the rendered browser UI.
+    with TestClient(app):
+        for email, full_name, password, role in (
+            (email, key.replace("_", " ").title(), password, role)
+            for key, (email, password, role) in accounts.items()
+        ):
+            create_user_membership(email, full_name, password, company_id, role)
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+    base_url = f"http://127.0.0.1:{port}"
+    project_root = Path(__file__).resolve().parents[1]
+    server_log_path = tmp_path / "uvicorn-browser-e2e.log"
+    server_log = server_log_path.open("w+", encoding="utf-8")
+    server = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--log-level",
+            "warning",
+        ],
+        cwd=project_root,
+        env=environment,
+        stdout=server_log,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+    try:
+        # Wait for the real ASGI server and fail with its logs if startup breaks.
+        for _ in range(90):
+            if server.poll() is not None:
+                server_log.flush()
+                raise AssertionError(
+                    "Uvicorn exited before becoming healthy:\n"
+                    + server_log_path.read_text(encoding="utf-8", errors="replace")
+                )
+            try:
+                with urllib.request.urlopen(base_url + "/health", timeout=1) as response:
+                    if response.status == 200 and json.load(response).get("auth_required"):
+                        break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            server_log.flush()
+            raise AssertionError(
+                "Uvicorn did not become healthy:\n"
+                + server_log_path.read_text(encoding="utf-8", errors="replace")
+            )
+
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 1100})
+            page.set_default_timeout(20_000)
+
+            def login_as(account_key: str) -> None:
+                email, password, _role = accounts[account_key]
+                # Reload to discard the previous in-memory bearer token. Sessions
+                # are isolated to this temporary database and expire after the test.
+                page.goto(base_url, wait_until="domcontentloaded")
+                expect(page.locator("#login-panel")).to_be_visible()
+                page.locator("#login-form [name=email]").fill(email)
+                page.locator("#login-form [name=password]").fill(password)
+                page.locator("#login-form button").click()
+                expect(page.locator("#login-panel")).to_be_hidden()
+                expect(page.locator("#logout-button")).to_be_visible()
+                page.locator("#company-switcher").select_option(company_id)
+
+            def open_view(name: str) -> None:
+                page.locator(f'.nav-item[data-view="{name}"]').click()
+                expect(page.locator(f"#view-{name}")).to_be_visible()
+
+            def manage_template(template_id: str) -> None:
+                button = page.locator(
+                    f'#templates-list [data-template-manage="{template_id}"]'
+                )
+                expect(button).to_be_visible()
+                button.click()
+                expect(page.locator("#template-governance-panel")).to_be_visible()
+
+            def set_contract_context(contract_id: int) -> None:
+                page.locator("#contract-form [name=company_id]").fill(company_id)
+                page.locator("#contract-workflow-form [name=contract_id]").fill(
+                    str(contract_id)
+                )
+
+            def run_approval(stage: str) -> None:
+                form = page.locator("#contract-workflow-form")
+                form.locator('[name="contract_id"]').fill(str(contract_id))
+                form.locator('[name="action"]').select_option("approve")
+                form.locator('[name="stage"]').select_option(stage)
+                form.locator("button").click()
+                expect(page.locator("#contract-workflow-result")).to_contain_text(
+                    "مرحله نسخه"
+                )
+
+            def check_readiness(contract_id: int):
+                form = page.locator("#contract-signature-form")
+                form.locator('[name="company_id"]').fill(company_id)
+                form.locator('[name="contract_id"]').fill(str(contract_id))
+                page.locator("#check-contract-archive-readiness").click()
+                return page.locator("#contract-archive-readiness-summary")
+
+            # 1. Author creates a company template and submits version 1 for review.
+            login_as("author")
+            open_view("templates")
+            page.locator("#template-form [name=company_id]").fill(company_id)
+            page.locator("#template-form [name=code]").fill("BROWSER-E2E-SERVICE")
+            page.locator("#template-form [name=name]").fill("الگوی خدمات آزمون مرورگر")
+            page.locator("#template-form [name=category]").fill("خدمات")
+            page.locator("#template-form [name=scope]").select_option("company")
+            page.locator("#template-form [name=body]").fill(
+                "متن پایه قرارداد خدمات برای آزمون کامل مرورگر؛ "
+                "دامنه خدمات، مبلغ، مدت و تعهدات طرفین."
+            )
+            page.locator("#template-form button").click()
+            manage_button = page.locator("#templates-list [data-template-manage]")
+            expect(manage_button).to_be_visible()
+            template_id = manage_button.first.get_attribute("data-template-manage")
+            assert template_id and template_id.isdigit()
+
+            manage_template(template_id)
+            page.locator(
+                '#template-governance-actions [data-template-action="submit"]'
+            ).click()
+            expect(
+                page.locator(
+                    '#template-governance-actions [data-template-action="approve"]'
+                )
+            ).to_be_visible()
+
+            # 2. A different manager approves the submitted template version.
+            login_as("template_manager")
+            open_view("templates")
+            page.locator("#template-form [name=company_id]").fill(company_id)
+            manage_template(template_id)
+            page.locator(
+                '#template-governance-actions [data-template-action="approve"]'
+            ).click()
+            expect(
+                page.locator(
+                    '#template-governance-actions [data-template-action="publish"]'
+                )
+            ).to_be_visible()
+
+            # 3. An independent senior manager publishes the company template.
+            login_as("publisher")
+            open_view("templates")
+            page.locator("#template-form [name=company_id]").fill(company_id)
+            manage_template(template_id)
+            page.locator(
+                '#template-governance-actions [data-template-action="publish"]'
+            ).click()
+            page.wait_for_function(
+                "(id) => Array.from(document.querySelector('#template-choice').options)"
+                ".some(option => option.value === String(id))",
+                int(template_id),
+            )
+
+            # 4. The author creates a contract from the actually published template.
+            login_as("author")
+            open_view("templates")
+            page.locator("#template-form [name=company_id]").fill(company_id)
+            page.locator("#template-contract-form [name=company_id]").fill(company_id)
+            page.locator("#template-contract-form [name=template_id]").select_option(
+                value=template_id
+            )
+            contract_number = "BROWSER-E2E-CONTRACT-0001"
+            page.locator("#template-contract-form [name=contract_number]").fill(
+                contract_number
+            )
+            page.locator("#template-contract-form [name=title]").fill(
+                "قرارداد خدمات — آزمون انتهابه‌انتهای مرورگر"
+            )
+            page.locator("#template-contract-form [name=contract_type]").select_option(
+                "service"
+            )
+            page.locator(
+                "#template-contract-form [name=counterparty_name]"
+            ).fill("طرف قرارداد آزمایشی")
+            page.locator("#template-contract-form [name=created_by]").fill(
+                accounts["author"][0]
+            )
+            page.locator("#template-contract-form button").click()
+            expect(page.locator("#template-result")).to_contain_text(
+                "پرونده قرارداد از الگو ایجاد شد"
+            )
+            open_view("contracts")
+            contract_row = page.locator("#contracts-table tr").filter(
+                has_text=contract_number
+            )
+            expect(contract_row).to_be_visible()
+            contract_id = int(contract_row.locator("td").first.inner_text())
+
+            # 5. The author submits the contract. Archive readiness must fail closed.
+            set_contract_context(contract_id)
+            workflow_form = page.locator("#contract-workflow-form")
+            workflow_form.locator('[name="action"]').select_option("submit")
+            workflow_form.locator("button").click()
+            expect(page.locator("#contract-workflow-result")).to_contain_text(
+                "برای بررسی ارسال شد"
+            )
+
+            # 6. Legal, finance and executive approvals are performed by three
+            # distinct authenticated people in the required stage order.
+            login_as("template_manager")
+            open_view("contracts")
+            set_contract_context(contract_id)
+            early_summary = check_readiness(contract_id)
+            expect(early_summary).to_contain_text("هنوز آماده بایگانی نیست")
+            early_archive = page.locator("#archive-contract-from-readiness")
+            expect(early_archive).to_be_hidden()
+            expect(early_archive).to_be_disabled()
+            run_approval("legal")
+
+            login_as("finance")
+            open_view("contracts")
+            set_contract_context(contract_id)
+            run_approval("finance")
+
+            login_as("publisher")
+            open_view("contracts")
+            set_contract_context(contract_id)
+            run_approval("executive")
+            expect(page.locator("#contract-workflow-result")).to_contain_text(
+                "همه مراحل تأیید شدند"
+            )
+            approved_summary = check_readiness(contract_id)
+            expect(approved_summary).to_contain_text("هنوز آماده بایگانی نیست")
+            expect(page.locator("#archive-contract-from-readiness")).to_be_hidden()
+            expect(page.locator("#archive-contract-from-readiness")).to_be_disabled()
+
+            # 7. A manager uploads the signed-copy evidence and records it.
+            login_as("finance")
+            open_view("contracts")
+            set_contract_context(contract_id)
+            document_form = page.locator("#contract-document-form")
+            document_form.locator('[name="company_id"]').fill(company_id)
+            document_form.locator('[name="contract_id"]').fill(str(contract_id))
+            png_bytes = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC6sAAAAASUVORK5CYII="
+            )
+            document_form.locator('[name="file"]').set_input_files(
+                {
+                    "name": "signed-contract-e2e.png",
+                    "mimeType": "image/png",
+                    "buffer": png_bytes,
+                }
+            )
+            document_form.locator("button.primary").click()
+            signature_document = page.locator(
+                '#contract-documents-table [data-signature-document]'
+            )
+            expect(signature_document).to_be_visible()
+            signature_document.click()
+
+            signature_form = page.locator("#contract-signature-form")
+            signature_form.locator('[name="signer_name"]').fill("امضاکننده آزمایشی")
+            signature_form.locator('[name="signer_capacity"]').fill("نماینده مجاز")
+            signature_form.locator('[name="authority_reference"]').fill(
+                "مصوبه آزمایشی هیئت‌مدیره"
+            )
+            signature_form.locator('[name="signing_method"]').select_option("manual")
+            signature_form.locator('[name="signed_at"]').fill(
+                datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M")
+            )
+            signature_form.locator("button.primary").click()
+            signature_rows = page.locator("#contract-signatures-table")
+            expect(signature_rows).to_contain_text("امضاکننده آزمایشی")
+            expect(signature_rows).to_contain_text("در انتظار بررسی مستقل")
+
+            pending_summary = check_readiness(contract_id)
+            expect(pending_summary).to_contain_text("هنوز آماده بایگانی نیست")
+            expect(page.locator("#archive-contract-from-readiness")).to_be_hidden()
+            expect(page.locator("#archive-contract-from-readiness")).to_be_disabled()
+
+            # 8. A separate senior manager accepts the evidence, then archives.
+            login_as("independent_reviewer")
+            open_view("contracts")
+            set_contract_context(contract_id)
+            signature_form = page.locator("#contract-signature-form")
+            signature_form.locator('[name="company_id"]').fill(company_id)
+            signature_form.locator('[name="contract_id"]').fill(str(contract_id))
+            page.locator("#refresh-contract-signatures").click()
+            review_button = page.locator(
+                '#contract-signatures-table [data-signature-review="accepted"]'
+            )
+            expect(review_button).to_be_visible()
+            page.once("dialog", lambda dialog: dialog.accept("مدرک با نسخه جاری و مشخصات ثبت‌شده تطبیق داده شد."))
+            review_button.click()
+            expect(page.locator("#contract-signatures-table")).to_contain_text(
+                "بررسی پذیرفته شد"
+            )
+
+            final_summary = check_readiness(contract_id)
+            expect(final_summary).to_contain_text("آماده بایگانی است")
+            archive_button = page.locator("#archive-contract-from-readiness")
+            expect(archive_button).to_be_visible()
+            expect(archive_button).to_be_enabled()
+            page.once("dialog", lambda dialog: dialog.accept())
+            archive_button.click()
+            expect(page.locator("#contract-workflow-result")).to_contain_text(
+                "بایگانی شد"
+            )
+            expect(archive_button).to_be_hidden()
+            expect(archive_button).to_be_disabled()
+            archived_row = page.locator("#contracts-table tr").filter(
+                has_text=contract_number
+            )
+            expect(archived_row).to_contain_text("بایگانی‌شده")
+
+            browser.close()
+    finally:
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+        server_log.close()
