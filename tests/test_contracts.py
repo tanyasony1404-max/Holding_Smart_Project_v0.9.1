@@ -1047,3 +1047,147 @@ def test_contract_obligation_transition_idempotency_serializes_concurrent_sqlite
                 (company, str(obligation_id)),
             ).fetchone()["total"]
         assert audit_count == 1
+
+
+def test_contract_obligation_update_idempotency_replays_after_close_and_persists_noop():
+    with TestClient(app) as client:
+        company = "company-obligation-update-idempotency"
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "OBL-UPDATE-IDEM-001",
+            "title": "قرارداد آزمون ویرایش تعهد",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        created = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            json={
+                "title": "تحویل گزارش نهایی",
+                "obligation_type": "report",
+                "due_date": (date.today() + timedelta(days=14)).isoformat(),
+            },
+        )
+        assert created.status_code == 201, created.text
+        obligation_id = created.json()["id"]
+        url = f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}"
+        payload = {"responsible_person": "واحد حقوقی"}
+        headers = {"Idempotency-Key": "contract-obligation-update-2026"}
+
+        first = client.patch(url, headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        assert first.json()["responsible_person"] == "واحد حقوقی"
+        replay = client.patch(url, headers=headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        mismatch = client.patch(
+            url, headers=headers, json={"responsible_person": "واحد مالی"}
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        # A no-op PATCH must still save a final response for a safe retry,
+        # without producing a second audit entry.
+        noop_headers = {"Idempotency-Key": "contract-obligation-noop-2026"}
+        noop = client.patch(url, headers=noop_headers, json=payload)
+        assert noop.status_code == 200, noop.text
+        noop_replay = client.patch(url, headers=noop_headers, json=payload)
+        assert noop_replay.status_code == 200, noop_replay.text
+        assert noop_replay.headers.get("idempotency-replayed") == "true"
+        assert noop_replay.json() == noop.json()
+
+        completed = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=completed",
+            json={"resolution_note": "گزارش دریافت و تأیید شد"},
+        )
+        assert completed.status_code == 200, completed.text
+        assert completed.json()["status"] == "completed"
+
+        # A late retry is answered from the stored PATCH response, even though
+        # the obligation is now closed and no longer editable.
+        after_close = client.patch(url, headers=headers, json=payload)
+        assert after_close.status_code == 200, after_close.text
+        assert after_close.headers.get("idempotency-replayed") == "true"
+        assert after_close.json() == first.json()
+        assert after_close.json()["status"] == "open"
+
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_obligation' AND entity_id=? "
+                "AND action='contract_obligation.updated'",
+                (company, str(obligation_id)),
+            ).fetchone()["total"]
+            idem_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.obligation.update'",
+                (company,),
+            ).fetchone()["total"]
+            current_status = db.execute(
+                "SELECT status FROM contract_obligations WHERE id=? AND company_id=?",
+                (obligation_id, company),
+            ).fetchone()["status"]
+        assert audit_count == 1
+        assert idem_count == 2
+        assert current_status == "completed"
+
+
+def test_contract_obligation_update_idempotency_serializes_concurrent_sqlite_requests():
+    with TestClient(app) as client:
+        company = "company-obligation-update-race"
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "OBL-UPDATE-RACE-001",
+            "title": "قرارداد آزمون هم‌زمانی ویرایش تعهد",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        created = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            json={
+                "title": "بررسی صورت‌وضعیت",
+                "obligation_type": "report",
+                "due_date": (date.today() + timedelta(days=11)).isoformat(),
+            },
+        )
+        assert created.status_code == 201, created.text
+        obligation_id = created.json()["id"]
+        url = f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}"
+        headers = {"Idempotency-Key": "contract-obligation-update-race-2026"}
+        payload = {"description": "شرح بازبینی‌شده توسط واحد قراردادها"}
+        barrier = Barrier(2)
+
+        def update_same_obligation():
+            barrier.wait(timeout=10)
+            return client.patch(url, headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(update_same_obligation),
+                executor.submit(update_same_obligation),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract_obligation' AND entity_id=? "
+                "AND action='contract_obligation.updated'",
+                (company, str(obligation_id)),
+            ).fetchone()["total"]
+            idem_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.obligation.update'",
+                (company,),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert idem_count == 1
