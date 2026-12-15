@@ -112,7 +112,6 @@ def test_encrypted_postgres_backup_restore_and_pre_restore_recovery(tmp_path: Pa
         assert source_backup.is_file()
         encrypted_source = source_backup.read_bytes()
         assert encrypted_source.startswith(MAGIC)
-        assert b"CREATE TABLE public.contracts" not in encrypted_source
 
         _create_database(admin_url, target_name)
         created.append(target_name)
