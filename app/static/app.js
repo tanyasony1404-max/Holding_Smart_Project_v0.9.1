@@ -882,34 +882,69 @@ $("#contract-amendment-template").addEventListener("change",()=>{
       "متن نسخه منتشرشده "+template.published_version+" الگو در متن پیشنهادی بارگذاری شد؛ تغییرات نهایی را اعمال و بازبینی کنید.";
   }
 });
+const CONTRACT_AMENDMENT_PENDING_KEY="holdingSmart.contractAmendment.pending.v1";
+let pendingContractAmendmentFallback=null;
+async function contractAmendmentIdempotencyKey(companyId,parentId,payload){
+  const fingerprintInput=JSON.stringify({
+    company_id:String(companyId),
+    parent_contract_id:Number(parentId),
+    payload
+  });
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_AMENDMENT_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractAmendmentFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-amendment-ui-"+token};
+    pendingContractAmendmentFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_AMENDMENT_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractAmendmentIdempotencyKey(){
+  pendingContractAmendmentFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_AMENDMENT_PENDING_KEY)}catch{}
+}
 $("#contract-amendment-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
-  const companyId=String(data.company_id||"").trim();
-  const parentId=Number(data.parent_contract_id);
-  const amountText=String(data.amount_minor??"").trim();
-  if(amountText&&!/^\d+$/.test(amountText))throw new Error("مبلغ اصلاحیه باید عدد صحیح و نامنفی باشد.");
-  const normalizedAmount=amountText.replace(/^0+(?=\d)/,"");
-  const maxAmountMinor="9223372036854775807";
-  if(normalizedAmount.length>maxAmountMinor.length||(normalizedAmount.length===maxAmountMinor.length&&normalizedAmount>maxAmountMinor))throw new Error("مبلغ اصلاحیه از سقف قابل ذخیره‌سازی بیشتر است.");
-  const payload={
-    template_id:Number(data.template_id),
-    contract_number:data.contract_number,
-    title:data.title,
-    amendment_type:data.amendment_type,
-    reason:data.reason,
-    change_summary:data.change_summary,
-    before_text:data.before_text,
-    after_text:data.after_text,
-    amount_minor:normalizedAmount===""?null:normalizedAmount,
-    currency:data.currency?.trim()?data.currency.trim().toUpperCase():null,
-    start_date:data.start_date||null,
-    end_date:data.end_date||null
-  };
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
   try{
+    const data=formData(form);
+    const companyId=String(data.company_id||"").trim();
+    const parentId=Number(data.parent_contract_id);
+    const amountText=String(data.amount_minor??"").trim();
+    if(amountText&&!/^\d+$/.test(amountText))throw new Error("مبلغ اصلاحیه باید عدد صحیح و نامنفی باشد.");
+    const normalizedAmount=amountText.replace(/^0+(?=\d)/,"");
+    const maxAmountMinor="9223372036854775807";
+    if(normalizedAmount.length>maxAmountMinor.length||(normalizedAmount.length===maxAmountMinor.length&&normalizedAmount>maxAmountMinor))throw new Error("مبلغ اصلاحیه از سقف قابل ذخیره‌سازی بیشتر است.");
+    const payload={
+      template_id:Number(data.template_id),
+      contract_number:data.contract_number,
+      title:data.title,
+      amendment_type:data.amendment_type,
+      reason:data.reason,
+      change_summary:data.change_summary,
+      before_text:data.before_text,
+      after_text:data.after_text,
+      amount_minor:normalizedAmount===""?null:normalizedAmount,
+      currency:data.currency?.trim()?data.currency.trim().toUpperCase():null,
+      start_date:data.start_date||null,
+      end_date:data.end_date||null
+    };
+    const idempotencyKey=await contractAmendmentIdempotencyKey(companyId,parentId,payload);
     const result=await request("/api/contracts/"+parentId+"/amendments?company_id="+encodeURIComponent(companyId),{
-      method:"POST",body:JSON.stringify(payload)
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
     });
+    clearContractAmendmentIdempotencyKey();
     $("#contract-amendment-result").textContent=
       "پرونده الحاقیه شماره "+result.amendment_number+" با شماره قرارداد "+result.amendment_contract_number+
       " ایجاد شد و به نسخه "+result.parent_version_number+" قرارداد مادر متصل است.";
@@ -928,6 +963,8 @@ $("#contract-amendment-form").addEventListener("submit",async e=>{
   }catch(err){
     $("#contract-amendment-result").textContent=err.message;
     toast(err.message);
+  }finally{
+    if(submit)submit.disabled=false;
   }
 });
 $("#contracts-table").addEventListener("click",async e=>{

@@ -1,5 +1,7 @@
 import base64
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -449,3 +451,116 @@ def test_amendment_workbench_keeps_long_snapshots_and_exact_amount_strings():
     assert 'name="after_text" rows="7" required' in markup
     assert 'name="before_text" rows="5" maxlength="50000"' not in markup
     assert 'name="after_text" rows="7" maxlength="50000"' not in markup
+
+
+
+def _amendment_idempotency_payload(template_id):
+    return {
+        "template_id": template_id,
+        "contract_number": "PARENT-IDEM-AMD-01",
+        "title": "الحاقیه آزمون تکرارناپذیری",
+        "amendment_type": "modifying",
+        "reason": "اصلاح توافق‌شده دامنه خدمات",
+        "change_summary": "ثبت فقط یک الحاقیه در برابر ارسال مجدد",
+        "before_text": PARENT_BASE_TEXT,
+        "after_text": "متن اصلاح‌شده الحاقیه برای آزمون تکرارناپذیری",
+    }
+
+
+def test_amendment_creation_idempotency_replays_and_rejects_payload_mismatch(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-idempotency"
+        template_id = publish_template(client, company)
+        parent = create_approved_parent(client, company, "PARENT-IDEM-001")
+        url = f"/api/contracts/{parent['id']}/amendments?company_id={company}"
+        headers = {"Idempotency-Key": "contract-amendment-idempotency-2026"}
+        payload = _amendment_idempotency_payload(template_id)
+
+        first = client.post(url, headers=headers, json=payload)
+        assert first.status_code == 201, first.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        # The exact committed response remains replayable even if the parent's
+        # lifecycle changes before a delayed client retry arrives.
+        with connect() as db:
+            db.execute(
+                "UPDATE contracts SET status='draft',approved_version=NULL WHERE id=?",
+                (parent["id"],),
+            )
+        replay_after_parent_change = client.post(url, headers=headers, json=payload)
+        assert replay_after_parent_change.status_code == 201, replay_after_parent_change.text
+        assert replay_after_parent_change.headers.get("idempotency-replayed") == "true"
+        assert replay_after_parent_change.json() == first.json()
+
+        mismatch = client.post(
+            url,
+            headers=headers,
+            json={**payload, "after_text": "متن متفاوت برای همان کلید"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        with connect() as db:
+            amendments = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_amendments WHERE parent_contract_id=?",
+                (parent["id"],),
+            ).fetchone()["total"]
+            audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_amendment' AND action='contract.amendment_created' "
+                "AND company_id=?",
+                (company,),
+            ).fetchone()["total"]
+            idempotency_rows = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.amendment.create'",
+                (company,),
+            ).fetchone()["total"]
+        assert amendments == 1
+        assert audits == 1
+        assert idempotency_rows == 1
+
+
+def test_amendment_creation_idempotency_serializes_concurrent_sqlite_requests(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    with TestClient(app) as client:
+        company = "company-amendment-idempotency-race"
+        template_id = publish_template(client, company)
+        parent = create_approved_parent(client, company, "PARENT-IDEM-RACE-001")
+        url = f"/api/contracts/{parent['id']}/amendments?company_id={company}"
+        headers = {"Idempotency-Key": "contract-amendment-race-2026"}
+        payload = _amendment_idempotency_payload(template_id)
+        barrier = Barrier(2)
+
+        def create_amendment():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_amendment) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        with connect() as db:
+            amendments = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_amendments WHERE parent_contract_id=?",
+                (parent["id"],),
+            ).fetchone()["total"]
+            audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_amendment' AND action='contract.amendment_created' "
+                "AND company_id=?",
+                (company,),
+            ).fetchone()["total"]
+        assert amendments == 1
+        assert audits == 1

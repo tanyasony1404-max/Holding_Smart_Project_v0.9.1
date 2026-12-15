@@ -1,10 +1,13 @@
 """PostgreSQL concurrency coverage for contract-version idempotency."""
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import uuid
 
+import psycopg
+from psycopg.rows import dict_row
 import pytest
 from fastapi.testclient import TestClient
 
@@ -766,3 +769,139 @@ def test_postgres_contract_submission_and_approval_replay_after_newer_version(mo
         assert len(approval_events) == 1
         assert approval_events[0]["version_number"] == 1
 
+
+
+
+def test_postgres_contract_amendment_creation_is_idempotent_under_concurrency(monkeypatch):
+    """Two concurrent retries must commit one child, one audit event and one replay."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-amendment-idem-" + suffix
+    password = "Amendment-Idempotency-" + suffix + "-Aa!"
+    author_email = "amendment-author-" + suffix + "@example.com"
+    approver_email = "amendment-approver-" + suffix + "@example.com"
+    publisher_email = "amendment-publisher-" + suffix + "@example.com"
+
+    create_user_membership(author_email, "Amendment Author", password, company, "manager")
+    create_user_membership(approver_email, "Amendment Approver", password, company, "manager")
+    create_user_membership(publisher_email, "Amendment Publisher", password, company, "senior_manager")
+
+    with TestClient(app) as client:
+        author = _login(client, author_email, password)
+        approver = _login(client, approver_email, password)
+        publisher = _login(client, publisher_email, password)
+
+        template = client.post("/api/templates", headers=author, json={
+            "company_id": company,
+            "code": "PG-AMD-IDEM-" + suffix,
+            "name": "الگوی آزمون الحاقیه",
+            "body": "متن منتشرشده الگوی الحاقیه",
+            "category": "الحاقیه",
+            "scope": "company",
+        })
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+        for action, actor_headers in (
+            ("submit", author), ("approve", approver), ("publish", publisher)
+        ):
+            response = client.post(
+                f"/api/templates/{template_id}/{action}?company_id={company}",
+                headers=actor_headers,
+            )
+            assert response.status_code == 200, response.text
+
+        parent = client.post("/api/contracts", headers=author, json={
+            "company_id": company,
+            "contract_number": "PG-AMD-PARENT-" + suffix,
+            "title": "قرارداد مادر آزمون الحاقیه",
+            "contract_type": "service",
+            "counterparty_name": "طرف قرارداد آزمون",
+            "amount_minor": 1250000,
+            "currency": "IRR",
+        })
+        assert parent.status_code == 201, parent.text
+        parent_id = parent.json()["id"]
+        base_text = "متن دقیق نسخه مبنای تأییدشده برای آزمون هم‌زمانی"
+        version = client.post(
+            f"/api/contracts/{parent_id}/versions?company_id={company}",
+            headers=author,
+            json={
+                "title": "نسخه مبنای قرارداد مادر",
+                "body": base_text,
+                "created_by": "untrusted-test-value",
+            },
+        )
+        assert version.status_code == 201, version.text
+
+        # Use the isolated CI superuser only to seed the already-approved
+        # baseline. All amendment requests under test use the restricted app role.
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            admin.execute(
+                "UPDATE public.contracts SET status='approved',approved_version=current_version "
+                "WHERE id=%s AND company_id=%s",
+                (parent_id, company),
+            )
+
+        url = f"/api/contracts/{parent_id}/amendments?company_id={company}"
+        payload = {
+            "template_id": template_id,
+            "contract_number": "PG-AMD-CHILD-" + suffix,
+            "title": "الحاقیه آزمون هم‌زمانی",
+            "amendment_type": "modifying",
+            "reason": "اصلاح توافق‌شده دامنه خدمات",
+            "change_summary": "ثبت فقط یک الحاقیه در برابر دو درخواست هم‌زمان",
+            "before_text": base_text,
+            "after_text": "متن اصلاح‌شده الحاقیه برای آزمون هم‌زمانی",
+        }
+        key = "pg-amendment-idempotency-" + suffix
+        request_headers = {**author, "Idempotency-Key": key}
+        barrier = Barrier(2)
+
+        def create_amendment():
+            barrier.wait(timeout=10)
+            return client.post(url, headers=request_headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_amendment) for _ in range(2)]
+            responses = [future.result(timeout=45) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        mismatch = client.post(
+            url,
+            headers=request_headers,
+            json={**payload, "after_text": "متن متفاوت برای همان کلید"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        child_id = responses[0].json()["amendment_contract_id"]
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row) as admin:
+            actor_id = admin.execute(
+                "SELECT id FROM public.auth_users WHERE email=%s",
+                (author_email,),
+            ).fetchone()["id"]
+            counts = admin.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM public.contract_amendments
+                     WHERE company_id=%s AND parent_contract_id=%s) AS amendments,
+                    (SELECT COUNT(*) FROM public.audit_events
+                     WHERE company_id=%s AND entity_type='contract_amendment'
+                       AND entity_id=%s AND action='contract.amendment_created') AS audits,
+                    (SELECT COUNT(*) FROM public.api_idempotency_records
+                     WHERE company_id=%s AND actor_id=%s
+                       AND operation='contracts.amendment.create'
+                       AND idempotency_key=%s) AS idempotency_rows
+                """,
+                (company, parent_id, company, str(child_id), company, int(actor_id), key),
+            ).fetchone()
+        assert counts["amendments"] == 1
+        assert counts["audits"] == 1
+        assert counts["idempotency_rows"] == 1
