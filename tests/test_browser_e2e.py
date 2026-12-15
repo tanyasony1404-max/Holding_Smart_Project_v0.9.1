@@ -34,6 +34,10 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
     environment = os.environ.copy()
     environment.update(
         {
+            "DATABASE_URL": "",
+            "DATABASE_ADMIN_URL": "",
+            "MIGRATIONS_DATABASE_URL": "",
+            "DATABASE_PROVISIONER_URL": "",
             "HOLDING_SMART_DB": str(database_path),
             "HOLDING_SMART_DOCUMENT_ROOT": str(document_root),
             "HOLDING_SMART_DOCUMENT_KEY": base64.urlsafe_b64encode(
