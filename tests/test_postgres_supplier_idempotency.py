@@ -212,8 +212,10 @@ def test_postgres_signature_review_and_archive_replay_under_concurrency(monkeypa
         )
         assert mismatch.status_code == 409, mismatch.text
 
+        archive_version = int(created.json()["current_version"])
         archive_url = (
             f"/api/contracts/{contract_id}/transition?target=archived&company_id={company}"
+            f"&expected_current_version={archive_version}"
         )
         archive_headers = {
             **headers["author"],

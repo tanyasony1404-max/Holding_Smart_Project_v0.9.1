@@ -299,6 +299,13 @@ def change_contract_status(
         )
 
         if target == "archived":
+            # Retry-safe archive commands must identify the exact version the caller
+            # evaluated. Preserve legacy behavior only when no idempotency key is used.
+            if idempotency_key is not None and expected_current_version is None:
+                raise HTTPException(
+                    422,
+                    "برای درخواست بایگانی قابل‌بازیابی، شماره نسخهٔ مورد انتظار الزامی است",
+                )
             # The readiness panel and the write must refer to the same immutable version.
             # Reject a stale precondition before claiming the idempotency key.
             if (

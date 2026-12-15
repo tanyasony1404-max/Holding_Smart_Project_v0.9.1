@@ -160,6 +160,19 @@ def test_archive_is_blocked_until_current_version_approved_and_signature_reviewe
         archive_url = (
             f"/api/contracts/{item['id']}/transition?target=archived&company_id=company-a"
         )
+        missing_version = client.post(
+            archive_url,
+            headers={"Idempotency-Key": archive_key},
+        )
+        assert missing_version.status_code == 422, missing_version.text
+        with connect() as db:
+            assert db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id='company-a' AND actor_id=0
+                     AND operation='contracts.archive' AND idempotency_key=?""",
+                (archive_key,),
+            ).fetchone()["n"] == 0
+
         stale_readiness = client.post(
             archive_url + "&expected_current_version=2",
             headers={"Idempotency-Key": archive_key},
