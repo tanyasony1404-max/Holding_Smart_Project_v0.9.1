@@ -504,3 +504,270 @@ def list_contract_signature_evidence(
             (company_id, contract_id),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+
+
+@router.get("/contracts/{contract_id}/archive-readiness")
+def get_contract_archive_readiness(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] | None = Depends(current_actor_optional),
+):
+    """Explain whether the current approved version satisfies every archive gate.
+
+    This endpoint is advisory only: the transition endpoint and database trigger
+    remain authoritative and re-check the same invariant at write time.
+    """
+    with connect() as db:
+        authorize_company(db, actor, company_id, "manager")
+        contract = db.execute(
+            """SELECT id,company_id,contract_number,title,status,current_version,
+                      approved_version,archive_status,archived_at,archived_by
+               FROM contracts WHERE id=? AND company_id=?""",
+            (contract_id, company_id),
+        ).fetchone()
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+
+        current_version = int(contract["current_version"])
+        evidence_rows = db.execute(
+            """SELECT s.id,s.signer_name,s.signer_capacity,s.authority_reference,
+                      s.version_number,s.signed_at,s.signing_method,
+                      COALESCE((
+                          SELECT r.decision FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ),'pending_review') AS review_status,
+                      (
+                          SELECT r.reviewed_by FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ) AS last_reviewed_by,
+                      (
+                          SELECT r.review_note FROM contract_signature_reviews r
+                          WHERE r.signature_id=s.id
+                          ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                      ) AS review_note
+               FROM contract_signatures s
+               WHERE s.company_id=? AND s.contract_id=? AND s.version_number=?
+               ORDER BY s.signed_at ASC,s.created_at ASC,s.id ASC""",
+            (company_id, contract_id, current_version),
+        ).fetchall()
+        items = [dict(row) for row in evidence_rows]
+        pending_count = sum(row["review_status"] == "pending_review" for row in items)
+        rejected_count = sum(row["review_status"] == "rejected" for row in items)
+        accepted_count = sum(row["review_status"] == "accepted" for row in items)
+
+        blockers: list[dict[str, str]] = []
+        if contract["archive_status"] == "archived":
+            blockers.append({
+                "code": "already_archived",
+                "message": "این قرارداد قبلاً بایگانی شده است.",
+            })
+        elif contract["archive_status"] != "active":
+            blockers.append({
+                "code": "archive_state_not_active",
+                "message": "وضعیت بایگانی قرارداد فعال نیست.",
+            })
+        if contract["status"] != "approved":
+            blockers.append({
+                "code": "contract_not_approved",
+                "message": "گردش تأیید قرارداد هنوز تکمیل نشده است.",
+            })
+        if contract["approved_version"] is None or int(contract["approved_version"] or 0) != current_version:
+            blockers.append({
+                "code": "approved_version_not_current",
+                "message": "نسخه جاری همان نسخه تأییدشده نیست؛ نسخه باید دوباره بررسی و تأیید شود.",
+            })
+        if not items:
+            blockers.append({
+                "code": "signature_evidence_missing",
+                "message": "برای نسخه جاری هیچ مدرک امضایی ثبت نشده است.",
+            })
+        if pending_count:
+            blockers.append({
+                "code": "signature_review_pending",
+                "message": f"بررسی مستقل {pending_count} مدرک امضا هنوز انجام نشده است.",
+            })
+        if rejected_count:
+            blockers.append({
+                "code": "signature_review_rejected",
+                "message": f"بررسی مستقل {rejected_count} مدرک امضا رد شده و نیازمند رسیدگی است.",
+            })
+
+        ready = not blockers
+        return {
+            "contract_id": int(contract["id"]),
+            "company_id": contract["company_id"],
+            "contract_number": contract["contract_number"],
+            "title": contract["title"],
+            "lifecycle_status": contract["status"],
+            "archive_status": contract["archive_status"],
+            "current_version": current_version,
+            "approved_version": contract["approved_version"],
+            "ready": ready,
+            "blockers": blockers,
+            "signature_count": len(items),
+            "accepted_count": accepted_count,
+            "pending_count": pending_count,
+            "rejected_count": rejected_count,
+            "signature_evidence": items,
+            "archived_at": contract["archived_at"],
+            "archived_by": contract["archived_by"],
+        }
+
+def require_contract_signature_approval(
+    db, company_id: str, contract_id: int, version_number: int
+) -> None:
+    """Fail closed unless every current-version evidence item has a latest accepted review."""
+    rows = db.execute(
+        """SELECT s.id,
+                  COALESCE((
+                      SELECT r.decision FROM contract_signature_reviews r
+                      WHERE r.signature_id=s.id
+                      ORDER BY r.reviewed_at DESC,r.id DESC LIMIT 1
+                  ),'pending_review') AS review_status
+           FROM contract_signatures s
+           WHERE s.company_id=? AND s.contract_id=? AND s.version_number=?
+           ORDER BY s.id""",
+        (company_id, contract_id, version_number),
+    ).fetchall()
+    if not rows or any(row["review_status"] != "accepted" for row in rows):
+        raise HTTPException(
+            409,
+            "بایگانی مجاز نیست؛ برای نسخه جاری باید شواهد امضا ثبت و آخرین بررسی مستقل همه آن‌ها پذیرفته شده باشد",
+        )
+
+
+@router.post(
+    "/contracts/{contract_id}/signatures/{evidence_id}/review",
+    response_model=SignatureEvidenceResponse,
+)
+def review_contract_signature_evidence(
+    contract_id: int,
+    evidence_id: str,
+    payload: SignatureEvidenceReview,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] = Depends(require_actor),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
+    with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "manager")
+        contract = _signature_for_contract(db, company_id, contract_id, lock=True)
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+
+        # Look up immutable evidence independently of the current contract version.
+        # This permits a committed request to be replayed even after a later version
+        # is created or the contract is subsequently archived.
+        evidence = db.execute(
+            """SELECT * FROM contract_signatures
+               WHERE id=? AND company_id=? AND contract_id=?""",
+            (evidence_id, company_id, contract_id),
+        ).fetchone()
+        if evidence is None:
+            raise HTTPException(404, "مدرک امضا برای این قرارداد یافت نشد")
+        reviewer = str(actor["email"]).strip().lower()
+        operation = "contracts.signature_evidence.review"
+        fingerprint = SignatureEvidenceReviewIdempotency(
+            company_id=company_id,
+            contract_id=contract_id,
+            evidence_id=evidence_id,
+            evidence_version=int(evidence["version_number"]),
+            reviewer=reviewer,
+            decision=payload.decision,
+            review_note=payload.review_note,
+        )
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        # Lifecycle and independence checks happen after the replay check. The
+        # exact same committed request must remain replayable after downstream
+        # state changes, while a new key must still satisfy every live guard.
+        if contract["archive_status"] == "archived" or contract["status"] == "archived":
+            raise HTTPException(409, "برای قرارداد بایگانی‌شده بررسی مدرک امضا مجاز نیست")
+        if (
+            contract["status"] != "approved"
+            or contract["approved_version"] != contract["current_version"]
+            or int(evidence["version_number"]) != int(contract["current_version"])
+        ):
+            raise HTTPException(409, "بررسی مدرک فقط برای نسخه جاریِ تأییدشده مجاز است")
+        if reviewer == str(evidence["recorded_by"]).strip().lower():
+            raise HTTPException(409, "ثبت‌کننده مدرک نمی‌تواند بررسی‌کننده همان مدرک باشد")
+        review_id = uuid.uuid4().hex
+        reviewed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        try:
+            db.execute(
+                """INSERT INTO contract_signature_reviews(
+                       id,company_id,contract_id,signature_id,version_number,
+                       decision,review_note,reviewed_by,reviewed_at
+                   ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    review_id, company_id, contract_id, evidence_id,
+                    contract["current_version"], payload.decision,
+                    payload.review_note, reviewer, reviewed_at,
+                ),
+            )
+        except Exception as exc:
+            message = str(exc).lower()
+            if "unique" in message or "duplicate key" in message:
+                raise HTTPException(409, "این کاربر قبلاً مدرک امضا را بررسی کرده است") from exc
+            if "signature review" in message:
+                raise HTTPException(409, "شرایط بررسی مستقل یا اتصال مدرک به نسخه جاری برقرار نیست") from exc
+            raise
+
+        write_audit(
+            db,
+            company_id=company_id,
+            actor=actor,
+            entity_type="contract_signature",
+            entity_id=evidence_id,
+            action="contract.signature_evidence_reviewed",
+            version_number=contract["current_version"],
+            details={
+                "contract_id": contract_id,
+                "review_id": review_id,
+                "decision": payload.decision,
+                "review_note": payload.review_note,
+                "reviewed_by": reviewer,
+            },
+        )
+        row = db.execute(
+            """SELECT s.*,
+                      r.decision AS review_status,
+                      r.reviewed_by AS last_reviewed_by,
+                      r.reviewed_at AS last_reviewed_at,
+                      r.review_note AS review_note
+               FROM contract_signatures s
+               JOIN contract_signature_reviews r ON r.id=?
+               WHERE s.id=? AND s.company_id=? AND s.contract_id=?""",
+            (review_id, evidence_id, company_id, contract_id),
+        ).fetchone()
+        result = dict(row)
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=200,
+            body=SignatureEvidenceResponse.model_validate(result),
+        )
+        return result
