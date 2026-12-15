@@ -164,6 +164,11 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                     (response.status, response.url)
                 ) if "/api/commercial/stock-units" in response.url else None,
             )
+            page.on(
+                "response",
+                lambda response: inventory_responses.append(response)
+                if "/api/commercial/inventory?" in response.url else None,
+            )
 
             def login_as(account_key: str) -> None:
                 email, password, _role = accounts[account_key]
