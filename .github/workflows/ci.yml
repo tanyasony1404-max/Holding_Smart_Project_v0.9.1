@@ -365,4 +365,4 @@ jobs:
       - name: Run authenticated contract lifecycle in a real browser
         env:
           HOLDING_SMART_BROWSER_E2E: "1"
-        run: pytest -q tests/test_browser_e2e.py
+        run: pytest -q tests/test_browser_e2e.py tests/test_commercial_browser_e2e.py
