@@ -88,12 +88,30 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
     # Use the application's own startup lifecycle to create the isolated schema,
     # then provision test memberships directly; all business operations below
     # are performed through the rendered browser UI.
-    with TestClient(app):
+    with TestClient(app) as provisioner:
         for email, full_name, password, role in (
             (email, key.replace("_", " ").title(), password, role)
             for key, (email, password, role) in accounts.items()
         ):
             create_user_membership(email, full_name, password, company_id, role)
+
+        # Verify the test identity and password against the same temporary DB
+        # before diagnosing the independent browser HTTP session.
+        probe = provisioner.post(
+            "/api/auth/login",
+            json={
+                "email": accounts["author"][0],
+                "password": accounts["author"][1],
+            },
+        )
+        assert probe.status_code == 200, (
+            "Provisioned browser identity could not authenticate through the API: "
+            f"{probe.status_code} {probe.text}"
+        )
+        assert any(
+            row["company_id"] == company_id and row["role"] == "specialist"
+            for row in probe.json()["user"]["memberships"]
+        ), "Browser author membership was not persisted in the isolated database"
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -152,17 +170,46 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
             page.set_default_timeout(20_000)
 
+            browser_console_errors: list[str] = []
+            browser_login_responses: list[tuple[int, str]] = []
+            page.on(
+                "console",
+                lambda message: browser_console_errors.append(message.text)
+                if message.type == "error" else None,
+            )
+            page.on(
+                "pageerror",
+                lambda error: browser_console_errors.append(str(error)),
+            )
+            page.on(
+                "response",
+                lambda response: browser_login_responses.append(
+                    (response.status, response.url)
+                ) if "/api/auth/login" in response.url else None,
+            )
+
             def login_as(account_key: str) -> None:
                 email, password, _role = accounts[account_key]
                 # Reload to discard the previous in-memory bearer token. Sessions
                 # are isolated to this temporary database and expire after the test.
+                browser_login_responses.clear()
+                browser_console_errors.clear()
                 page.goto(base_url, wait_until="domcontentloaded")
                 expect(page.locator("#login-panel")).to_be_visible()
                 page.locator("#login-form [name=email]").fill(email)
                 page.locator("#login-form [name=password]").fill(password)
                 page.locator("#login-form button").click()
-                expect(page.locator("#login-panel")).to_be_hidden()
-                expect(page.locator("#logout-button")).to_be_visible()
+                try:
+                    expect(page.locator("#login-panel")).to_be_hidden(timeout=15_000)
+                    expect(page.locator("#logout-button")).to_be_visible()
+                except AssertionError as error:
+                    toast_message = page.locator("#toast").inner_text()
+                    raise AssertionError(
+                        f"Browser login failed for {email}; toast={toast_message!r}; "
+                        f"login_responses={browser_login_responses!r}; "
+                        f"browser_errors={browser_console_errors!r}; "
+                        f"server_log={server_log_path.read_text(encoding='utf-8', errors='replace')!r}"
+                    ) from error
                 page.locator("#company-switcher").select_option(company_id)
 
             def open_view(name: str) -> None:
