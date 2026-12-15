@@ -593,7 +593,18 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 f"request_body={return_response.request.post_data_json!r}; "
                 f"toast={page.locator('#toast').inner_text()!r}"
             )
-            expect_commercial_result("مرجوعی ثبت شد")
+            return_body = return_response.json()
+            assert return_body.get("items"), return_body
+            try:
+                expect_commercial_result("مرجوعی ثبت شد")
+            except AssertionError as error:
+                raise AssertionError(
+                    f"Return API committed but UI success state was not shown; "
+                    f"return_body={return_body!r}; "
+                    f"toast={page.locator('#toast').inner_text()!r}; "
+                    f"browser_errors={browser_errors!r}; "
+                    f"order_result={page.locator('#order-result').inner_text()!r}"
+                ) from error
 
             # The accepted quantity is reversed from usable stock after return.
             open_view("inventory")
