@@ -2334,8 +2334,13 @@ $("#receipts-table").addEventListener("click",async e=>{
   // Resolve controls from the clicked receipt-quality row. A document-wide
   // selector can accidentally read another item's pending status.
   const qualityRow=button.closest(".receipt-quality-item");
-  const qualityStatus=qualityRow?.querySelector("[data-quality-select]")?.value;
+  const qualitySelect=qualityRow?.querySelector("[data-quality-select]");
+  const qualityStatus=qualitySelect?.value;
   const note=qualityRow?.querySelector("[data-quality-note]")?.value||"";
+  // Keep the exact values captured at click time inspectable for diagnostics.
+  button.dataset.qualityStatusAtSubmit=String(qualityStatus||"");
+  button.dataset.qualityItemAtSubmit=String(itemId);
+  button.dataset.qualityRowFound=String(Boolean(qualityRow));
   if(!company||!orderId||!receiptId||!itemId||!qualityStatus){toast("شناسه شرکت، سفارش و وضعیت بازرسی را بررسی کنید");return}
   try{
     await request(`/api/commercial/purchase-orders/${orderId}/receipts/${receiptId}/items/${itemId}/quality`,{
