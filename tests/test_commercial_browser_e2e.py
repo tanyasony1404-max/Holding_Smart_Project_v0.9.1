@@ -396,12 +396,18 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 str(stock_item_id)
             )
             page.wait_for_function(
-                "() => document.querySelectorAll('#purchase-order-item-form [name=stock_item_unit_id] option').length > 0"
+                "() => Array.from(document.querySelectorAll('#purchase-order-item-form [name=stock_item_unit_id] option')).some(option => String(option.value || '').trim() !== '')"
             )
             unit_select = order_item_form.locator('[name="stock_item_unit_id"]')
-            unit_option = unit_select.locator("option").first.get_attribute("value")
-            assert unit_option
-            unit_select.select_option(unit_option)
+            unit_options = unit_select.locator("option").evaluate_all(
+                "(options) => options.map(option => ({value: option.value, text: option.textContent}))"
+            )
+            unit_option = next(
+                (option for option in unit_options if str(option["value"]).strip()),
+                None,
+            )
+            assert unit_option, f"No selectable catalog unit was loaded: {unit_options!r}"
+            unit_select.select_option(unit_option["value"])
             expect(
                 order_item_form.locator('[name="description"]')
             ).to_have_value("کالای قابل تحویل آزمایشی")
