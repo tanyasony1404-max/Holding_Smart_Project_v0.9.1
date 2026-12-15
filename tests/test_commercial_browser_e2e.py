@@ -224,22 +224,20 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             )
             rfq_row = page.locator("#rfqs-table tr").filter(has_text=rfq_number)
             expect(rfq_row).to_be_visible()
-            comparison_button = rfq_row.locator('[data-rfq-action="compare"]')
-            expect(comparison_button).to_be_visible()
-            rfq_id = int(comparison_button.get_attribute("data-rfq-id"))
+            quote_button = rfq_row.locator('[data-rfq-action="quote"]')
+            expect(quote_button).to_be_visible()
+            rfq_id = int(quote_button.get_attribute("data-rfq-id"))
 
-            # 3. Invited supplier submits a quotation through the quotation UI.
-            open_view("orders")
+            # 3. Use the RFQ row's intended "submit quotation" action. The
+            # application loads and preselects only this RFQ's invited suppliers.
+            quote_button.click()
+            expect(page.locator("#view-orders")).to_be_visible()
             quotation_form = page.locator("#quotation-form")
+            expect(
+                quotation_form.locator('[name="rfq_id"]')
+            ).to_have_value(str(rfq_id))
             page.wait_for_function(
-                "(id) => Array.from(document.querySelector('#quotation-form [name=rfq_id]').options)"
-                ".some(option => option.value === String(id))",
-                arg=rfq_id,
-            )
-            quotation_form.locator('[name="company_id"]').fill(company_id)
-            quotation_form.locator('[name="rfq_id"]').select_option(str(rfq_id))
-            page.wait_for_function(
-                "(id) => Array.from(document.querySelector('#quotation-form [name=supplier_id]').options)"
+                "(id) => Array.from(document.querySelector('#quotation-form [name=supplier_id].options)"
                 ".some(option => option.value === String(id))",
                 arg=int(supplier_id),
             )
