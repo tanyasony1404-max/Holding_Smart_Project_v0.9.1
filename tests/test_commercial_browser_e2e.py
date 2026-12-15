@@ -566,7 +566,11 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             return_form.locator('[name="company_id"]').fill(company_id)
             return_form.locator('[name="order_id"]').fill(str(order_id))
             return_form.locator('[name="receipt_id"]').fill(str(receipt_id))
-            page.locator("#load-return-items").click()
+            # Receipt creation already awaits loadReturnAllocations(); wait
+            # for that committed rendering instead of launching a duplicate GET.
+            expect(page.locator("#return-allocation-list")).to_contain_text(
+                "BROWSER-COM-ITEM-001"
+            )
             return_allocation = page.locator(
                 "#return-allocation-list .allocation-qty"
             )
