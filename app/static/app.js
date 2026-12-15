@@ -373,7 +373,7 @@ $("#contract-request-convert-form").addEventListener("submit",async e=>{
     });
     clearContractConversionIdempotencyKey();
     $("#contract-request-convert-result").textContent="پیش‌نویس قرارداد "+result.contract.contract_number+" ایجاد و به درخواست "+result.request.request_number+" متصل شد.";
-    e.currentTarget.classList.add("hidden");
+    form.classList.add("hidden");
     await loadContractRequests();
     toast("پیش‌نویس قرارداد از درخواست ایجاد شد.");
     $("#contract-form [name=company_id]").value=data.company_id;
@@ -778,7 +778,8 @@ $("#close-contract-obligation-selected").addEventListener("click",()=>{
 $("#contract-obligation-form").addEventListener("submit",async e=>{
   e.preventDefault();
   if(!selectedObligationContract)return;
-  const data=formData(e.currentTarget);
+  const form=e.currentTarget;
+  const data=formData(form);
   const contractId=Number(data.contract_id);
   try{
     const row=await request("/api/contracts/"+contractId+"/obligations?company_id="+encodeURIComponent(data.company_id),{
@@ -788,9 +789,9 @@ $("#contract-obligation-form").addEventListener("submit",async e=>{
       })
     });
     $("#contract-obligation-result").textContent="تعهد «"+row.title+"» برای قرارداد ثبت شد.";
-    e.currentTarget.reset();
-    e.currentTarget.elements.company_id.value=data.company_id;
-    e.currentTarget.elements.contract_id.value=String(contractId);
+    form.reset();
+    form.elements.company_id.value=data.company_id;
+    form.elements.contract_id.value=String(contractId);
     await loadSelectedContractObligations();
     await loadContractObligationRegister();
     await loadContractExpiryWatch();
@@ -1024,10 +1025,11 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
   }catch(e){toast(e.message)}
 }function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}$("#contract-form").addEventListener("submit",async e=>{
   e.preventDefault();
+  const form=e.currentTarget;
   try{
-    await request("/api/contracts",{method:"POST",body:JSON.stringify(contractPayload(formData(e.currentTarget)))});
+    await request("/api/contracts",{method:"POST",body:JSON.stringify(contractPayload(formData(form)))});
     toast("پرونده قرارداد ثبت شد");
-    e.currentTarget.reset();e.currentTarget.company_id.value="company-demo";
+    form.reset();form.elements.company_id.value="company-demo";
     await loadContracts();
   }catch(err){toast(err.message)}
 });$("#refresh-contracts").addEventListener("click",loadContracts);let contractTemplateRows=[];
@@ -2329,8 +2331,13 @@ $("#receipts-table").addEventListener("click",async e=>{
   const orderId=Number($("#receipt-form [name=order_id]")?.value||0);
   const receiptId=Number(button.dataset.receiptId||0);
   const itemId=Number(button.dataset.qualitySave||0);
-  const qualityStatus=$("[data-quality-select='"+itemId+"']")?.value;
-  const note=$("[data-quality-note='"+itemId+"']")?.value||"";
+  // Resolve controls from the clicked receipt-quality row. A document-wide
+  // selector can accidentally read another item's pending status.
+  const qualityRow=button.closest(".receipt-quality-item");
+  const qualitySelect=qualityRow?.querySelector("[data-quality-select]");
+  const qualityStatus=qualitySelect?.value;
+  const note=qualityRow?.querySelector("[data-quality-note]")?.value||"";
+
   if(!company||!orderId||!receiptId||!itemId||!qualityStatus){toast("شناسه شرکت، سفارش و وضعیت بازرسی را بررسی کنید");return}
   try{
     await request(`/api/commercial/purchase-orders/${orderId}/receipts/${receiptId}/items/${itemId}/quality`,{
@@ -2574,16 +2581,38 @@ async function loadPurchaseStockItemUnits(){
   }catch(err){unitSelect.innerHTML='<option value="">خطا در بارگذاری واحدها</option>';toast(err.message)}
 }
 $("#stock-unit-form").addEventListener('submit',async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
-  try{await request('/api/commercial/stock-units',{method:'POST',body:JSON.stringify({...d,code:String(d.code).trim().toUpperCase()})});
-    e.currentTarget.elements.code.value='';await loadStockCatalog(d.company_id);toast('واحد ثبت شد');
+  e.preventDefault();
+  const form=e.currentTarget;
+  const d=formData(form);
+  try{
+    await request('/api/commercial/stock-units',{
+      method:'POST',
+      body:JSON.stringify({...d,code:String(d.code).trim().toUpperCase()})
+    });
+    form.elements.code.value='';
+    await loadStockCatalog(d.company_id);
+    toast('واحد ثبت شد');
   }catch(err){toast(err.message)}
 });
 $("#stock-item-form").addEventListener('submit',async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
-  try{await request('/api/commercial/stock-items',{method:'POST',body:JSON.stringify({...d,base_unit_id:Number(d.base_unit_id),sku:String(d.sku).trim().toUpperCase()})});
-    e.currentTarget.elements.sku.value='';e.currentTarget.elements.name.value='';e.currentTarget.elements.description.value='';e.currentTarget.elements.category.value='';
-    await loadStockCatalog(d.company_id);toast('کالا به کاتالوگ افزوده شد');
+  e.preventDefault();
+  const form=e.currentTarget;
+  const d=formData(form);
+  try{
+    await request('/api/commercial/stock-items',{
+      method:'POST',
+      body:JSON.stringify({
+        ...d,
+        base_unit_id:Number(d.base_unit_id),
+        sku:String(d.sku).trim().toUpperCase()
+      })
+    });
+    form.elements.sku.value='';
+    form.elements.name.value='';
+    form.elements.description.value='';
+    form.elements.category.value='';
+    await loadStockCatalog(d.company_id);
+    toast('کالا به کاتالوگ افزوده شد');
   }catch(err){toast(err.message)}
 });
 $("#stock-item-unit-form").addEventListener('submit',async e=>{
