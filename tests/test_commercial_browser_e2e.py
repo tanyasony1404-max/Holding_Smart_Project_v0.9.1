@@ -518,9 +518,18 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 has_text="BROWSER-COM-ITEM-001"
             )
             expect(accepted_inventory).to_be_visible()
-            expect(accepted_inventory.locator("td").nth(5)).to_have_text("۱")
-            expect(accepted_inventory.locator("td").nth(6)).to_have_text("۰")
-            expect(accepted_inventory.locator("td").nth(12)).to_have_text("۱")
+            try:
+                expect(accepted_inventory.locator("td").nth(5)).to_have_text("۱")
+                expect(accepted_inventory.locator("td").nth(6)).to_have_text("۰")
+                expect(accepted_inventory.locator("td").nth(12)).to_have_text("۱")
+            except AssertionError as error:
+                latest_inventory = (
+                    inventory_responses[-1].json() if inventory_responses else []
+                )
+                raise AssertionError(
+                    f"Inventory table did not reflect accepted receipt; "
+                    f"latest_inventory_api={latest_inventory!r}"
+                ) from error
 
             # 9. Return is recorded only after the quality disposition is final.
             open_view("orders")
