@@ -7,6 +7,7 @@ from threading import Barrier
 import uuid
 
 import psycopg
+from psycopg.rows import dict_row
 import pytest
 from fastapi.testclient import TestClient
 
@@ -881,7 +882,11 @@ def test_postgres_contract_amendment_creation_is_idempotent_under_concurrency(mo
         assert mismatch.status_code == 409, mismatch.text
 
         child_id = responses[0].json()["amendment_contract_id"]
-        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row) as admin:
+            actor_id = admin.execute(
+                "SELECT id FROM public.auth_users WHERE email=%s",
+                (author_email,),
+            ).fetchone()["id"]
             counts = admin.execute(
                 """
                 SELECT
@@ -895,10 +900,7 @@ def test_postgres_contract_amendment_creation_is_idempotent_under_concurrency(mo
                        AND operation='contracts.amendment.create'
                        AND idempotency_key=%s) AS idempotency_rows
                 """,
-                (company, parent_id, company, str(child_id), company,
-                 int(author_email and admin.execute(
-                     "SELECT id FROM public.auth_users WHERE email=%s", (author_email,)
-                 ).fetchone()["id"]), key),
+                (company, parent_id, company, str(child_id), company, int(actor_id), key),
             ).fetchone()
         assert counts["amendments"] == 1
         assert counts["audits"] == 1
