@@ -920,8 +920,8 @@ $("#contract-amendment-form").addEventListener("submit",async e=>{
     const companyId=String(data.company_id||"").trim();
     const parentId=Number(data.parent_contract_id);
     const amountText=String(data.amount_minor??"").trim();
-    if(amountText&&!/^\\d+$/.test(amountText))throw new Error("مبلغ اصلاحیه باید عدد صحیح و نامنفی باشد.");
-    const normalizedAmount=amountText.replace(/^0+(?=\\d)/,"");
+    if(amountText&&!/^\d+$/.test(amountText))throw new Error("مبلغ اصلاحیه باید عدد صحیح و نامنفی باشد.");
+    const normalizedAmount=amountText.replace(/^0+(?=\d)/,"");
     const maxAmountMinor="9223372036854775807";
     if(normalizedAmount.length>maxAmountMinor.length||(normalizedAmount.length===maxAmountMinor.length&&normalizedAmount>maxAmountMinor))throw new Error("مبلغ اصلاحیه از سقف قابل ذخیره‌سازی بیشتر است.");
     const payload={
