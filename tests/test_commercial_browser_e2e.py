@@ -506,6 +506,16 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             )
             quality_select.select_option("accepted")
             assert quality_select.input_value() == "accepted"
+            row_quality_state = quality_button.evaluate(
+                "(button) => { const row = button.closest('.receipt-quality-item'); "
+                "const control = row?.querySelector('[data-quality-select]'); "
+                "return {rowFound: Boolean(row), value: control?.value, "
+                "itemId: control?.dataset.qualitySelect, outer: row?.outerHTML}; }"
+            )
+            assert row_quality_state["value"] == "accepted", (
+                f"Quality selector in the button's own row did not retain accepted: "
+                f"{row_quality_state!r}"
+            )
             page.locator(
                 f'#receipts-table [data-quality-note="{receipt_item_id}"]'
             ).fill("تطبیق تعداد و مشخصات ظاهری انجام شد.")
