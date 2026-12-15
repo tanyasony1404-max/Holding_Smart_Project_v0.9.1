@@ -178,8 +178,22 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 page.locator("#company-switcher").select_option(company_id)
 
             def open_view(name: str) -> None:
-                page.locator(f'.nav-item[data-view="{name}"]').click()
-                expect(page.locator(f"#view-{name}")).to_be_visible()
+                button = page.locator(f'.nav-item[data-view="{name}"]')
+                expect(button).to_be_enabled()
+                button.click()
+                try:
+                    expect(page.locator(f"#view-{name}")).to_be_visible(timeout=5_000)
+                except AssertionError as error:
+                    view_state = page.locator(".view").evaluate_all(
+                        "(views) => views.map(view => ({id: view.id, hidden: view.classList.contains('hidden')}))"
+                    )
+                    button_state = button.evaluate(
+                        "(element) => ({disabled: element.disabled, active: element.classList.contains('active'), view: element.dataset.view})"
+                    )
+                    raise AssertionError(
+                        f"Unable to open view {name}; nav={button_state!r}; "
+                        f"views={view_state!r}; browser_errors={browser_errors!r}"
+                    ) from error
 
             def expect_commercial_result(text: str) -> None:
                 expect(page.locator("#order-result")).to_contain_text(text)
