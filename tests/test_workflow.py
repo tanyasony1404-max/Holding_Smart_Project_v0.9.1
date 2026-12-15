@@ -59,6 +59,18 @@ def test_template_to_contract_requires_independent_company_publication(monkeypat
         )
         assert contract.status_code == 201
         cid = contract.json()["id"]
+        readiness_url = f"/api/contracts/{cid}/archive-readiness?company_id=co-1"
+
+        # Draft contracts cannot be archived: readiness explains every business gate.
+        readiness = client.get(readiness_url)
+        assert readiness.status_code == 200, readiness.text
+        assert readiness.json()["ready"] is False
+        assert {item["code"] for item in readiness.json()["blockers"]} >= {
+            "contract_not_approved",
+            "approved_version_not_current",
+            "signature_evidence_missing",
+        }
+
         assert contract.json()["source_template_id"] == template.json()["id"]
         assert contract.json()["source_template_version"] == 1
         versions = client.get(f"/api/contracts/{cid}/versions?company_id=co-1").json()
@@ -66,6 +78,9 @@ def test_template_to_contract_requires_independent_company_publication(monkeypat
         assert versions[0]["body_snapshot"] == "متن پایه محرمانگی"
 
         assert client.post(f"/api/contracts/{cid}/submit?company_id=co-1").status_code == 200
+        readiness = client.get(readiness_url).json()
+        assert readiness["ready"] is False
+        assert "contract_not_approved" in {item["code"] for item in readiness["blockers"]}
 
         for stage in ("legal", "finance", "executive"):
             result = client.post(f"/api/contracts/{cid}/approvals?company_id=co-1", json={
@@ -73,6 +88,22 @@ def test_template_to_contract_requires_independent_company_publication(monkeypat
                 "decision": "approved", "comment": "بررسی شد"
             })
             assert result.status_code == 200
+            readiness = client.get(readiness_url)
+            assert readiness.status_code == 200, readiness.text
+            assert readiness.json()["ready"] is False
+            if stage != "executive":
+                assert "contract_not_approved" in {
+                    item["code"] for item in readiness.json()["blockers"]
+                }
+            else:
+                assert readiness.json()["lifecycle_status"] == "approved"
+                assert "contract_not_approved" not in {
+                    item["code"] for item in readiness.json()["blockers"]
+                }
+                assert "signature_evidence_missing" in {
+                    item["code"] for item in readiness.json()["blockers"]
+                }
+
         assert result.json()["status"] == "approved"
         document_key = base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
         monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", document_key)
@@ -94,6 +125,15 @@ def test_template_to_contract_requires_independent_company_publication(monkeypat
             },
         )
         assert evidence.status_code == 201, evidence.text
+        readiness = client.get(readiness_url)
+        assert readiness.status_code == 200, readiness.text
+        assert readiness.json()["ready"] is False
+        assert readiness.json()["signature_count"] == 1
+        assert readiness.json()["pending_count"] == 1
+        assert "signature_review_pending" in {
+            item["code"] for item in readiness.json()["blockers"]
+        }
+
         reviewer_email = "workflow-reviewer@example.com"
         create_user_membership(
             reviewer_email, "Workflow Reviewer", "Workflow-Reviewer-Password-2026",
@@ -110,10 +150,26 @@ def test_template_to_contract_requires_independent_company_publication(monkeypat
         )
         assert reviewed.status_code == 200, reviewed.text
         assert reviewed.json()["review_status"] == "accepted"
+
+        readiness = client.get(readiness_url)
+        assert readiness.status_code == 200, readiness.text
+        assert readiness.json()["ready"] is True
+        assert readiness.json()["blockers"] == []
+        assert readiness.json()["signature_count"] == 1
+        assert readiness.json()["accepted_count"] == 1
+        assert readiness.json()["pending_count"] == 0
+        assert readiness.json()["rejected_count"] == 0
+
         archived = client.post(f"/api/contracts/{cid}/transition?target=archived&company_id=co-1")
         assert archived.status_code == 200
         assert archived.json()["status"] == "approved"
         assert archived.json()["archive_status"] == "archived"
+        archived_readiness = client.get(readiness_url)
+        assert archived_readiness.status_code == 200, archived_readiness.text
+        assert archived_readiness.json()["ready"] is False
+        assert "already_archived" in {
+            item["code"] for item in archived_readiness.json()["blockers"]
+        }
         assert client.post(f"/api/contracts/{cid}/versions?company_id=co-1", json={
             "title": "نسخه بعدی", "body": "تغییر", "created_by": "dev-user"
         }).status_code == 409
