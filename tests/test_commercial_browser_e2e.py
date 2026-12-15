@@ -501,9 +501,11 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 quality_button.get_attribute("data-quality-save")
             )
             assert int(quality_button.get_attribute("data-receipt-id")) == receipt_id
-            page.locator(
+            quality_select = page.locator(
                 f'#receipts-table [data-quality-select="{receipt_item_id}"]'
-            ).select_option("accepted")
+            )
+            quality_select.select_option("accepted")
+            assert quality_select.input_value() == "accepted"
             page.locator(
                 f'#receipts-table [data-quality-note="{receipt_item_id}"]'
             ).fill("تطبیق تعداد و مشخصات ظاهری انجام شد.")
