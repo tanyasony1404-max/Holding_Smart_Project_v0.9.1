@@ -300,7 +300,7 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             page.wait_for_function(
                 "(id) => Array.from(document.querySelector('#template-choice').options)"
                 ".some(option => option.value === String(id))",
-                int(template_id),
+                arg=int(template_id),
             )
 
             # 4. The author creates a contract from the actually published template.
