@@ -237,7 +237,7 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 quotation_form.locator('[name="rfq_id"]')
             ).to_have_value(str(rfq_id))
             page.wait_for_function(
-                "(id) => Array.from(document.querySelector('#quotation-form [name=supplier_id].options)"
+                "(id) => Array.from(document.querySelector('#quotation-form [name=supplier_id]').options)"
                 ".some(option => option.value === String(id))",
                 arg=int(supplier_id),
             )
