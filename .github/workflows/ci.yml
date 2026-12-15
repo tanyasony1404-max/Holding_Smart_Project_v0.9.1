@@ -21,6 +21,8 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
       - run: python -m compileall -q app tests
+      - name: Run dashboard navigation and async form regressions
+        run: pytest -q tests/test_dashboard_view_structure.py tests/test_commercial_ui_async_forms.py
       - run: node --check app/static/app.js
       - run: node --check app/static/contract_assignments.js
       - run: docker build --tag holding-smart:ci .
