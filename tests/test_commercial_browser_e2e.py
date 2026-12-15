@@ -492,7 +492,11 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             receipt_form = page.locator("#receipt-form")
             receipt_form.locator('[name="company_id"]').fill(company_id)
             receipt_form.locator('[name="order_id"]').fill(str(order_id))
-            page.locator("#refresh-receipts").click()
+            # Receipt creation already awaited loadReceipts(); wait for that
+            # committed row instead of launching a second overlapping refresh.
+            expect(page.locator("#receipts-table")).to_contain_text(
+                "BROWSER-COM-GRN-001"
+            )
             quality_button = page.locator(
                 "#receipts-table [data-quality-save]"
             )
