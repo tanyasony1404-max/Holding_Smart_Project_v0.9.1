@@ -304,19 +304,87 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             )
             assert order_id > 0
 
-            # 5. Manager adds a balanced line and issues the purchase order.
+            # 5. Manager creates the stock unit, catalog SKU and destination warehouse.
+            open_view("inventory")
+            stock_unit_form = page.locator("#stock-unit-form")
+            stock_unit_form.locator('[name="company_id"]').fill(company_id)
+            stock_unit_form.locator('[name="code"]').fill("BROWSER-COM-PCS")
+            stock_unit_form.locator('[name="name"]').fill("عدد آزمایشی")
+            stock_unit_form.locator('[name="dimension"]').select_option("count")
+            stock_unit_form.locator("button.primary").click()
+            expect(page.locator("#stock-units-table")).to_contain_text(
+                "BROWSER-COM-PCS"
+            )
+
+            unit_options = page.locator(
+                '#stock-item-form [name="base_unit_id"] option'
+            ).evaluate_all(
+                "(options) => options.map(option => ({value: option.value, text: option.textContent}))"
+            )
+            base_unit_option = next(
+                option for option in unit_options
+                if "BROWSER-COM-PCS" in option["text"]
+            )
+            stock_item_form = page.locator("#stock-item-form")
+            stock_item_form.locator('[name="company_id"]').fill(company_id)
+            stock_item_form.locator('[name="sku"]').fill("BROWSER-COM-ITEM-001")
+            stock_item_form.locator('[name="name"]').fill(
+                "کالای قابل تحویل آزمایشی"
+            )
+            stock_item_form.locator('[name="category"]').fill("آزمون مرورگر")
+            stock_item_form.locator('[name="base_unit_id"]').select_option(
+                base_unit_option["value"]
+            )
+            stock_item_form.locator("button.primary").click()
+            stock_row = page.locator("#stock-items-table tr").filter(
+                has_text="BROWSER-COM-ITEM-001"
+            )
+            expect(stock_row).to_be_visible()
+            stock_item_id = int(stock_row.locator("td").nth(5).inner_text())
+            assert stock_item_id > 0
+
+            warehouse_form = page.locator("#warehouse-form")
+            warehouse_form.locator('[name="company_id"]').fill(company_id)
+            warehouse_form.locator('[name="warehouse_code"]').fill(
+                "BROWSER-COM-MAIN"
+            )
+            warehouse_form.locator('[name="name"]').fill(
+                "انبار اصلی آزمون مرورگر"
+            )
+            warehouse_form.locator('[name="location"]').fill("محدوده آزمایشی")
+            warehouse_form.locator('[name="is_default"]').check()
+            warehouse_form.locator("button.primary").click()
+            expect(page.locator("#warehouse-result")).to_contain_text("ثبت شد")
+            expect(page.locator("#warehouses-table")).to_contain_text(
+                "BROWSER-COM-MAIN"
+            )
+
+            # 6. Manager adds a balanced PO line linked to the catalog SKU and
+            # issues the order; the selected catalog base unit is used.
+            open_view("orders")
             order_item_form = page.locator("#purchase-order-item-form")
             order_item_form.locator('[name="company_id"]').fill(company_id)
             order_item_form.locator('[name="order_id"]').fill(str(order_id))
             order_item_form.locator('[name="item_number"]').fill(
                 "BROWSER-COM-ITEM-001"
             )
-            order_item_form.locator('[name="stock_item_id"]').select_option("")
-            order_item_form.locator('[name="description"]').fill(
-                "کالای قابل تحویل آزمایشی"
+            order_item_form.locator('[name="stock_item_id"]').select_option(
+                str(stock_item_id)
+            )
+            page.wait_for_function(
+                "() => document.querySelectorAll('#purchase-order-item-form [name=stock_item_unit_id] option').length > 0"
+            )
+            unit_select = order_item_form.locator('[name="stock_item_unit_id"]')
+            unit_option = unit_select.locator("option").first.get_attribute("value")
+            assert unit_option
+            unit_select.select_option(unit_option)
+            expect(
+                order_item_form.locator('[name="description"]')
+            ).to_have_value("کالای قابل تحویل آزمایشی")
+            expect(order_item_form.locator('[name="unit"]')).to_have_value(
+                "BROWSER-COM-PCS"
             )
             order_item_form.locator('[name="quantity"]').fill("1")
-            order_item_form.locator('[name="unit"]').fill("عدد")
             order_item_form.locator('[name="unit_price_minor"]').fill("12000")
             order_item_form.locator("button.primary").click()
             expect_commercial_result("قلم سفارش ثبت شد")
@@ -332,28 +400,6 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             order_row = page.locator("#orders-table tr").filter(has_text=po_number)
             expect(order_row).to_be_visible()
             expect(order_row).to_contain_text("issued")
-
-            # 6. Manager creates the destination warehouse used by the receipt.
-            open_view("inventory")
-            warehouse_form = page.locator("#warehouse-form")
-            warehouse_form.locator('[name="company_id"]').fill(company_id)
-            warehouse_form.locator('[name="warehouse_code"]').fill(
-                "BROWSER-COM-MAIN"
-            )
-            warehouse_form.locator('[name="name"]').fill(
-                "انبار اصلی آزمون مرورگر"
-            )
-            warehouse_form.locator('[name="location"]').fill(
-                "محدوده آزمایشی"
-            )
-            warehouse_form.locator('[name="is_default"]').check()
-            warehouse_form.locator("button.primary").click()
-            expect(page.locator("#warehouse-result")).to_contain_text(
-                "ثبت شد"
-            )
-            expect(page.locator("#warehouses-table")).to_contain_text(
-                "BROWSER-COM-MAIN"
-            )
 
             # 7. Specialist records a receipt. A pending-quality receipt must
             # remain unavailable as usable inventory.
