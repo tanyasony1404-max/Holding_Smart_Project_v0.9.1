@@ -73,6 +73,6 @@ def test_postgres_contract_coverage_file_has_unique_test_names():
         / "tests"
         / "test_postgres_contract_version_idempotency.py"
     ).read_text(encoding="utf-8")
-    names = re.findall(r"^def (test_[A-Za-z0-9_]+)\\(", source, re.MULTILINE)
+    names = re.findall(r"^def (test_[A-Za-z0-9_]+)\(", source, re.MULTILINE)
     duplicates = sorted({name for name in names if names.count(name) > 1})
     assert not duplicates, f"Duplicate PostgreSQL test names shadow coverage: {duplicates}"
