@@ -853,3 +853,72 @@ const api=vm.runInNewContext(
 })().catch(error=>{console.error(error);process.exit(1)});
 """
     subprocess.run([node, "-e", script, str(app_js)], check=True, capture_output=True, text=True)
+
+
+def test_contract_version_creation_refreshes_version_bound_archive_panels():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the contract-version UI regression test.")
+
+    app_js = Path(__file__).parents[1] / "app" / "static" / "app.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const start = source.indexOf('$("#contract-version-form").addEventListener("submit",async e=>{');
+const end = source.indexOf("\nasync function loadSuppliers()", start);
+assert.ok(start >= 0 && end > start, "contract version submit handler was not found");
+const code = source.slice(start, end);
+
+const submitButton = {disabled:false};
+const form = {querySelector:()=>submitButton};
+const fields = new Map([
+  ["#contract-workflow-form [name=contract_id]", {value:""}],
+  ["#contract-document-form [name=company_id]", {value:"old-company"}],
+  ["#contract-document-form [name=contract_id]", {value:"1"}],
+  ["#contract-signature-form [name=company_id]", {value:"old-company"}],
+  ["#contract-signature-form [name=contract_id]", {value:"1"}],
+  ["#contract-workflow-result", {textContent:"old status"}]
+]);
+const calls = [];
+const context = {
+  $:selector=>selector==="#contract-version-form"?form:fields.get(selector),
+  formData:()=>({company_id:"co-version-2",contract_id:"42",title:"نسخه دوم",body:"متن جدید",created_by:"manager"}),
+  contractVersionIdempotencyKey:async()=>"contract-version-test-key-0001",
+  request:async(url,options)=>{
+    calls.push({name:"request",url,options});
+    return {version_number:2};
+  },
+  clearContractVersionIdempotencyKey:()=>calls.push({name:"clear-idempotency"}),
+  toast:message=>calls.push({name:"toast",message}),
+  loadContracts:async()=>calls.push({name:"contracts"}),
+  loadContractVersions:async()=>calls.push({name:"versions"}),
+  loadContractDocuments:async()=>calls.push({name:"documents"}),
+  loadContractSignatures:async()=>calls.push({name:"signatures"}),
+  loadContractArchiveReadiness:async()=>calls.push({name:"archive-readiness"})
+};
+form.addEventListener=(event,callback)=>{
+  assert.equal(event,"submit");
+  context.__listener=callback;
+};
+vm.runInNewContext(code,context);
+(async()=>{
+  await context.__listener({preventDefault(){},currentTarget:form});
+  assert.equal(fields.get("#contract-workflow-form [name=contract_id]").value,"42");
+  assert.equal(fields.get("#contract-document-form [name=company_id]").value,"co-version-2");
+  assert.equal(fields.get("#contract-document-form [name=contract_id]").value,"42");
+  assert.equal(fields.get("#contract-signature-form [name=company_id]").value,"co-version-2");
+  assert.equal(fields.get("#contract-signature-form [name=contract_id]").value,"42");
+  for(const name of ["contracts","versions","documents","signatures","archive-readiness"]) {
+    assert.ok(calls.some(call=>call.name===name), `missing refresh: ${name}`);
+  }
+  assert.equal(submitButton.disabled,false);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(
+        [node, "-e", script, str(app_js)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
