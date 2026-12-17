@@ -171,21 +171,40 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             page.set_default_timeout(20_000)
 
             browser_console_errors: list[str] = []
+            browser_console_error_history: list[str] = []
             browser_login_responses: list[tuple[int, str]] = []
-            page.on(
-                "console",
-                lambda message: browser_console_errors.append(message.text)
-                if message.type == "error" else None,
-            )
-            page.on(
-                "pageerror",
-                lambda error: browser_console_errors.append(str(error)),
-            )
+            browser_login_status_history: list[tuple[int, str]] = []
+            browser_failed_api_responses: list[tuple[int, str, str]] = []
+
+            def record_console_error(message) -> None:
+                if message.type == "error":
+                    browser_console_errors.append(message.text)
+                    browser_console_error_history.append(message.text)
+
+            def record_page_error(error) -> None:
+                message = str(error)
+                browser_console_errors.append(message)
+                browser_console_error_history.append(message)
+
+            page.on("console", record_console_error)
+            page.on("pageerror", record_page_error)
             page.on(
                 "response",
                 lambda response: browser_login_responses.append(
                     (response.status, response.url)
                 ) if "/api/auth/login" in response.url else None,
+            )
+            page.on(
+                "response",
+                lambda response: browser_login_status_history.append(
+                    (response.status, response.url)
+                ) if "/api/auth/login" in response.url else None,
+            )
+            page.on(
+                "response",
+                lambda response: browser_failed_api_responses.append(
+                    (response.status, response.request.method, response.url)
+                ) if "/api/" in response.url and response.status >= 400 else None,
             )
 
             def login_as(account_key: str) -> None:
@@ -454,6 +473,19 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 has_text=contract_number
             )
             expect(archived_row).to_contain_text("بایگانی‌شده")
+
+            assert browser_login_status_history, "No authenticated browser login was observed"
+            assert all(status == 200 for status, _url in browser_login_status_history), (
+                f"Browser login endpoint returned unexpected statuses: "
+                f"{browser_login_status_history!r}"
+            )
+            assert not browser_failed_api_responses, (
+                f"Browser API requests returned errors: {browser_failed_api_responses!r}"
+            )
+            assert not browser_console_error_history, (
+                f"Browser emitted console/page errors during the contract lifecycle: "
+                f"{browser_console_error_history!r}"
+            )
 
             browser.close()
     finally:
