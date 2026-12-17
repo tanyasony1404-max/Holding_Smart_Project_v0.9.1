@@ -745,6 +745,18 @@ class SupplierUpdate(BaseModel):
     status: Literal["active", "inactive"] | None = None
 
 
+class SupplierUpdateIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    supplier_id: int = Field(gt=0)
+    changes: dict[str, Any]
+
+
+class RfqStateIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    rfq_id: int = Field(gt=0)
+    target: Literal["closed", "cancelled"]
+
+
 class RfqCreate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
     rfq_number: str = Field(min_length=1, max_length=100)
@@ -930,6 +942,9 @@ def update_supplier(
     supplier_id: int,
     payload: SupplierUpdate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     """Update a supplier profile or its active status within one company."""
     changes = payload.model_dump(exclude={"company_id"}, exclude_unset=True)
@@ -950,6 +965,22 @@ def update_supplier(
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        operation = "commercial.supplier.update"
+        fingerprint = SupplierUpdateIdempotency(
+            company_id=payload.company_id,
+            supplier_id=supplier_id,
+            changes=dict(changes),
+        )
+        replay = _claim_idempotency(
+            db, company_id=payload.company_id, actor=actor,
+            operation=operation, key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         supplier = db.execute(
             "SELECT * FROM suppliers WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -962,7 +993,13 @@ def update_supplier(
             if str(supplier[field]) != value
         }
         if not effective:
-            return dict(supplier)
+            result = dict(supplier)
+            _complete_idempotency(
+                db, company_id=payload.company_id, actor=actor,
+                operation=operation, key=idempotency_key,
+                status_code=200, body=result,
+            )
+            return result
         assignments = ", ".join(f"{field}=?" for field in effective)
         db.execute(
             f"UPDATE suppliers SET {assignments} WHERE id=? AND company_id=?",
@@ -985,7 +1022,13 @@ def update_supplier(
             "SELECT * FROM suppliers WHERE id=? AND company_id=?",
             (supplier_id, payload.company_id),
         ).fetchone()
-        return dict(updated)
+        result = dict(updated)
+        _complete_idempotency(
+            db, company_id=payload.company_id, actor=actor,
+            operation=operation, key=idempotency_key,
+            status_code=200, body=result,
+        )
+        return result
 
 
 @router.get("/suppliers")
@@ -1268,10 +1311,31 @@ def list_rfqs(
 
 
 @router.post("/rfqs/{rfq_id}/close")
-def close_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def close_rfq(
+    rfq_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "manager")
+        operation = "commercial.rfq.close"
+        fingerprint = RfqStateIdempotency(
+            company_id=company_id, rfq_id=rfq_id, target="closed"
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor,
+            operation=operation, key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         rfq = db.execute(
             "SELECT * FROM rfqs WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -1287,14 +1351,41 @@ def close_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current
             entity_id=rfq_id, action="rfq.closed",
             details={"from": "open", "to": "closed"},
         )
-        return {"id": rfq_id, "status": "closed"}
+        result = {"id": rfq_id, "status": "closed"}
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor,
+            operation=operation, key=idempotency_key,
+            status_code=200, body=result,
+        )
+        return result
 
 
 @router.post("/rfqs/{rfq_id}/cancel")
-def cancel_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(current_actor_optional)):
+def cancel_rfq(
+    rfq_id: int,
+    company_id: str,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "manager")
+        operation = "commercial.rfq.cancel"
+        fingerprint = RfqStateIdempotency(
+            company_id=company_id, rfq_id=rfq_id, target="cancelled"
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor,
+            operation=operation, key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         rfq = db.execute(
             "SELECT * FROM rfqs WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -1311,7 +1402,13 @@ def cancel_rfq(rfq_id: int, company_id: str, actor: dict | None = Depends(curren
             entity_id=rfq_id, action="rfq.cancelled",
             details={"from": previous, "to": "cancelled"},
         )
-        return {"id": rfq_id, "status": "cancelled"}
+        result = {"id": rfq_id, "status": "cancelled"}
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor,
+            operation=operation, key=idempotency_key,
+            status_code=200, body=result,
+        )
+        return result
 
 
 @router.post("/purchase-orders", status_code=201)
@@ -1738,6 +1835,20 @@ class StockItemUnitCreate(BaseModel):
     to_base_denominator: int = Field(gt=0, le=1000000000)
 
 
+class StockItemUpdateIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    stock_item_id: int = Field(gt=0)
+    changes: dict[str, Any]
+
+
+class StockItemUnitIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    stock_item_id: int = Field(gt=0)
+    unit_id: int = Field(gt=0)
+    to_base_numerator: int = Field(gt=0, le=1000000000)
+    to_base_denominator: int = Field(gt=0, le=1000000000)
+
+
 class StockTransferItemCreate(BaseModel):
     stock_item_id: int = Field(gt=0)
     quantity_milli: int = Field(gt=0, le=9000000000000000)
@@ -1769,6 +1880,15 @@ class PurchaseReceiptCreate(BaseModel):
 class ReceiptQualityUpdate(BaseModel):
     company_id: str = Field(min_length=1, max_length=80)
     quality_status: str = Field(pattern=r"^(accepted|quarantined|rejected)$")
+    note: str = Field(default="", max_length=2000)
+
+
+class ReceiptQualityIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    order_id: int = Field(gt=0)
+    receipt_id: int = Field(gt=0)
+    receipt_item_id: int = Field(gt=0)
+    quality_status: Literal["accepted", "quarantined", "rejected"]
     note: str = Field(default="", max_length=2000)
 
 
@@ -1851,10 +1971,26 @@ def list_stock_units(
 
 
 @router.post("/stock-items", status_code=201)
-def create_stock_item(payload: StockItemCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_stock_item(
+    payload: StockItemCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        operation = "commercial.stock-item.create"
+        replay = _claim_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         unit = db.execute(
             "SELECT id FROM stock_units WHERE id=? AND company_id=? AND is_active=1",
             (payload.base_unit_id, payload.company_id),
@@ -1885,12 +2021,17 @@ def create_stock_item(payload: StockItemCreate, actor: dict | None = Depends(cur
                WHERE i.id=? AND i.company_id=?""",
             (stock_item_id, payload.company_id),
         ).fetchone()
+        result = dict(item)
         write_audit(
             db, company_id=payload.company_id, actor=actor, entity_type="stock_item",
             entity_id=stock_item_id, action="stock_item.created",
             details={"sku": payload.sku.strip().upper(), "base_unit_id": payload.base_unit_id},
         )
-        return dict(item)
+        _complete_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        return result
 
 
 @router.get("/stock-items")
@@ -1923,7 +2064,12 @@ def list_stock_items(
 
 @router.patch("/stock-items/{stock_item_id}")
 def update_stock_item(
-    stock_item_id: int, payload: StockItemPatch, actor: dict | None = Depends(current_actor_optional)
+    stock_item_id: int,
+    payload: StockItemPatch,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     changes = payload.model_dump(exclude={"company_id"}, exclude_unset=True)
     if not changes:
@@ -1933,41 +2079,85 @@ def update_stock_item(
         raise HTTPException(422, "فیلد غیرمجاز برای ویرایش کالا")
     if "is_active" in changes:
         changes["is_active"] = 1 if changes["is_active"] else 0
-    assignments = ",".join(f"{column}=?" for column in changes)
+    fingerprint = StockItemUpdateIdempotency(
+        company_id=payload.company_id, stock_item_id=stock_item_id, changes=changes,
+    )
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        operation = "commercial.stock-item.update"
+        replay = _claim_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         existing = db.execute(
-            "SELECT id,sku FROM stock_items WHERE id=? AND company_id=?",
+            "SELECT * FROM stock_items WHERE id=? AND company_id=?",
             (stock_item_id, payload.company_id),
         ).fetchone()
         if existing is None:
             raise HTTPException(404, "کالا در شرکت انتخاب‌شده یافت نشد")
-        params = [*changes.values(), stock_item_id, payload.company_id]
-        db.execute(
-            f"UPDATE stock_items SET {assignments} WHERE id=? AND company_id=?", params
-        )
-        write_audit(
-            db, company_id=payload.company_id, actor=actor, entity_type="stock_item",
-            entity_id=stock_item_id, action="stock_item.updated",
-            details={"changed_fields": sorted(changes), "is_active": changes.get("is_active")},
-        )
-        return dict(db.execute(
+        effective_changes = {
+            key: value for key, value in changes.items()
+            if existing[key] != value
+        }
+        if effective_changes:
+            assignments = ",".join(f"{column}=?" for column in effective_changes)
+            params = [*effective_changes.values(), stock_item_id, payload.company_id]
+            db.execute(
+                f"UPDATE stock_items SET {assignments} WHERE id=? AND company_id=?", params
+            )
+            write_audit(
+                db, company_id=payload.company_id, actor=actor, entity_type="stock_item",
+                entity_id=stock_item_id, action="stock_item.updated",
+                details={"changed_fields": sorted(effective_changes),
+                         "is_active": effective_changes.get("is_active")},
+            )
+        result = dict(db.execute(
             """SELECT i.*,u.code AS base_unit_code,u.name AS base_unit_name
                FROM stock_items i JOIN stock_units u
                  ON u.id=i.base_unit_id AND u.company_id=i.company_id
                WHERE i.id=? AND i.company_id=?""",
             (stock_item_id, payload.company_id),
         ).fetchone())
+        _complete_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=result,
+        )
+        return result
 
 
 @router.post("/stock-items/{stock_item_id}/units", status_code=201)
 def add_stock_item_unit(
-    stock_item_id: int, payload: StockItemUnitCreate, actor: dict | None = Depends(current_actor_optional)
+    stock_item_id: int,
+    payload: StockItemUnitCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        fingerprint = StockItemUnitIdempotency(
+            company_id=payload.company_id, stock_item_id=stock_item_id,
+            unit_id=payload.unit_id, to_base_numerator=payload.to_base_numerator,
+            to_base_denominator=payload.to_base_denominator,
+        )
+        operation = "commercial.stock-item.unit.create"
+        replay = _claim_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         item = db.execute(
             """SELECT i.id,i.is_active,base_u.dimension AS base_dimension
                FROM stock_items i JOIN stock_units base_u
@@ -2002,6 +2192,7 @@ def add_stock_item_unit(
                WHERE iu.id=? AND iu.company_id=?""",
             (cur.lastrowid, payload.company_id),
         ).fetchone()
+        result = dict(row)
         write_audit(
             db, company_id=payload.company_id, actor=actor, entity_type="stock_item_unit",
             entity_id=cur.lastrowid, action="stock_item.unit_added",
@@ -2009,7 +2200,11 @@ def add_stock_item_unit(
                      "to_base_numerator": payload.to_base_numerator,
                      "to_base_denominator": payload.to_base_denominator},
         )
-        return dict(row)
+        _complete_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        return result
 
 
 @router.get("/stock-items/{stock_item_id}/units")
@@ -2040,10 +2235,26 @@ def list_stock_item_units(
 
 
 @router.post("/warehouses", status_code=201)
-def create_warehouse(payload: WarehouseCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_warehouse(
+    payload: WarehouseCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "manager")
+        operation = "commercial.warehouse.create"
+        replay = _claim_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if is_postgres():
             db.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (payload.company_id,))
         existing = db.execute(
@@ -2066,6 +2277,10 @@ def create_warehouse(payload: WarehouseCreate, actor: dict | None = Depends(curr
             db, company_id=payload.company_id, actor=actor,
             entity_type="warehouse", entity_id=cur.lastrowid, action="warehouse.created",
             details={"warehouse_code":payload.warehouse_code,"name":payload.name,"is_default":is_default},
+        )
+        _complete_idempotency(
+            db, company_id=payload.company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=row,
         )
         return row
 
@@ -2684,6 +2899,9 @@ def update_receipt_item_quality(
     receipt_item_id: int,
     payload: ReceiptQualityUpdate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     """Record inspection disposition before receipt stock becomes available."""
     status = payload.quality_status
@@ -2694,6 +2912,25 @@ def update_receipt_item_quality(
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        operation = "commercial.receipt.quality.update"
+        fingerprint = ReceiptQualityIdempotency(
+            company_id=payload.company_id,
+            order_id=order_id,
+            receipt_id=receipt_id,
+            receipt_item_id=receipt_item_id,
+            quality_status=status,
+            note=note,
+        )
+        replay = _claim_idempotency(
+            db, company_id=payload.company_id, actor=actor,
+            operation=operation, key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         order = db.execute(
             "SELECT id FROM purchase_orders WHERE id=? AND company_id=?" +
             (" FOR UPDATE" if is_postgres() else ""),
@@ -2767,7 +3004,13 @@ def update_receipt_item_quality(
                WHERE id=? AND order_id=? AND receipt_id=?""",
             (receipt_item_id, order_id, receipt_id),
         ).fetchone()
-        return dict(updated)
+        result = dict(updated)
+        _complete_idempotency(
+            db, company_id=payload.company_id, actor=actor,
+            operation=operation, key=idempotency_key,
+            status_code=200, body=result,
+        )
+        return result
 
 
 @router.post("/purchase-orders/{order_id}/receipts/{receipt_id}/returns", status_code=201)

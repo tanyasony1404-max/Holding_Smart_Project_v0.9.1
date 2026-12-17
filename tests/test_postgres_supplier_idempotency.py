@@ -267,3 +267,203 @@ def test_postgres_signature_review_and_archive_replay_under_concurrency(monkeypa
         assert review_audits == 1
         assert archive_audits == 1
 
+
+
+def test_postgres_supplier_rfq_and_receipt_quality_mutations_replay_under_concurrency(monkeypatch):
+    """Profile edits, RFQ disposition and receipt quality are transactionally retry-safe."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-commercial-state-idem-" + suffix
+    email = f"commercial-state-{suffix}@example.com"
+    password = "Commercial-State-Idempotency-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            email, "Commercial State Idempotency Manager", password, company, "manager"
+        )
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        supplier = client.post("/api/commercial/suppliers", headers=headers, json={
+            "company_id": company,
+            "supplier_code": "SUP-" + suffix,
+            "name": "تأمین‌کننده آزمون PostgreSQL",
+        })
+        assert supplier.status_code == 201, supplier.text
+        supplier_id = supplier.json()["id"]
+        supplier_url = f"/api/commercial/suppliers/{supplier_id}"
+        supplier_payload = {"company_id": company, "phone": "021-77777777"}
+        supplier_headers = {
+            **headers,
+            "Idempotency-Key": "pg-commercial-supplier-update-" + suffix,
+        }
+        supplier_barrier = Barrier(2)
+
+        def update_supplier():
+            supplier_barrier.wait(timeout=10)
+            return client.patch(supplier_url, headers=supplier_headers, json=supplier_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(update_supplier), executor.submit(update_supplier)]
+            supplier_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in supplier_responses] == [200, 200], [
+            response.text for response in supplier_responses
+        ]
+        assert supplier_responses[0].json() == supplier_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in supplier_responses
+        ) == 1
+        supplier_mismatch = client.patch(
+            supplier_url, headers=supplier_headers,
+            json={"company_id": company, "phone": "021-88888888"},
+        )
+        assert supplier_mismatch.status_code == 409, supplier_mismatch.text
+
+        rfq = client.post("/api/commercial/rfqs", headers=headers, json={
+            "company_id": company,
+            "rfq_number": "RFQ-" + suffix,
+            "title": "استعلام برای بستن هم‌زمان",
+            "supplier_ids": [supplier_id],
+        })
+        assert rfq.status_code == 201, rfq.text
+        rfq_id = rfq.json()["id"]
+        close_url = f"/api/commercial/rfqs/{rfq_id}/close?company_id={company}"
+        close_headers = {
+            **headers,
+            "Idempotency-Key": "pg-commercial-rfq-close-" + suffix,
+        }
+        close_barrier = Barrier(2)
+
+        def close_rfq():
+            close_barrier.wait(timeout=10)
+            return client.post(close_url, headers=close_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(close_rfq), executor.submit(close_rfq)]
+            close_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in close_responses] == [200, 200], [
+            response.text for response in close_responses
+        ]
+        assert close_responses[0].json() == close_responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in close_responses
+        ) == 1
+
+        # Create a separate procurement transaction to exercise the same-company
+        # receipt-quality update using the authenticated runtime role.
+        second_rfq = client.post("/api/commercial/rfqs", headers=headers, json={
+            "company_id": company,
+            "rfq_number": "QUALITY-RFQ-" + suffix,
+            "title": "استعلام برای کنترل کیفیت رسید",
+            "supplier_ids": [supplier_id],
+        })
+        assert second_rfq.status_code == 201, second_rfq.text
+        quotation = client.post(
+            f"/api/commercial/rfqs/{second_rfq.json()['id']}/quotations?company_id={company}",
+            headers=headers,
+            json={"supplier_id": supplier_id, "amount_minor": 2000,
+                  "currency": "IRR", "delivery_days": 4},
+        )
+        assert quotation.status_code == 201, quotation.text
+        order = client.post("/api/commercial/purchase-orders", headers=headers, json={
+            "company_id": company,
+            "po_number": "PO-" + suffix,
+            "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق کیفیت و ظرفیت تأمین‌کننده با نیاز واحد درخواست‌کننده",
+        })
+        assert order.status_code == 201, order.text
+        order_id = order.json()["id"]
+        item = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/items",
+            headers=headers,
+            json={"company_id": company, "item_number": "1", "description": "قلم آزمون",
+                  "quantity_milli": 1000, "unit": "عدد", "unit_price_minor": 2000},
+        )
+        assert item.status_code == 201, item.text
+        warehouse = client.post("/api/commercial/warehouses", headers=headers, json={
+            "company_id": company, "warehouse_code": "MAIN-" + suffix,
+            "name": "انبار آزمون PostgreSQL",
+        })
+        assert warehouse.status_code == 201, warehouse.text
+        issued = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/issue?company_id={company}",
+            headers=headers,
+        )
+        assert issued.status_code == 200, issued.text
+        receipt = client.post(
+            f"/api/commercial/purchase-orders/{order_id}/receipts",
+            headers=headers,
+            json={"company_id": company, "warehouse_id": warehouse.json()["id"],
+                  "receipt_number": "GRN-" + suffix, "amount_minor": 2000,
+                  "items": [{"order_item_id": item.json()["id"], "quantity_milli": 1000}]},
+        )
+        assert receipt.status_code == 201, receipt.text
+        receipt_id = receipt.json()["receipt"]["id"]
+        receipt_item_id = receipt.json()["items"][0]["id"]
+        quality_url = (
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}"
+            f"/items/{receipt_item_id}/quality"
+        )
+        quality_headers = {
+            **headers,
+            "Idempotency-Key": "pg-commercial-quality-" + suffix,
+        }
+        quality_payload = {
+            "company_id": company, "quality_status": "quarantined",
+            "note": "نیازمند بررسی تکمیلی در آزمون PostgreSQL",
+        }
+        quality_barrier = Barrier(2)
+
+        def update_quality():
+            quality_barrier.wait(timeout=10)
+            return client.patch(quality_url, headers=quality_headers, json=quality_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(update_quality), executor.submit(update_quality)]
+            quality_responses = [future.result(timeout=45) for future in futures]
+        assert [response.status_code for response in quality_responses] == [200, 200], [
+            response.text for response in quality_responses
+        ]
+        assert quality_responses[0].json() == quality_responses[1].json()
+        assert quality_responses[0].json()["quality_status"] == "quarantined"
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in quality_responses
+        ) == 1
+        quality_mismatch = client.patch(
+            quality_url, headers=quality_headers,
+            json={"company_id": company, "quality_status": "accepted", "note": "محتوای متفاوت"},
+        )
+        assert quality_mismatch.status_code == 409, quality_mismatch.text
+
+        accepted = client.patch(
+            quality_url,
+            headers={**headers, "Idempotency-Key": "pg-commercial-quality-accept-" + suffix},
+            json={"company_id": company, "quality_status": "accepted", "note": "تأیید پس از بررسی"},
+        )
+        assert accepted.status_code == 200, accepted.text
+        late_replay = client.patch(quality_url, headers=quality_headers, json=quality_payload)
+        assert late_replay.status_code == 200, late_replay.text
+        assert late_replay.headers.get("idempotency-replayed") == "true"
+        assert late_replay.json() == quality_responses[0].json()
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=200", headers=headers)
+        assert audit.status_code == 200, audit.text
+        events = audit.json()
+        assert sum(
+            event["entity_type"] == "supplier" and event["entity_id"] == str(supplier_id)
+            and event["action"] == "supplier.updated" for event in events
+        ) == 1
+        assert sum(
+            event["entity_type"] == "rfq" and event["entity_id"] == str(rfq_id)
+            and event["action"] == "rfq.closed" for event in events
+        ) == 1
+        assert sum(
+            event["entity_type"] == "purchase_order_receipt_item"
+            and event["entity_id"] == str(receipt_item_id)
+            and event["action"] == "purchase_order.receipt_item_quality_updated"
+            for event in events
+        ) == 2

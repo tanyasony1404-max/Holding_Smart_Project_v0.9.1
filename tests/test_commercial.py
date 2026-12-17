@@ -1,4 +1,6 @@
 from datetime import date, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import sqlite3
 
@@ -1678,3 +1680,406 @@ def test_rfq_award_reason_is_required_and_award_ledger_is_append_only():
                 db.execute("UPDATE rfq_award_decisions SET award_reason='تغییر غیرمجاز' WHERE id=?", (rows[0]["id"],))
             with pytest.raises(sqlite3.IntegrityError):
                 db.execute("DELETE FROM rfq_award_decisions WHERE id=?", (rows[0]["id"],))
+
+
+def test_supplier_update_and_rfq_close_cancel_are_idempotent():
+    with TestClient(app) as client:
+        company = "co-commercial-state-idempotency"
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": company,
+            "supplier_code": "STATE-SUP-109",
+            "name": "تأمین‌کننده آزمون گردش وضعیت",
+        })
+        assert supplier.status_code == 201, supplier.text
+        supplier_id = supplier.json()["id"]
+        supplier_url = f"/api/commercial/suppliers/{supplier_id}"
+        supplier_payload = {"company_id": company, "phone": "021-11111111"}
+        supplier_headers = {"Idempotency-Key": "commercial-supplier-update-109"}
+
+        updated = client.patch(supplier_url, headers=supplier_headers, json=supplier_payload)
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["phone"] == "021-11111111"
+        replay = client.patch(supplier_url, headers=supplier_headers, json=supplier_payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == updated.json()
+
+        noop_headers = {"Idempotency-Key": "commercial-supplier-noop-109"}
+        noop_first = client.patch(supplier_url, headers=noop_headers, json=supplier_payload)
+        assert noop_first.status_code == 200, noop_first.text
+        noop_replay = client.patch(supplier_url, headers=noop_headers, json=supplier_payload)
+        assert noop_replay.status_code == 200, noop_replay.text
+        assert noop_replay.headers.get("idempotency-replayed") == "true"
+        assert noop_replay.json() == noop_first.json()
+
+        mismatch = client.patch(
+            supplier_url, headers=supplier_headers,
+            json={"company_id": company, "phone": "021-22222222"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        # A later profile/status operation must not alter the committed response
+        # returned for a lost-response retry of the first update.
+        deactivated = client.patch(
+            supplier_url,
+            json={"company_id": company, "status": "inactive"},
+        )
+        assert deactivated.status_code == 200, deactivated.text
+        late_replay = client.patch(supplier_url, headers=supplier_headers, json=supplier_payload)
+        assert late_replay.status_code == 200, late_replay.text
+        assert late_replay.headers.get("idempotency-replayed") == "true"
+        assert late_replay.json()["phone"] == "021-11111111"
+        assert late_replay.json()["status"] == "active"
+        current_supplier = client.get(f"/api/commercial/suppliers?company_id={company}")
+        assert current_supplier.status_code == 200
+        assert current_supplier.json()[0]["status"] == "inactive"
+
+        rfq_supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": company,
+            "supplier_code": "STATE-RFQ-SUP-109",
+            "name": "تأمین‌کننده فعال برای استعلام",
+        })
+        assert rfq_supplier.status_code == 201, rfq_supplier.text
+        rfq_supplier_id = rfq_supplier.json()["id"]
+        first_rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": company, "rfq_number": "STATE-109-CLOSE",
+            "title": "استعلام برای بستن تکرارپذیر", "supplier_ids": [rfq_supplier_id],
+        })
+        assert first_rfq.status_code == 201, first_rfq.text
+        first_id = first_rfq.json()["id"]
+        close_url = f"/api/commercial/rfqs/{first_id}/close?company_id={company}"
+        close_headers = {"Idempotency-Key": "commercial-rfq-close-2026-109"}
+        closed = client.post(close_url, headers=close_headers)
+        assert closed.status_code == 200, closed.text
+        closed_replay = client.post(close_url, headers=close_headers)
+        assert closed_replay.status_code == 200, closed_replay.text
+        assert closed_replay.headers.get("idempotency-replayed") == "true"
+        assert closed_replay.json() == closed.json()
+
+        second_rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": company, "rfq_number": "STATE-109-CANCEL",
+            "title": "استعلام برای لغو تکرارپذیر", "supplier_ids": [rfq_supplier_id],
+        })
+        assert second_rfq.status_code == 201, second_rfq.text
+        second_id = second_rfq.json()["id"]
+        # The key is scoped to the operation and company; changing the RFQ resource
+        # under the same key is a payload conflict rather than a second mutation.
+        cross_resource = client.post(
+            f"/api/commercial/rfqs/{second_id}/close?company_id={company}",
+            headers=close_headers,
+        )
+        assert cross_resource.status_code == 409, cross_resource.text
+
+        cancel_url = f"/api/commercial/rfqs/{second_id}/cancel?company_id={company}"
+        cancel_headers = {"Idempotency-Key": "commercial-rfq-cancel-2026-109"}
+        cancelled = client.post(cancel_url, headers=cancel_headers)
+        assert cancelled.status_code == 200, cancelled.text
+        cancelled_replay = client.post(cancel_url, headers=cancel_headers)
+        assert cancelled_replay.status_code == 200, cancelled_replay.text
+        assert cancelled_replay.headers.get("idempotency-replayed") == "true"
+        assert cancelled_replay.json() == cancelled.json()
+
+        with connect() as db:
+            supplier_updates = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='supplier' AND entity_id=? AND action='supplier.updated'",
+                (company, str(supplier_id)),
+            ).fetchone()["total"]
+            supplier_status = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='supplier' AND entity_id=? AND action='supplier.status_changed'",
+                (company, str(supplier_id)),
+            ).fetchone()["total"]
+            close_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='rfq.closed'",
+                (company,),
+            ).fetchone()["total"]
+            cancel_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='rfq.cancelled'",
+                (company,),
+            ).fetchone()["total"]
+        assert supplier_updates == 1
+        assert supplier_status == 1
+        assert close_audits == 1
+        assert cancel_audits == 1
+
+
+def test_receipt_quality_idempotency_replays_after_following_disposition_and_concurrent_retry():
+    with TestClient(app) as client:
+        company = "co-quality-idempotency-109"
+        warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": company, "warehouse_code": "MAIN-109",
+            "name": "انبار آزمون کیفیت", "is_default": True,
+        })
+        assert warehouse.status_code == 201, warehouse.text
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": company, "supplier_code": "QUALITY-SUP-109",
+            "name": "تأمین‌کننده آزمون کیفیت",
+        })
+        assert supplier.status_code == 201, supplier.text
+        supplier_id = supplier.json()["id"]
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": company, "rfq_number": "QUALITY-RFQ-109",
+            "title": "استعلام کالای نیازمند بازرسی", "supplier_ids": [supplier_id],
+        })
+        assert rfq.status_code == 201, rfq.text
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id={company}",
+            json={"supplier_id": supplier_id, "amount_minor": 1000,
+                  "currency": "IRR", "delivery_days": 3},
+        )
+        assert quotation.status_code == 201, quotation.text
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": company, "po_number": "QUALITY-PO-109",
+            "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق کیفیت و زمان تحویل با نیاز عملیاتی",
+        })
+        assert order.status_code == 201, order.text
+        order_id = order.json()["id"]
+        item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
+            "company_id": company, "item_number": "1", "description": "قلم کنترل کیفیت",
+            "quantity_milli": 1000, "unit": "عدد", "unit_price_minor": 1000,
+        })
+        assert item.status_code == 201, item.text
+        issued = client.post(f"/api/commercial/purchase-orders/{order_id}/issue?company_id={company}")
+        assert issued.status_code == 200, issued.text
+        receipt = client.post(f"/api/commercial/purchase-orders/{order_id}/receipts", json={
+            "company_id": company, "warehouse_id": warehouse.json()["id"],
+            "receipt_number": "QUALITY-GRN-109", "amount_minor": 1000,
+            "items": [{"order_item_id": item.json()["id"], "quantity_milli": 1000}],
+        })
+        assert receipt.status_code == 201, receipt.text
+        receipt_id = receipt.json()["receipt"]["id"]
+        receipt_item_id = receipt.json()["items"][0]["id"]
+        quality_url = (
+            f"/api/commercial/purchase-orders/{order_id}/receipts/{receipt_id}"
+            f"/items/{receipt_item_id}/quality"
+        )
+        quarantined_payload = {
+            "company_id": company, "quality_status": "quarantined",
+            "note": "بسته‌بندی نیازمند بررسی تکمیلی",
+        }
+        quarantine_headers = {"Idempotency-Key": "commercial-quality-quarantine-109"}
+        barrier = Barrier(2)
+
+        def quarantine_same_item():
+            barrier.wait(timeout=10)
+            return client.patch(quality_url, headers=quarantine_headers, json=quarantined_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(quarantine_same_item), executor.submit(quarantine_same_item)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert responses[0].json()["quality_status"] == "quarantined"
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in responses) == 1
+
+        mismatch = client.patch(
+            quality_url, headers=quarantine_headers,
+            json={"company_id": company, "quality_status": "accepted", "note": "تغییر هدف"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        accepted_payload = {
+            "company_id": company, "quality_status": "accepted",
+            "note": "پس از تکمیل بررسی، مورد تأیید قرار گرفت",
+        }
+        accepted = client.patch(
+            quality_url, headers={"Idempotency-Key": "commercial-quality-accept-109"},
+            json=accepted_payload,
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["quality_status"] == "accepted"
+
+        # A late retry of the earlier quarantine command must return its committed
+        # response and must not restore quarantine over the current accepted state.
+        late_replay = client.patch(quality_url, headers=quarantine_headers, json=quarantined_payload)
+        assert late_replay.status_code == 200, late_replay.text
+        assert late_replay.headers.get("idempotency-replayed") == "true"
+        assert late_replay.json()["quality_status"] == "quarantined"
+        receipts = client.get(f"/api/commercial/purchase-orders/{order_id}/receipts?company_id={company}")
+        assert receipts.status_code == 200
+        assert receipts.json()[0]["items"][0]["quality_status"] == "accepted"
+
+        with connect() as db:
+            quality_audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND action='purchase_order.receipt_item_quality_updated' "
+                "AND entity_id=?",
+                (company, str(receipt_item_id)),
+            ).fetchone()["total"]
+        assert quality_audits == 2
+
+
+
+
+def test_stock_item_unit_conversion_and_warehouse_mutations_are_idempotent():
+    with TestClient(app) as client:
+        company = "co-inventory-idempotency-110"
+        base_unit = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count",
+        })
+        box_unit = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "BOX", "name": "جعبه", "dimension": "count",
+        })
+        assert base_unit.status_code == 201, base_unit.text
+        assert box_unit.status_code == 201, box_unit.text
+
+        item_payload = {
+            "company_id": company, "sku": "IDEM-110-001",
+            "name": "کالای قابل ردیابی", "base_unit_id": base_unit.json()["id"],
+        }
+        create_headers = {"Idempotency-Key": "stock-item-create-inventory-110"}
+        barrier = Barrier(2)
+
+        def create_same_item():
+            barrier.wait(timeout=10)
+            return client.post("/api/commercial/stock-items", headers=create_headers, json=item_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create_same_item), executor.submit(create_same_item)]
+            create_responses = [future.result(timeout=30) for future in futures]
+        assert [response.status_code for response in create_responses] == [201, 201], [
+            response.text for response in create_responses
+        ]
+        assert create_responses[0].json() == create_responses[1].json()
+        assert sum(response.headers.get("idempotency-replayed") == "true" for response in create_responses) == 1
+        item_id = create_responses[0].json()["id"]
+
+        mismatch = client.post(
+            "/api/commercial/stock-items", headers=create_headers,
+            json={**item_payload, "name": "نام متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        update_payload = {"company_id": company, "is_active": False}
+        update_headers = {"Idempotency-Key": "stock-item-update-deactivate-110"}
+        updated = client.patch(
+            f"/api/commercial/stock-items/{item_id}", headers=update_headers, json=update_payload
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["is_active"] == 0
+        replayed_update = client.patch(
+            f"/api/commercial/stock-items/{item_id}", headers=update_headers, json=update_payload
+        )
+        assert replayed_update.status_code == 200, replayed_update.text
+        assert replayed_update.headers.get("idempotency-replayed") == "true"
+        assert replayed_update.json() == updated.json()
+        changed_again = client.patch(
+            f"/api/commercial/stock-items/{item_id}",
+            headers={"Idempotency-Key": "stock-item-update-reactivate-110"},
+            json={"company_id": company, "is_active": True},
+        )
+        assert changed_again.status_code == 200, changed_again.text
+        late_replay = client.patch(
+            f"/api/commercial/stock-items/{item_id}", headers=update_headers, json=update_payload
+        )
+        assert late_replay.status_code == 200
+        assert late_replay.headers.get("idempotency-replayed") == "true"
+        assert late_replay.json()["is_active"] == 0
+        current_item = client.get(
+            f"/api/commercial/stock-items?company_id={company}&active_only=false"
+        )
+        assert current_item.status_code == 200
+        assert current_item.json()[0]["is_active"] == 1
+
+        conversion_payload = {
+            "company_id": company, "unit_id": box_unit.json()["id"],
+            "to_base_numerator": 12, "to_base_denominator": 1,
+        }
+        conversion_headers = {"Idempotency-Key": "stock-item-unit-conversion-110"}
+        conversion_url = f"/api/commercial/stock-items/{item_id}/units"
+        conversion = client.post(conversion_url, headers=conversion_headers, json=conversion_payload)
+        assert conversion.status_code == 201, conversion.text
+        conversion_replay = client.post(conversion_url, headers=conversion_headers, json=conversion_payload)
+        assert conversion_replay.status_code == 201, conversion_replay.text
+        assert conversion_replay.headers.get("idempotency-replayed") == "true"
+        assert conversion_replay.json() == conversion.json()
+        conversion_mismatch = client.post(
+            conversion_url, headers=conversion_headers,
+            json={**conversion_payload, "to_base_numerator": 24},
+        )
+        assert conversion_mismatch.status_code == 409, conversion_mismatch.text
+
+        warehouse_payload = {
+            "company_id": company, "warehouse_code": "MAIN-110",
+            "name": "انبار اصلی", "is_default": True,
+        }
+        warehouse_headers = {"Idempotency-Key": "warehouse-create-main-110"}
+        warehouse = client.post(
+            "/api/commercial/warehouses", headers=warehouse_headers, json=warehouse_payload
+        )
+        assert warehouse.status_code == 201, warehouse.text
+        second_warehouse = client.post("/api/commercial/warehouses", json={
+            "company_id": company, "warehouse_code": "BRANCH-110",
+            "name": "انبار شعبه", "is_default": True,
+        })
+        assert second_warehouse.status_code == 201, second_warehouse.text
+        warehouse_replay = client.post(
+            "/api/commercial/warehouses", headers=warehouse_headers, json=warehouse_payload
+        )
+        assert warehouse_replay.status_code == 201, warehouse_replay.text
+        assert warehouse_replay.headers.get("idempotency-replayed") == "true"
+        assert warehouse_replay.json() == warehouse.json()
+        warehouses = client.get(f"/api/commercial/warehouses?company_id={company}")
+        assert warehouses.status_code == 200
+        by_code = {row["warehouse_code"]: row for row in warehouses.json()}
+        assert by_code["MAIN-110"]["is_default"] == 0
+        assert by_code["BRANCH-110"]["is_default"] == 1
+
+        with connect() as db:
+            audit_counts = {
+                "stock_item_created": db.execute(
+                    "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='stock_item.created'",
+                    (company,),
+                ).fetchone()["total"],
+                "stock_item_updated": db.execute(
+                    "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='stock_item.updated'",
+                    (company,),
+                ).fetchone()["total"],
+                "stock_item_unit_added": db.execute(
+                    "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='stock_item.unit_added'",
+                    (company,),
+                ).fetchone()["total"],
+                "warehouse_created": db.execute(
+                    "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='warehouse.created'",
+                    (company,),
+                ).fetchone()["total"],
+            }
+        assert audit_counts == {
+            "stock_item_created": 1,
+            "stock_item_updated": 2,
+            "stock_item_unit_added": 1,
+            "warehouse_created": 2,
+        }
+
+
+def test_stock_item_idempotent_noop_update_is_stored_without_duplicate_audit():
+    with TestClient(app) as client:
+        company = "co-inventory-noop-110"
+        unit = client.post("/api/commercial/stock-units", json={
+            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count",
+        })
+        assert unit.status_code == 201, unit.text
+        item = client.post("/api/commercial/stock-items", json={
+            "company_id": company, "sku": "NOOP-110", "name": "نام ثابت",
+            "base_unit_id": unit.json()["id"],
+        })
+        assert item.status_code == 201, item.text
+        payload = {"company_id": company, "name": "نام ثابت"}
+        headers = {"Idempotency-Key": "stock-item-update-noop-110"}
+        first = client.patch(f"/api/commercial/stock-items/{item.json()['id']}", headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        replay = client.patch(f"/api/commercial/stock-items/{item.json()['id']}", headers=headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        with connect() as db:
+            audits = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND action='stock_item.updated' AND entity_id=?",
+                (company, str(item.json()["id"])),
+            ).fetchone()["total"]
+        assert audits == 0

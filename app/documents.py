@@ -5,6 +5,7 @@ import base64
 import hashlib
 import os
 import re
+import stat
 import tempfile
 import uuid
 from pathlib import Path
@@ -297,8 +298,12 @@ class EncryptedDocumentStore:
         return resolved
 
     def exists(self, object_key: str) -> bool:
-        """Return whether a server-generated object key already exists."""
-        return self._path(object_key).is_file()
+        """Return whether an object exists, propagating storage I/O failures."""
+        try:
+            mode = self._path(object_key).stat().st_mode
+        except FileNotFoundError:
+            return False
+        return stat.S_ISREG(mode)
 
     def ciphertext_sha256(self, object_key: str) -> str:
         """Hash the stored encrypted bytes without exposing their content."""
@@ -440,25 +445,61 @@ def _document_intent_contract(db, *, contract_id: int, company_id: str):
     return db.execute(statement, (contract_id, company_id)).fetchone()
 
 
+def _document_intent_retry_delay(attempt_count: int) -> int:
+    """Bound transient storage retries with exponential backoff (5s to 5m)."""
+    exponent = min(max(int(attempt_count) - 1, 0), 6)
+    return min(300, 5 * (2 ** exponent))
+
+
 def _release_document_intent_lease(
     *,
     intent_id: str,
     company_id: str,
     actor: dict | None,
     lease_owner: str,
+    retry_delay_seconds: int | None = None,
+    error_code: str | None = None,
 ) -> None:
-    """Release only this request's lease; a newer worker's lease is never cleared."""
+    """Release only this request's lease; optionally defer a transient retry."""
     try:
+        if retry_delay_seconds is not None and not 1 <= int(retry_delay_seconds) <= 3600:
+            raise ValueError("retry_delay_seconds must be between 1 and 3600")
+        if error_code is not None and not re.fullmatch(r"[a-z0-9_.-]{1,64}", error_code):
+            raise ValueError("error_code must be a short non-sensitive machine code")
         with connect() as db:
             authorize_document_write_worker(db, actor, company_id)
-            db.execute(
-                """UPDATE document_write_intents
-                   SET lease_owner=NULL,lease_expires_at=NULL,
-                       updated_at=CURRENT_TIMESTAMP
-                   WHERE id=? AND company_id=? AND lease_owner=?
-                     AND state IN ('PREPARED','OBJECT_WRITTEN')""",
-                (intent_id, company_id, lease_owner),
-            )
+            if retry_delay_seconds is None:
+                db.execute(
+                    """UPDATE document_write_intents
+                       SET lease_owner=NULL,lease_expires_at=NULL,
+                           updated_at=CURRENT_TIMESTAMP,
+                           last_error_code=COALESCE(?,last_error_code)
+                       WHERE id=? AND company_id=? AND lease_owner=?
+                         AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                    (error_code, intent_id, company_id, lease_owner),
+                )
+            elif is_postgres():
+                db.execute(
+                    """UPDATE document_write_intents
+                       SET lease_owner=NULL,lease_expires_at=NULL,
+                           next_attempt_at=CURRENT_TIMESTAMP + (? * INTERVAL '1 second'),
+                           last_error_code=COALESCE(?,last_error_code),
+                           updated_at=CURRENT_TIMESTAMP
+                       WHERE id=? AND company_id=? AND lease_owner=?
+                         AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                    (int(retry_delay_seconds), error_code, intent_id, company_id, lease_owner),
+                )
+            else:
+                db.execute(
+                    """UPDATE document_write_intents
+                       SET lease_owner=NULL,lease_expires_at=NULL,
+                           next_attempt_at=datetime('now', '+' || ? || ' seconds'),
+                           last_error_code=COALESCE(?,last_error_code),
+                           updated_at=CURRENT_TIMESTAMP
+                       WHERE id=? AND company_id=? AND lease_owner=?
+                         AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                    (int(retry_delay_seconds), error_code, intent_id, company_id, lease_owner),
+                )
             db.commit()
     except Exception:
         # Lease expiry remains the safe fallback if immediate release is unavailable.
@@ -486,14 +527,29 @@ def _read_committed_document_after_reconnect(
                     and intent["lease_owner"] == release_lease_owner
                     and intent["state"] in {"PREPARED", "OBJECT_WRITTEN"}
                 ):
-                    db.execute(
-                        """UPDATE document_write_intents
-                           SET lease_owner=NULL,lease_expires_at=NULL,
-                               updated_at=CURRENT_TIMESTAMP
-                           WHERE id=? AND company_id=? AND lease_owner=?
-                             AND state IN ('PREPARED','OBJECT_WRITTEN')""",
-                        (intent_id, company_id, release_lease_owner),
+                    retry_delay = _document_intent_retry_delay(
+                        int(intent.get("attempt_count") or 1)
                     )
+                    if is_postgres():
+                        db.execute(
+                            """UPDATE document_write_intents
+                               SET lease_owner=NULL,lease_expires_at=NULL,
+                                   next_attempt_at=CURRENT_TIMESTAMP + (? * INTERVAL '1 second'),
+                                   updated_at=CURRENT_TIMESTAMP
+                               WHERE id=? AND company_id=? AND lease_owner=?
+                                 AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                            (retry_delay, intent_id, company_id, release_lease_owner),
+                        )
+                    else:
+                        db.execute(
+                            """UPDATE document_write_intents
+                               SET lease_owner=NULL,lease_expires_at=NULL,
+                                   next_attempt_at=datetime('now', '+' || ? || ' seconds'),
+                                   updated_at=CURRENT_TIMESTAMP
+                               WHERE id=? AND company_id=? AND lease_owner=?
+                                 AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                            (retry_delay, intent_id, company_id, release_lease_owner),
+                        )
                     db.commit()
                 return None
             return _document_metadata_for_intent(
@@ -614,14 +670,47 @@ def _reconcile_one_document_write_intent(
         except Exception:
             return {"intent_id": intent_id, "status": "retryable_error"}
 
-    store = EncryptedDocumentStore()
-    if not store.exists(claimed["object_key"]):
+    try:
+        store = EncryptedDocumentStore()
+        object_exists = store.exists(claimed["object_key"])
+    except OSError:
+        _release_document_intent_lease(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            lease_owner=lease_owner,
+            retry_delay_seconds=_document_intent_retry_delay(claimed["attempt_count"]),
+            error_code="reconcile_storage_io_retry",
+        )
+        return {"intent_id": intent_id, "status": "retryable_error"}
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            _release_document_intent_lease(
+                intent_id=intent_id,
+                company_id=company_id,
+                actor=actor,
+                lease_owner=lease_owner,
+                retry_delay_seconds=_document_intent_retry_delay(claimed["attempt_count"]),
+                error_code="reconcile_document_store_unavailable",
+            )
+            return {"intent_id": intent_id, "status": "retryable_error"}
+        _quarantine_document_intent(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            error_code="reconcile_object_path_invalid",
+            expected_lease_owner=lease_owner,
+        )
+        return {"intent_id": intent_id, "status": "quarantined"}
+
+    if not object_exists:
         if claimed["state"] == "PREPARED":
             _release_document_intent_lease(
                 intent_id=intent_id,
                 company_id=company_id,
                 actor=actor,
                 lease_owner=lease_owner,
+                retry_delay_seconds=_document_intent_retry_delay(claimed["attempt_count"]),
             )
             return {"intent_id": intent_id, "status": "awaiting_object"}
         _quarantine_document_intent(
@@ -642,6 +731,16 @@ def _reconcile_one_document_write_intent(
             document_id=claimed["document_id"],
         )
         ciphertext_digest = store.ciphertext_sha256(claimed["object_key"])
+    except OSError:
+        _release_document_intent_lease(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            lease_owner=lease_owner,
+            retry_delay_seconds=_document_intent_retry_delay(claimed["attempt_count"]),
+            error_code="reconcile_storage_io_retry",
+        )
+        return {"intent_id": intent_id, "status": "retryable_error"}
     except HTTPException:
         _quarantine_document_intent(
             intent_id=intent_id,
@@ -1290,10 +1389,23 @@ def reconcile_company_document_write_intents(
     """
     with connect() as db:
         authorize_document_reconciliation(db, actor, company_id)
+        if is_postgres():
+            due_filter = "next_attempt_at <= CURRENT_TIMESTAMP"
+            lease_priority = (
+                "CASE WHEN lease_owner IS NULL OR lease_expires_at IS NULL "
+                "OR lease_expires_at <= CURRENT_TIMESTAMP THEN 0 ELSE 1 END"
+            )
+        else:
+            due_filter = "julianday(next_attempt_at) <= julianday('now')"
+            lease_priority = (
+                "CASE WHEN lease_owner IS NULL OR lease_expires_at IS NULL "
+                "OR julianday(lease_expires_at) <= julianday('now') THEN 0 ELSE 1 END"
+            )
         rows = db.execute(
-            """SELECT id FROM document_write_intents
+            f"""SELECT id FROM document_write_intents
                WHERE company_id=? AND state IN ('PREPARED','OBJECT_WRITTEN')
-               ORDER BY created_at ASC,id ASC
+                 AND {due_filter}
+               ORDER BY {lease_priority},created_at ASC,id ASC
                LIMIT ?""",
             (company_id, limit),
         ).fetchall()
