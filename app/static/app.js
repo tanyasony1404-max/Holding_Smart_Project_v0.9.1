@@ -1727,6 +1727,30 @@ function clearSupplierCreateIdempotencyKey(){
   pendingSupplierCreateFallback=null;
   try{sessionStorage.removeItem(SUPPLIER_CREATE_PENDING_KEY)}catch{}
 }
+const COMMERCIAL_MUTATION_PENDING_PREFIX="holdingSmart.commercialMutation.pending.v1:";
+const commercialMutationPendingFallback={};
+async function commercialMutationIdempotencyKey(scope,fingerprintPayload){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(fingerprintPayload)));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  const storageKey=COMMERCIAL_MUTATION_PENDING_PREFIX+scope;
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=commercialMutationPendingFallback[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"commercial-ui-"+token};
+    commercialMutationPendingFallback[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearCommercialMutationIdempotencyKey(scope){
+  const storageKey=COMMERCIAL_MUTATION_PENDING_PREFIX+scope;
+  delete commercialMutationPendingFallback[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 $("#supplier-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
@@ -2017,12 +2041,21 @@ $("#rfqs-table").addEventListener("click",async e=>{
     toast("استعلام انتخاب شد؛ اکنون تأمین‌کننده دعوت‌شده را انتخاب کنید.");
     return;
   }
+  if(button.disabled)return;
+  button.disabled=true;
+  const scope="rfq-state:"+company+":"+rfqId+":"+action;
+  const fingerprint={company_id:company,rfq_id:rfqId,target:action==="close"?"closed":"cancelled"};
   try{
-    await request(`/api/commercial/rfqs/${rfqId}/${action}?company_id=${encodeURIComponent(company)}`,{method:"POST"});
+    const idempotencyKey=await commercialMutationIdempotencyKey(scope,fingerprint);
+    await request(`/api/commercial/rfqs/${rfqId}/${action}?company_id=${encodeURIComponent(company)}`,{
+      method:"POST",headers:{"Idempotency-Key":idempotencyKey}
+    });
+    clearCommercialMutationIdempotencyKey(scope);
     $("#rfq-result").textContent=action==="close"?"استعلام بسته شد.":"استعلام لغو شد.";
     toast("وضعیت استعلام ثبت شد.");
     await loadRfqs();
   }catch(err){$("#rfq-result").textContent=err.message;toast(err.message)}
+  finally{button.disabled=false}
 });
 $("#rfq-comparison-table").addEventListener("click",e=>{
   const button=e.target.closest("[data-quotation-award]");
@@ -2446,14 +2479,22 @@ $("#receipts-table").addEventListener("click",async e=>{
   const note=qualityRow?.querySelector("[data-quality-note]")?.value||"";
 
   if(!company||!orderId||!receiptId||!itemId||!qualityStatus){toast("شناسه شرکت، سفارش و وضعیت بازرسی را بررسی کنید");return}
+  if(button.disabled)return;
+  button.disabled=true;
+  const scope="receipt-quality:"+company+":"+orderId+":"+receiptId+":"+itemId;
+  const payload={company_id:company,quality_status:qualityStatus,note};
+  const fingerprint={...payload,order_id:orderId,receipt_id:receiptId,receipt_item_id:itemId};
   try{
+    const idempotencyKey=await commercialMutationIdempotencyKey(scope,fingerprint);
     await request(`/api/commercial/purchase-orders/${orderId}/receipts/${receiptId}/items/${itemId}/quality`,{
-      method:"PATCH",body:JSON.stringify({company_id:company,quality_status:qualityStatus,note})
+      method:"PATCH",headers:{"Idempotency-Key":idempotencyKey},body:JSON.stringify(payload)
     });
+    clearCommercialMutationIdempotencyKey(scope);
     toast("نتیجه کنترل کیفیت ثبت شد");
     await loadReceipts();
     await loadWarehouses();
   }catch(err){toast(err.message)}
+  finally{button.disabled=false}
 });
 $("#receipt-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);let items;
@@ -2523,15 +2564,25 @@ async function loadWarehouses(){
 }
 $("#warehouse-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
-  data.is_default=e.currentTarget.elements.is_default.checked;
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
+  data.is_default=form.elements.is_default.checked;
+  const scope="warehouse-create:"+data.company_id+":"+String(data.warehouse_code||"").trim().toUpperCase();
   try{
-    const result=await request("/api/commercial/warehouses",{method:"POST",body:JSON.stringify(data)});
+    const idempotencyKey=await commercialMutationIdempotencyKey(scope,data);
+    const result=await request("/api/commercial/warehouses",{
+      method:"POST",headers:{"Idempotency-Key":idempotencyKey},body:JSON.stringify(data)
+    });
+    clearCommercialMutationIdempotencyKey(scope);
     $("#warehouse-result").textContent="انبار "+result.warehouse_code+" ثبت شد.";
     toast("انبار ثبت شد");
     await loadWarehouses();
     await loadWarehouseOptions();
   }catch(err){$("#warehouse-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#refresh-warehouses").addEventListener("click",loadWarehouses);
 $("#refresh-inventory").addEventListener("click",loadWarehouses);
@@ -2596,7 +2647,10 @@ async function loadStockTransfers(companyOverride){
 }
 $("#stock-transfer-form")?.addEventListener('submit',async e=>{
   e.preventDefault();
-  const form=e.currentTarget,company=String(form.elements.company_id.value||'').trim();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  const company=String(form.elements.company_id.value||'').trim();
   const lines=[...form.querySelectorAll('[data-stock-transfer-line]')].map(line=>({
     stock_item_id:Number(line.querySelector('.transfer-stock-item').value),
     quantity_milli:Number(line.querySelector('.transfer-stock-quantity').value)
@@ -2608,14 +2662,22 @@ $("#stock-transfer-form")?.addEventListener('submit',async e=>{
     source_warehouse_id:Number(form.elements.source_warehouse_id.value),
     destination_warehouse_id:Number(form.elements.destination_warehouse_id.value),
     notes:form.elements.notes.value||'',items:lines};
+  const scope='stock-transfer:'+company+':'+payload.transfer_number;
+  if(submit)submit.disabled=true;
   try{
-    const result=await request('/api/commercial/stock-transfers',{method:'POST',body:JSON.stringify(payload)});
+    const idempotencyKey=await commercialMutationIdempotencyKey(scope,payload);
+    const result=await request('/api/commercial/stock-transfers',{
+      method:'POST',headers:{'Idempotency-Key':idempotencyKey},body:JSON.stringify(payload)
+    });
+    clearCommercialMutationIdempotencyKey(scope);
     $("#stock-transfer-result").textContent='حواله '+result.transfer_number+' قطعی شد؛ '+result.items.length+' قلم ثبت شد.';
     form.elements.transfer_number.value='';form.elements.notes.value='';
     form.querySelectorAll('.transfer-stock-quantity').forEach(input=>input.value='');
     toast('حواله انتقال ثبت شد');
     await loadWarehouses();
+    await loadStockTransfers(company);
   }catch(err){$("#stock-transfer-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#stock-transfer-form [name=company_id]")?.addEventListener('change',e=>loadStockTransferOptions(e.target.value));
 $("#refresh-stock-transfers")?.addEventListener('click',()=>loadStockTransfers());
@@ -2704,16 +2766,18 @@ $("#stock-unit-form").addEventListener('submit',async e=>{
 $("#stock-item-form").addEventListener('submit',async e=>{
   e.preventDefault();
   const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
   const d=formData(form);
+  const payload={...d,base_unit_id:Number(d.base_unit_id),sku:String(d.sku).trim().toUpperCase()};
+  const scope="stock-item-create:"+d.company_id+":"+payload.sku;
   try{
+    const idempotencyKey=await commercialMutationIdempotencyKey(scope,payload);
     await request('/api/commercial/stock-items',{
-      method:'POST',
-      body:JSON.stringify({
-        ...d,
-        base_unit_id:Number(d.base_unit_id),
-        sku:String(d.sku).trim().toUpperCase()
-      })
+      method:'POST',headers:{'Idempotency-Key':idempotencyKey},body:JSON.stringify(payload)
     });
+    clearCommercialMutationIdempotencyKey(scope);
     form.elements.sku.value='';
     form.elements.name.value='';
     form.elements.description.value='';
@@ -2721,20 +2785,48 @@ $("#stock-item-form").addEventListener('submit',async e=>{
     await loadStockCatalog(d.company_id);
     toast('کالا به کاتالوگ افزوده شد');
   }catch(err){toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#stock-item-unit-form").addEventListener('submit',async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
-  try{const result=await request('/api/commercial/stock-items/'+Number(d.stock_item_id)+'/units',{method:'POST',body:JSON.stringify({company_id:d.company_id,unit_id:Number(d.unit_id),to_base_numerator:Number(d.to_base_numerator),to_base_denominator:Number(d.to_base_denominator)})});
-    $("#stock-item-unit-result").textContent='تبدیل '+result.unit_code+' ثبت شد.';await loadPurchaseStockItemUnits();toast('تبدیل واحد ثبت شد');
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const d=formData(form);
+  const stockItemId=Number(d.stock_item_id);
+  const payload={company_id:d.company_id,unit_id:Number(d.unit_id),
+    to_base_numerator:Number(d.to_base_numerator),to_base_denominator:Number(d.to_base_denominator)};
+  const scope="stock-item-unit-create:"+d.company_id+":"+stockItemId+":"+payload.unit_id;
+  try{
+    const idempotencyKey=await commercialMutationIdempotencyKey(scope,{stock_item_id:stockItemId,...payload});
+    const result=await request('/api/commercial/stock-items/'+stockItemId+'/units',{
+      method:'POST',headers:{'Idempotency-Key':idempotencyKey},body:JSON.stringify(payload)
+    });
+    clearCommercialMutationIdempotencyKey(scope);
+    $("#stock-item-unit-result").textContent='تبدیل '+result.unit_code+' ثبت شد.';
+    await loadPurchaseStockItemUnits();toast('تبدیل واحد ثبت شد');
   }catch(err){$("#stock-item-unit-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#refresh-stock-items").addEventListener('click',loadStockCatalog);
 $("#stock-items-table").addEventListener('click',async e=>{
   const button=e.target.closest('[data-toggle-stock-item]');if(!button)return;
   const id=Number(button.dataset.toggleStockItem),active=button.dataset.active==='1';
   const company=( $("#stock-item-form [name=company_id]")?.value || '').trim();
-  if(!id||!company)return;
-  try{await request('/api/commercial/stock-items/'+id,{method:'PATCH',body:JSON.stringify({company_id:company,is_active:!active})});await loadStockCatalog(company);toast(active?'کالا غیرفعال شد':'کالا فعال شد')}catch(err){toast(err.message)}
+  if(!id||!company||button.disabled)return;
+  button.disabled=true;
+  const payload={company_id:company,is_active:!active};
+  const scope="stock-item-update:"+company+":"+id;
+  try{
+    const idempotencyKey=await commercialMutationIdempotencyKey(scope,{stock_item_id:id,...payload});
+    await request('/api/commercial/stock-items/'+id,{
+      method:'PATCH',headers:{'Idempotency-Key':idempotencyKey},body:JSON.stringify(payload)
+    });
+    clearCommercialMutationIdempotencyKey(scope);
+    await loadStockCatalog(company);toast(active?'کالا غیرفعال شد':'کالا فعال شد');
+  }catch(err){toast(err.message)}
+  finally{button.disabled=false}
 });
 $("#stock-item-unit-form [name=stock_item_id]").addEventListener('change',loadStockConversionUnitOptions);
 $("#stock-unit-form [name=company_id]").addEventListener('change',e=>loadStockCatalog(e.target.value));

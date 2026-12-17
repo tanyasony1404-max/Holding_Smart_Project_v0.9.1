@@ -81,3 +81,99 @@ def test_request_conversion_submit_captures_form_before_await():
     )
     _assert_form_is_captured_before_first_await(handler)
     assert 'form.classList.add("hidden")' in handler
+
+
+def test_rfq_close_cancel_buttons_use_persistent_operation_keys():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#rfqs-table").addEventListener',
+        '$("#rfq-comparison-table").addEventListener',
+    )
+    assert "commercialMutationIdempotencyKey(scope,fingerprint)" in handler
+    assert 'headers:{"Idempotency-Key":idempotencyKey}' in handler
+    assert "clearCommercialMutationIdempotencyKey(scope)" in handler
+    assert "finally{button.disabled=false}" in handler
+
+
+def test_receipt_quality_button_uses_item_scoped_persistent_operation_key():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#receipts-table").addEventListener',
+        '$("#receipt-form").addEventListener',
+    )
+    assert 'const scope="receipt-quality:"+company+":"+orderId+":"+receiptId+":"+itemId' in handler
+    assert "commercialMutationIdempotencyKey(scope,fingerprint)" in handler
+    assert 'headers:{"Idempotency-Key":idempotencyKey}' in handler
+    assert "clearCommercialMutationIdempotencyKey(scope)" in handler
+    assert "finally{button.disabled=false}" in handler
+
+
+
+def test_stock_item_create_uses_persistent_idempotency_key_and_disables_submit():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#stock-item-form").addEventListener',
+        '$("#stock-item-unit-form").addEventListener',
+    )
+    assert 'commercialMutationIdempotencyKey(scope,payload)' in handler
+    assert "headers:{'Idempotency-Key':idempotencyKey}" in handler
+    assert "clearCommercialMutationIdempotencyKey(scope)" in handler
+    assert "finally{if(submit)submit.disabled=false}" in handler
+
+
+def test_stock_item_unit_conversion_uses_persistent_idempotency_key():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#stock-item-unit-form").addEventListener',
+        '$("#refresh-stock-items").addEventListener',
+    )
+    assert "commercialMutationIdempotencyKey(scope,{stock_item_id:stockItemId,...payload})" in handler
+    assert "headers:{'Idempotency-Key':idempotencyKey}" in handler
+    assert "clearCommercialMutationIdempotencyKey(scope)" in handler
+    assert "finally{if(submit)submit.disabled=false}" in handler
+
+
+def test_warehouse_create_uses_persistent_idempotency_key():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#warehouse-form").addEventListener',
+        '$("#refresh-warehouses").addEventListener',
+    )
+    assert "commercialMutationIdempotencyKey(scope,data)" in handler
+    assert 'headers:{"Idempotency-Key":idempotencyKey}' in handler
+    assert "clearCommercialMutationIdempotencyKey(scope)" in handler
+    assert "finally{if(submit)submit.disabled=false}" in handler
+
+
+def test_stock_item_toggle_uses_persistent_idempotency_key():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#stock-items-table").addEventListener',
+        '$("#stock-item-unit-form [name=stock_item_id]").addEventListener',
+    )
+    assert "commercialMutationIdempotencyKey(scope,{stock_item_id:id,...payload})" in handler
+    assert "headers:{'Idempotency-Key':idempotencyKey}" in handler
+    assert "clearCommercialMutationIdempotencyKey(scope)" in handler
+    assert "finally{button.disabled=false}" in handler
+
+
+def test_stock_transfer_submit_uses_persistent_idempotency_key():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#stock-transfer-form")?.addEventListener',
+        '$("#stock-transfer-form [name=company_id]')
+    _assert_form_is_captured_before_first_await(handler)
+    assert "const scope='stock-transfer:'+company+':'+payload.transfer_number" in handler
+    assert "commercialMutationIdempotencyKey(scope,payload)" in handler
+    assert "headers:{'Idempotency-Key':idempotencyKey}" in handler
+    assert "clearCommercialMutationIdempotencyKey(scope)" in handler
+    assert "if(submit?.disabled)return" in handler
+    assert "finally{if(submit)submit.disabled=false}" in handler
+    assert handler.index("clearCommercialMutationIdempotencyKey(scope)") < handler.index("form.elements.transfer_number.value=''")

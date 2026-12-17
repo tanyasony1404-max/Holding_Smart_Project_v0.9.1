@@ -760,3 +760,249 @@ def test_document_reconciler_identity_can_only_reconcile_its_assigned_company(
         )
         assert current["state"] == "COMMITTED"
         assert current["ciphertext_sha256"] == ciphertext_digest
+
+
+def test_reconciler_storage_io_failure_releases_lease_and_defers_retry(
+    monkeypatch, tmp_path
+):
+    """Transient filesystem failures must not strand a live lease or hot-loop."""
+    import app.documents as documents_module
+    from datetime import datetime, timezone
+    from app.documents import EncryptedDocumentStore
+
+    configure_document_store(monkeypatch, tmp_path / "reconcile-storage-retry-store")
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        store = EncryptedDocumentStore()
+        store.write(
+            object_key=intent["object_key"],
+            company_id="intent-company",
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=b"%PDF-1.7\\ncontract attachment\\n%%EOF",
+        )
+        real_read = EncryptedDocumentStore.read
+        attempts = 0
+
+        def fail_once(self, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise OSError("temporary encrypted-store read failure")
+            return real_read(self, **kwargs)
+
+        monkeypatch.setattr(EncryptedDocumentStore, "read", fail_once)
+        first = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert first.status_code == 200, first.text
+        assert first.json()["counts"] == {"retryable_error": 1}
+
+        with connect() as db:
+            current = get_document_write_intent(
+                db, intent_id=intent["id"], company_id="intent-company"
+            )
+            assert current["state"] == "PREPARED"
+            assert current["lease_owner"] is None
+            assert current["lease_expires_at"] is None
+            assert current["last_error_code"] == "reconcile_storage_io_retry"
+            next_attempt = datetime.fromisoformat(
+                current["next_attempt_at"].replace("Z", "+00:00")
+            )
+            if next_attempt.tzinfo is None:
+                next_attempt = next_attempt.replace(tzinfo=timezone.utc)
+            assert next_attempt > datetime.now(timezone.utc)
+
+        # A second poll before the backoff deadline must not claim the same row.
+        early = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert early.status_code == 200, early.text
+        assert early.json()["checked"] == 0
+
+        with connect() as db:
+            db.execute(
+                "UPDATE document_write_intents SET next_attempt_at='2000-01-01 00:00:00' WHERE id=?",
+                (intent["id"],),
+            )
+            db.commit()
+
+        final = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        )
+        assert final.status_code == 200, final.text
+        assert final.json()["counts"] == {"committed": 1}
+
+    with connect() as db:
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        metadata_count = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE intent_id=?",
+            (intent["id"],),
+        ).fetchone()["total"]
+        audit_count = db.execute(
+            """SELECT COUNT(*) AS total FROM audit_events
+               WHERE company_id=? AND entity_type='contract_document'
+                 AND entity_id=? AND action='contract.document_reconciled'""",
+            ("intent-company", intent["document_id"]),
+        ).fetchone()["total"]
+        assert current["state"] == "COMMITTED"
+        assert metadata_count == 1
+        assert audit_count == 1
+        assert attempts == 2
+
+
+def test_two_concurrent_reconcilers_cannot_finalize_one_intent_twice(
+    monkeypatch, tmp_path
+):
+    """The second supervisor sees a live lease while the first finishes I/O."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+    from app.documents import EncryptedDocumentStore
+
+    configure_document_store(monkeypatch, tmp_path / "parallel-reconcile-store")
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        store = EncryptedDocumentStore()
+        store.write(
+            object_key=intent["object_key"],
+            company_id="intent-company",
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=b"%PDF-1.7\\ncontract attachment\\n%%EOF",
+        )
+        real_read = EncryptedDocumentStore.read
+        read_started = Event()
+        allow_read_to_finish = Event()
+        call_lock = Lock()
+        read_calls = 0
+
+        def block_first_read(self, **kwargs):
+            nonlocal read_calls
+            with call_lock:
+                read_calls += 1
+                call_number = read_calls
+            if call_number == 1:
+                read_started.set()
+                if not allow_read_to_finish.wait(timeout=15):
+                    raise TimeoutError("test did not release first reconciler")
+            return real_read(self, **kwargs)
+
+        monkeypatch.setattr(EncryptedDocumentStore, "read", block_first_read)
+        url = "/api/companies/intent-company/document-write-intents/reconcile?limit=10"
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            first_future = executor.submit(client.post, url)
+            assert read_started.wait(timeout=10), "first reconciler did not acquire the lease"
+            second = client.post(url)
+            assert second.status_code == 200, second.text
+            assert second.json()["counts"] == {"busy_or_changed": 1}
+            allow_read_to_finish.set()
+            first = first_future.result(timeout=30)
+
+        assert first.status_code == 200, first.text
+        assert first.json()["counts"] == {"committed": 1}
+
+    with connect() as db:
+        current = get_document_write_intent(
+            db, intent_id=intent["id"], company_id="intent-company"
+        )
+        metadata_count = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE intent_id=?",
+            (intent["id"],),
+        ).fetchone()["total"]
+        audit_count = db.execute(
+            """SELECT COUNT(*) AS total FROM audit_events
+               WHERE company_id=? AND entity_type='contract_document'
+                 AND entity_id=? AND action='contract.document_reconciled'""",
+            ("intent-company", intent["document_id"]),
+        ).fetchone()["total"]
+        assert current["state"] == "COMMITTED"
+        assert current["lease_owner"] is None
+        assert metadata_count == 1
+        assert audit_count == 1
+        assert read_calls == 1
+
+
+def test_reconciler_batch_prefers_unleased_due_intents_over_older_busy_leases(
+    monkeypatch, tmp_path
+):
+    """An old live lease must not consume the whole supervisor batch limit."""
+    from app.document_write_intents import claim_document_write_intent
+    from app.documents import EncryptedDocumentStore
+
+    configure_document_store(monkeypatch, tmp_path / "reconcile-batch-priority-store")
+    with TestClient(app) as client:
+        first_contract = _create_contract(client)
+        second_contract_response = client.post(
+            "/api/contracts",
+            json={
+                "company_id": "intent-company",
+                "contract_number": "INTENT-002",
+                "title": "قرارداد دوم آزمون اولویت batch",
+            },
+        )
+        assert second_contract_response.status_code == 201, second_contract_response.text
+
+        older_values = _intent_values(first_contract["id"], key="busy-intent-key-0001")
+        available_values = _intent_values(
+            second_contract_response.json()["id"], key="available-intent-key-001"
+        )
+        available_values["document_id"] = "c" * 32
+        available_values["object_key"] = "cc/" + ("c" * 32) + ".enc"
+        with connect() as db:
+            older = create_or_get_document_write_intent(db, **older_values)
+            available = create_or_get_document_write_intent(db, **available_values)
+            # The first intent is older by insertion order and owns the active lease.
+            claim_document_write_intent(
+                db,
+                intent_id=older["id"],
+                company_id="intent-company",
+                lease_owner="already-running-worker-001",
+                lease_seconds=180,
+            )
+            db.commit()
+
+        store = EncryptedDocumentStore()
+        for item, contract_id in (
+            (older, first_contract["id"]),
+            (available, second_contract_response.json()["id"]),
+        ):
+            store.write(
+                object_key=item["object_key"],
+                company_id="intent-company",
+                contract_id=contract_id,
+                version_number=1,
+                document_id=item["document_id"],
+                plaintext=b"%PDF-1.7\\ncontract attachment\\n%%EOF",
+            )
+
+        response = client.post(
+            "/api/companies/intent-company/document-write-intents/reconcile?limit=1"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["counts"] == {"committed": 1}
+        assert response.json()["results"][0]["intent_id"] == available["id"]
+
+    with connect() as db:
+        old_current = get_document_write_intent(
+            db, intent_id=older["id"], company_id="intent-company"
+        )
+        available_current = get_document_write_intent(
+            db, intent_id=available["id"], company_id="intent-company"
+        )
+        assert old_current["state"] == "PREPARED"
+        assert old_current["lease_owner"] == "already-running-worker-001"
+        assert available_current["state"] == "COMMITTED"

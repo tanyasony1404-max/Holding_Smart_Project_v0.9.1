@@ -221,3 +221,120 @@ def test_retention_apis_are_tenant_scoped(monkeypatch, tmp_path):
         assert _set_policy(client, headers, "tenant-c").status_code == 201
         denied = client.get("/api/companies/tenant-d/document-retention-policy", headers=headers)
         assert denied.status_code == 403
+
+
+def test_retention_policy_and_cleanup_review_writes_are_idempotent(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_KEY", base64.urlsafe_b64encode(
+        b"0123456789abcdef0123456789abcdef").decode("ascii"))
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "encrypted-store"))
+    with TestClient(app) as client:
+        create_user_membership(
+            "retention-idem@example.com", "Retention Idempotency",
+            "Retention-Idempotency-Strong-2026", "tenant-idem", "senior_manager",
+        )
+        headers = _login(
+            client, "retention-idem@example.com", "Retention-Idempotency-Strong-2026"
+        )
+        created = _create_intent(client, headers, "tenant-idem")
+        intent_id = created["intent"]["id"]
+
+        policy_key = "retention-policy-idem-2026-01"
+        policy_headers = {**headers, "Idempotency-Key": policy_key}
+        policy_payload = {
+            "grace_period_days": 1,
+            "reason": "Approved retention grace period",
+        }
+        first_policy = client.post(
+            "/api/companies/tenant-idem/document-retention-policy",
+            headers=policy_headers, json=policy_payload,
+        )
+        replay_policy = client.post(
+            "/api/companies/tenant-idem/document-retention-policy",
+            headers=policy_headers, json=policy_payload,
+        )
+        assert first_policy.status_code == 201, first_policy.text
+        assert replay_policy.status_code == 201, replay_policy.text
+        assert replay_policy.headers.get("idempotency-replayed") == "true"
+        assert replay_policy.json() == first_policy.json()
+        mismatch_policy = client.post(
+            "/api/companies/tenant-idem/document-retention-policy",
+            headers=policy_headers,
+            json={**policy_payload, "grace_period_days": 2},
+        )
+        assert mismatch_policy.status_code == 409, mismatch_policy.text
+
+        open_url = (
+            f"/api/companies/tenant-idem/document-cleanup/intents/{intent_id}/open-review"
+        )
+        open_key = "retention-review-open-idem-2026"
+        open_headers = {**headers, "Idempotency-Key": open_key}
+        open_payload = {"reason": "Review the orphaned encrypted object"}
+        opened = client.post(open_url, headers=open_headers, json=open_payload)
+        assert opened.status_code == 201, opened.text
+        replay_open = client.post(open_url, headers=open_headers, json=open_payload)
+        assert replay_open.status_code == 201, replay_open.text
+        assert replay_open.headers.get("idempotency-replayed") == "true"
+        assert replay_open.json() == opened.json()
+        mismatch_open = client.post(
+            open_url, headers=open_headers,
+            json={"reason": "A changed review reason for same key"},
+        )
+        assert mismatch_open.status_code == 409, mismatch_open.text
+
+        decision_url = (
+            f"/api/companies/tenant-idem/document-cleanup/intents/{intent_id}/decisions"
+        )
+        hold_key = "retention-review-hold-idem-2026"
+        hold_headers = {**headers, "Idempotency-Key": hold_key}
+        hold_payload = {
+            "action": "HOLD_PLACED",
+            "reason": "Preserve pending legal review",
+        }
+        held = client.post(decision_url, headers=hold_headers, json=hold_payload)
+        assert held.status_code == 201, held.text
+        release = client.post(
+            decision_url,
+            headers={**headers, "Idempotency-Key": "retention-review-release-2026"},
+            json={"action": "HOLD_RELEASED", "reason": "Legal review hold was cleared"},
+        )
+        assert release.status_code == 201, release.text
+        replay_hold = client.post(decision_url, headers=hold_headers, json=hold_payload)
+        assert replay_hold.status_code == 201, replay_hold.text
+        assert replay_hold.headers.get("idempotency-replayed") == "true"
+        assert replay_hold.json() == held.json()
+        mismatch_hold = client.post(
+            decision_url, headers=hold_headers,
+            json={"action": "RETAINED", "reason": "Preserve pending legal review"},
+        )
+        assert mismatch_hold.status_code == 409, mismatch_hold.text
+
+        reviews = client.get(
+            "/api/companies/tenant-idem/document-cleanup/reviews", headers=headers
+        )
+        assert reviews.status_code == 200, reviews.text
+        assert reviews.json()["count"] == 1
+        assert reviews.json()["reviews"][0]["action"] == "HOLD_RELEASED"
+
+        with connect() as db:
+            policy_count = db.execute(
+                "SELECT COUNT(*) AS n FROM document_retention_policies WHERE company_id=?",
+                ("tenant-idem",),
+            ).fetchone()["n"]
+            review_count = db.execute(
+                "SELECT COUNT(*) AS n FROM document_cleanup_review_events WHERE company_id=? AND intent_id=?",
+                ("tenant-idem", intent_id),
+            ).fetchone()["n"]
+            policy_audits = db.execute(
+                "SELECT COUNT(*) AS n FROM audit_events WHERE company_id=? AND action=?",
+                ("tenant-idem", "document.retention_policy_created"),
+            ).fetchone()["n"]
+            review_audits = db.execute(
+                "SELECT COUNT(*) AS n FROM audit_events WHERE company_id=? AND action IN (?,?)",
+                ("tenant-idem", "document.cleanup_review_opened",
+                 "document.cleanup_review_decision_recorded"),
+            ).fetchone()["n"]
+        assert policy_count == 1
+        assert review_count == 3  # OPENED, HOLD_PLACED and HOLD_RELEASED only; the late replay adds none.
+        assert policy_audits == 1
+        assert review_audits == 3

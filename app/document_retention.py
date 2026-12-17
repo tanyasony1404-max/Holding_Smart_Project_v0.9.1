@@ -11,13 +11,15 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from .audit import write_audit
 from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
 from .documents import EncryptedDocumentStore
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api/companies/{company_id}", tags=["document-retention"])
 
@@ -47,6 +49,18 @@ class CleanupReviewOpenInput(BaseModel):
         return value
 
 
+class RetentionPolicyIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    grace_period_days: int = Field(ge=1, le=36500)
+    reason: str = Field(min_length=10, max_length=500)
+
+
+class CleanupReviewOpenIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    intent_id: str = Field(min_length=1, max_length=80)
+    reason: str = Field(min_length=10, max_length=500)
+
+
 class CleanupReviewDecisionInput(BaseModel):
     action: Literal["HOLD_PLACED", "HOLD_RELEASED", "RETAINED"]
     reason: str = Field(min_length=10, max_length=500)
@@ -58,6 +72,13 @@ class CleanupReviewDecisionInput(BaseModel):
         if len(value) < 10:
             raise ValueError("reason must contain at least 10 non-space characters")
         return value
+
+
+class CleanupReviewDecisionIdempotency(BaseModel):
+    company_id: str = Field(min_length=1, max_length=80)
+    intent_id: str = Field(min_length=1, max_length=80)
+    action: Literal["HOLD_PLACED", "HOLD_RELEASED", "RETAINED"]
+    reason: str = Field(min_length=10, max_length=500)
 
 
 def initialize_document_retention() -> None:
@@ -279,13 +300,30 @@ def set_document_retention_policy(
     company_id: str,
     payload: RetentionPolicyInput,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
-    policy_id = uuid.uuid4().hex
     now = _now()
+    policy_id = uuid.uuid4().hex
     with connect() as db:
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "senior_manager")
+        operation = "documents.retention_policy.create"
+        fingerprint = RetentionPolicyIdempotency(
+            company_id=company_id, grace_period_days=payload.grace_period_days,
+            reason=payload.reason,
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         db.execute(
             """INSERT INTO document_retention_policies(
                    id,company_id,grace_period_days,reason,created_by,created_at
@@ -299,10 +337,17 @@ def set_document_retention_policy(
             action="document.retention_policy_created",
             details={"grace_period_days": payload.grace_period_days},
         )
-        db.commit()
-    return {"id": policy_id, "company_id": company_id,
+        result = {
+            "id": policy_id, "company_id": company_id,
             "grace_period_days": payload.grace_period_days,
-            "created_at": now.isoformat(), "history_is_append_only": True}
+            "created_at": now.isoformat(), "history_is_append_only": True,
+        }
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        db.commit()
+    return result
 
 
 @router.get("/document-cleanup/candidates")
@@ -341,6 +386,9 @@ def open_document_cleanup_review(
     intent_id: str,
     payload: CleanupReviewOpenInput,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     now = _now()
     event_id = uuid.uuid4().hex
@@ -357,6 +405,19 @@ def open_document_cleanup_review(
         ).fetchone()
         if raw is None:
             raise HTTPException(404, "عملیات سند در شرکت موردنظر یافت نشد")
+        operation = "documents.cleanup_review.open"
+        fingerprint = CleanupReviewOpenIdempotency(
+            company_id=company_id, intent_id=intent_id, reason=payload.reason,
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         intent = dict(raw)
         if intent["state"] != "CLEANUP_PENDING":
             raise HTTPException(409, "فقط عملیات CLEANUP_PENDING قابل بررسی است")
@@ -387,10 +448,17 @@ def open_document_cleanup_review(
             version_number=int(intent["version_number"]),
             details={"intent_id": intent_id, "status": "OPENED"},
         )
-        db.commit()
-    return {"id": event_id, "company_id": company_id, "intent_id": intent_id,
+        result = {
+            "id": event_id, "company_id": company_id, "intent_id": intent_id,
             "action": "OPENED", "created_at": now.isoformat(),
-            "deletion_supported": False, "automatic_deletion": False}
+            "deletion_supported": False, "automatic_deletion": False,
+        }
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        db.commit()
+    return result
 
 
 @router.get("/document-cleanup/reviews")
@@ -424,6 +492,9 @@ def decide_document_cleanup_review(
     intent_id: str,
     payload: CleanupReviewDecisionInput,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     now = _now()
     event_id = uuid.uuid4().hex
@@ -438,6 +509,20 @@ def decide_document_cleanup_review(
         ).fetchone()
         if intent is None:
             raise HTTPException(404, "عملیات سند در شرکت موردنظر یافت نشد")
+        operation = "documents.cleanup_review.decision"
+        fingerprint = CleanupReviewDecisionIdempotency(
+            company_id=company_id, intent_id=intent_id,
+            action=payload.action, reason=payload.reason,
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if intent["state"] != "CLEANUP_PENDING":
             raise HTTPException(409, "وضعیت عملیات سند دیگر CLEANUP_PENDING نیست")
         latest = _latest_review(db, company_id, intent_id)
@@ -466,7 +551,14 @@ def decide_document_cleanup_review(
             details={"intent_id": intent_id, "decision": payload.action,
                      "previous_decision": current_action},
         )
-        db.commit()
-    return {"id": event_id, "company_id": company_id, "intent_id": intent_id,
+        result = {
+            "id": event_id, "company_id": company_id, "intent_id": intent_id,
             "action": payload.action, "created_at": now.isoformat(),
-            "object_deleted": False, "automatic_deletion": False}
+            "object_deleted": False, "automatic_deletion": False,
+        }
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=201, body=result,
+        )
+        db.commit()
+    return result
