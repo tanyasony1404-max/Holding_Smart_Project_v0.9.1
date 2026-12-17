@@ -72,8 +72,28 @@ jobs:
       - name: Build source handover archive
         run: |
           git archive --format=zip --output=holding-smart-source.zip HEAD
-          python -c "import zipfile; z=zipfile.ZipFile('holding-smart-source.zip','a',zipfile.ZIP_DEFLATED); z.write('MANIFEST.sha256'); z.close()"
-          python -c "import zipfile; z=zipfile.ZipFile('holding-smart-source.zip'); assert 'MANIFEST.sha256' in z.namelist(); assert 'README.md' in z.namelist(); print('Source archive entries:', len(z.namelist()))"
+          # Replace the archive's tracked manifest with the freshly generated one.
+          # Appending blindly creates duplicate MANIFEST.sha256 ZIP entries.
+          python - <<'PY'
+          import os
+          import zipfile
+
+          archive_path = "holding-smart-source.zip"
+          temporary_path = archive_path + ".tmp"
+          with zipfile.ZipFile(archive_path, "r") as source:
+              with zipfile.ZipFile(temporary_path, "w", zipfile.ZIP_DEFLATED) as rebuilt:
+                  for entry in source.infolist():
+                      if entry.filename == "MANIFEST.sha256":
+                          continue
+                      rebuilt.writestr(entry, source.read(entry.filename))
+                  rebuilt.write("MANIFEST.sha256")
+          os.replace(temporary_path, archive_path)
+          with zipfile.ZipFile(archive_path, "r") as archive:
+              names = archive.namelist()
+              assert names.count("MANIFEST.sha256") == 1
+              assert names.count("README.md") == 1
+              print("Source archive entries:", len(names))
+          PY
           python - <<'PY'
           import tempfile
           import zipfile
