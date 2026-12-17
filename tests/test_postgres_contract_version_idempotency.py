@@ -1006,7 +1006,7 @@ def test_postgres_contract_submission_and_stage_approvals_are_ordered_and_idempo
 
         # Verify the audit/approval write count and actor identities with an admin
         # connection, which bypasses tenant RLS but still executes immutability triggers.
-        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row) as admin:
             approval_rows = admin.execute(
                 """SELECT stage,decision,approver_id
                    FROM public.contract_approvals
