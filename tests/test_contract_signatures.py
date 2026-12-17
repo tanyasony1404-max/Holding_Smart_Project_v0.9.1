@@ -783,3 +783,194 @@ def test_signature_evidence_registration_is_version_pinned_and_idempotent(monkey
         assert signature_count == 1
         assert idempotency_count == 1
         assert audit_count == 1
+
+
+def test_new_version_invalidates_previous_signature_review_and_archive_eligibility(
+    monkeypatch, tmp_path
+):
+    """A v1 approval/signature must never satisfy the archive gate for v2."""
+    configure_document_store(monkeypatch, tmp_path / "version-pinned-encrypted-store")
+    company = "signature-version-pinning-company"
+
+    reviewer_email = "signature-version-pinning-reviewer@example.com"
+    reviewer_password = "Signature-Version-Pinning-Reviewer-2026!"
+    with TestClient(app) as client:
+        create_user_membership(
+            reviewer_email,
+            "Signature Version Reviewer",
+            reviewer_password,
+            company,
+            "manager",
+        )
+        contract = create_approved_contract(client, company, "SIG-VERSION-PIN-001")
+        contract_id = contract["id"]
+        readiness_url = (
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        )
+
+        # Complete the first version's signed-copy and independent-review gates.
+        v1_document = upload_signed_copy(client, contract_id, company)
+        v1_signature = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
+            "&expected_current_version=1",
+            headers={"Idempotency-Key": "signature-v1-record-key-0001"},
+            json=signature_payload(v1_document["id"]),
+        )
+        assert v1_signature.status_code == 201, v1_signature.text
+
+        reviewer_login = client.post(
+            "/api/auth/login",
+            json={"email": reviewer_email, "password": reviewer_password},
+        )
+        assert reviewer_login.status_code == 200, reviewer_login.text
+        reviewer_headers = {
+            "Authorization": "Bearer " + reviewer_login.json()["access_token"]
+        }
+        v1_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{v1_signature.json()['id']}"
+            f"/review?company_id={company}",
+            headers=reviewer_headers,
+            json={
+                "decision": "accepted",
+                "review_note": "مدرک نسخه اول با نسخه تأییدشده تطبیق داده شد",
+            },
+        )
+        assert v1_review.status_code == 200, v1_review.text
+        assert v1_review.json()["review_status"] == "accepted"
+        v1_readiness = client.get(readiness_url)
+        assert v1_readiness.status_code == 200, v1_readiness.text
+        assert v1_readiness.json()["ready"] is True
+        assert v1_readiness.json()["current_version"] == 1
+        assert v1_readiness.json()["accepted_count"] == 1
+
+        # A content revision must reset approval and pin the next archive check
+        # to v2. The v1 evidence and review remain immutable historical records.
+        v2 = client.post(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            headers={"Idempotency-Key": "signature-v2-create-key-0001"},
+            json={
+                "title": "نسخه دوم قرارداد پس از اصلاح تعهدات",
+                "body": "متن نسخه دوم؛ اصلاح تعهدات و مدت قرارداد",
+                "created_by": "untrusted-dashboard-value",
+            },
+        )
+        assert v2.status_code == 201, v2.text
+        assert v2.json()["version_number"] == 2
+
+        changed = client.get(readiness_url)
+        assert changed.status_code == 200, changed.text
+        changed_body = changed.json()
+        blockers = {item["code"] for item in changed_body["blockers"]}
+        assert changed_body["ready"] is False
+        assert changed_body["current_version"] == 2
+        assert changed_body["approved_version"] is None
+        assert changed_body["signature_count"] == 0
+        assert changed_body["accepted_count"] == 0
+        assert {
+            "contract_not_approved",
+            "approved_version_not_current",
+            "signature_evidence_missing",
+        } <= blockers
+
+        history = client.get(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
+        )
+        assert history.status_code == 200, history.text
+        old_rows = [row for row in history.json() if row["id"] == v1_signature.json()["id"]]
+        assert len(old_rows) == 1
+        assert old_rows[0]["version_number"] == 1
+        assert old_rows[0]["current_version_number"] == 2
+        assert old_rows[0]["review_status"] == "accepted"
+
+        # No old-version evidence can authorize archival while v2 is a draft.
+        early_archive = client.post(
+            f"/api/contracts/{contract_id}/transition?target=archived"
+            f"&company_id={company}&expected_current_version=2",
+            headers={"Idempotency-Key": "signature-v2-archive-key-0001"},
+        )
+        assert early_archive.status_code == 409, early_archive.text
+
+        # Re-approve v2 with its own ordered approval cycle.
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}&version_number=2"
+        )
+        assert submitted.status_code == 200, submitted.text
+        for stage in ("legal", "finance", "executive"):
+            decision = client.post(
+                f"/api/contracts/{contract_id}/approvals?company_id={company}&version_number=2",
+                json={
+                    "stage": stage,
+                    "approver_id": f"{stage}-version-two-reviewer",
+                    "decision": "approved",
+                    "comment": "نسخه دوم بررسی شد",
+                },
+            )
+            assert decision.status_code == 200, decision.text
+        approved = client.get(f"/api/contracts?company_id={company}")
+        assert approved.status_code == 200, approved.text
+        current = next(row for row in approved.json() if row["id"] == contract_id)
+        assert current["status"] == "approved"
+        assert current["current_version"] == 2
+        assert current["approved_version"] == 2
+
+        # Retrying a new review against v1 must fail; it is not a review of v2.
+        stale_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{v1_signature.json()['id']}"
+            f"/review?company_id={company}",
+            headers={**reviewer_headers, "Idempotency-Key": "signature-v1-stale-review-0001"},
+            json={
+                "decision": "accepted",
+                "review_note": "تلاش برای استفاده مجدد از بررسی نسخه قدیمی",
+            },
+        )
+        assert stale_review.status_code == 409, stale_review.text
+
+        # A v1 signed-copy document cannot be registered as v2 evidence.
+        stale_document = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
+            "&expected_current_version=2",
+            headers={"Idempotency-Key": "signature-v2-stale-doc-key-0001"},
+            json=signature_payload(v1_document["id"]),
+        )
+        assert stale_document.status_code == 404, stale_document.text
+
+        # Only a document uploaded against v2 can satisfy the new evidence gate.
+        v2_document = upload_signed_copy(client, contract_id, company)
+        v2_payload = signature_payload(v2_document["id"])
+        v2_payload["signer_name"] = "نماینده مجاز نسخه دوم"
+        v2_signature = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
+            "&expected_current_version=2",
+            headers={"Idempotency-Key": "signature-v2-record-key-0001"},
+            json=v2_payload,
+        )
+        assert v2_signature.status_code == 201, v2_signature.text
+        v2_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{v2_signature.json()['id']}"
+            f"/review?company_id={company}",
+            headers=reviewer_headers,
+            json={
+                "decision": "accepted",
+                "review_note": "مدرک نسخه دوم با نسخه تأییدشده تطبیق داده شد",
+            },
+        )
+        assert v2_review.status_code == 200, v2_review.text
+
+        final_readiness = client.get(readiness_url)
+        assert final_readiness.status_code == 200, final_readiness.text
+        assert final_readiness.json()["ready"] is True
+        assert final_readiness.json()["current_version"] == 2
+        assert final_readiness.json()["approved_version"] == 2
+        assert final_readiness.json()["signature_count"] == 1
+        assert final_readiness.json()["accepted_count"] == 1
+        assert final_readiness.json()["blockers"] == []
+
+        archived = client.post(
+            f"/api/contracts/{contract_id}/transition?target=archived"
+            f"&company_id={company}&expected_current_version=2",
+            headers={"Idempotency-Key": "signature-v2-archive-key-0002"},
+        )
+        assert archived.status_code == 200, archived.text
+        assert archived.json()["archive_status"] == "archived"
+        assert archived.json()["current_version"] == 2
+        assert archived.json()["approved_version"] == 2
