@@ -8,6 +8,7 @@ import os
 import uuid
 
 import psycopg
+from psycopg.rows import dict_row
 
 import pytest
 from fastapi.testclient import TestClient
@@ -173,10 +174,12 @@ def test_postgres_reconciler_storage_io_failure_sets_backoff_and_recovers(
         assert first.status_code == 200, first.text
         assert first.json()["counts"] == {"retryable_error": 1}
 
-        with connect() as db:
-            current = db.execute(
+        with psycopg.connect(
+            os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row
+        ) as admin:
+            current = admin.execute(
                 """SELECT state,lease_owner,next_attempt_at,last_error_code
-                   FROM document_write_intents WHERE id=? AND company_id=?""",
+                   FROM public.document_write_intents WHERE id=%s AND company_id=%s""",
                 (intent["id"], company),
             ).fetchone()
             assert current["state"] == "PREPARED"
@@ -189,12 +192,11 @@ def test_postgres_reconciler_storage_io_failure_sets_backoff_and_recovers(
         assert early.status_code == 200, early.text
         assert early.json()["checked"] == 0
 
-        with connect() as db:
-            db.execute(
-                "UPDATE document_write_intents SET next_attempt_at=CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id=? AND company_id=?",
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            admin.execute(
+                "UPDATE public.document_write_intents SET next_attempt_at=CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id=%s AND company_id=%s",
                 (intent["id"], company),
             )
-            db.commit()
         final = client.post(url, headers=headers)
         assert final.status_code == 200, final.text
         assert final.json()["counts"] == {"committed": 1}
