@@ -177,9 +177,14 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             browser_failed_api_responses: list[tuple[int, str, str]] = []
 
             def record_console_error(message) -> None:
-                if message.type == "error":
-                    browser_console_errors.append(message.text)
-                    browser_console_error_history.append(message.text)
+                if message.type != "error":
+                    return
+                # Token-less startup API 401s are classified by record_api_response;
+                # Playwright also mirrors them as resource-load console errors.
+                if "status of 401 (Unauthorized)" in message.text:
+                    return
+                browser_console_errors.append(message.text)
+                browser_console_error_history.append(message.text)
 
             def record_page_error(error) -> None:
                 message = str(error)
