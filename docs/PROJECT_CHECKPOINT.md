@@ -1,3 +1,21 @@
+# وضعیت به‌روز checkpoint — Candidate 116 (2026-12-17)
+
+## آخرین وضعیت تأییدشده
+
+- مبنای سورس: Candidate 115، commit 3f08e5b1c41abb70b6b085063e698c0065b2e36c و CI run #1204.
+- نقص اصلاح‌شده: پس از ایجاد نسخه جدید قرارداد، دفتر اسناد، سوابق امضا و پنل آمادگی بایگانی تازه نمی‌شدند و ممکن بود وضعیت نسخه قبلی را نشان دهند؛ گیت سرور و دیتابیس از بایگانی نادرست جلوگیری می‌کردند.
+- پیاده‌سازی Candidate 116: همگام‌سازی شناسه شرکت/قرارداد در فرم‌های گردش، اسناد و امضا و refresh یکپارچه قراردادها، نسخه‌ها، اسناد، شواهد امضا و archive readiness.
+- آزمون‌های افزوده: SQLite/API، Node UI و PostgreSQL 16 برای چرخه نسخه ۱ و ۲ و رد مدرک/بررسی نسخه قدیمی.
+- آزمون‌های محلی هدفمند: ۷۲ موفق؛ compileall و دو بررسی نحوی JavaScript موفق. PostgreSQL در محیط محلی به‌دلیل نبود psycopg اجرا نشد؛ suite گسترده محلی هم به‌عنوان pass ثبت نشده است.
+- GitHub: شاخه feature/candidate-116-version-pinned-signature-archive-2026-12-17، head 84b5da1142730c5717222a2f1741788d8b7e7714، Draft PR #129 با base روی Candidate 115.
+- CI تأییدشده: run #1212 با چهار job موفق؛ Linux و Windows هرکدام ۲۷۰ passed، ۵۵ skipped و ۱ warning؛ Chromium دو سناریوی موفق؛ PostgreSQL 16 integration موفق. Docker image build، Docker Compose PostgreSQL smoke، build و external smoke بسته Windows نیز موفق.
+- یکپارچگی: manifest با ۱۸۰ فایل تأیید شد؛ Source ZIP با ۱۹۳ ورودی، و پس از استخراج manifest دوباره تأیید شد.
+- هشدارهای باقی‌مانده: Starlette/httpx deprecation، Node.js punycode/url.parse و Node 20 action deprecation، و PyInstaller hidden import psycopg_binary._uuid؛ build و smoke ویندوز با وجود هشدار موفق بودند.
+- Artifactهای نهایی Source bundle، Source manifest و Windows portable با run #1212 در Dropbox ذخیره و اندازه‌ها تأیید شدند.
+- مرز انتشار: PR #129 هنوز Draft و unmerged است. بررسی کد، ارزیابی امنیت مستقل، UAT، تست بار/دوام ۵۰۰+ کاربر و ۲۰+ شرکت، backup/restore/DR و آمادگی عملیات همچنان باز هستند؛ Go-Live مجاز نیست.
+
+---
+
 # Holding Smart Project v0.9.1 — وضعیت مرجع پروژه
 
 تاریخ بازبینی جاری: 2026-12-10

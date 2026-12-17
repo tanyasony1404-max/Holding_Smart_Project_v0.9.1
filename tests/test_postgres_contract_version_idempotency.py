@@ -1033,3 +1033,301 @@ def test_postgres_contract_submission_and_stage_approvals_are_ordered_and_idempo
                        WHERE contract_id=%s AND version_number=%s AND stage='legal'""",
                     (contract_id, version_number),
                 )
+
+
+def test_postgres_new_version_invalidates_prior_signature_review_and_archive_gate(monkeypatch):
+    """A prior approved/signature version cannot satisfy the PostgreSQL archive gate."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-signature-version-pin-" + suffix
+    password = "Signature-Version-Pinning-" + suffix + "-Aa!"
+    accounts = {
+        "author": (f"version-author-{suffix}@example.com", "manager"),
+        "legal": (f"version-legal-{suffix}@example.com", "manager"),
+        "finance": (f"version-finance-{suffix}@example.com", "manager"),
+        "executive": (f"version-executive-{suffix}@example.com", "senior_manager"),
+        "reviewer": (f"version-reviewer-{suffix}@example.com", "manager"),
+    }
+    for role, (email, membership_role) in accounts.items():
+        create_user_membership(
+            email, f"Version Pinning {role.title()}", password, company, membership_role
+        )
+
+    with TestClient(app) as client:
+        headers = {
+            role: _login(client, email, password)
+            for role, (email, _membership_role) in accounts.items()
+        }
+        contract = client.post(
+            "/api/contracts",
+            headers=headers["author"],
+            json={
+                "company_id": company,
+                "contract_number": "PG-SIG-VERSION-" + suffix,
+                "title": "قرارداد آزمون پین نسخه شواهد امضا",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        readiness_url = (
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        )
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}&version_number=1",
+            headers=headers["author"],
+        )
+        assert submitted.status_code == 200, submitted.text
+        for stage in ("legal", "finance", "executive"):
+            approval = client.post(
+                f"/api/contracts/{contract_id}/approvals?company_id={company}&version_number=1",
+                headers=headers[stage],
+                json={
+                    "stage": stage,
+                    "approver_id": "untrusted-client-value",
+                    "decision": "approved",
+                    "comment": "بررسی نسخه اول",
+                },
+            )
+            assert approval.status_code == 200, approval.text
+
+        v1_document = client.post(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=headers["author"],
+            files={
+                "file": (
+                    "signed-v1.pdf",
+                    b"%PDF-1.7\nPostgreSQL signature evidence v1\n",
+                    "application/pdf",
+                )
+            },
+        )
+        assert v1_document.status_code == 201, v1_document.text
+        v1_signature = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
+            "&expected_current_version=1",
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-signature-v1-record-" + suffix,
+            },
+            json={
+                "signer_name": "نماینده نسخه اول",
+                "signer_capacity": "نماینده مجاز",
+                "authority_reference": "مصوبه نسخه اول",
+                "signing_method": "manual",
+                "signed_at": "2026-12-17T12:00:00+03:30",
+                "evidence_document_id": v1_document.json()["id"],
+            },
+        )
+        assert v1_signature.status_code == 201, v1_signature.text
+        v1_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{v1_signature.json()['id']}"
+            f"/review?company_id={company}",
+            headers={
+                **headers["reviewer"],
+                "Idempotency-Key": "pg-signature-v1-review-" + suffix,
+            },
+            json={
+                "decision": "accepted",
+                "review_note": "مدرک نسخه اول مستقل بررسی شد",
+            },
+        )
+        assert v1_review.status_code == 200, v1_review.text
+        assert v1_review.json()["review_status"] == "accepted"
+        ready_v1 = client.get(readiness_url, headers=headers["author"])
+        assert ready_v1.status_code == 200, ready_v1.text
+        assert ready_v1.json()["ready"] is True
+        assert ready_v1.json()["accepted_count"] == 1
+
+        # Create a new immutable version; prior approval/signature records remain
+        # history only and must not satisfy the current-version archive gate.
+        v2 = client.post(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-contract-v2-create-" + suffix,
+            },
+            json={
+                "title": "نسخه دوم قرارداد",
+                "body": "متن نسخه دوم قرارداد با اصلاح شرایط",
+                "created_by": "untrusted-client-value",
+            },
+        )
+        assert v2.status_code == 201, v2.text
+        assert v2.json()["version_number"] == 2
+
+        readiness_v2_draft = client.get(readiness_url, headers=headers["author"])
+        assert readiness_v2_draft.status_code == 200, readiness_v2_draft.text
+        blockers = {item["code"] for item in readiness_v2_draft.json()["blockers"]}
+        assert readiness_v2_draft.json()["ready"] is False
+        assert readiness_v2_draft.json()["current_version"] == 2
+        assert readiness_v2_draft.json()["approved_version"] is None
+        assert readiness_v2_draft.json()["signature_count"] == 0
+        assert {
+            "contract_not_approved",
+            "approved_version_not_current",
+            "signature_evidence_missing",
+        } <= blockers
+
+        signature_history = client.get(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            headers=headers["author"],
+        )
+        assert signature_history.status_code == 200, signature_history.text
+        historical = next(
+            row for row in signature_history.json()
+            if row["id"] == v1_signature.json()["id"]
+        )
+        assert historical["version_number"] == 1
+        assert historical["current_version_number"] == 2
+        assert historical["review_status"] == "accepted"
+
+        with pytest.raises(
+            psycopg.errors.CheckViolation,
+            match="contract archive requires the currently approved contract version",
+        ):
+            with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+                admin.execute(
+                    "UPDATE public.contracts SET archive_status='archived' "
+                    "WHERE company_id=%s AND id=%s",
+                    (company, contract_id),
+                )
+
+        early_archive = client.post(
+            f"/api/contracts/{contract_id}/transition?target=archived"
+            f"&company_id={company}&expected_current_version=2",
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-contract-v2-early-archive-" + suffix,
+            },
+        )
+        assert early_archive.status_code == 409, early_archive.text
+
+        submitted_v2 = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}&version_number=2",
+            headers=headers["author"],
+        )
+        assert submitted_v2.status_code == 200, submitted_v2.text
+        for stage in ("legal", "finance", "executive"):
+            approval = client.post(
+                f"/api/contracts/{contract_id}/approvals?company_id={company}&version_number=2",
+                headers=headers[stage],
+                json={
+                    "stage": stage,
+                    "approver_id": "untrusted-client-value",
+                    "decision": "approved",
+                    "comment": "بررسی نسخه دوم",
+                },
+            )
+            assert approval.status_code == 200, approval.text
+
+        stale_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{v1_signature.json()['id']}"
+            f"/review?company_id={company}",
+            headers={
+                **headers["reviewer"],
+                "Idempotency-Key": "pg-signature-v1-stale-review-" + suffix,
+            },
+            json={
+                "decision": "accepted",
+                "review_note": "تلاش برای استفاده مجدد از مدرک نسخه اول",
+            },
+        )
+        assert stale_review.status_code == 409, stale_review.text
+
+        stale_document = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
+            "&expected_current_version=2",
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-signature-v2-stale-doc-" + suffix,
+            },
+            json={
+                "signer_name": "نماینده نسخه دوم",
+                "signer_capacity": "نماینده مجاز",
+                "authority_reference": "مصوبه نسخه دوم",
+                "signing_method": "manual",
+                "signed_at": "2026-12-17T12:30:00+03:30",
+                "evidence_document_id": v1_document.json()["id"],
+            },
+        )
+        assert stale_document.status_code == 404, stale_document.text
+
+        v2_document = client.post(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=headers["author"],
+            files={
+                "file": (
+                    "signed-v2.pdf",
+                    b"%PDF-1.7\nPostgreSQL signature evidence v2\n",
+                    "application/pdf",
+                )
+            },
+        )
+        assert v2_document.status_code == 201, v2_document.text
+        v2_signature = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}"
+            "&expected_current_version=2",
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-signature-v2-record-" + suffix,
+            },
+            json={
+                "signer_name": "نماینده نسخه دوم",
+                "signer_capacity": "نماینده مجاز",
+                "authority_reference": "مصوبه نسخه دوم",
+                "signing_method": "manual",
+                "signed_at": "2026-12-17T12:30:00+03:30",
+                "evidence_document_id": v2_document.json()["id"],
+            },
+        )
+        assert v2_signature.status_code == 201, v2_signature.text
+        v2_review = client.post(
+            f"/api/contracts/{contract_id}/signatures/{v2_signature.json()['id']}"
+            f"/review?company_id={company}",
+            headers={
+                **headers["reviewer"],
+                "Idempotency-Key": "pg-signature-v2-review-" + suffix,
+            },
+            json={
+                "decision": "accepted",
+                "review_note": "مدرک نسخه دوم مستقل بررسی شد",
+            },
+        )
+        assert v2_review.status_code == 200, v2_review.text
+
+        readiness_final = client.get(readiness_url, headers=headers["author"])
+        assert readiness_final.status_code == 200, readiness_final.text
+        assert readiness_final.json()["ready"] is True
+        assert readiness_final.json()["current_version"] == 2
+        assert readiness_final.json()["approved_version"] == 2
+        assert readiness_final.json()["signature_count"] == 1
+        assert readiness_final.json()["accepted_count"] == 1
+        assert readiness_final.json()["blockers"] == []
+
+        archived = client.post(
+            f"/api/contracts/{contract_id}/transition?target=archived"
+            f"&company_id={company}&expected_current_version=2",
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-contract-v2-archive-" + suffix,
+            },
+        )
+        assert archived.status_code == 200, archived.text
+        assert archived.json()["archive_status"] == "archived"
+        assert archived.json()["current_version"] == 2
+        assert archived.json()["approved_version"] == 2
+
+        with psycopg.connect(
+            os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row
+        ) as admin:
+            historical_rows = admin.execute(
+                """SELECT s.version_number,r.decision
+                   FROM public.contract_signatures s
+                   JOIN public.contract_signature_reviews r ON r.signature_id=s.id
+                   WHERE s.company_id=%s AND s.contract_id=%s
+                   ORDER BY s.version_number""",
+                (company, contract_id),
+            ).fetchall()
+        assert [row["version_number"] for row in historical_rows] == [1, 2]
+        assert [row["decision"] for row in historical_rows] == ["accepted", "accepted"]

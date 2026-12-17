@@ -1108,11 +1108,23 @@ $("#contract-version-form").addEventListener("submit",async e=>{
       body:JSON.stringify(payload)
     });
     clearContractVersionIdempotencyKey();
-    $("#contract-workflow-form [name=contract_id]").value=String(contractId);
+    const contractIdValue=String(contractId);
+    $("#contract-workflow-form [name=contract_id]").value=contractIdValue;
+    $("#contract-document-form [name=company_id]").value=data.company_id;
+    $("#contract-document-form [name=contract_id]").value=contractIdValue;
+    $("#contract-signature-form [name=company_id]").value=data.company_id;
+    $("#contract-signature-form [name=contract_id]").value=contractIdValue;
     $("#contract-workflow-result").textContent=`نسخه ${version.version_number} ثبت شد؛ تأییدهای قبلی باطل شدند. اکنون نسخه جدید را برای بررسی ارسال کنید.`;
     toast("نسخه جدید قرارداد ثبت شد.");
-    await loadContracts();
-    await loadContractVersions();
+    // A new version invalidates the old approval and signature gate. Refresh all
+    // related panels together so an old ready-to-archive state cannot remain visible.
+    await Promise.all([
+      loadContracts(),
+      loadContractVersions(),
+      loadContractDocuments(),
+      loadContractSignatures(),
+      loadContractArchiveReadiness()
+    ]);
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
   finally{if(submit)submit.disabled=false}
 });
