@@ -150,14 +150,29 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
             page.set_default_timeout(20_000)
             browser_errors: list[str] = []
+            browser_error_history: list[str] = []
+            browser_failed_api_responses: list[tuple[int, str, str]] = []
             stock_unit_responses: list[tuple[int, str]] = []
             inventory_responses = []
+
+            def record_console_error(message) -> None:
+                if message.type == "error":
+                    browser_errors.append(message.text)
+                    browser_error_history.append(message.text)
+
+            def record_page_error(error) -> None:
+                message = str(error)
+                browser_errors.append(message)
+                browser_error_history.append(message)
+
+            page.on("console", record_console_error)
+            page.on("pageerror", record_page_error)
             page.on(
-                "console",
-                lambda message: browser_errors.append(message.text)
-                if message.type == "error" else None,
+                "response",
+                lambda response: browser_failed_api_responses.append(
+                    (response.status, response.request.method, response.url)
+                ) if "/api/" in response.url and response.status >= 400 else None,
             )
-            page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.on(
                 "response",
                 lambda response: stock_unit_responses.append(
@@ -639,6 +654,14 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             expect(returned_inventory).to_be_visible()
             expect(returned_inventory.locator("td").nth(9)).to_have_text("۱")
             expect(returned_inventory.locator("td").nth(12)).to_have_text("۰")
+
+            assert not browser_failed_api_responses, (
+                f"Browser API requests returned errors: {browser_failed_api_responses!r}"
+            )
+            assert not browser_error_history, (
+                f"Browser emitted console/page errors during procurement lifecycle: "
+                f"{browser_error_history!r}"
+            )
 
             browser.close()
     finally:
