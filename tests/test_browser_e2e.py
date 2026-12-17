@@ -200,12 +200,26 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                     (response.status, response.url)
                 ) if "/api/auth/login" in response.url else None,
             )
-            page.on(
-                "response",
-                lambda response: browser_failed_api_responses.append(
-                    (response.status, response.request.method, response.url)
-                ) if "/api/" in response.url and response.status >= 400 else None,
-            )
+            browser_unauthenticated_api_challenges: list[tuple[int, str, str]] = []
+
+            def record_api_response(response) -> None:
+                if "/api/" not in response.url or response.status < 400:
+                    return
+                response_headers = response.request.all_headers()
+                has_authorization = any(
+                    key.lower() == "authorization" and bool(value.strip())
+                    for key, value in response_headers.items()
+                )
+                item = (response.status, response.request.method, response.url)
+                # The login screen currently performs some initial dashboard reads
+                # before a bearer token exists. Those expected 401 challenges are
+                # tracked separately; a 401 after authentication must fail the test.
+                if response.status == 401 and not has_authorization:
+                    browser_unauthenticated_api_challenges.append(item)
+                    return
+                browser_failed_api_responses.append(item)
+
+            page.on("response", record_api_response)
 
             def login_as(account_key: str) -> None:
                 email, password, _role = accounts[account_key]

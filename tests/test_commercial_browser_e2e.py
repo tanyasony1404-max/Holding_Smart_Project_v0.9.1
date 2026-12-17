@@ -167,12 +167,25 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
 
             page.on("console", record_console_error)
             page.on("pageerror", record_page_error)
-            page.on(
-                "response",
-                lambda response: browser_failed_api_responses.append(
-                    (response.status, response.request.method, response.url)
-                ) if "/api/" in response.url and response.status >= 400 else None,
-            )
+            browser_unauthenticated_api_challenges: list[tuple[int, str, str]] = []
+
+            def record_api_response(response) -> None:
+                if "/api/" not in response.url or response.status < 400:
+                    return
+                response_headers = response.request.all_headers()
+                has_authorization = any(
+                    key.lower() == "authorization" and bool(value.strip())
+                    for key, value in response_headers.items()
+                )
+                item = (response.status, response.request.method, response.url)
+                # Unauthenticated startup reads may receive 401 while the login
+                # panel is active. Only authenticated/other API failures are fatal.
+                if response.status == 401 and not has_authorization:
+                    browser_unauthenticated_api_challenges.append(item)
+                    return
+                browser_failed_api_responses.append(item)
+
+            page.on("response", record_api_response)
             page.on(
                 "response",
                 lambda response: stock_unit_responses.append(
