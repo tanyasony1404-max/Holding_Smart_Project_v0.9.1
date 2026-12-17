@@ -645,133 +645,6 @@ def test_postgres_contract_submission_and_approval_replay_after_newer_version(mo
 
 
 
-def test_postgres_contract_submission_and_approval_replay_after_newer_version(monkeypatch):
-    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
-    suffix = uuid.uuid4().hex[:12]
-    company = "pg-contract-version-pinned-" + suffix
-    password = "Contract-Version-Pinned-" + suffix + "-Aa!"
-    author_email = "contract-author-" + suffix + "@example.com"
-    reviewer_email = "contract-reviewer-" + suffix + "@example.com"
-    create_user_membership(author_email, "Contract Author", password, company, "manager")
-    create_user_membership(reviewer_email, "Legal Reviewer", password, company, "manager")
-
-    with TestClient(app) as client:
-        author = _login(client, author_email, password)
-        reviewer = _login(client, reviewer_email, password)
-        created = client.post("/api/contracts", headers=author, json={
-            "company_id": company,
-            "contract_number": "PG-VERSION-PINNED-" + suffix,
-            "title": "قرارداد آزمون نسخه‌محور PostgreSQL",
-        })
-        assert created.status_code == 201, created.text
-        contract_id = created.json()["id"]
-
-        submit_key = "pg-contract-submit-v1-" + uuid.uuid4().hex
-        submit_v1_url = (
-            f"/api/contracts/{contract_id}/submit"
-            f"?company_id={company}&version_number=1"
-        )
-        submitted = client.post(
-            submit_v1_url,
-            headers={**author, "Idempotency-Key": submit_key},
-        )
-        assert submitted.status_code == 200, submitted.text
-        assert submitted.json()["version"] == 1
-
-        approval_key = "pg-contract-reject-v1-" + uuid.uuid4().hex
-        approval_v1_url = (
-            f"/api/contracts/{contract_id}/approvals"
-            f"?company_id={company}&version_number=1"
-        )
-        rejected_payload = {
-            "stage": "legal",
-            "approver_id": "untrusted-reviewer-label",
-            "decision": "rejected",
-            "comment": "رد نسخه اول در بازبینی حقوقی",
-        }
-        rejected = client.post(
-            approval_v1_url,
-            headers={**reviewer, "Idempotency-Key": approval_key},
-            json=rejected_payload,
-        )
-        assert rejected.status_code == 200, rejected.text
-        assert rejected.json()["decision"] == "rejected"
-
-        version_url = f"/api/contracts/{contract_id}/versions?company_id={company}"
-        version2 = client.post(
-            version_url,
-            headers={**author, "Idempotency-Key": "pg-contract-version-create-" + uuid.uuid4().hex},
-            json={
-                "title": "نسخه دوم پس از اصلاح",
-                "body": "متن اصلاح‌شده قرارداد",
-                "created_by": "untrusted-author-label",
-            },
-        )
-        assert version2.status_code == 201, version2.text
-        assert version2.json()["version_number"] == 2
-
-        submit_replay = client.post(
-            submit_v1_url,
-            headers={**author, "Idempotency-Key": submit_key},
-        )
-        assert submit_replay.status_code == 200, submit_replay.text
-        assert submit_replay.headers.get("idempotency-replayed") == "true"
-        assert submit_replay.json() == submitted.json()
-
-        rejection_replay = client.post(
-            approval_v1_url,
-            headers={**reviewer, "Idempotency-Key": approval_key},
-            json=rejected_payload,
-        )
-        assert rejection_replay.status_code == 200, rejection_replay.text
-        assert rejection_replay.headers.get("idempotency-replayed") == "true"
-        assert rejection_replay.json() == rejected.json()
-
-        # The old idempotency keys are version-scoped and cannot be reused
-        # for the new version, even though the actor and action are unchanged.
-        submit_v2_with_old_key = client.post(
-            f"/api/contracts/{contract_id}/submit?company_id={company}&version_number=2",
-            headers={**author, "Idempotency-Key": submit_key},
-        )
-        assert submit_v2_with_old_key.status_code == 409, submit_v2_with_old_key.text
-
-        approval_v2_with_old_key = client.post(
-            f"/api/contracts/{contract_id}/approvals?company_id={company}&version_number=2",
-            headers={**reviewer, "Idempotency-Key": approval_key},
-            json=rejected_payload,
-        )
-        assert approval_v2_with_old_key.status_code == 409, approval_v2_with_old_key.text
-
-        submit_v2 = client.post(
-            f"/api/contracts/{contract_id}/submit?company_id={company}&version_number=2",
-            headers={**author, "Idempotency-Key": "pg-contract-submit-v2-" + uuid.uuid4().hex},
-        )
-        assert submit_v2.status_code == 200, submit_v2.text
-        assert submit_v2.json()["version"] == 2
-
-        audit = client.get(
-            f"/api/audit?company_id={company}&limit=100",
-            headers=author,
-        )
-        assert audit.status_code == 200, audit.text
-        events = [
-            event for event in audit.json()
-            if event["entity_type"] == "contract"
-            and event["entity_id"] == str(contract_id)
-        ]
-        submitted_events = [
-            event for event in events if event["action"] == "contract.submitted"
-        ]
-        approval_events = [
-            event for event in events if event["action"] == "contract.approval_recorded"
-        ]
-        assert sorted(event["version_number"] for event in submitted_events) == [1, 2]
-        assert len(approval_events) == 1
-        assert approval_events[0]["version_number"] == 1
-
-
-
-
 def test_postgres_contract_amendment_creation_is_idempotent_under_concurrency(monkeypatch):
     """Two concurrent retries must commit one child, one audit event and one replay."""
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
@@ -905,3 +778,258 @@ def test_postgres_contract_amendment_creation_is_idempotent_under_concurrency(mo
         assert counts["amendments"] == 1
         assert counts["audits"] == 1
         assert counts["idempotency_rows"] == 1
+
+
+def test_postgres_contract_submission_and_stage_approvals_are_ordered_and_idempotent(
+    monkeypatch,
+):
+    """Contract submission and all approval stages must replay atomically in PostgreSQL."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:10]
+    company = "pg-contract-approval-" + suffix
+    password = "Contract-Approval-" + suffix + "-Aa!"
+    accounts = {
+        "author": (f"approval-author-{suffix}@example.com", "manager"),
+        "submitter": (f"approval-submitter-{suffix}@example.com", "specialist"),
+        "legal": (f"approval-legal-{suffix}@example.com", "manager"),
+        "finance": (f"approval-finance-{suffix}@example.com", "manager"),
+        "executive": (f"approval-executive-{suffix}@example.com", "senior_manager"),
+    }
+
+    with TestClient(app) as client:
+        headers = {}
+        for role, (email, membership_role) in accounts.items():
+            create_user_membership(
+                email, f"Approval {role.title()}", password, company, membership_role
+            )
+            headers[role] = _login(client, email, password)
+
+        created = client.post(
+            "/api/contracts",
+            headers=headers["author"],
+            json={
+                "company_id": company,
+                "contract_number": "PG-APPROVAL-" + suffix,
+                "title": "قرارداد آزمون گردش تأیید PostgreSQL",
+            },
+        )
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+        version_number = created.json()["current_version"]
+
+        submit_url = f"/api/contracts/{contract_id}/submit?company_id={company}"
+        submit_headers = {
+            **headers["submitter"],
+            "Idempotency-Key": "pg-contract-submit-" + uuid.uuid4().hex,
+        }
+        submit_barrier = Barrier(2)
+
+        def submit_contract():
+            submit_barrier.wait(timeout=10)
+            return client.post(submit_url, headers=submit_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(submit_contract) for _ in range(2)]
+            submissions = [future.result(timeout=45) for future in futures]
+
+        assert [response.status_code for response in submissions] == [200, 200], [
+            (response.status_code, response.text) for response in submissions
+        ]
+        assert submissions[0].json() == submissions[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in submissions
+        ) == 1
+        assert submissions[0].json()["required_stages"] == ["legal", "finance", "executive"]
+
+        approval_url = f"/api/contracts/{contract_id}/approvals?company_id={company}"
+        base_payload = {
+            "approver_id": "untrusted-client-approver",
+            "decision": "approved",
+        }
+
+        # A version author cannot approve their own version, even with the manager role.
+        author_self_approval = client.post(
+            approval_url,
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-approval-author-self-" + suffix,
+            },
+            json={**base_payload, "stage": "legal", "comment": "self approval attempt"},
+        )
+        assert author_self_approval.status_code == 403, author_self_approval.text
+
+        # The next stage is enforced: finance cannot bypass legal.
+        out_of_order = client.post(
+            approval_url,
+            headers=headers["finance"],
+            json={**base_payload, "stage": "finance", "comment": "out of order"},
+        )
+        assert out_of_order.status_code == 409, out_of_order.text
+
+        legal_key = "pg-contract-approval-legal-" + suffix
+        legal_headers = {**headers["legal"], "Idempotency-Key": legal_key}
+        legal_payload = {
+            **base_payload,
+            "stage": "legal",
+            "comment": "بررسی حقوقی انجام شد",
+        }
+        legal_barrier = Barrier(2)
+
+        def approve_legal():
+            legal_barrier.wait(timeout=10)
+            return client.post(approval_url, headers=legal_headers, json=legal_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(approve_legal) for _ in range(2)]
+            legal_responses = [future.result(timeout=45) for future in futures]
+
+        assert [response.status_code for response in legal_responses] == [200, 200], [
+            (response.status_code, response.text) for response in legal_responses
+        ]
+        assert legal_responses[0].json() == legal_responses[1].json()
+        assert legal_responses[0].json()["next_stage"] == "finance"
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in legal_responses
+        ) == 1
+
+        legal_key_mismatch = client.post(
+            approval_url,
+            headers=legal_headers,
+            json={**legal_payload, "comment": "متن تغییر یافته"},
+        )
+        assert legal_key_mismatch.status_code == 409, legal_key_mismatch.text
+
+        # An approver cannot approve a later stage for the same contract version.
+        legal_reuse = client.post(
+            approval_url,
+            headers={
+                **headers["legal"],
+                "Idempotency-Key": "pg-contract-approval-legal-reuse-" + suffix,
+            },
+            json={**base_payload, "stage": "finance", "comment": "same person"},
+        )
+        assert legal_reuse.status_code == 409, legal_reuse.text
+
+        # The version author is also barred from later approval stages.
+        author_finance = client.post(
+            approval_url,
+            headers={
+                **headers["author"],
+                "Idempotency-Key": "pg-contract-approval-author-finance-" + suffix,
+            },
+            json={**base_payload, "stage": "finance", "comment": "author attempt"},
+        )
+        assert author_finance.status_code == 403, author_finance.text
+
+        finance_key = "pg-contract-approval-finance-" + suffix
+        finance_headers = {**headers["finance"], "Idempotency-Key": finance_key}
+        finance_payload = {
+            **base_payload,
+            "stage": "finance",
+            "comment": "بررسی مالی انجام شد",
+        }
+        finance_barrier = Barrier(2)
+
+        def approve_finance():
+            finance_barrier.wait(timeout=10)
+            return client.post(approval_url, headers=finance_headers, json=finance_payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(approve_finance) for _ in range(2)]
+            finance_responses = [future.result(timeout=45) for future in futures]
+
+        assert [response.status_code for response in finance_responses] == [200, 200], [
+            (response.status_code, response.text) for response in finance_responses
+        ]
+        assert finance_responses[0].json() == finance_responses[1].json()
+        assert finance_responses[0].json()["next_stage"] == "executive"
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in finance_responses
+        ) == 1
+
+        # Executive approval is restricted to senior_manager membership.
+        insufficient_role = client.post(
+            approval_url,
+            headers={
+                **headers["finance"],
+                "Idempotency-Key": "pg-contract-approval-finance-exec-" + suffix,
+            },
+            json={**base_payload, "stage": "executive", "comment": "wrong role"},
+        )
+        assert insufficient_role.status_code == 403, insufficient_role.text
+
+        executive_key = "pg-contract-approval-executive-" + suffix
+        executive_headers = {**headers["executive"], "Idempotency-Key": executive_key}
+        executive_payload = {
+            **base_payload,
+            "stage": "executive",
+            "comment": "تأیید نهایی مدیر ارشد",
+        }
+        executive = client.post(
+            approval_url, headers=executive_headers, json=executive_payload
+        )
+        assert executive.status_code == 200, executive.text
+        assert executive.json() == {
+            "status": "approved",
+            "approved_version": version_number,
+        }
+
+        # Replaying the final decision remains safe after the contract is approved.
+        executive_replay = client.post(
+            approval_url, headers=executive_headers, json=executive_payload
+        )
+        assert executive_replay.status_code == 200, executive_replay.text
+        assert executive_replay.headers.get("idempotency-replayed") == "true"
+        assert executive_replay.json() == executive.json()
+
+        contract_state = client.get(
+            f"/api/contracts?company_id={company}", headers=headers["author"]
+        )
+        assert contract_state.status_code == 200, contract_state.text
+        approved = next(row for row in contract_state.json() if row["id"] == contract_id)
+        assert approved["status"] == "approved"
+        assert approved["approved_version"] == version_number
+
+        audit = client.get(
+            f"/api/audit?company_id={company}&limit=100", headers=headers["author"]
+        )
+        assert audit.status_code == 200, audit.text
+        events = [
+            row for row in audit.json()
+            if row["entity_type"] == "contract" and row["entity_id"] == str(contract_id)
+        ]
+        assert sum(row["action"] == "contract.submitted" for row in events) == 1
+        assert sum(row["action"] == "contract.approval_recorded" for row in events) == 3
+
+        # Verify the audit/approval write count and actor identities with an admin
+        # connection, which bypasses tenant RLS but still executes immutability triggers.
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"], row_factory=dict_row) as admin:
+            approval_rows = admin.execute(
+                """SELECT stage,decision,approver_id
+                   FROM public.contract_approvals
+                   WHERE contract_id=%s AND version_number=%s
+                   ORDER BY id""",
+                (contract_id, version_number),
+            ).fetchall()
+        assert [row["stage"] for row in approval_rows] == ["legal", "finance", "executive"]
+        assert [row["decision"] for row in approval_rows] == ["approved"] * 3
+        assert [row["approver_id"] for row in approval_rows] == [
+            accounts["legal"][0], accounts["finance"][0], accounts["executive"][0]
+        ]
+
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"], autocommit=True) as admin:
+            with pytest.raises(psycopg.Error, match="contract approval history is immutable"):
+                admin.execute(
+                    """UPDATE public.contract_approvals SET comment='tampered'
+                       WHERE contract_id=%s AND version_number=%s AND stage='legal'""",
+                    (contract_id, version_number),
+                )
+            with pytest.raises(psycopg.Error, match="contract approval history is immutable"):
+                admin.execute(
+                    """DELETE FROM public.contract_approvals
+                       WHERE contract_id=%s AND version_number=%s AND stage='legal'""",
+                    (contract_id, version_number),
+                )
