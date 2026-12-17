@@ -150,14 +150,47 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
             page.set_default_timeout(20_000)
             browser_errors: list[str] = []
+            browser_error_history: list[str] = []
+            browser_failed_api_responses: list[tuple[int, str, str]] = []
             stock_unit_responses: list[tuple[int, str]] = []
             inventory_responses = []
-            page.on(
-                "console",
-                lambda message: browser_errors.append(message.text)
-                if message.type == "error" else None,
-            )
-            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+
+            def record_console_error(message) -> None:
+                if message.type != "error":
+                    return
+                # Token-less startup API 401s are classified by record_api_response;
+                # Playwright also mirrors them as resource-load console errors.
+                if "status of 401 (Unauthorized)" in message.text:
+                    return
+                browser_errors.append(message.text)
+                browser_error_history.append(message.text)
+
+            def record_page_error(error) -> None:
+                message = str(error)
+                browser_errors.append(message)
+                browser_error_history.append(message)
+
+            page.on("console", record_console_error)
+            page.on("pageerror", record_page_error)
+            browser_unauthenticated_api_challenges: list[tuple[int, str, str]] = []
+
+            def record_api_response(response) -> None:
+                if "/api/" not in response.url or response.status < 400:
+                    return
+                response_headers = response.request.all_headers()
+                has_authorization = any(
+                    key.lower() == "authorization" and bool(value.strip())
+                    for key, value in response_headers.items()
+                )
+                item = (response.status, response.request.method, response.url)
+                # Unauthenticated startup reads may receive 401 while the login
+                # panel is active. Only authenticated/other API failures are fatal.
+                if response.status == 401 and not has_authorization:
+                    browser_unauthenticated_api_challenges.append(item)
+                    return
+                browser_failed_api_responses.append(item)
+
+            page.on("response", record_api_response)
             page.on(
                 "response",
                 lambda response: stock_unit_responses.append(
@@ -639,6 +672,14 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             expect(returned_inventory).to_be_visible()
             expect(returned_inventory.locator("td").nth(9)).to_have_text("۱")
             expect(returned_inventory.locator("td").nth(12)).to_have_text("۰")
+
+            assert not browser_failed_api_responses, (
+                f"Browser API requests returned errors: {browser_failed_api_responses!r}"
+            )
+            assert not browser_error_history, (
+                f"Browser emitted console/page errors during procurement lifecycle: "
+                f"{browser_error_history!r}"
+            )
 
             browser.close()
     finally:
