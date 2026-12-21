@@ -1,24 +1,26 @@
 # Candidate 122 — DOC-001 template placeholder preflight
 
 Date: 2026-12-22
-Parent: Candidate 121, `45d423eb2e3b3de2868ceaf2ea9be335f3b53191`
-Branch: `feature/candidate-122-template-placeholder-preflight-2026-12-22`
+Parent: Candidate 121 final head, `45d423eb2e3b3de2868ceaf2ea9be335f3b53191`
+Candidate 122 is stacked on Candidate 121 and must pass exact-head Linux/SQLite, PostgreSQL 16, Chromium and Windows smoke CI before acceptance.
 
 ## Finding carried forward from DOC-001
 
-The renderer supports a finite allowlist of placeholders. A known placeholder whose contract/context value is empty is currently rendered as blank. The project record explicitly says that mandatory/optional field rules by contract/template family have not yet been approved by the legal/business owner. This candidate must not infer those requirements from category names or contract types.
+The renderer supports a finite allowlist of placeholders. A known placeholder whose contract/context value is empty is rendered as blank. The saved project decision says that mandatory/optional field rules by contract/template family have not been approved by the legal/business owner. The application must not infer those requirements from category or contract type.
 
 ## Implementation
 
 ### Placeholder inspection primitive
+
 `app/document_generation.py` adds `inspect_template_placeholders(body, context)`:
 - returns referenced field identifiers, known fields with empty values, unknown field identifiers, malformed syntax indicator, and whether the current deterministic renderer can process the body;
-- checks the existing one-million-character template limit;
+- enforces the existing one-million-character template limit;
 - does not return contract values or template body text;
 - does not classify any field as legally/business mandatory;
-- `render_template_text` now reuses the same inspection result, preserving existing behavior: unknown/malformed placeholders are rejected; known empty values remain rendered as blank until an approved policy exists.
+- `render_template_text` reuses the inspection result, preserving existing behavior: unknown/malformed placeholders are rejected; known empty values remain rendered as blank until an approved policy exists.
 
 ### Company-scoped API
+
 New read-only endpoint:
 `GET /api/contracts/{contract_id}/documents/template-preflight?company_id=...`
 
@@ -32,20 +34,31 @@ The endpoint:
 
 Status:
 - `ready`: no empty known placeholders and no rendering blockers;
-- `warning`: known placeholders are empty; generation is still permitted after user acknowledgement;
-- `blocked`: unknown placeholders, malformed syntax or oversized template; generation is not permitted by existing renderer rules.
+- `warning`: known placeholders are empty; generation remains permitted after explicit user acknowledgement;
+- `blocked`: unknown placeholders, malformed syntax or oversized template; current rendering rules reject the document.
+
+### TOCTOU protection for the preflight
+
+The endpoint returns `contract_version`. Both DOCX and PDF generation accept optional `expected_current_version`:
+- the current version is checked under the generation transaction/lock before rendering or persisting a document;
+- when the submitted version differs, the API returns 409 and asks the user to rerun preflight;
+- the UI passes the exact version returned by the preflight to the generation request.
+
+This avoids a time-of-check/time-of-use gap in which another user updates the draft after the preflight warning was displayed.
 
 ### Persian RTL UI
-The Word/PDF generation buttons call the preflight first. For empty known placeholders, the UI displays a Persian confirmation identifying the blank fields and explains that requiredness has not been assessed because no approved policy exists. The user can cancel or continue. Unknown/malformed placeholders stop the flow with a clear explanation. The existing generation endpoint remains authoritative and rechecks the underlying snapshot/state before document creation.
+
+The Word/PDF generation buttons call preflight first. For empty known placeholders, the UI shows a Persian confirmation identifying blank fields and explains that requiredness is not assessed because there is no approved policy. The user can cancel or continue. Unknown/malformed placeholders stop the flow with a clear explanation. The generation endpoint remains authoritative and rechecks draft state, company scope, template provenance and expected version.
 
 ## Tests added
 
-- Pure helper tests for known empty values, unknown fields and malformed placeholder syntax.
+- Pure helper tests for known empty values, unknown fields and malformed syntax.
 - API test proving empty known fields are reported by identifier only, requiredness remains unassessed, and document generation remains possible after advisory warning (backward compatibility).
 - API tests proving unknown/malformed placeholders are marked blocked and the existing renderer still rejects them.
 - Authorization test: ordinary `user` cannot call preflight; `specialist` remains the minimum role.
-- Dashboard test: DOCX/PDF controls call preflight and ask for confirmation.
-- PostgreSQL integration test: successful preflight on the correct tenant/company and denial for a non-member company.
+- Dashboard test: DOCX/PDF controls call preflight, ask for acknowledgement and pass `contract_version` back to the server.
+- Stale-version test: preflight at v1, metadata update to v2, DOCX and PDF generation with expected v1 both return 409 and persist no document; fresh preflight at v2 then permits DOCX generation.
+- PostgreSQL integration test: successful preflight on the correct tenant/company, denial for non-member company, and DOCX/PDF generation pinned to the returned version.
 - No migration or new persistent table was added.
 
 ## Non-goals and owner decisions
@@ -53,14 +66,14 @@ The Word/PDF generation buttons call the preflight first. For empty known placeh
 This candidate does not define:
 - required/optional fields per contract type or template category;
 - legal validity or enforceability of any clause;
-- automatic rejection of empty fields;
+- automatic rejection of empty known fields;
 - legal jurisdiction, signer authority, retention/Legal Hold policy;
-- a new AI/OCR or semantic clause validation engine.
+- an AI/OCR or semantic clause validation engine.
 
 DOC-001 requiredness remains OPEN pending approved, versioned policy from legal/business owners. Once approved, a separate change can introduce an explicit versioned field-rule schema and acceptance tests. Until then, preflight is deliberately advisory for empty known values.
 
 ## Acceptance gates
 
-Candidate 122 must pass exact-head Linux/SQLite, PostgreSQL 16, Chromium browser E2E and Windows Portable smoke CI. CI status, artifacts and SHA-256 receipts will be recorded after the run. No production readiness is implied by a green candidate CI.
+Candidate 122 must pass exact-head Linux/SQLite, PostgreSQL 16, Chromium browser E2E and Windows Portable smoke CI. No production readiness is implied by a green candidate CI.
 
 Production remains NO-GO pending independent security assessment, SSO/MFA, externally protected immutable audit, backup/restore and DR drills, monitoring/runbooks, load/soak for more than 20 companies and 500+ users, organization/legal/privacy decisions and business UAT.
