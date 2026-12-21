@@ -1331,3 +1331,92 @@ def test_postgres_new_version_invalidates_prior_signature_review_and_archive_gat
             ).fetchall()
         assert [row["version_number"] for row in historical_rows] == [1, 2]
         assert [row["decision"] for row in historical_rows] == ["accepted", "accepted"]
+
+def test_postgres_contract_metadata_update_is_idempotent_under_concurrency(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-contract-metadata-" + suffix
+    email = "contract-metadata-" + suffix + "@example.com"
+    password = "Contract-Metadata-Password-2026!"
+    create_user_membership(email, "Contract Metadata Manager", password, company, "manager")
+
+    with TestClient(app) as client:
+        headers = _login(client, email, password)
+        contract = client.post(
+            "/api/contracts",
+            headers=headers,
+            json={
+                "company_id": company,
+                "contract_number": "META-" + suffix,
+                "title": "عنوان اولیه",
+                "contract_type": "service",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        payload = {
+            "company_id": company,
+            "expected_current_version": 1,
+            "contract_number": "META-REV-" + suffix,
+            "title": "عنوان نسخه جدید",
+            "contract_type": "goods_purchase",
+            "counterparty_name": "طرف آزمون",
+            "counterparty_registration_no": "REG-" + suffix,
+            "responsible_person": "واحد آزمون",
+            "amount_minor": 70000,
+            "currency": "IRR",
+            "start_date": "2026-12-22",
+            "end_date": "2027-12-22",
+            "notes": "آزمون هم‌زمانی PostgreSQL",
+        }
+        url = f"/api/contracts/{contract_id}/metadata"
+        request_headers = {
+            **headers,
+            "Idempotency-Key": "pg-contract-metadata-" + uuid.uuid4().hex,
+        }
+        barrier = Barrier(2)
+
+        def update_metadata():
+            barrier.wait(timeout=10)
+            return client.patch(url, headers=request_headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(update_metadata),
+                executor.submit(update_metadata),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert responses[0].json()["current_version"] == 2
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        stale = client.patch(
+            url,
+            headers={**headers, "Idempotency-Key": "pg-contract-metadata-stale-" + suffix},
+            json={**payload, "title": "stale metadata"},
+        )
+        assert stale.status_code == 409, stale.text
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            headers=headers,
+        )
+        assert versions.status_code == 200, versions.text
+        assert [item["version_number"] for item in versions.json()] == [2, 1]
+        assert versions.json()[0]["title_snapshot"] == "عنوان نسخه جدید"
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=100", headers=headers)
+        assert audit.status_code == 200, audit.text
+        metadata_events = [
+            event for event in audit.json()
+            if event["action"] == "contract.metadata_updated"
+            and event["entity_id"] == str(contract_id)
+        ]
+        assert len(metadata_events) == 1
