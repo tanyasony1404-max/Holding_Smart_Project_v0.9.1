@@ -90,7 +90,6 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert migration_names == sorted(migration_names)
             assert len(migration_names) == 40
             assert migration_names[-11:] == [
-                "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
                 "032_contract_archive_approval_gate.sql",
@@ -101,6 +100,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "037_document_reconciler_service_identity.sql",
                 "038_document_retention_review_controls.sql",
                 "039_rfq_award_decision_ledger.sql",
+                "040_contract_version_metadata_snapshot.sql",
             ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -1351,7 +1351,6 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             assert restored_migration_names == sorted(restored_migration_names)
             assert len(restored_migration_names) == 40
             assert restored_migration_names[-11:] == [
-                "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
                 "032_contract_archive_approval_gate.sql",
@@ -1361,6 +1360,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "036_durable_document_write_intents.sql",
                 "037_document_reconciler_service_identity.sql",
                 "038_document_retention_review_controls.sql",
+                "039_rfq_award_decision_ledger.sql",
+                "040_contract_version_metadata_snapshot.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1556,7 +1557,6 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             assert restored_migration_names == sorted(restored_migration_names)
             assert len(restored_migration_names) == 40
             assert restored_migration_names[-11:] == [
-                "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
                 "031_restrict_obligation_lookup_privileges.sql",
                 "032_contract_archive_approval_gate.sql",
@@ -1567,6 +1567,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "037_document_reconciler_service_identity.sql",
                 "038_document_retention_review_controls.sql",
                 "039_rfq_award_decision_ledger.sql",
+                "040_contract_version_metadata_snapshot.sql",
             ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
