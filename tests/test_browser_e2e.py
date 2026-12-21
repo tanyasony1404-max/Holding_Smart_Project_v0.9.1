@@ -376,6 +376,31 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             expect(contract_row).to_be_visible()
             contract_id = int(contract_row.locator("td").first.inner_text())
 
+            # Correct the draft metadata before the contract enters approval.
+            edit_button = contract_row.locator("[data-contract-metadata-edit]")
+            expect(edit_button).to_be_visible()
+            edit_button.click()
+            expect(page.locator("#contract-form-heading")).to_contain_text(
+                "اصلاح اطلاعات فراداده‌ای پیش‌نویس"
+            )
+            revised_number = contract_number + "-REV"
+            page.locator("#contract-form [name=contract_number]").fill(revised_number)
+            page.locator("#contract-form [name=title]").fill("عنوان اصلاح‌شده در نسخه دوم")
+            with page.expect_response(
+                lambda response: response.request.method == "PATCH"
+                and response.url.endswith("/api/contracts/" + str(contract_id) + "/metadata")
+            ) as response_info:
+                page.locator("#contract-form-submit").click()
+            response = response_info.value
+            assert response.status == 200
+            payload = response.json()
+            assert payload["current_version"] == 2
+            assert payload["contract_number"] == revised_number
+            contract_number = revised_number
+            contract_row = page.locator("#contracts-table tr").filter(has_text=contract_number)
+            expect(contract_row).to_be_visible()
+            expect(contract_row.locator("td").nth(8)).to_contain_text("2")
+
             # 5. The author submits the contract. Archive readiness must fail closed.
             set_contract_context(contract_id)
             workflow_form = page.locator("#contract-workflow-form")
