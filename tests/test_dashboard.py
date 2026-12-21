@@ -940,3 +940,6 @@ def test_draft_contract_metadata_editor_is_versioned_scoped_and_idempotent():
     assert 'headers:{"Idempotency-Key":key}' in source
     assert 'clearContractWorkflowIdempotencyKey(scope)' in source
     assert 'resetContractMetadataEditor(companyId)' in source
+    assert 'if(canManageSignatureEvidence(companyId))' in source
+    assert 'refreshes.push(loadContractArchiveReadiness())' in source
+    assert "بررسی آمادگی بایگانی فقط برای نقش مدیر یا مدیر ارشد در دسترس است." in source
