@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .database import connect, is_postgres
 from .auth import ROLE_LEVEL, authorize_company, current_actor_optional
 from .audit import write_audit
-from .schemas import ContractMetadata
+from .schemas import ContractMetadata, serialize_contract_metadata
 from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api", tags=["templates-and-approvals"])
@@ -103,6 +103,7 @@ def initialize_workflow() -> None:
             version_number INTEGER NOT NULL CHECK(version_number > 0),
             title_snapshot TEXT NOT NULL,
             body_snapshot TEXT NOT NULL DEFAULT '',
+            metadata_snapshot_json TEXT NOT NULL DEFAULT '{}',
             created_by TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(contract_id, version_number)
@@ -137,6 +138,29 @@ def initialize_workflow() -> None:
             SELECT RAISE(ABORT, 'archived contracts cannot receive new versions');
         END;
         """)
+
+        version_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(contract_versions)")
+        }
+        if "metadata_snapshot_json" not in version_columns:
+            db.execute(
+                "ALTER TABLE contract_versions ADD COLUMN metadata_snapshot_json "
+                "TEXT NOT NULL DEFAULT '{}'"
+            )
+        # Backfill only the current version from current master data. Older
+        # versions remain explicitly unknown; historic values are not guessed.
+        current_rows = db.execute(
+            """SELECT c.*,v.version_number
+               FROM contracts c JOIN contract_versions v
+                 ON v.contract_id=c.id AND v.version_number=c.current_version
+               WHERE v.metadata_snapshot_json='{}'"""
+        ).fetchall()
+        for current in current_rows:
+            db.execute(
+                """UPDATE contract_versions SET metadata_snapshot_json=?
+                   WHERE contract_id=? AND version_number=? AND metadata_snapshot_json='{}'""",
+                (serialize_contract_metadata(dict(current)), current["id"], current["version_number"]),
+            )
 
         existing_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(contract_templates)")
@@ -1149,9 +1173,13 @@ def create_from_template(
             created_by = _template_actor_identity(actor, payload.created_by)
             db.execute(
                 """INSERT INTO contract_versions(
-                       contract_id,version_number,title_snapshot,body_snapshot,created_by
-                   ) VALUES(?,?,?,?,?)""",
-                (contract_id, 1, payload.title, version["body_snapshot"], created_by),
+                       contract_id,version_number,title_snapshot,body_snapshot,
+                       metadata_snapshot_json,created_by
+                   ) VALUES(?,?,?,?,?,?)""",
+                (
+                    contract_id, 1, payload.title, version["body_snapshot"],
+                    serialize_contract_metadata(payload), created_by,
+                ),
             )
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc) or "duplicate key value" in str(exc):
@@ -1238,8 +1266,15 @@ def add_version(
             raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
         number = row["current_version"] + 1
         db.execute(
-            "INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by) VALUES(?,?,?,?,?)",
-            (contract_id, number, payload.title, payload.body, actor["email"] if actor else payload.created_by),
+            """INSERT INTO contract_versions(
+                   contract_id,version_number,title_snapshot,body_snapshot,
+                   metadata_snapshot_json,created_by
+               ) VALUES(?,?,?,?,?,?)""",
+            (
+                contract_id, number, payload.title, payload.body,
+                serialize_contract_metadata(dict(row)),
+                actor["email"] if actor else payload.created_by,
+            ),
         )
         db.execute(
             "UPDATE contracts SET title=?,current_version=?,approved_version=NULL,status='draft' WHERE id=?",
