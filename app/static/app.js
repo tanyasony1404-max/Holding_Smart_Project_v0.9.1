@@ -550,7 +550,8 @@ async function loadContracts(){
       const amount=x.amount_minor===null||x.amount_minor===undefined?"—":Number(x.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(x.currency||"IRR");
       const hasApprovedBase=x.status==="approved"&&x.approved_version!==null&&Number(x.approved_version)===Number(x.current_version);
       const amendmentAction=hasApprovedBase?" <button type='button' data-contract-amendments='"+escapeHtml(x.id)+"'>ایجاد الحاقیه</button>":"";
-      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button><button type="button" data-contract-procurement="${x.id}">پیوندهای بازرگانی</button>${amendmentAction}</td></tr>`;
+      const draftEditAction=x.status==="draft"&&x.archive_status!=="archived"?" <button type='button' data-contract-draft-edit='"+escapeHtml(x.id)+"'>ویرایش پیش‌نویس</button>":"";
+      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button><button type="button" data-contract-procurement="${x.id}">پیوندهای بازرگانی</button>${draftEditAction}${amendmentAction}</td></tr>`;
     }).join(""):'<tr><td colspan="10">قراردادی با این مشخصات یافت نشد.</td></tr>';
   }catch(e){toast(e.message)}
 }
@@ -1038,6 +1039,23 @@ $("#contract-amendment-form").addEventListener("submit",async e=>{
   }
 });
 $("#contracts-table").addEventListener("click",async e=>{
+  const draftEditButton=e.target.closest("[data-contract-draft-edit]");
+  if(draftEditButton){
+    const item=contractRows.find(row=>Number(row.id)===Number(draftEditButton.dataset.contractDraftEdit));
+    if(!item){toast("پیش‌نویس قرارداد در فهرست فعلی یافت نشد");return}
+    if(item.status!=="draft"||item.archive_status==="archived"){toast("ویرایش فقط برای پیش‌نویس فعال مجاز است");return}
+    const form=$("#contract-draft-metadata-form");
+    form.elements.company_id.value=String(item.company_id);
+    form.elements.contract_id.value=String(item.id);
+    form.elements.expected_current_version.value=String(item.current_version);
+    for(const field of ["title","contract_type","counterparty_name","counterparty_registration_no","responsible_person","amount_minor","currency","start_date","end_date","notes"]){
+      form.elements[field].value=item[field]??(field==="currency"?"IRR":"");
+    }
+    $("#contract-draft-metadata-result").textContent="";
+    $("#contract-draft-metadata-panel").classList.remove("hidden");
+    $("#contract-draft-metadata-panel").scrollIntoView({behavior:"smooth",block:"start"});
+    return;
+  }
   const procurementButton=e.target.closest("[data-contract-procurement]");
   if(procurementButton){
     try{await loadContractProcurementTrace(Number(procurementButton.dataset.contractProcurement))}
@@ -1067,6 +1085,89 @@ $("#contracts-table").addEventListener("click",async e=>{
   await loadContractVersions();
   await loadContractDocuments();
   $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
+});
+const CONTRACT_DRAFT_METADATA_PENDING_KEY="holdingSmart.contractDraftMetadata.pending.v1";
+let pendingContractDraftMetadataFallback=null;
+async function contractDraftMetadataIdempotencyKey(companyId,contractId,payload){
+  const fingerprintInput=JSON.stringify({company_id:companyId,contract_id:Number(contractId),payload});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_DRAFT_METADATA_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractDraftMetadataFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-draft-metadata-ui-"+token};
+    pendingContractDraftMetadataFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_DRAFT_METADATA_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractDraftMetadataIdempotencyKey(){
+  pendingContractDraftMetadataFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_DRAFT_METADATA_PENDING_KEY)}catch{}
+}
+function closeContractDraftMetadataEditor(){
+  $("#contract-draft-metadata-panel").classList.add("hidden");
+  $("#contract-draft-metadata-result").textContent="";
+}
+$("#contract-draft-metadata-cancel").addEventListener("click",closeContractDraftMetadataEditor);
+$("#contract-draft-metadata-cancel-bottom").addEventListener("click",closeContractDraftMetadataEditor);
+$("#contract-draft-metadata-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  const submit=form.querySelector('button[type="submit"]');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  try{
+    const data=formData(form);
+    const contractId=Number(data.contract_id);
+    const amountText=String(data.amount_minor??"").trim();
+    const amount=amountText===""?null:Number(amountText);
+    if(amount!==null&&(!Number.isSafeInteger(amount)||amount<0))throw new Error("مبلغ قرارداد باید عدد صحیح و نامنفی باشد.");
+    const payload={
+      expected_current_version:Number(data.expected_current_version),
+      title:String(data.title||"").trim(),
+      contract_type:data.contract_type,
+      counterparty_name:String(data.counterparty_name||"").trim(),
+      counterparty_registration_no:String(data.counterparty_registration_no||"").trim(),
+      responsible_person:String(data.responsible_person||"").trim(),
+      amount_minor:amount,
+      currency:String(data.currency||"IRR").trim().toUpperCase(),
+      start_date:data.start_date||null,
+      end_date:data.end_date||null,
+      notes:String(data.notes||"").trim()
+    };
+    const idempotencyKey=await contractDraftMetadataIdempotencyKey(data.company_id,contractId,payload);
+    const updated=await request(`/api/contracts/${contractId}/draft-metadata?company_id=${encodeURIComponent(data.company_id)}`,{
+      method:"PATCH",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractDraftMetadataIdempotencyKey();
+    const contractIdValue=String(contractId);
+    for(const selector of ["#contract-version-form","#contract-workflow-form","#contract-document-form","#contract-signature-form"]){
+      const target=$(selector);
+      if(target.elements.company_id)target.elements.company_id.value=data.company_id;
+      if(target.elements.contract_id)target.elements.contract_id.value=contractIdValue;
+    }
+    $("#contract-workflow-result").textContent=`مشخصات به‌روزرسانی شد و نسخه ${updated.current_version} ایجاد شد. تأییدها و شواهد امضای نسخه قبلی صرفاً در تاریخچه باقی می‌مانند؛ نسخه جاری باید دوباره بررسی و امضا شود.`;
+    $("#contract-draft-metadata-result").textContent="نسخه جدید با موفقیت ثبت شد.";
+    toast("نسخه جدید پیش‌نویس ثبت شد.");
+    await Promise.all([
+      loadContracts(),
+      loadContractVersions(),
+      loadContractDocuments(),
+      loadContractSignatures(),
+      loadContractArchiveReadiness()
+    ]);
+    closeContractDraftMetadataEditor();
+  }catch(error){
+    $("#contract-draft-metadata-result").textContent=error.message;
+    toast(error.message);
+  }finally{if(submit)submit.disabled=false}
 });
 const CONTRACT_VERSION_PENDING_KEY="holdingSmart.contractVersion.pending.v1";
 let pendingContractVersionFallback=null;

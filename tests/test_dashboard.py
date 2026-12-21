@@ -16,6 +16,8 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="template-contract-form"' in page.text
         assert 'id="contract-workflow-form"' in page.text
         assert 'id="contract-version-form"' in page.text
+        assert 'id="contract-draft-metadata-panel"' in page.text
+        assert 'id="contract-draft-metadata-form"' in page.text
         assert 'id="contract-versions-table"' in page.text
         assert 'id="contract-document-form"' in page.text
         assert 'id="contract-document-result"' in page.text
@@ -149,6 +151,9 @@ def test_dashboard_and_static_assets_are_served():
         assert 'data-contract-obligations="' in js.text
         assert 'data-contract-versions="' in js.text
         assert 'contractVersionIdempotencyKey(data.company_id,contractId,payload)' in js.text
+        assert 'contractDraftMetadataIdempotencyKey(data.company_id,contractId,payload)' in js.text
+        assert '/draft-metadata?company_id=' in js.text
+        assert 'data-contract-draft-edit=' in js.text
         assert 'headers:{"Idempotency-Key":idempotencyKey}' in js.text
         assert 'clearContractVersionIdempotencyKey()' in js.text
         assert 'sessionStorage.setItem(CONTRACT_VERSION_PENDING_KEY' in js.text

@@ -18,6 +18,7 @@ from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 from .database import connect, is_postgres
 from .idempotency import _claim_idempotency, _complete_idempotency
+from .schemas import serialize_contract_metadata
 
 
 router = APIRouter(prefix="/api", tags=["contract-amendments"])
@@ -371,9 +372,24 @@ def create_contract_amendment(
             amendment_contract_id = int(child_cursor.lastrowid)
             db.execute(
                 """INSERT INTO contract_versions(
-                       contract_id,version_number,title_snapshot,body_snapshot,created_by
-                   ) VALUES(?,1,?,?,?)""",
-                (amendment_contract_id, payload.title, payload.after_text, created_by),
+                       contract_id,version_number,title_snapshot,body_snapshot,
+                       metadata_snapshot_json,created_by
+                   ) VALUES(?,1,?,?,?,?)""",
+                (
+                    amendment_contract_id, payload.title, payload.after_text,
+                    serialize_contract_metadata({
+                        "contract_type": "amendment",
+                        "counterparty_name": parent["counterparty_name"],
+                        "counterparty_registration_no": parent["counterparty_registration_no"],
+                        "responsible_person": parent["responsible_person"],
+                        "amount_minor": payload.amount_minor if payload.amount_minor is not None else parent["amount_minor"],
+                        "currency": payload.currency if payload.currency is not None else parent["currency"],
+                        "start_date": payload.start_date if payload.start_date is not None else parent["start_date"],
+                        "end_date": payload.end_date if payload.end_date is not None else parent["end_date"],
+                        "notes": parent["notes"],
+                    }),
+                    created_by,
+                ),
             )
             parent_digest = _parent_version_fingerprint(parent_contract_id, parent_version)
             db.execute(

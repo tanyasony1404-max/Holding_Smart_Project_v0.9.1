@@ -1331,3 +1331,81 @@ def test_postgres_new_version_invalidates_prior_signature_review_and_archive_gat
             ).fetchall()
         assert [row["version_number"] for row in historical_rows] == [1, 2]
         assert [row["decision"] for row in historical_rows] == ["accepted", "accepted"]
+
+
+def test_postgres_draft_metadata_edit_pins_snapshot_and_replays_concurrent_request(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-draft-metadata-" + suffix
+    email = "draft-metadata-" + suffix + "@example.com"
+    password = "Draft-Metadata-Postgres-2026!"
+    create_user_membership(email, "Draft Metadata Manager", password, company, "manager")
+
+    with TestClient(app) as client:
+        headers = _login(client, email, password)
+        created = client.post("/api/contracts", headers=headers, json={
+            "company_id": company,
+            "contract_number": "PG-DRAFT-META-" + suffix,
+            "title": "پیش‌نویس اولیه PostgreSQL",
+            "contract_type": "service",
+            "counterparty_name": "طرف الف",
+            "currency": "IRR",
+            "amount_minor": 70000,
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+        key = "pg-draft-meta-" + uuid.uuid4().hex
+        request_headers = {**headers, "Idempotency-Key": key}
+        payload = {
+            "expected_current_version": 1,
+            "title": "پیش‌نویس اصلاح‌شده PostgreSQL",
+            "counterparty_name": "طرف ب",
+            "currency": "USD",
+            "amount_minor": 90000,
+        }
+        url = f"/api/contracts/{contract_id}/draft-metadata?company_id={company}"
+        barrier = Barrier(2)
+
+        def update_metadata():
+            barrier.wait(timeout=10)
+            return client.patch(url, headers=request_headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(update_metadata) for _ in range(2)]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert responses[0].json()["current_version"] == 2
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            headers=headers,
+        )
+        assert versions.status_code == 200, versions.text
+        history = {row["version_number"]: row for row in versions.json()}
+        assert set(history) == {1, 2}
+        original_metadata = __import__("json").loads(history[1]["metadata_snapshot_json"])
+        revised_metadata = __import__("json").loads(history[2]["metadata_snapshot_json"])
+        assert original_metadata["counterparty_name"] == "طرف الف"
+        assert revised_metadata["counterparty_name"] == "طرف ب"
+        assert revised_metadata["currency"] == "USD"
+
+        replay_after_transition = client.post(
+            f"/api/contracts/{contract_id}/transition?target=review&company_id={company}",
+            headers=headers,
+        )
+        assert replay_after_transition.status_code == 200, replay_after_transition.text
+        replay = client.patch(url, headers=request_headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json()["current_version"] == 2
+
+        changed = client.patch(url, headers=request_headers, json={**payload, "notes": "تغییر متفاوت"})
+        assert changed.status_code == 409, changed.text
