@@ -19,6 +19,6 @@ if (-not $env:HOLDING_SMART_DB) {
 }
 
 Write-Host "Starting Holding Smart in development mode."
-Write-Host "Dashboard: http://127.0.0.1:8000/"
-Write-Host "API docs:  http://127.0.0.1:8000/docs"
-& ".\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+Write-Host "The operating system will select an available localhost port."
+& ".\.venv\Scripts\python.exe" scripts\windows_portable_entry.py --host 127.0.0.1 --port 0
+if ($LASTEXITCODE -ne 0) { throw "Holding Smart stopped with exit code $LASTEXITCODE." }

@@ -4,7 +4,7 @@ This package is a self-contained **local Windows development/demo build**. It us
 
 ## Start
 
-1. Download the CI artifact named holding-smart-windows-portable from a successful GitHub Actions run on main.
+1. Download the CI artifact named holding-smart-windows-portable from a successful GitHub Actions run.
 2. Extract the complete ZIP to a folder where the current Windows user has read/execute permission.
 3. Open PowerShell in the extracted folder.
 4. Create the first local administrator account by running:
@@ -17,7 +17,7 @@ The password and confirmation are typed interactively and are not command-line a
 
     .\Start-HoldingSmart.ps1
 
-Open http://127.0.0.1:8000/ and sign in with the account just created. Keep the PowerShell window open while using the application. Press Ctrl+C in that window to stop it.
+The launcher asks Windows to allocate an available localhost port and prints the exact Dashboard and API docs URLs in the PowerShell window. Open the printed Dashboard URL and sign in with the account just created. Keep the PowerShell window open while using the application. Press Ctrl+C in that window to stop it. Port selection uses an OS-assigned listening socket (port 0), so an already-used port such as 8000 does not block startup.
 
 ## Local data and keys
 

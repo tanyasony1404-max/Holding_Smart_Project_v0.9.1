@@ -558,3 +558,15 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - هیچ migration جدیدی اضافه نشده است؛ migration 033 و جدول idempotency موجود استفاده می‌شوند.
 - تغییرات روی شاخه مستقل feat/candidate-101-signature-evidence-postgres-ci-2026-12-15 و مبتنی بر commit 1964354b0cfbc00c7713db53108f9cef318ed4af نگهداری می‌شوند؛ main تغییر نکرده است.
 - وضعیت آزمون و انتشار فقط پس از اجرای CI روی همین commit و بررسی خروجی jobها قابل ارتقا است. Go-Live تا تکمیل گیت‌های امنیت، UAT، بازیابی و بار همچنان NO-GO است.
+
+
+### Candidate 117 — Windows automatic localhost port selection (2026-12-21)
+
+- Stacked on Candidate 116 head `369000abc48ba7b8a486cb1c1ef3216e6a124523`; branch `feature/candidate-117-windows-auto-port-2026-12-21`.
+- Windows source and portable launchers now request an OS-assigned port (port 0), report the actual Dashboard/API docs URLs, and retain loopback-only access. The same already-bound socket is passed to Uvicorn.
+- The Windows CI smoke tests intentionally occupy port 8000 and verify the app on a different selected port, including health, Dashboard and OpenAPI checks.
+- Four focused launcher tests cover dynamic URL output, default port 0, loopback restriction and port range.
+- No migration/schema or business workflow changes.
+- Initial Candidate 117 CI found a PowerShell harness issue when the stdout capture was still empty; null-safe handling was added. Current Candidate 117 full CI is pending and must pass before merge.
+- Candidate 116 remains the parent line; PR #129 is still Draft/unmerged and Candidate 117 must remain stacked until that parent is accepted.
+- Product remains development/pre-pilot; production GO-LIVE is NO-GO. Refer to `docs/CANDIDATE_117_AUTOMATIC_LOCAL_PORT.md` for the complete change report and source/governance boundaries.
