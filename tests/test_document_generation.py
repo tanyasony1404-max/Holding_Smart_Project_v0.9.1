@@ -302,6 +302,11 @@ def test_dashboard_exposes_docx_generation_control():
     script = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert 'id="generate-contract-docx" type="button"' in page
     assert "/documents/generate-docx?company_id=" in script
+    assert "/documents/template-preflight?company_id=" in script
+    assert "confirmContractTemplatePreflight(contractId,company,result)" in script
+    assert "window.confirm(message)" in script
+    assert "requiredness_policy" not in script  # The UI uses the API report, not a client-authored policy.
+    assert "سیاست مصوب اجباری/اختیاری بودن فیلدها برای این قالب هنوز ثبت نشده است" in script
     assert "button.disabled=true" in script
 
 
