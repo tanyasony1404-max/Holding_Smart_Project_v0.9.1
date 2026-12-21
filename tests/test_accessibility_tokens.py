@@ -72,12 +72,12 @@ def test_shared_text_and_control_rules_use_the_accessible_tokens():
     assert "button:focus-visible,.nav-item:focus-visible,.password-change summary:focus-visible,.context-bar select:focus-visible{outline:2px solid var(--focus-outline);" in STYLES
 
 def test_hover_and_dark_header_control_borders_meet_non_text_contrast():
-    hover = re.search(r"button:hover\\s*\\{[^}]*border-color\\s*:\\s*(#[0-9a-fA-F]{6})", STYLES)
+    hover = re.search(r"button:hover\s*\{[^}]*border-color\s*:\s*(#[0-9a-fA-F]{6})", STYLES)
     assert hover, "The button hover border color is missing"
     assert _contrast_ratio(hover.group(1), "#ffffff") >= 3.0
 
     summary = re.search(
-        r"\\.password-change summary\\s*\\{[^}]*border\\s*:\\s*1px solid (#[0-9a-fA-F]{6})",
+        r"\.password-change summary\s*\{[^}]*border\s*:\s*1px solid (#[0-9a-fA-F]{6})",
         STYLES,
     )
     assert summary, "The password-change summary control border is missing"
