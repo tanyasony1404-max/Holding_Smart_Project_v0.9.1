@@ -13,7 +13,7 @@ from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 from .database import connect, is_postgres
 from .idempotency import _claim_idempotency, _complete_idempotency
-from .schemas import ContractType
+from .schemas import ContractType, serialize_contract_metadata
 
 router = APIRouter(prefix="/api/contract-requests", tags=["contract-requests"])
 
@@ -531,9 +531,22 @@ def create_contract_from_approved_request(
             contract_id = int(cursor.lastrowid)
             db.execute(
                 """INSERT INTO contract_versions(
-                       contract_id,version_number,title_snapshot,body_snapshot,created_by
-                   ) VALUES(?,?,?,?,?)""",
-                (contract_id, 1, payload.title, template_version["body_snapshot"], created_by),
+                       contract_id,version_number,title_snapshot,body_snapshot,
+                       metadata_snapshot_json,created_by
+                   ) VALUES(?,?,?,?,?,?)""",
+                (
+                    contract_id, 1, payload.title, template_version["body_snapshot"],
+                    serialize_contract_metadata({
+                        "contract_type": request_row["contract_type"],
+                        "counterparty_name": request_row["proposed_counterparty_name"],
+                        "counterparty_registration_no": "",
+                        "responsible_person": request_row["requester_name"],
+                        "amount_minor": request_row["amount_minor"],
+                        "currency": request_row["currency"],
+                        "start_date": None, "end_date": None, "notes": notes,
+                    }),
+                    created_by,
+                ),
             )
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc) or getattr(exc, "sqlstate", None) == "23505":
