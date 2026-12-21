@@ -446,9 +446,20 @@ def test_template_preflight_blocks_unsupported_or_malformed_placeholders(monkeyp
         assert unsupported.json()["status"] == "blocked"
         assert unsupported.json()["unknown_fields"] == ["unapproved_expression"]
 
-        malformed_template = create_published_template(
-            client, "شماره {{contract_number و تاریخ قرارداد"
-        )
+        malformed_created = client.post("/api/templates", json={
+            "company_id": COMPANY,
+            "code": "DOCX-MALFORMED-02",
+            "name": "الگوی آزمایش جای‌نگهدار ناقص",
+            "category": "خدمات",
+            "body": "شماره {{contract_number و تاریخ قرارداد",
+        })
+        assert malformed_created.status_code == 201, malformed_created.text
+        malformed_template = malformed_created.json()["id"]
+        for action in ("submit", "approve", "publish"):
+            transition = client.post(
+                f"/api/templates/{malformed_template}/{action}?company_id={COMPANY}"
+            )
+            assert transition.status_code == 200, transition.text
         malformed_contract = client.post(
             f"/api/templates/{malformed_template}/contracts",
             json={
