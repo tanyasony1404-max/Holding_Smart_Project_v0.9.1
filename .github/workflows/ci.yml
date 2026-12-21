@@ -136,7 +136,11 @@ jobs:
               if ($server.HasExited) {
                 throw "Windows launcher exited before the health endpoint became available."
               }
-              $logText = if (Test-Path $stdout) { Get-Content $stdout -Raw } else { "" }
+              $logText = ""
+            if (Test-Path $stdout) {
+              $capturedLog = Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue
+              if ($null -ne $capturedLog) { $logText = [string]$capturedLog }
+            }
               $portMatch = [regex]::Match($logText, 'Dashboard:\s+http://127\.0\.0\.1:(?<port>\d+)/')
               if ($portMatch.Success) {
                 $port = [int]$portMatch.Groups['port'].Value
@@ -239,7 +243,11 @@ jobs:
               if ($server.HasExited) {
                 throw "Portable Windows executable exited before health was available."
               }
-              $logText = if (Test-Path $stdout) { Get-Content $stdout -Raw } else { "" }
+              $logText = ""
+            if (Test-Path $stdout) {
+              $capturedLog = Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue
+              if ($null -ne $capturedLog) { $logText = [string]$capturedLog }
+            }
               $portMatch = [regex]::Match($logText, 'Dashboard:\s+http://127\.0\.0\.1:(?<port>\d+)/')
               if ($portMatch.Success) {
                 $port = [int]$portMatch.Groups['port'].Value
