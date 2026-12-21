@@ -1341,11 +1341,13 @@ def test_contract_metadata_update_requires_specialist_role_and_company_scope(mon
     user_email = "metadata-user@example.com"
     other_email = "metadata-other@example.com"
     password = "Metadata-Update-Password-2026!"
-    create_user_membership(manager_email, "Metadata Manager", password, company, "manager")
-    create_user_membership(user_email, "Metadata User", password, company, "user")
-    create_user_membership(other_email, "Other Company Manager", password, other_company, "manager")
 
     with TestClient(app) as client:
+        # The application lifespan creates auth tables before memberships are provisioned.
+        create_user_membership(manager_email, "Metadata Manager", password, company, "manager")
+        create_user_membership(user_email, "Metadata User", password, company, "user")
+        create_user_membership(other_email, "Other Company Manager", password, other_company, "manager")
+
         def login(email):
             response = client.post("/api/auth/login", json={"email": email, "password": password})
             assert response.status_code == 200, response.text
