@@ -922,3 +922,21 @@ vm.runInNewContext(code,context);
         capture_output=True,
         text=True,
     )
+
+def test_draft_contract_metadata_editor_is_versioned_scoped_and_idempotent():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "app" / "static"
+    html = (root / "index.html").read_text(encoding="utf-8")
+    source = (root / "app.js").read_text(encoding="utf-8")
+    assert 'name="metadata_edit_contract_id"' in html
+    assert 'name="metadata_edit_expected_version"' in html
+    assert 'id="cancel-contract-metadata-edit"' in html
+    assert 'data-contract-metadata-edit=' in source
+    assert 'x.status==="draft"&&x.archive_status!=="archived"' in source
+    assert 'method:"PATCH"' in source
+    assert '"/api/contracts/"+editId+"/metadata"' in source
+    assert 'payload.expected_current_version=expectedVersion' in source
+    assert 'headers:{"Idempotency-Key":key}' in source
+    assert 'clearContractWorkflowIdempotencyKey(scope)' in source
+    assert 'resetContractMetadataEditor(companyId)' in source
