@@ -1585,6 +1585,7 @@ def generate_contract_docx(
     contract_id: int,
     response: Response,
     company_id: str = Query(min_length=1, max_length=80),
+    expected_current_version: int | None = Query(default=None, ge=1),
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
     ),
@@ -1605,6 +1606,14 @@ def generate_contract_docx(
         ).fetchone()
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        if (
+            expected_current_version is not None
+            and expected_current_version != int(contract["current_version"])
+        ):
+            raise HTTPException(
+                409,
+                "نسخه قرارداد پس از پیش‌بررسی تغییر کرده است؛ اطلاعات را تازه‌سازی و پیش‌بررسی را دوباره اجرا کنید",
+            )
         if contract["status"] != "draft" or contract["archive_status"] != "active":
             raise HTTPException(409, "تولید سند اولیه فقط برای پیش‌نویس فعال و ارسال‌نشده مجاز است")
         if contract["approved_version"] is not None:
@@ -1693,6 +1702,7 @@ def generate_contract_pdf(
     contract_id: int,
     response: Response,
     company_id: str = Query(min_length=1, max_length=80),
+    expected_current_version: int | None = Query(default=None, ge=1),
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
     ),
@@ -1713,6 +1723,14 @@ def generate_contract_pdf(
         ).fetchone()
         if contract is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        if (
+            expected_current_version is not None
+            and expected_current_version != int(contract["current_version"])
+        ):
+            raise HTTPException(
+                409,
+                "نسخه قرارداد پس از پیش‌بررسی تغییر کرده است؛ اطلاعات را تازه‌سازی و پیش‌بررسی را دوباره اجرا کنید",
+            )
         if contract["status"] != "draft" or contract["archive_status"] != "active":
             raise HTTPException(409, "تولید سند اولیه فقط برای پیش‌نویس فعال و ارسال‌نشده مجاز است")
         if contract["approved_version"] is not None:
