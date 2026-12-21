@@ -88,7 +88,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 39
+            assert len(migration_names) == 40
             assert migration_names[-11:] == [
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -1349,7 +1349,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 39
+            assert len(restored_migration_names) == 40
             assert restored_migration_names[-11:] == [
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
@@ -1554,7 +1554,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 39
+            assert len(restored_migration_names) == 40
             assert restored_migration_names[-11:] == [
                 "029_stock_warehouse_transfers.sql",
                 "030_rfq_contract_link.sql",
