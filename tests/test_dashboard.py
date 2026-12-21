@@ -943,3 +943,17 @@ def test_draft_contract_metadata_editor_is_versioned_scoped_and_idempotent():
     assert 'if(canManageSignatureEvidence(companyId))' in source
     assert 'refreshes.push(loadContractArchiveReadiness())' in source
     assert "بررسی آمادگی بایگانی فقط برای نقش مدیر یا مدیر ارشد در دسترس است." in source
+
+def test_direct_contract_creation_ui_uses_persistent_idempotency_key():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "static" / "app.js"
+    ).read_text(encoding="utf-8")
+    handler_start = source.index('$("#contract-form").addEventListener')
+    handler_end = source.index('$("#refresh-contracts").addEventListener', handler_start)
+    handler = source[handler_start:handler_end]
+    assert 'const scope="create:"+companyId' in handler
+    assert "contractWorkflowIdempotencyKey(scope,idemPayload)" in handler
+    assert 'headers:{"Idempotency-Key":key}' in handler
+    assert "clearContractWorkflowIdempotencyKey(scope)" in handler
