@@ -23,7 +23,12 @@ from .auth import (
     current_actor_optional,
 )
 from .database import connect, is_postgres
-from .document_generation import TemplateRenderError, render_contract_docx
+from .document_generation import (
+    TemplateRenderError,
+    inspect_template_placeholders,
+    render_contract_docx,
+    template_context,
+)
 from .pdf_generation import render_contract_pdf
 from .document_write_intents import (
     DocumentWriteIntentError,
@@ -1472,6 +1477,107 @@ async def upload_contract_document(
         if replayed:
             response.headers["Idempotency-Replayed"] = "true"
     return metadata
+
+
+@router.get("/contracts/{contract_id}/documents/template-preflight")
+def inspect_contract_template_preflight(
+    contract_id: int,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Report blank/unsupported placeholders for the exact published template snapshot.
+
+    This is advisory only for empty known fields. Requiredness is deliberately not
+    inferred from contract type/category until an approved, versioned template policy
+    exists. No contract values or source template body are returned.
+    """
+    with connect() as db:
+        authorize_company(db, actor, company_id, "specialist")
+        contract = db.execute(
+            """SELECT c.*,cv.title_snapshot,cv.body_snapshot
+               FROM contracts c
+               JOIN contract_versions cv
+                 ON cv.contract_id=c.id AND cv.version_number=c.current_version
+               WHERE c.id=? AND c.company_id=?""",
+            (contract_id, company_id),
+        ).fetchone()
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        if contract["status"] != "draft" or contract["archive_status"] != "active":
+            raise HTTPException(409, "پیش‌بررسی تولید سند فقط برای پیش‌نویس فعال مجاز است")
+        if contract["approved_version"] is not None:
+            raise HTTPException(409, "برای نسخه‌ای که سابقه تأیید دارد، ابتدا نسخه اصلاحی مستقل ایجاد کنید")
+
+        template_id = contract["source_template_id"]
+        template_version = contract["source_template_version"]
+        if template_id is None or template_version is None:
+            raise HTTPException(409, "این قرارداد به نسخه منتشرشده یک الگوی مشخص متصل نیست")
+
+        source = db.execute(
+            """SELECT t.code,t.scope,t.owner_user_id,
+                      v.version_number,v.name_snapshot,v.body_snapshot,
+                      v.category_snapshot,v.status,v.published_at
+               FROM contract_templates t
+               JOIN contract_template_versions v
+                 ON v.company_id=t.company_id AND v.template_id=t.id
+               WHERE t.company_id=? AND t.id=? AND v.version_number=?""",
+            (company_id, template_id, template_version),
+        ).fetchone()
+        if (
+            source is None
+            or source["status"] not in ("PUBLISHED", "RETIRED")
+            or source["published_at"] is None
+        ):
+            raise HTTPException(409, "نسخه مبنای الگو، سابقه انتشار معتبر ندارد")
+        if source["scope"] == "personal":
+            if actor is None or source["owner_user_id"] is None:
+                raise HTTPException(404, "الگوی شخصی قرارداد یافت نشد")
+            if int(actor["user_id"]) != int(source["owner_user_id"]):
+                raise HTTPException(404, "الگوی شخصی قرارداد یافت نشد")
+        if contract["body_snapshot"] != source["body_snapshot"]:
+            raise HTTPException(409, "متن نسخه قرارداد با Snapshot الگوی مبنا یکسان نیست")
+
+        template_data = {
+            "code": source["code"],
+            "name_snapshot": source["name_snapshot"],
+            "category_snapshot": source["category_snapshot"],
+            "version_number": source["version_number"],
+        }
+        contract_data = dict(contract)
+        contract_data["title"] = contract["title_snapshot"]
+        context = template_context(contract_data, template_data)
+        inspection = inspect_template_placeholders(contract["body_snapshot"], context)
+
+    warnings = []
+    if inspection["empty_fields"]:
+        warnings.append(
+            "مقدار بعضی جای‌نگهدارهای شناخته‌شده خالی است؛ در خروجی فعلی به‌صورت متن خالی درج می‌شوند."
+        )
+    if not inspection["can_generate"]:
+        warnings.append(
+            "الگو دارای جای‌نگهدار پشتیبانی‌نشده، ساختار ناقص یا حجم بیش از حد مجاز است؛ تولید سند باید اصلاح شود."
+        )
+    if not inspection["empty_fields"] and inspection["can_generate"]:
+        warnings.append("جای‌نگهدار شناخته‌شده خالی شناسایی نشد.")
+
+    status = (
+        "blocked" if not inspection["can_generate"]
+        else "warning" if inspection["empty_fields"]
+        else "ready"
+    )
+    return {
+        "contract_id": contract_id,
+        "company_id": company_id,
+        "contract_version": int(contract["current_version"]),
+        "template_id": int(template_id),
+        "template_version": int(template_version),
+        "status": status,
+        "requiredness_assessed": False,
+        "requiredness_policy": "not_configured",
+        "empty_fields_are_blocking": False,
+        "warnings": warnings,
+        **inspection,
+    }
 
 
 @router.post("/contracts/{contract_id}/documents/generate-docx", status_code=201)
