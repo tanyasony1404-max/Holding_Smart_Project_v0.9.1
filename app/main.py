@@ -165,10 +165,38 @@ def health():
 
 
 @app.post("/api/contracts", response_model=ContractResponse, status_code=201)
-def create_contract(payload: ContractCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_contract(
+    payload: ContractCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
+    """Create one draft contract; an optional idempotency key makes retries safe."""
     try:
         with connect() as db:
+            # Serialize SQLite writes. PostgreSQL's unique idempotency key reservation
+            # serializes concurrent requests with the same key across workers.
+            if not is_postgres():
+                db.execute("BEGIN IMMEDIATE")
             authorize_company(db, actor, payload.company_id, "specialist")
+
+            operation = "contracts.create"
+            replay = _claim_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                payload=payload,
+            )
+            if replay is not None:
+                return JSONResponse(
+                    status_code=replay.status_code,
+                    content=replay.body,
+                    headers={"Idempotency-Replayed": "true"},
+                )
+
             cursor = db.execute(
                 """INSERT INTO contracts(
                        company_id, contract_number, title, contract_type,
@@ -186,7 +214,10 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
                    VALUES(?,?,?,?,?)""",
                 (cursor.lastrowid, 1, payload.title, "", actor["email"] if actor else "system-bootstrap"),
             )
-            row = db.execute("SELECT * FROM contracts WHERE id=?", (cursor.lastrowid,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM contracts WHERE id=? AND company_id=?",
+                (cursor.lastrowid, payload.company_id),
+            ).fetchone()
             from .audit import write_audit
             write_audit(
                 db, company_id=payload.company_id, actor=actor,
@@ -194,9 +225,21 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
                 action="contract.created", version_number=1,
                 details={"contract_number": payload.contract_number, "status": row["status"]},
             )
-            return dict(row)
+            # Persist the exact response-model shape so a replay cannot expose
+            # database-only columns or differ from the initial 201 response.
+            result = ContractResponse.model_validate(dict(row)).model_dump(mode="json")
+            _complete_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                status_code=201,
+                body=result,
+            )
+            return result
     except Exception as exc:
-        if "UNIQUE constraint failed" in str(exc):
+        if "UNIQUE constraint failed" in str(exc) or "duplicate key value" in str(exc):
             raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
         raise
 
