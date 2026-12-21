@@ -3160,7 +3160,7 @@ async function confirmContractTemplatePreflight(contractId,companyId,resultEleme
   const emptyFields=Array.isArray(report.empty_fields)?report.empty_fields:[];
   if(!emptyFields.length){
     if(resultElement)resultElement.textContent="پیش‌بررسی الگو: جای‌نگهدار شناخته‌شده خالی شناسایی نشد.";
-    return true;
+    return report;
   }
   const labels=emptyFields.map(field=>templatePlaceholderLabels[field]||field);
   const message=[
@@ -3173,7 +3173,7 @@ async function confirmContractTemplatePreflight(contractId,companyId,resultEleme
     "آیا تولید پیش‌نویس را با آگاهی از این هشدار ادامه می‌دهید؟"
   ].join("\n");
   if(resultElement)resultElement.textContent="هشدار پیش‌بررسی: "+labels.join("، ")+" — اجباری‌بودن فیلدها ارزیابی نشده است.";
-  return window.confirm(message);
+  return window.confirm(message)?report:null;
 }
 
 $("#generate-contract-docx").addEventListener("click",async()=>{
@@ -3189,9 +3189,12 @@ $("#generate-contract-docx").addEventListener("click",async()=>{
   }
   button.disabled=true;
   try{
-    const proceed=await confirmContractTemplatePreflight(contractId,company,result);
-    if(!proceed)return;
-    const row=await request(`/api/contracts/${contractId}/documents/generate-docx?company_id=${encodeURIComponent(company)}`,{method:"POST"});
+    const preflight=await confirmContractTemplatePreflight(contractId,company,result);
+    if(!preflight)return;
+    const row=await request(
+      `/api/contracts/${contractId}/documents/generate-docx?company_id=${encodeURIComponent(company)}&expected_current_version=${encodeURIComponent(String(preflight.contract_version))}`,
+      {method:"POST"}
+    );
     result.textContent=`سند Word «${row.original_filename}» بر پایه نسخه منتشرشده الگو تولید و رمزنگاری شد؛ نسخه قرارداد ${row.version_number} تغییر نکرد.`;
     await loadContractDocuments();
     toast("سند Word پیش‌نویس با موفقیت تولید شد.");
@@ -3217,9 +3220,13 @@ $("#generate-contract-pdf").addEventListener("click",async()=>{
   }
   button.disabled=true;
   try{
-    const proceed=await confirmContractTemplatePreflight(contractId,company,result);
-    if(!proceed)return;
-    const row=await request("/api/contracts/"+contractId+"/documents/generate-pdf?company_id="+encodeURIComponent(company),{method:"POST"});
+    const preflight=await confirmContractTemplatePreflight(contractId,company,result);
+    if(!preflight)return;
+    const row=await request(
+      "/api/contracts/"+contractId+"/documents/generate-pdf?company_id="+encodeURIComponent(company)+
+        "&expected_current_version="+encodeURIComponent(String(preflight.contract_version)),
+      {method:"POST"}
+    );
     result.textContent="سند PDF «"+row.original_filename+"» از Snapshot دقیق الگوی منتشرشده تولید و رمزنگاری شد؛ نسخه قرارداد "+row.version_number+" تغییر نکرد.";
     await loadContractDocuments();
     toast("سند PDF پیش‌نویس با موفقیت تولید شد.");
