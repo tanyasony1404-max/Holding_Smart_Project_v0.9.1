@@ -14,11 +14,13 @@ import secrets
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from .database import connect, is_postgres
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -418,6 +420,13 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=12, max_length=200)
 
 
+class AdminSessionRevocationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    company_id: str = Field(min_length=1, max_length=80)
+    target_user_id: int = Field(gt=0)
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request):
     email = str(payload.email).strip().lower()
@@ -777,28 +786,51 @@ def revoke_company_member_sessions(
     target_user_id: int,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict[str, Any] = Depends(require_actor),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
-    """Revoke a single-company member's active sessions; never expose token hashes."""
+    """Revoke a single-company member's sessions with safe retry recovery."""
     if target_user_id <= 0:
         raise HTTPException(422, "شناسه عضو نامعتبر است")
     if actor is None:
         raise HTTPException(401, "احراز هویت برای مدیریت نشست اعضا الزامی است")
 
     with connect() as db:
+        # Serialize SQLite writes. PostgreSQL's unique idempotency reservation
+        # serializes requests with the same actor/company/operation/key.
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
+
         authorize_company(db, actor, company_id, "senior_manager")
-        revoked_at = int(time.time())
+        if target_user_id == int(actor["user_id"]):
+            raise HTTPException(
+                409,
+                "برای خروج از نشست‌های حساب خود از گزینه «خروج از همه دستگاه‌ها» استفاده کنید",
+            )
+
+        # Revalidate the target's company scope before replay. PostgreSQL deliberately
+        # exposes this narrow SECURITY DEFINER listing instead of direct session-table
+        # access; the revoke function repeats its membership checks under advisory locks.
         if is_postgres():
             try:
-                row = db.execute(
-                    "SELECT holding_private.revoke_company_member_sessions(?,?,?) AS revoked_count",
-                    (company_id, target_user_id, revoked_at),
-                ).fetchone()
-                revoked_count = int(row["revoked_count"]) if row else 0
+                members = db.execute(
+                    "SELECT * FROM holding_private.list_company_member_sessions(?)",
+                    (company_id,),
+                ).fetchall()
             except Exception as exc:
                 _admin_session_error(exc)
+            target = next(
+                (row for row in members if int(row["user_id"]) == target_user_id),
+                None,
+            )
+            if target is None:
+                raise HTTPException(404, "عضو در شرکت انتخاب‌شده یافت نشد")
+            if bool(target["is_multi_company"]):
+                raise HTTPException(
+                    409, "نشست حساب‌های چندشرکتی از پنل یک شرکت قابل ابطال نیست"
+                )
         else:
-            if target_user_id == int(actor["user_id"]):
-                raise HTTPException(409, "برای خروج از نشست‌های حساب خود از گزینه «خروج از همه دستگاه‌ها» استفاده کنید")
             member = db.execute(
                 """SELECT COUNT(DISTINCT company_id) AS company_count
                    FROM company_memberships WHERE user_id=? AND company_id=?""",
@@ -811,7 +843,41 @@ def revoke_company_member_sessions(
                 (target_user_id,),
             ).fetchone()
             if int(all_memberships["company_count"] or 0) != 1:
-                raise HTTPException(409, "نشست حساب‌های چندشرکتی از پنل یک شرکت قابل ابطال نیست")
+                raise HTTPException(
+                    409, "نشست حساب‌های چندشرکتی از پنل یک شرکت قابل ابطال نیست"
+                )
+
+        operation = "auth.admin_sessions.revoke"
+        payload = AdminSessionRevocationRequest(
+            company_id=company_id,
+            target_user_id=target_user_id,
+        )
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        revoked_at = int(time.time())
+        if is_postgres():
+            try:
+                row = db.execute(
+                    "SELECT holding_private.revoke_company_member_sessions(?,?,?) AS revoked_count",
+                    (company_id, target_user_id, revoked_at),
+                ).fetchone()
+                revoked_count = int(row["revoked_count"]) if row else 0
+            except Exception as exc:
+                _admin_session_error(exc)
+        else:
             cursor = db.execute(
                 """UPDATE auth_sessions SET revoked_at=?
                    WHERE user_id=? AND revoked_at IS NULL AND expires_at>?""",
@@ -834,8 +900,19 @@ def revoke_company_member_sessions(
             details={"revoked_sessions": revoked_count},
         )
 
-    return {
-        "status": "revoked",
-        "revoked_sessions": revoked_count,
-        "user_id": target_user_id,
-    }
+        result = {
+            "status": "revoked",
+            "revoked_sessions": revoked_count,
+            "user_id": target_user_id,
+        }
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=200,
+            body=result,
+        )
+
+    return result
