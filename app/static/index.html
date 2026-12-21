@@ -47,7 +47,9 @@
       <section id="view-contracts" class="view hidden">
         <div class="page-heading"><div><p class="eyebrow">مدیریت اسناد</p><h1>قراردادها</h1><p class="muted">ثبت و مشاهده قراردادهای شرکت انتخاب‌شده</p></div></div>
         <form id="contract-form" class="panel form-grid">
-          <h2 class="wide">ثبت پرونده قرارداد</h2>
+          <h2 id="contract-form-heading" class="wide">ثبت پرونده قرارداد</h2>
+          <input type="hidden" name="metadata_edit_contract_id">
+          <input type="hidden" name="metadata_edit_expected_version">
           <label>شناسه شرکت<input name="company_id" value="company-demo" required></label>
           <label>شماره قرارداد<input name="contract_number" required maxlength="100"></label>
           <label class="wide">عنوان قرارداد<input name="title" required maxlength="300"></label>
@@ -61,7 +63,8 @@
           <label>تاریخ پایان<input name="end_date" type="date"></label>
           <label class="wide">توضیحات و نکات پرونده<textarea name="notes" rows="3" maxlength="4000"></textarea></label>
           <p class="muted wide">اطلاعات طرف قرارداد، مبلغ و تاریخ‌ها در صورت نامشخص بودن اختیاری‌اند. ثبت این اطلاعات، جایگزین مدارک هویتی، بررسی حقوقی یا تأیید مالی نیست.</p>
-          <button class="primary wide">ثبت قرارداد</button>
+          <button id="contract-form-submit" class="primary wide" type="submit">ثبت قرارداد</button>
+          <button id="cancel-contract-metadata-edit" class="wide hidden" type="button">انصراف از اصلاح اطلاعات</button>
         </form>
         <div class="panel">
           <div class="panel-heading"><h2>دفتر قراردادها</h2><div class="toolbar"><button id="export-contracts-csv" type="button">دریافت CSV</button><button id="refresh-contracts" type="button">بروزرسانی</button></div></div>
