@@ -513,6 +513,22 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         # Authorization is evaluated before contract lookup; a non-member is denied.
         assert wrong_company_trace.status_code == 403
 
+        # Preflight reads the exact published template snapshot under the
+        # same PostgreSQL tenant/company authorization as document generation.
+        preflight = client.get(
+            f"/api/contracts/{converted_contract['id']}/documents/template-preflight?company_id={company}",
+            headers=headers,
+        )
+        assert preflight.status_code == 200, preflight.text
+        assert preflight.json()["can_generate"] is True
+        assert preflight.json()["requiredness_assessed"] is False
+        assert preflight.json()["status"] == "ready"
+        wrong_company_preflight = client.get(
+            f"/api/contracts/{converted_contract['id']}/documents/template-preflight?company_id=pg-other-{uuid.uuid4().hex[:6]}",
+            headers=headers,
+        )
+        assert wrong_company_preflight.status_code == 403
+
         # Generate a Word draft from the exact published template snapshot and
         # exercise the PostgreSQL tenant context plus encrypted document store.
         generated_docx = client.post(
