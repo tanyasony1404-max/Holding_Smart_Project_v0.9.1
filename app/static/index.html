@@ -72,6 +72,33 @@
           </div>
           <div class="table-wrap"><table><thead><tr><th>شناسه</th><th>شماره</th><th>عنوان</th><th>طرف قرارداد</th><th>نوع</th><th>مبلغ</th><th>پایان</th><th>وضعیت</th><th>نسخه</th><th>اقدام</th></tr></thead><tbody id="contracts-table"><tr><td colspan="10">برای مشاهده، شناسه شرکت را وارد و بروزرسانی کنید.</td></tr></tbody></table></div>
         </div>
+        <div id="contract-draft-metadata-panel" class="panel hidden">
+          <div class="panel-heading">
+            <div>
+              <h2>ویرایش مشخصات پیش‌نویس</h2>
+              <p class="muted">ذخیره تغییرات یک نسخه جدید می‌سازد؛ نسخه و شواهد تأیید قبلی حذف یا بازنویسی نمی‌شوند.</p>
+            </div>
+            <button type="button" id="contract-draft-metadata-cancel">بستن</button>
+          </div>
+          <form id="contract-draft-metadata-form" class="form-grid">
+            <input type="hidden" name="company_id">
+            <input type="hidden" name="contract_id">
+            <input type="hidden" name="expected_current_version">
+            <label class="wide">عنوان قرارداد<input name="title" required maxlength="300"></label>
+            <label>نوع قرارداد<select name="contract_type" required><option value="other">سایر</option><option value="service">خدمات</option><option value="goods_purchase">خرید کالا و تجهیزات</option><option value="construction">پیمانکاری / اجرایی</option><option value="nda">محرمانگی</option><option value="amendment">الحاقیه / اصلاحیه</option></select></label>
+            <label>طرف قرارداد<input name="counterparty_name" maxlength="240"></label>
+            <label>شناسه / شماره ثبت طرف قرارداد<input name="counterparty_registration_no" maxlength="80"></label>
+            <label>مسئول پیگیری قرارداد<input name="responsible_person" maxlength="160"></label>
+            <label>مبلغ کل قرارداد<input name="amount_minor" type="number" min="0" step="1"></label>
+            <label>واحد پول<input name="currency" maxlength="3" pattern="[A-Za-z]{3}" required></label>
+            <label>تاریخ شروع<input name="start_date" type="date"></label>
+            <label>تاریخ پایان<input name="end_date" type="date"></label>
+            <label class="wide">توضیحات و نکات پرونده<textarea name="notes" rows="3" maxlength="4000"></textarea></label>
+            <p class="muted wide">شماره قرارداد قابل ویرایش نیست. برای اصلاح متن حقوقی از «ایجاد نسخه جدید قرارداد» استفاده کنید. پس از این تغییر، نسخه جدید باید دوباره از مراحل بررسی و تأیید و ثبت شواهد امضا عبور کند.</p>
+            <div class="wide toolbar"><button class="primary" type="submit">ثبت تغییرات و ایجاد نسخه جدید</button><button type="button" id="contract-draft-metadata-cancel-bottom">انصراف</button></div>
+            <p id="contract-draft-metadata-result" class="result wide" aria-live="polite"></p>
+          </form>
+        </div>
         <div id="contract-procurement-trace-panel" class="panel hidden">
           <div class="panel-heading">
             <div>
