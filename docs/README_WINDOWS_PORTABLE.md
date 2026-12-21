@@ -17,7 +17,7 @@ The password and confirmation are typed interactively and are not command-line a
 
     .\Start-HoldingSmart.ps1
 
-Open http://127.0.0.1:8000/ and sign in with the account just created. Keep the PowerShell window open while using the application. Press Ctrl+C in that window to stop it.
+The launcher asks Windows to allocate an available localhost port and prints the exact Dashboard and API docs URLs in the PowerShell window. Open the printed Dashboard URL and sign in with the account just created. Keep the PowerShell window open while using the application. Press Ctrl+C in that window to stop it. Port selection is performed by binding an OS-assigned socket (port 0), so an already-used port such as 8000 does not block startup.
 
 ## Local data and keys
 
