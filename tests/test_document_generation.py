@@ -304,7 +304,9 @@ def test_dashboard_exposes_docx_generation_control():
     assert "/documents/generate-docx?company_id=" in script
     assert "/documents/template-preflight?company_id=" in script
     assert "confirmContractTemplatePreflight(contractId,company,result)" in script
-    assert "window.confirm(message)" in script
+    assert "expected_current_version=" in script
+    assert "String(preflight.contract_version)" in script
+    assert "window.confirm(message)?report:null" in script
     assert "requiredness_policy" not in script  # The UI uses the API report, not a client-authored policy.
     assert "سیاست مصوب اجباری/اختیاری بودن فیلدها برای این قالب هنوز ثبت نشده است" in script
     assert "button.disabled=true" in script
@@ -512,3 +514,65 @@ def test_template_preflight_requires_the_same_specialist_role_as_document_genera
             headers=headers,
         )
         assert result.status_code == 403
+
+def test_document_generation_rejects_a_stale_template_preflight_version(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
+    with TestClient(app) as client:
+        template_id = create_published_template(
+            client,
+            "شماره {{contract_number}} / مسئول {{responsible_person}}",
+        )
+        contract = create_contract_from_template(client, template_id)
+        contract_id = contract["id"]
+        preflight = client.get(
+            f"/api/contracts/{contract_id}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert preflight.status_code == 200, preflight.text
+        stale_version = preflight.json()["contract_version"]
+        assert stale_version == 1
+
+        updated = client.patch(
+            f"/api/contracts/{contract_id}/metadata",
+            json={
+                "company_id": COMPANY,
+                "contract_number": contract["contract_number"],
+                "title": "عنوان جدید پس از پیش‌بررسی",
+                "expected_current_version": stale_version,
+                "contract_type": contract["contract_type"],
+                "counterparty_name": contract["counterparty_name"],
+                "counterparty_registration_no": contract["counterparty_registration_no"],
+                "responsible_person": "مسئول جدید",
+                "amount_minor": contract["amount_minor"],
+                "currency": contract["currency"],
+                "start_date": contract["start_date"],
+                "end_date": contract["end_date"],
+                "notes": contract["notes"],
+            },
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["current_version"] == 2
+
+        stale_docx = client.post(
+            f"/api/contracts/{contract_id}/documents/generate-docx?company_id={COMPANY}&expected_current_version={stale_version}"
+        )
+        assert stale_docx.status_code == 409, stale_docx.text
+        assert "پس از پیش‌بررسی تغییر کرده است" in stale_docx.json()["detail"]
+
+        stale_pdf = client.post(
+            f"/api/contracts/{contract_id}/documents/generate-pdf?company_id={COMPANY}&expected_current_version={stale_version}"
+        )
+        assert stale_pdf.status_code == 409, stale_pdf.text
+
+        assert client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={COMPANY}"
+        ).json() == []
+
+        fresh = client.get(
+            f"/api/contracts/{contract_id}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert fresh.status_code == 200, fresh.text
+        assert fresh.json()["contract_version"] == 2
+        generated = client.post(
+            f"/api/contracts/{contract_id}/documents/generate-docx?company_id={COMPANY}&expected_current_version=2"
+        )
+        assert generated.status_code == 201, generated.text
