@@ -1254,7 +1254,15 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
       }
       await Promise.all(refreshes);
     }else{
-      await request("/api/contracts",{method:"POST",body:JSON.stringify(payload)});
+      const scope="create:"+companyId;
+      const idemPayload={company_id:companyId,...payload};
+      const key=await contractWorkflowIdempotencyKey(scope,idemPayload);
+      await request("/api/contracts",{
+        method:"POST",
+        headers:{"Idempotency-Key":key},
+        body:JSON.stringify(payload)
+      });
+      clearContractWorkflowIdempotencyKey(scope);
       toast("پرونده قرارداد ثبت شد");
       resetContractMetadataEditor(companyId||"company-demo");
       await loadContracts();
