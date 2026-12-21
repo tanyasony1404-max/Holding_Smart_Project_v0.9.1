@@ -1191,3 +1191,207 @@ def test_contract_obligation_update_idempotency_serializes_concurrent_sqlite_req
             ).fetchone()["total"]
         assert audit_count == 1
         assert idem_count == 1
+
+def test_contract_metadata_update_creates_immutable_new_draft_version_and_replays():
+    company = "company-metadata-version"
+    with TestClient(app) as client:
+        created = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "META-001",
+            "title": "عنوان اولیه",
+            "contract_type": "service",
+            "counterparty_name": "طرف اولیه",
+            "amount_minor": 1000,
+            "currency": "IRR",
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        second_version = client.post(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            json={
+                "title": "عنوان نسخه دوم",
+                "body": "متن کامل نسخه دوم که باید حفظ شود",
+                "created_by": "dashboard",
+            },
+        )
+        assert second_version.status_code == 201, second_version.text
+        assert second_version.json()["version_number"] == 2
+
+        payload = {
+            "company_id": company,
+            "expected_current_version": 2,
+            "contract_number": "META-001-REV",
+            "title": "عنوان اصلاح‌شده",
+            "contract_type": "goods_purchase",
+            "counterparty_name": "طرف اصلاح‌شده",
+            "counterparty_registration_no": "REG-2026-77",
+            "responsible_person": "واحد بازرگانی",
+            "amount_minor": 250000,
+            "currency": "IRR",
+            "start_date": "2026-12-22",
+            "end_date": "2027-12-22",
+            "notes": "فراداده اصلاح‌شده در وضعیت پیش‌نویس",
+        }
+        headers = {"Idempotency-Key": "contract-metadata-test-0001"}
+        url = f"/api/contracts/{contract_id}/metadata"
+
+        updated = client.patch(url, headers=headers, json=payload)
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["contract_number"] == "META-001-REV"
+        assert updated.json()["title"] == "عنوان اصلاح‌شده"
+        assert updated.json()["contract_type"] == "goods_purchase"
+        assert updated.json()["current_version"] == 3
+        assert updated.json()["status"] == "draft"
+        assert updated.json()["approved_version"] is None
+
+        replay = client.patch(url, headers=headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == updated.json()
+
+        stale = client.patch(
+            url,
+            headers={"Idempotency-Key": "contract-metadata-stale-0001"},
+            json={**payload, "title": "اصلاح با نسخه قدیمی"},
+        )
+        assert stale.status_code == 409
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id={company}"
+        )
+        assert versions.status_code == 200, versions.text
+        by_number = {item["version_number"]: item for item in versions.json()}
+        assert set(by_number) == {1, 2, 3}
+        assert by_number[2]["title_snapshot"] == "عنوان نسخه دوم"
+        assert by_number[2]["body_snapshot"] == "متن کامل نسخه دوم که باید حفظ شود"
+        assert by_number[3]["title_snapshot"] == "عنوان اصلاح‌شده"
+        assert by_number[3]["body_snapshot"] == "متن کامل نسخه دوم که باید حفظ شود"
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=100")
+        assert audit.status_code == 200, audit.text
+        metadata_events = [
+            event for event in audit.json()
+            if event["action"] == "contract.metadata_updated"
+            and event["entity_id"] == str(contract_id)
+        ]
+        assert len(metadata_events) == 1
+        assert metadata_events[0]["version_number"] == 3
+
+        with connect() as db:
+            idempotency_rows = db.execute(
+                """SELECT COUNT(*) AS total FROM api_idempotency_records
+                   WHERE company_id=? AND operation=? AND idempotency_key=?""",
+                (company, f"contracts.metadata.update:{contract_id}", headers["Idempotency-Key"]),
+            ).fetchone()["total"]
+        assert idempotency_rows == 1
+
+
+def test_contract_metadata_update_rejects_non_draft_stale_and_duplicate_number():
+    company = "company-metadata-guard"
+    with TestClient(app) as client:
+        first = client.post("/api/contracts", json={
+            "company_id": company, "contract_number": "META-GUARD-1", "title": "پیش‌نویس اول"
+        })
+        second = client.post("/api/contracts", json={
+            "company_id": company, "contract_number": "META-GUARD-2", "title": "پیش‌نویس دوم"
+        })
+        assert first.status_code == second.status_code == 201
+        first_id = first.json()["id"]
+        second_id = second.json()["id"]
+
+        base_payload = {
+            "company_id": company,
+            "expected_current_version": 1,
+            "contract_number": "META-GUARD-2",
+            "title": "شماره تکراری",
+        }
+        duplicate = client.patch(
+            f"/api/contracts/{first_id}/metadata",
+            headers={"Idempotency-Key": "contract-metadata-duplicate-1"},
+            json=base_payload,
+        )
+        assert duplicate.status_code == 409
+        unchanged = client.get(f"/api/contracts?company_id={company}")
+        first_row = next(item for item in unchanged.json() if item["id"] == first_id)
+        assert first_row["current_version"] == 1
+        assert first_row["contract_number"] == "META-GUARD-1"
+
+        submitted = client.post(
+            f"/api/contracts/{second_id}/submit?company_id={company}"
+        )
+        assert submitted.status_code == 200, submitted.text
+        under_review = client.patch(
+            f"/api/contracts/{second_id}/metadata",
+            headers={"Idempotency-Key": "contract-metadata-review-0001"},
+            json={
+                **base_payload,
+                "contract_number": "META-GUARD-2-EDIT",
+                "title": "نباید در بررسی تغییر کند",
+            },
+        )
+        assert under_review.status_code == 409
+
+
+def test_contract_metadata_update_requires_specialist_role_and_company_scope(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-metadata-rbac"
+    other_company = "company-metadata-other"
+    manager_email = "metadata-manager@example.com"
+    user_email = "metadata-user@example.com"
+    other_email = "metadata-other@example.com"
+    password = "Metadata-Update-Password-2026!"
+    create_user_membership(manager_email, "Metadata Manager", password, company, "manager")
+    create_user_membership(user_email, "Metadata User", password, company, "user")
+    create_user_membership(other_email, "Other Company Manager", password, other_company, "manager")
+
+    with TestClient(app) as client:
+        def login(email):
+            response = client.post("/api/auth/login", json={"email": email, "password": password})
+            assert response.status_code == 200, response.text
+            return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+        manager_headers = login(manager_email)
+        user_headers = login(user_email)
+        other_headers = login(other_email)
+
+        created = client.post(
+            "/api/contracts",
+            headers=manager_headers,
+            json={
+                "company_id": company,
+                "contract_number": "META-RBAC-001",
+                "title": "قرارداد کنترل دسترسی",
+            },
+        )
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+        payload = {
+            "company_id": company,
+            "expected_current_version": 1,
+            "contract_number": "META-RBAC-002",
+            "title": "عنوان جدید مجاز",
+        }
+        url = f"/api/contracts/{contract_id}/metadata"
+
+        denied_role = client.patch(
+            url,
+            headers={**user_headers, "Idempotency-Key": "contract-metadata-user-0001"},
+            json=payload,
+        )
+        assert denied_role.status_code == 403
+
+        denied_company = client.patch(
+            url,
+            headers={**other_headers, "Idempotency-Key": "contract-metadata-other-0001"},
+            json=payload,
+        )
+        assert denied_company.status_code == 403
+
+        allowed = client.patch(
+            url,
+            headers={**manager_headers, "Idempotency-Key": "contract-metadata-manager-0001"},
+            json=payload,
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["current_version"] == 2
