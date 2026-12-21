@@ -57,7 +57,9 @@ def test_contract_create_submit_captures_form_before_await():
         '$("#refresh-contracts").addEventListener',
     )
     _assert_form_is_captured_before_first_await(handler)
-    assert 'form.reset();form.elements.company_id.value="company-demo"' in handler
+    assert "const raw=formData(form)" in handler
+    assert 'resetContractMetadataEditor(companyId||"company-demo")' in handler
+    assert 'form.elements.metadata_edit_expected_version' in source
 
 
 def test_contract_obligation_submit_captures_form_before_await():

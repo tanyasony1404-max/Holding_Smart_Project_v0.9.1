@@ -4,7 +4,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from pydantic import BaseModel
-from .schemas import ContractCreate, ContractResponse
+from .schemas import ContractCreate, ContractMetadataUpdate, ContractResponse
 from .idempotency import _claim_idempotency, _complete_idempotency
 
 from .database import connect, initialize, is_postgres, TransientTransactionError
@@ -199,6 +199,152 @@ def create_contract(payload: ContractCreate, actor: dict | None = Depends(curren
         if "UNIQUE constraint failed" in str(exc):
             raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
         raise
+
+
+@app.patch("/api/contracts/{contract_id}/metadata", response_model=ContractResponse)
+def update_contract_metadata(
+    contract_id: int,
+    payload: ContractMetadataUpdate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
+    """Update metadata only on the current draft, preserving version history.
+
+    The expected version is checked under the contract row lock. A successful
+    update creates a new draft version carrying forward the existing body snapshot;
+    the previous version remains immutable and auditable.
+    """
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, payload.company_id, "specialist")
+        row = db.execute(
+            "SELECT * FROM contracts WHERE id=? AND company_id=?" +
+            (" FOR UPDATE" if is_postgres() else ""),
+            (contract_id, payload.company_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+
+        operation = f"contracts.metadata.update:{contract_id}"
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
+
+        current_version = int(row["current_version"])
+        if payload.expected_current_version != current_version:
+            raise HTTPException(
+                409,
+                "نسخه قرارداد تغییر کرده است؛ اطلاعات را تازه‌سازی و اصلاح را دوباره انجام دهید",
+            )
+        if row["archive_status"] == "archived" or row["status"] == "archived":
+            raise HTTPException(409, "قرارداد بایگانی‌شده قابل ویرایش نیست")
+        if row["status"] != "draft":
+            raise HTTPException(409, "اصلاح فراداده فقط در وضعیت پیش‌نویس مجاز است")
+
+        current_snapshot = db.execute(
+            """SELECT body_snapshot FROM contract_versions
+               WHERE contract_id=? AND version_number=?""",
+            (contract_id, current_version),
+        ).fetchone()
+        if current_snapshot is None:
+            raise HTTPException(409, "نسخه جاری قرارداد موجود نیست؛ اصلاح متوقف شد")
+
+        next_version = current_version + 1
+        created_by = actor["email"] if actor and actor.get("email") else "system-bootstrap"
+        try:
+            db.execute(
+                """INSERT INTO contract_versions(
+                       contract_id,version_number,title_snapshot,body_snapshot,created_by
+                   ) VALUES(?,?,?,?,?)""",
+                (
+                    contract_id,
+                    next_version,
+                    payload.title,
+                    current_snapshot["body_snapshot"],
+                    created_by,
+                ),
+            )
+            updated = db.execute(
+                """UPDATE contracts
+                   SET contract_number=?,title=?,contract_type=?,
+                       counterparty_name=?,counterparty_registration_no=?,
+                       responsible_person=?,amount_minor=?,currency=?,
+                       start_date=?,end_date=?,notes=?,
+                       current_version=?,approved_version=NULL,status='draft'
+                   WHERE id=? AND company_id=? AND current_version=?
+                     AND status='draft' AND archive_status='active'""",
+                (
+                    payload.contract_number,
+                    payload.title,
+                    *payload.sql_values(),
+                    next_version,
+                    contract_id,
+                    payload.company_id,
+                    current_version,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise HTTPException(
+                    409,
+                    "قرارداد هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی کنید",
+                )
+        except Exception as exc:
+            if "UNIQUE constraint failed" in str(exc) or "duplicate key value" in str(exc):
+                raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
+            raise
+
+        from .audit import write_audit
+        write_audit(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            entity_type="contract",
+            entity_id=contract_id,
+            action="contract.metadata_updated",
+            version_number=next_version,
+            details={
+                "previous_version": current_version,
+                "new_version": next_version,
+                "updated_fields": [
+                    "contract_number", "title", "contract_type",
+                    "counterparty_name", "counterparty_registration_no",
+                    "responsible_person", "amount_minor", "currency",
+                    "start_date", "end_date", "notes",
+                ],
+            },
+        )
+        raw_result = dict(
+            db.execute(
+                "SELECT * FROM contracts WHERE id=? AND company_id=?",
+                (contract_id, payload.company_id),
+            ).fetchone()
+        )
+        # Store exactly the same field set and serialized values returned by
+        # ContractResponse; otherwise a replay can expose DB-only columns.
+        result = ContractResponse.model_validate(raw_result).model_dump(mode="json")
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=200,
+            body=result,
+        )
+        return result
 
 
 @app.get("/api/contracts", response_model=list[ContractResponse])

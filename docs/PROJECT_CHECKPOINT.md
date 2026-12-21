@@ -570,3 +570,21 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Initial Candidate 117 CI found a PowerShell harness issue when the stdout capture was still empty; null-safe handling was added. Current Candidate 117 full CI is pending and must pass before merge.
 - Candidate 116 remains the parent line; PR #129 is still Draft/unmerged and Candidate 117 must remain stacked until that parent is accepted.
 - Product remains development/pre-pilot; production GO-LIVE is NO-GO. Refer to `docs/CANDIDATE_117_AUTOMATIC_LOCAL_PORT.md` for the complete change report and source/governance boundaries.
+
+
+### Candidate 117 — CI acceptance closed (2026-12-22)
+
+- Candidate 117 head `04074b0243798c969cd1f0be2629dbb9a60987a3` passed all four required GitHub Actions jobs: test, postgres-integration, browser-e2e and windows-smoke (run #1257). Run #1256 on the immediately preceding socket normalization commit also passed all four jobs.
+- Windows Uvicorn binding was corrected to normalize both the Windows single-socket return and POSIX list return. CI deliberately held 127.0.0.1:8000 and verified a different OS-selected port.
+- Candidate 117 PR #132 remains Draft and stacked on Candidate 116 PR #129; no merge or production approval has occurred.
+
+### Candidate 118 — Version-aware draft contract metadata editing (2026-12-22)
+
+- Branch `feature/candidate-118-draft-contract-metadata-2026-12-22` is stacked on the accepted-CI Candidate 117 head `04074b0243798c969cd1f0be2629dbb9a60987a3`; PR #133 is the draft continuation.
+- Closes the recorded CON-014 gap with `PATCH /api/contracts/{contract_id}/metadata`, requiring company scope and `expected_current_version`.
+- Only active drafts can be edited; minimum role is existing `specialist`. Stale versions, duplicates, cross-company access and in-review/approved/archived records are rejected.
+- Successful correction creates a new contract version, carries forward the prior body snapshot, updates root metadata, and writes one idempotent response and append-only audit event in the same transaction.
+- Contract register exposes an edit action only for active drafts and uses the same form with explicit edit/cancel state, expected-version guard and idempotency key.
+- Added SQLite/API, RBAC/company-scope, UI, PostgreSQL concurrent idempotency and Chromium browser regression tests. CI on Candidate 118's exact head remains pending.
+- No migration was intentionally added; existing tables and integrity controls are reused. Full write-endpoint idempotency inventory and DOC-001 required-field policy remain open.
+- Production GO-LIVE remains NO-GO pending independent security, identity, audit-retention, backup/DR, load/soak and business UAT gates.
