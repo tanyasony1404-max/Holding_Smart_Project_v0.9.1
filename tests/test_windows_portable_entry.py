@@ -20,7 +20,7 @@ class _FakeSocket:
         self.closed = True
 
 
-def _install_fake_runtime(monkeypatch, *, assigned_port: int = 49173):
+def _install_fake_runtime(monkeypatch, *, assigned_port: int = 49173, single_socket: bool = False):
     observed = {}
     fake_socket = _FakeSocket(assigned_port)
 
@@ -31,7 +31,7 @@ def _install_fake_runtime(monkeypatch, *, assigned_port: int = 49173):
 
         def bind_socket(self):
             observed["bound"] = True
-            return [fake_socket]
+            return fake_socket if single_socket else [fake_socket]
 
     class FakeServer:
         def __init__(self, config) -> None:
@@ -84,3 +84,20 @@ def test_main_rejects_port_outside_tcp_range(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         windows_portable_entry.main()
     assert exc.value.code == 2
+
+
+def test_main_accepts_uvicorn_single_socket_return_on_windows(monkeypatch, capsys):
+    observed, fake_socket = _install_fake_runtime(
+        monkeypatch, assigned_port=52153, single_socket=True
+    )
+    monkeypatch.setattr(sys, "argv", ["holding-smart", "--host", "127.0.0.1", "--port", "0"])
+
+    assert windows_portable_entry.main() == 0
+
+    assert observed["config"]["port"] == 0
+    assert observed["bound"] is True
+    assert observed["run_sockets"] == [fake_socket]
+    output = capsys.readouterr().out
+    assert "Dashboard: http://127.0.0.1:52153/" in output
+    assert "API docs:  http://127.0.0.1:52153/docs" in output
+    assert fake_socket.closed is True
