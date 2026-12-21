@@ -588,6 +588,10 @@ def test_company_session_management_ui_is_gated_to_senior_managers():
     assert 'id="refresh-company-sessions"' in html
     assert "/api/auth/company-members?company_id=" in script
     assert "/revoke-sessions?company_id=" in script
+    assert 'const scope="admin-session-revoke:"+company+":"+targetUserId;' in script
+    assert 'contractWorkflowIdempotencyKey(scope,' in script
+    assert 'headers:{"Idempotency-Key":key}' in script
+    assert 'clearContractWorkflowIdempotencyKey(scope)' in script
     assert 'activeCompanyRoles.get(String(companyId||"").trim())==="senior_manager"' in script
     assert "window.confirm(" in script
     assert "companySessionsRequestVersion" in script

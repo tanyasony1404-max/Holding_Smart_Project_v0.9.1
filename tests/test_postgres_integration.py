@@ -2560,13 +2560,25 @@ def test_postgres_senior_manager_can_revoke_single_company_member_sessions(monke
         assert multi_revoke.status_code == 409
         assert client.get("/api/auth/me", headers=multi_headers).status_code == 200
 
+        revoke_key = "pg-admin-session-revoke-" + uuid.uuid4().hex
+        revoke_headers = {**admin_headers, "Idempotency-Key": revoke_key}
+        revoke_url = f"/api/auth/company-members/{target_id}/revoke-sessions"
+        revoke_params = {"company_id": company}
         revoked = client.post(
-            f"/api/auth/company-members/{target_id}/revoke-sessions",
-            params={"company_id": company},
-            headers=admin_headers,
+            revoke_url,
+            params=revoke_params,
+            headers=revoke_headers,
         )
         assert revoked.status_code == 200, revoked.text
         assert revoked.json()["revoked_sessions"] == 2
+        replayed = client.post(
+            revoke_url,
+            params=revoke_params,
+            headers=revoke_headers,
+        )
+        assert replayed.status_code == 200, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == revoked.json()
         assert client.get("/api/auth/me", headers=target_headers_a).status_code == 401
         assert client.get("/api/auth/me", headers=target_headers_b).status_code == 401
         assert client.get("/api/auth/me", headers=admin_headers).status_code == 200

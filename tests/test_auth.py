@@ -783,3 +783,147 @@ def test_sqlite_auth_upgrade_preserves_memberships_and_adds_reconciler_role(
         )
         db.commit()
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+ 
+def test_admin_member_session_revocation_idempotency_replays_and_rejects_changed_target(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-admin-revoke-idempotency"
+    password = "Admin-Revoke-Idempotency-Password-2026!"
+    target_password = "Target-Revoke-Idempotency-Password-2026!"
+    other_password = "Other-Revoke-Idempotency-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            "admin-revoke-idem@example.com", "Session Admin",
+            password, company, "senior_manager",
+        )
+        target_id = create_user_membership(
+            "target-revoke-idem@example.com", "Target Member",
+            target_password, company, "user",
+        )
+        other_id = create_user_membership(
+            "other-revoke-idem@example.com", "Other Member",
+            other_password, company, "user",
+        )
+        admin_headers = {
+            "Authorization": "Bearer " + login(
+                client, "admin-revoke-idem@example.com", password
+            )
+        }
+        target_headers_a = {
+            "Authorization": "Bearer " + login(
+                client, "target-revoke-idem@example.com", target_password
+            )
+        }
+        target_headers_b = {
+            "Authorization": "Bearer " + login(
+                client, "target-revoke-idem@example.com", target_password
+            )
+        }
+        other_headers = {
+            "Authorization": "Bearer " + login(
+                client, "other-revoke-idem@example.com", other_password
+            )
+        }
+
+        key = "admin-session-revoke-idempotency-2026"
+        headers = {**admin_headers, "Idempotency-Key": key}
+        url = f"/api/auth/company-members/{target_id}/revoke-sessions"
+        params = {"company_id": company}
+
+        first = client.post(url, params=params, headers=headers)
+        assert first.status_code == 200, first.text
+        assert first.json() == {
+            "status": "revoked",
+            "revoked_sessions": 2,
+            "user_id": target_id,
+        }
+
+        replay = client.post(url, params=params, headers=headers)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        changed_target = client.post(
+            f"/api/auth/company-members/{other_id}/revoke-sessions",
+            params=params,
+            headers=headers,
+        )
+        assert changed_target.status_code == 409
+        assert client.get("/api/auth/me", headers=target_headers_a).status_code == 401
+        assert client.get("/api/auth/me", headers=target_headers_b).status_code == 401
+        assert client.get("/api/auth/me", headers=other_headers).status_code == 200
+
+        with auth_module.connect() as db:
+            audit_rows = db.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=? AND entity_type='auth_user_session'
+                     AND entity_id=? AND action='auth.admin_sessions_revoked'""",
+                (company, str(target_id)),
+            ).fetchone()["total"]
+            idempotency_rows = db.execute(
+                """SELECT COUNT(*) AS total FROM api_idempotency_records
+                   WHERE company_id=? AND actor_id=(SELECT id FROM auth_users WHERE email=?)
+                     AND operation='auth.admin_sessions.revoke' AND idempotency_key=?""",
+                (company, "admin-revoke-idem@example.com", key),
+            ).fetchone()["total"]
+        assert audit_rows == 1
+        assert idempotency_rows == 1
+
+
+def test_admin_member_session_revocation_idempotency_serializes_concurrent_sqlite_retries(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-admin-revoke-idempotency-race"
+    admin_password = "Admin-Revoke-Race-Password-2026!"
+    target_password = "Target-Revoke-Race-Password-2026!"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            "admin-revoke-race@example.com", "Race Session Admin",
+            admin_password, company, "senior_manager",
+        )
+        target_id = create_user_membership(
+            "target-revoke-race@example.com", "Race Session Target",
+            target_password, company, "user",
+        )
+        login(client, "target-revoke-race@example.com", target_password)
+        login(client, "target-revoke-race@example.com", target_password)
+        admin_headers = {
+            "Authorization": "Bearer " + login(
+                client, "admin-revoke-race@example.com", admin_password
+            ),
+            "Idempotency-Key": "admin-session-revoke-race-2026",
+        }
+        url = f"/api/auth/company-members/{target_id}/revoke-sessions"
+        params = {"company_id": company}
+        barrier = Barrier(2)
+
+        def revoke_same_member():
+            barrier.wait(timeout=10)
+            return client.post(url, params=params, headers=admin_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(revoke_same_member),
+                executor.submit(revoke_same_member),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [200, 200], [
+            response.text for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        with auth_module.connect() as db:
+            audit_rows = db.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=? AND entity_type='auth_user_session'
+                     AND entity_id=? AND action='auth.admin_sessions_revoked'""",
+                (company, str(target_id)),
+            ).fetchone()["total"]
+        assert audit_rows == 1

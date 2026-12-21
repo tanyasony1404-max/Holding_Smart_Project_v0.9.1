@@ -3025,10 +3025,21 @@ $("#company-sessions-table").addEventListener("click",async event=>{
   const targetUserId=Number(button.dataset.revokeCompanyMemberSessions);
   if(!Number.isSafeInteger(targetUserId)||targetUserId<=0)return;
   const company=String(activeCompanyId||"").trim();
+  if(!company)return;
   if(!window.confirm("همه نشست‌های فعال این حساب در دستگاه‌های مختلف لغو می‌شوند. حساب‌های چندشرکتی از این عملیات مستثنا هستند. ادامه می‌دهید؟"))return;
   button.disabled=true;
+  const scope="admin-session-revoke:"+company+":"+targetUserId;
   try{
-    const result=await request("/api/auth/company-members/"+targetUserId+"/revoke-sessions?company_id="+encodeURIComponent(company),{method:"POST"});
+    const key=await contractWorkflowIdempotencyKey(scope,{
+      action:"revoke-company-member-sessions",
+      company_id:company,
+      target_user_id:targetUserId
+    });
+    const result=await request("/api/auth/company-members/"+targetUserId+"/revoke-sessions?company_id="+encodeURIComponent(company),{
+      method:"POST",
+      headers:{"Idempotency-Key":key}
+    });
+    clearContractWorkflowIdempotencyKey(scope);
     toast(Number(result.revoked_sessions).toLocaleString("fa-IR")+" نشست لغو شد.");
     await loadCompanySessions();
   }catch(error){toast(error.message);button.disabled=false;}
