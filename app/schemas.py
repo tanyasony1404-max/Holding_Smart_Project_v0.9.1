@@ -1,11 +1,12 @@
 """Shared API schemas for contract master data and versioned workflows."""
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ContractType = Literal[
     "service",
@@ -75,3 +76,58 @@ class ContractResponse(ContractCreate):
     archive_status: Literal["active", "archived"] = "active"
     archived_at: datetime | None = None
     archived_by: str | None = None
+
+def serialize_contract_metadata(value: Any) -> str:
+    """Return a stable JSON snapshot of the business metadata for one version."""
+    metadata = ContractMetadata.model_validate(value)
+    return json.dumps(
+        metadata.model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+class ContractDraftMetadataPatch(BaseModel):
+    """Partial metadata update for the current draft; every write creates a new version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_current_version: int = Field(ge=1)
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    contract_type: ContractType | None = None
+    counterparty_name: str | None = Field(default=None, max_length=240)
+    counterparty_registration_no: str | None = Field(default=None, max_length=80)
+    responsible_person: str | None = Field(default=None, max_length=160)
+    amount_minor: int | None = Field(default=None, ge=0, le=9_223_372_036_854_775_807)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    start_date: date | None = None
+    end_date: date | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+
+    @field_validator(
+        "title", "counterparty_name", "counterparty_registration_no",
+        "responsible_person", "notes",
+    )
+    @classmethod
+    def trim_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("currency")
+    @classmethod
+    def normalize_optional_currency(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", normalized):
+            raise ValueError("واحد پول باید یک کد سه‌حرفی لاتین باشد")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_title_and_changes(self):
+        if self.title is not None and not self.title:
+            raise ValueError("عنوان قرارداد الزامی است")
+        return self
+
