@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ContractType = Literal[
     "service",
@@ -65,6 +65,30 @@ class ContractCreate(ContractMetadata):
     company_id: str = Field(min_length=1, max_length=80)
     contract_number: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=300)
+
+
+class ContractMetadataUpdate(ContractMetadata):
+    """Full metadata replacement for the current editable draft version.
+
+    The expected version is mandatory so stale forms cannot overwrite newer work.
+    A successful metadata change creates a new draft version rather than mutating
+    the prior version snapshot.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    company_id: str = Field(min_length=1, max_length=80)
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+    expected_current_version: int = Field(ge=1)
+
+    @field_validator("company_id", "contract_number", "title")
+    @classmethod
+    def normalize_required_identifiers(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("این فیلد نمی‌تواند خالی باشد")
+        return normalized
 
 
 class ContractResponse(ContractCreate):
