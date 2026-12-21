@@ -327,3 +327,172 @@ def test_generate_docx_requires_specialist_role(monkeypatch, tmp_path):
             headers=headers,
         )
         assert result.status_code == 403
+
+def test_template_placeholder_inspection_distinguishes_empty_unknown_and_malformed_fields():
+    from app.document_generation import inspect_template_placeholders
+
+    report = inspect_template_placeholders(
+        "شماره {{contract_number}}، شروع {{start_date}}، یادداشت {{notes}}",
+        {
+            "contract_number": "PREFLIGHT-001",
+            "start_date": "",
+            "notes": "   ",
+        },
+    )
+    assert report["can_generate"] is True
+    assert report["referenced_fields"] == ["contract_number", "notes", "start_date"]
+    assert report["empty_fields"] == ["notes", "start_date"]
+    assert report["unknown_fields"] == []
+    assert report["malformed_placeholders"] is False
+
+    unsupported = inspect_template_placeholders(
+        "شماره {{contract_number}} و مقدار {{unapproved_field}}",
+        {"contract_number": "PREFLIGHT-001"},
+    )
+    assert unsupported["can_generate"] is False
+    assert unsupported["unknown_fields"] == ["unapproved_field"]
+
+    malformed = inspect_template_placeholders(
+        "شماره {{contract_number",
+        {"contract_number": "PREFLIGHT-001"},
+    )
+    assert malformed["can_generate"] is False
+    assert malformed["malformed_placeholders"] is True
+
+
+def test_template_preflight_reports_empty_known_fields_without_inventing_requiredness(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
+    body = (
+        "شماره {{contract_number}}\n"
+        "طرف قرارداد {{counterparty_name}}\n"
+        "شروع {{start_date}}\n"
+        "مسئول {{responsible_person}}\n"
+        "یادداشت {{notes}}"
+    )
+    with TestClient(app) as client:
+        template_id = create_published_template(client, body)
+        created = client.post(
+            f"/api/templates/{template_id}/contracts",
+            json={
+                "company_id": COMPANY,
+                "contract_number": "PREFLIGHT-EMPTY-001",
+                "title": "قرارداد پیش‌بررسی فیلدهای خالی",
+                "created_by": "preflight-test",
+                "contract_type": "service",
+                "counterparty_name": "",
+                "counterparty_registration_no": "",
+                "responsible_person": "",
+                "amount_minor": None,
+                "currency": "IRR",
+                "start_date": None,
+                "end_date": None,
+                "notes": "",
+            },
+        )
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        report = client.get(
+            f"/api/contracts/{contract_id}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert report.status_code == 200, report.text
+        data = report.json()
+        assert data["status"] == "warning"
+        assert data["can_generate"] is True
+        assert data["empty_fields"] == [
+            "counterparty_name",
+            "notes",
+            "responsible_person",
+            "start_date",
+        ]
+        assert data["unknown_fields"] == []
+        assert data["malformed_placeholders"] is False
+        assert data["requiredness_assessed"] is False
+        assert data["requiredness_policy"] == "not_configured"
+        assert data["empty_fields_are_blocking"] is False
+        # The preflight is diagnostic only: no contract values or template body leak.
+        assert "body_snapshot" not in data
+        assert "counterparty_name" not in data
+        assert "طرف قرارداد" not in str(data)
+
+        # Preserve the current rendering contract: known empty values render blank,
+        # and an advisory warning does not block draft document generation.
+        generated = client.post(
+            f"/api/contracts/{contract_id}/documents/generate-docx?company_id={COMPANY}"
+        )
+        assert generated.status_code == 201, generated.text
+        assert generated.json()["version_number"] == 1
+
+
+def test_template_preflight_blocks_unsupported_or_malformed_placeholders(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
+    with TestClient(app) as client:
+        unsupported_template = create_published_template(
+            client, "شماره {{contract_number}} و {{unapproved_expression}}"
+        )
+        unsupported_contract = create_contract_from_template(client, unsupported_template)
+        unsupported = client.get(
+            f"/api/contracts/{unsupported_contract['id']}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert unsupported.status_code == 200, unsupported.text
+        assert unsupported.json()["can_generate"] is False
+        assert unsupported.json()["status"] == "blocked"
+        assert unsupported.json()["unknown_fields"] == ["unapproved_expression"]
+
+        malformed_template = create_published_template(
+            client, "شماره {{contract_number و تاریخ قرارداد"
+        )
+        malformed_contract = client.post(
+            f"/api/templates/{malformed_template}/contracts",
+            json={
+                "company_id": COMPANY,
+                "contract_number": "PREFLIGHT-MALFORMED-001",
+                "title": "قرارداد با جای‌نگهدار ناقص",
+                "created_by": "preflight-test",
+            },
+        )
+        assert malformed_contract.status_code == 201, malformed_contract.text
+        malformed = client.get(
+            f"/api/contracts/{malformed_contract.json()['id']}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert malformed.status_code == 200, malformed.text
+        assert malformed.json()["can_generate"] is False
+        assert malformed.json()["malformed_placeholders"] is True
+
+        blocked_generation = client.post(
+            f"/api/contracts/{unsupported_contract['id']}/documents/generate-docx?company_id={COMPANY}"
+        )
+        assert blocked_generation.status_code == 422
+        assert "unapproved_expression" in blocked_generation.json()["detail"]
+
+
+def test_template_preflight_requires_the_same_specialist_role_as_document_generation(monkeypatch):
+    from app.auth import create_user_membership
+
+    with TestClient(app) as client:
+        template_id = create_published_template(client, "شماره {{contract_number}}")
+        contract = create_contract_from_template(client, template_id)
+        create_user_membership(
+            "preflight-reader@example.com",
+            "Preflight Reader",
+            "Preflight-Reader-Password-2026",
+            COMPANY,
+            "user",
+        )
+        monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+        login = client.post(
+            "/api/auth/login",
+            json={
+                "email": "preflight-reader@example.com",
+                "password": "Preflight-Reader-Password-2026",
+            },
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        result = client.get(
+            f"/api/contracts/{contract['id']}/documents/template-preflight?company_id={COMPANY}",
+            headers=headers,
+        )
+        assert result.status_code == 403
