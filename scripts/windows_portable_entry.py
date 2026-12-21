@@ -29,7 +29,13 @@ def _serve(application: object, host: str, port: int) -> None:
         workers=1,
     )
     server = uvicorn.Server(config)
-    sockets = config.bind_socket()
+    bound_sockets = config.bind_socket()
+    # Uvicorn returns one socket on Windows and a list on some POSIX paths.
+    # Normalize both forms before reading the actual port or calling Server.run.
+    if hasattr(bound_sockets, "getsockname") and hasattr(bound_sockets, "close"):
+        sockets = [bound_sockets]
+    else:
+        sockets = list(bound_sockets or [])
     try:
         if not sockets:
             raise RuntimeError("Uvicorn did not provide a listening socket.")
