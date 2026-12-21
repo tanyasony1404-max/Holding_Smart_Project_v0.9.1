@@ -41,7 +41,7 @@ def _root_tokens() -> dict[str, str]:
 
 def test_muted_text_token_meets_normal_text_contrast_on_product_surfaces():
     muted = _root_tokens()["muted"]
-    for background in ("#f1f4f6", "#f3f6f7", "#fbfcfc", "#ffffff"):
+    for background in ("#f1f4f6", "#f3f6f7", "#f8fafb", "#fbfcfc", "#ffffff"):
         assert _contrast_ratio(muted, background) >= 4.5, (
             f"Muted text {muted} on {background} is below WCAG AA 4.5:1"
         )
@@ -70,3 +70,15 @@ def test_shared_text_and_control_rules_use_the_accessible_tokens():
     assert ".context-bar select{min-width:min(100%,260px);border:1px solid var(--control-border);" in STYLES
     assert ".password-change form input{width:100%;min-height:40px;padding:10px;border:1px solid var(--control-border);" in STYLES
     assert "button:focus-visible,.nav-item:focus-visible,.password-change summary:focus-visible,.context-bar select:focus-visible{outline:2px solid var(--focus-outline);" in STYLES
+
+def test_hover_and_dark_header_control_borders_meet_non_text_contrast():
+    hover = re.search(r"button:hover\\s*\\{[^}]*border-color\\s*:\\s*(#[0-9a-fA-F]{6})", STYLES)
+    assert hover, "The button hover border color is missing"
+    assert _contrast_ratio(hover.group(1), "#ffffff") >= 3.0
+
+    summary = re.search(
+        r"\\.password-change summary\\s*\\{[^}]*border\\s*:\\s*1px solid (#[0-9a-fA-F]{6})",
+        STYLES,
+    )
+    assert summary, "The password-change summary control border is missing"
+    assert _contrast_ratio(summary.group(1), "#182b3a") >= 3.0
