@@ -1397,3 +1397,174 @@ def test_contract_metadata_update_requires_specialist_role_and_company_scope(mon
         )
         assert allowed.status_code == 200, allowed.text
         assert allowed.json()["current_version"] == 2
+
+def test_direct_contract_creation_idempotency_replays_conflicts_and_audits_once():
+    company = "company-direct-contract-create-idempotency"
+    payload = {
+        "company_id": company,
+        "contract_number": "DIRECT-IDEM-001",
+        "title": "قرارداد ثبت مستقیم با کلید بازیابی",
+        "contract_type": "service",
+        "counterparty_name": "طرف آزمون",
+    }
+    headers = {"Idempotency-Key": "contract-create-direct-2026"}
+    with TestClient(app) as client:
+        created = client.post("/api/contracts", headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+        assert created.json()["current_version"] == 1
+
+        replay = client.post("/api/contracts", headers=headers, json=payload)
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == created.json()
+
+        changed_payload = client.post(
+            "/api/contracts",
+            headers=headers,
+            json={**payload, "title": "محتوای متفاوت با همان کلید"},
+        )
+        assert changed_payload.status_code == 409
+
+        duplicate_number = client.post(
+            "/api/contracts",
+            headers={"Idempotency-Key": "contract-create-duplicate-2026"},
+            json=payload,
+        )
+        assert duplicate_number.status_code == 409
+
+        listed = client.get(f"/api/contracts?company_id={company}")
+        assert listed.status_code == 200, listed.text
+        assert [item["id"] for item in listed.json()] == [contract_id]
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id={company}"
+        )
+        assert versions.status_code == 200, versions.text
+        assert [item["version_number"] for item in versions.json()] == [1]
+
+        audit = client.get(f"/api/audit?company_id={company}&limit=100")
+        assert audit.status_code == 200, audit.text
+        creation_events = [
+            item for item in audit.json()
+            if item["action"] == "contract.created"
+            and item["entity_id"] == str(contract_id)
+        ]
+        assert len(creation_events) == 1
+        assert creation_events[0]["version_number"] == 1
+
+        with connect() as db:
+            idempotency_rows = db.execute(
+                """SELECT COUNT(*) AS total FROM api_idempotency_records
+                   WHERE company_id=? AND actor_id=0
+                     AND operation='contracts.create' AND idempotency_key=?""",
+                (company, headers["Idempotency-Key"]),
+            ).fetchone()["total"]
+        assert idempotency_rows == 1
+
+
+def test_direct_contract_creation_idempotency_serializes_concurrent_sqlite_requests():
+    company = "company-direct-contract-create-race"
+    payload = {
+        "company_id": company,
+        "contract_number": "DIRECT-RACE-001",
+        "title": "قرارداد ثبت هم‌زمان",
+    }
+    headers = {"Idempotency-Key": "contract-create-race-2026"}
+    with TestClient(app) as client:
+        barrier = Barrier(2)
+
+        def create_same_contract():
+            barrier.wait(timeout=10)
+            return client.post("/api/contracts", headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(create_same_contract),
+                executor.submit(create_same_contract),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [item.status_code for item in responses] == [201, 201], [
+            item.text for item in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            item.headers.get("idempotency-replayed") == "true"
+            for item in responses
+        ) == 1
+
+        rows = client.get(f"/api/contracts?company_id={company}")
+        assert rows.status_code == 200, rows.text
+        assert len(rows.json()) == 1
+        with connect() as db:
+            versions = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_versions WHERE contract_id=?",
+                (responses[0].json()["id"],),
+            ).fetchone()["total"]
+            events = db.execute(
+                """SELECT COUNT(*) AS total FROM audit_events
+                   WHERE company_id=? AND entity_type='contract' AND entity_id=?
+                     AND action='contract.created'""",
+                (company, str(responses[0].json()["id"])),
+            ).fetchone()["total"]
+        assert versions == 1
+        assert events == 1
+
+
+def test_direct_contract_creation_idempotency_preserves_company_and_role_authorization(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "company-direct-contract-create-rbac"
+    other_company = "company-direct-contract-create-other"
+    password = "Direct-Contract-Create-Password-2026!"
+    with TestClient(app) as client:
+        create_user_membership(
+            "direct-create-manager@example.com", "Direct Create Manager",
+            password, company, "manager",
+        )
+        create_user_membership(
+            "direct-create-user@example.com", "Direct Create User",
+            password, company, "user",
+        )
+        create_user_membership(
+            "direct-create-other@example.com", "Other Company Manager",
+            password, other_company, "manager",
+        )
+
+        def login(email):
+            response = client.post(
+                "/api/auth/login",
+                json={"email": email, "password": password},
+            )
+            assert response.status_code == 200, response.text
+            return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+        manager_headers = login("direct-create-manager@example.com")
+        user_headers = login("direct-create-user@example.com")
+        other_headers = login("direct-create-other@example.com")
+        payload = {
+            "company_id": company,
+            "contract_number": "DIRECT-RBAC-001",
+            "title": "قرارداد دسترسی کنترل‌شده",
+        }
+        denied_role = client.post(
+            "/api/contracts",
+            headers={**user_headers, "Idempotency-Key": "direct-create-user-2026"},
+            json=payload,
+        )
+        assert denied_role.status_code == 403
+
+        denied_company = client.post(
+            "/api/contracts",
+            headers={**other_headers, "Idempotency-Key": "direct-create-other-2026"},
+            json=payload,
+        )
+        assert denied_company.status_code == 403
+
+        allowed = client.post(
+            "/api/contracts",
+            headers={**manager_headers, "Idempotency-Key": "direct-create-manager-2026"},
+            json=payload,
+        )
+        assert allowed.status_code == 201, allowed.text
+        assert allowed.json()["company_id"] == company
