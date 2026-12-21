@@ -550,7 +550,8 @@ async function loadContracts(){
       const amount=x.amount_minor===null||x.amount_minor===undefined?"—":Number(x.amount_minor).toLocaleString("fa-IR")+" "+escapeHtml(x.currency||"IRR");
       const hasApprovedBase=x.status==="approved"&&x.approved_version!==null&&Number(x.approved_version)===Number(x.current_version);
       const amendmentAction=hasApprovedBase?" <button type='button' data-contract-amendments='"+escapeHtml(x.id)+"'>ایجاد الحاقیه</button>":"";
-      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button><button type="button" data-contract-procurement="${x.id}">پیوندهای بازرگانی</button>${amendmentAction}</td></tr>`;
+      const metadataEditAction=x.status==="draft"&&x.archive_status!=="archived"?" <button type='button' data-contract-metadata-edit='"+escapeHtml(x.id)+"'>اصلاح اطلاعات پیش‌نویس</button>":"";
+      return `<tr><td>${x.id}</td><td>${escapeHtml(x.contract_number)}</td><td>${escapeHtml(x.title)}</td><td>${escapeHtml(x.counterparty_name||"—")}</td><td>${escapeHtml(contractTypeLabels[x.contract_type]||"سایر")}</td><td>${amount}</td><td>${escapeHtml(x.end_date||"—")}</td><td>${escapeHtml(contractStatusLabels[(x.archive_status==="archived"||x.status==="archived")?"archived":x.status]||x.status)}</td><td>${x.current_version}</td><td><button type="button" data-contract-versions="${x.id}">تاریخچه / اسناد</button> <button type="button" data-contract-obligations="${x.id}">تعهدات</button><button type="button" data-contract-procurement="${x.id}">پیوندهای بازرگانی</button>${metadataEditAction}${amendmentAction}</td></tr>`;
     }).join(""):'<tr><td colspan="10">قراردادی با این مشخصات یافت نشد.</td></tr>';
   }catch(e){toast(e.message)}
 }
@@ -1037,7 +1038,53 @@ $("#contract-amendment-form").addEventListener("submit",async e=>{
     if(submit)submit.disabled=false;
   }
 });
+function resetContractMetadataEditor(companyId=activeCompanyId||"company-demo"){
+  const form=$("#contract-form");
+  form.reset();
+  form.elements.company_id.value=companyId;
+  form.elements.metadata_edit_contract_id.value="";
+  form.elements.metadata_edit_expected_version.value="";
+  $("#contract-form-heading").textContent="ثبت پرونده قرارداد";
+  $("#contract-form-submit").textContent="ثبت قرارداد";
+  $("#cancel-contract-metadata-edit").classList.add("hidden");
+}
+$("#cancel-contract-metadata-edit").addEventListener("click",()=>{
+  resetContractMetadataEditor();
+});
 $("#contracts-table").addEventListener("click",async e=>{
+  const metadataEditButton=e.target.closest("[data-contract-metadata-edit]");
+  if(metadataEditButton){
+    const row=contractRows.find(item=>Number(item.id)===Number(metadataEditButton.dataset.contractMetadataEdit));
+    if(!row){toast("قرارداد در فهرست فعلی یافت نشد");return}
+    if(row.status!=="draft"||row.archive_status==="archived"){
+      toast("اصلاح اطلاعات فقط برای پیش‌نویس فعال مجاز است");return;
+    }
+    const form=$("#contract-form");
+    form.elements.company_id.value=row.company_id;
+    form.elements.contract_number.value=row.contract_number||"";
+    form.elements.title.value=row.title||"";
+    form.elements.contract_type.value=row.contract_type||"other";
+    form.elements.counterparty_name.value=row.counterparty_name||"";
+    form.elements.counterparty_registration_no.value=row.counterparty_registration_no||"";
+    form.elements.responsible_person.value=row.responsible_person||"";
+    form.elements.amount_minor.value=row.amount_minor??"";
+    form.elements.currency.value=row.currency||"IRR";
+    form.elements.start_date.value=row.start_date||"";
+    form.elements.end_date.value=row.end_date||"";
+    form.elements.notes.value=row.notes||"";
+    form.elements.metadata_edit_contract_id.value=String(row.id);
+    form.elements.metadata_edit_expected_version.value=String(row.current_version);
+    $("#contract-form-heading").textContent="اصلاح اطلاعات فراداده‌ای پیش‌نویس";
+    $("#contract-form-submit").textContent="ذخیره اصلاحات و ایجاد نسخه جدید";
+    $("#cancel-contract-metadata-edit").classList.remove("hidden");
+    for(const formId of ["contract-version-form","contract-document-form","contract-signature-form","contract-workflow-form"]){
+      const target=$("#"+formId);
+      if(target?.elements.company_id)target.elements.company_id.value=row.company_id;
+      if(target?.elements.contract_id)target.elements.contract_id.value=String(row.id);
+    }
+    form.scrollIntoView({behavior:"smooth",block:"start"});
+    return;
+  }
   const procurementButton=e.target.closest("[data-contract-procurement]");
   if(procurementButton){
     try{await loadContractProcurementTrace(Number(procurementButton.dataset.contractProcurement))}
@@ -1145,11 +1192,60 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
 }function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}$("#contract-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
+  const raw=formData(form);
+  const editId=Number(raw.metadata_edit_contract_id||0);
+  const companyId=String(raw.company_id||"").trim();
+  const metadataFields={
+    company_id:companyId,
+    contract_number:raw.contract_number,
+    title:raw.title,
+    contract_type:raw.contract_type||"other",
+    counterparty_name:raw.counterparty_name||"",
+    counterparty_registration_no:raw.counterparty_registration_no||"",
+    responsible_person:raw.responsible_person||"",
+    amount_minor:raw.amount_minor,
+    currency:raw.currency||"IRR",
+    start_date:raw.start_date||null,
+    end_date:raw.end_date||null,
+    notes:raw.notes||""
+  };
   try{
-    await request("/api/contracts",{method:"POST",body:JSON.stringify(contractPayload(formData(form)))});
-    toast("پرونده قرارداد ثبت شد");
-    form.reset();form.elements.company_id.value="company-demo";
-    await loadContracts();
+    const payload=contractPayload(metadataFields);
+    if(editId){
+      const expectedVersion=Number(raw.metadata_edit_expected_version);
+      if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw new Error("نسخه مورد انتظار قرارداد معتبر نیست؛ فهرست را تازه‌سازی کنید.");
+      payload.expected_current_version=expectedVersion;
+      const scope="metadata:"+companyId+":"+editId+":"+expectedVersion;
+      const idemPayload={company_id:companyId,contract_id:editId,expected_current_version:expectedVersion,...payload};
+      const key=await contractWorkflowIdempotencyKey(scope,idemPayload);
+      const updated=await request("/api/contracts/"+editId+"/metadata",{
+        method:"PATCH",
+        headers:{"Idempotency-Key":key},
+        body:JSON.stringify(payload)
+      });
+      clearContractWorkflowIdempotencyKey(scope);
+      resetContractMetadataEditor(companyId);
+      $("#contract-version-form [name=company_id]").value=companyId;
+      $("#contract-version-form [name=contract_id]").value=String(editId);
+      $("#contract-document-form [name=company_id]").value=companyId;
+      $("#contract-document-form [name=contract_id]").value=String(editId);
+      $("#contract-signature-form [name=company_id]").value=companyId;
+      $("#contract-signature-form [name=contract_id]").value=String(editId);
+      $("#contract-workflow-form [name=contract_id]").value=String(editId);
+      toast("اطلاعات پیش‌نویس ذخیره شد؛ نسخه جدید "+updated.current_version+" ایجاد شد.");
+      await Promise.all([
+        loadContracts(),
+        loadContractVersions(),
+        loadContractDocuments(),
+        loadContractSignatures(),
+        loadContractArchiveReadiness()
+      ]);
+    }else{
+      await request("/api/contracts",{method:"POST",body:JSON.stringify(payload)});
+      toast("پرونده قرارداد ثبت شد");
+      resetContractMetadataEditor(companyId||"company-demo");
+      await loadContracts();
+    }
   }catch(err){toast(err.message)}
 });$("#refresh-contracts").addEventListener("click",loadContracts);let contractTemplateRows=[];
 let selectedContractTemplate=null;
