@@ -1420,3 +1420,83 @@ def test_postgres_contract_metadata_update_is_idempotent_under_concurrency(monke
             and event["entity_id"] == str(contract_id)
         ]
         assert len(metadata_events) == 1
+
+def test_postgres_direct_contract_creation_is_idempotent_under_concurrency(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-contract-create-" + suffix
+    email = "contract-create-" + suffix + "@example.com"
+    password = "Contract-Create-Idempotency-2026!"
+    create_user_membership(email, "Contract Create Manager", password, company, "manager")
+
+    with TestClient(app) as client:
+        headers = _login(client, email, password)
+        payload = {
+            "company_id": company,
+            "contract_number": "CREATE-" + suffix,
+            "title": "قرارداد ایجاد هم‌زمان PostgreSQL",
+            "contract_type": "service",
+            "counterparty_name": "طرف آزمون",
+        }
+        request_headers = {
+            **headers,
+            "Idempotency-Key": "pg-contract-create-" + uuid.uuid4().hex,
+        }
+        barrier = Barrier(2)
+
+        def create_contract():
+            barrier.wait(timeout=10)
+            return client.post(
+                "/api/contracts",
+                headers=request_headers,
+                json=payload,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(create_contract),
+                executor.submit(create_contract),
+            ]
+            responses = [future.result(timeout=30) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        contract_id = responses[0].json()["id"]
+        contracts = client.get(
+            f"/api/contracts?company_id={company}",
+            headers=headers,
+        )
+        assert contracts.status_code == 200, contracts.text
+        assert [row["id"] for row in contracts.json()] == [contract_id]
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id={company}",
+            headers=headers,
+        )
+        assert versions.status_code == 200, versions.text
+        assert [row["version_number"] for row in versions.json()] == [1]
+
+        audit = client.get(
+            f"/api/audit?company_id={company}&limit=100",
+            headers=headers,
+        )
+        assert audit.status_code == 200, audit.text
+        events = [
+            row for row in audit.json()
+            if row["action"] == "contract.created"
+            and row["entity_id"] == str(contract_id)
+        ]
+        assert len(events) == 1
+
+        changed_payload = client.post(
+            "/api/contracts",
+            headers=request_headers,
+            json={**payload, "title": "محتوای متفاوت با همان کلید"},
+        )
+        assert changed_payload.status_code == 409, changed_payload.text
