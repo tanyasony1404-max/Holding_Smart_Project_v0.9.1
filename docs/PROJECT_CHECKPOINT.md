@@ -1,3 +1,21 @@
+# وضعیت جاری پروژه — Candidate 117 (2026-12-21، در حال اعتبارسنجی)
+
+## وضعیت توسعه فعلی
+
+- مبنای نسخه: Candidate 116، commit `369000abc48ba7b8a486cb1c1ef3216e6a124523`؛ نسخه ۱۱۶ دست‌نخورده باقی می‌ماند.
+- شاخه توسعه جدید: `feature/candidate-117-draft-metadata-template-preflight-2026-12-21`.
+- تغییر اصلی: ویرایش مشخصات پیش‌نویس از مسیر `PATCH /api/contracts/{id}/draft-metadata`؛ هر اصلاح یک نسخه immutable جدید می‌سازد، متن حقوقی نسخه قبلی را عیناً کپی می‌کند، Snapshot مشخصات همان نسخه را نگه می‌دارد، `current_version` را افزایش می‌دهد و `approved_version` را پاک می‌کند.
+- محدودیت‌های مسیر: فقط قرارداد پیش‌نویس فعال و تأییدنشده؛ کنترل `expected_current_version`؛ سطح دسترسی `specialist` یا بالاتر در همان شرکت؛ ممنوعیت تغییر شماره قرارداد؛ اعتبارسنجی تاریخ‌ها و داده‌ها؛ تراکنش و idempotency؛ ثبت ممیزی بدون ذخیره داده‌های حساس در جزئیات رویداد.
+- مهاجرت: SQLite به‌صورت additive؛ نسخه جاری قدیمی از داده فعلی بازسازی می‌شود و نسخه‌های تاریخی نامعلوم می‌مانند. PostgreSQL با `040_contract_version_metadata_snapshot.sql` فقط ستون را اضافه می‌کند؛ به‌دلیل `FORCE ROW LEVEL SECURITY` روی هر دو جدول، backfill خارج از context مستأجر انجام نمی‌شود. نسخه‌های قدیمی PG مقدار `{}` دارند تا هنگام ایجاد نسخه جدید، Snapshot معتبر جدید ثبت شود.
+- رابط کاربری: اقدام ویرایش در ردیف پیش‌نویس، فرم مشخصات و همگام‌سازی/refresh پنل‌های نسخه، سند، امضا و آمادگی بایگانی.
+- آزمون محلی نهایی متمرکز: گروه قرارداد/گردش/الحاقیه/درخواست/داشبورد/ساخت قرارداد از الگو، پس از تغییرات رابط، ۹۶ موفق در ۲۵٫۰۹ ثانیه.
+- بررسی نحوی: `python -m compileall -q app migrations tests` و `node --check` هر دو فایل JavaScript موفق؛ Manifest برابر ۱۸۳ رکورد SHA-256 تأیید شد.
+- آزمون PostgreSQL 16 برای هم‌زمانی و replay اضافه شده، اما هنوز اجرا نشده است. CI کامل Candidate 117 هنوز نتیجه ندارد؛ بنابراین این Candidate هنوز «CI-verified» نیست و PR/merge/Go-Live تأیید نشده است.
+- جزئیات فنی و محدودیت‌ها: `docs/CANDIDATE_117_DRAFT_METADATA_VERSIONING.md`.
+- کار باز فوری: اجرای full CI در Linux/SQLite، Windows و PostgreSQL 16؛ بازبینی migration و همه مسیرهای درج version؛ آزمون Chromium؛ ساخت artifact و manifest پس از پاس‌شدن CI.
+
+---
+
 # وضعیت به‌روز checkpoint — Candidate 116 (2026-12-17)
 
 ## آخرین وضعیت تأییدشده
