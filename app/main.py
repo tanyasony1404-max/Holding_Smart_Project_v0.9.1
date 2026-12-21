@@ -326,12 +326,15 @@ def update_contract_metadata(
                 ],
             },
         )
-        result = dict(
+        raw_result = dict(
             db.execute(
                 "SELECT * FROM contracts WHERE id=? AND company_id=?",
                 (contract_id, payload.company_id),
             ).fetchone()
         )
+        # Store exactly the same field set and serialized values returned by
+        # ContractResponse; otherwise a replay can expose DB-only columns.
+        result = ContractResponse.model_validate(raw_result).model_dump(mode="json")
         _complete_idempotency(
             db,
             company_id=payload.company_id,
