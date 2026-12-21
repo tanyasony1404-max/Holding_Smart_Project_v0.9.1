@@ -1233,13 +1233,26 @@ async function loadSuppliers(){const company=($("#supplier-form [name=company_id
       $("#contract-signature-form [name=contract_id]").value=String(editId);
       $("#contract-workflow-form [name=contract_id]").value=String(editId);
       toast("اطلاعات پیش‌نویس ذخیره شد؛ نسخه جدید "+updated.current_version+" ایجاد شد.");
-      await Promise.all([
+      const refreshes=[
         loadContracts(),
         loadContractVersions(),
         loadContractDocuments(),
-        loadContractSignatures(),
-        loadContractArchiveReadiness()
-      ]);
+        loadContractSignatures()
+      ];
+      if(canManageSignatureEvidence(companyId)){
+        refreshes.push(loadContractArchiveReadiness());
+      }else{
+        const summary=$("#contract-archive-readiness-summary");
+        const blockers=$("#contract-archive-readiness-blockers");
+        const archiveButton=$("#archive-contract-from-readiness");
+        if(summary)summary.textContent="بررسی آمادگی بایگانی فقط برای نقش مدیر یا مدیر ارشد در دسترس است.";
+        if(blockers)blockers.innerHTML="";
+        if(archiveButton){
+          archiveButton.classList.add("hidden");
+          archiveButton.disabled=true;
+        }
+      }
+      await Promise.all(refreshes);
     }else{
       await request("/api/contracts",{method:"POST",body:JSON.stringify(payload)});
       toast("پرونده قرارداد ثبت شد");
