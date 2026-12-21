@@ -82,21 +82,62 @@ def template_context(
     return {key: "" if value is None else str(value) for key, value in fields.items()}
 
 
-def render_template_text(body: str, context: dict[str, str]) -> str:
+def inspect_template_placeholders(body: str, context: dict[str, str]) -> dict[str, Any]:
+    """Inspect placeholder substitution without deciding contractual requiredness.
+
+    The result contains field identifiers only; it never returns contract values or
+    template body text. Empty known values remain renderable for backwards
+    compatibility, but are surfaced to the caller as a warning.
+    """
     if len(body) > MAX_TEMPLATE_BODY_CHARS:
-        raise TemplateRenderError("متن الگو از سقف مجاز تولید سند بیشتر است")
+        return {
+            "can_generate": False,
+            "referenced_fields": [],
+            "empty_fields": [],
+            "unknown_fields": [],
+            "malformed_placeholders": False,
+            "error": "متن الگو از سقف مجاز تولید سند بیشتر است",
+        }
 
     referenced = {match.group(1) for match in PLACEHOLDER_RE.finditer(body)}
     unknown = sorted(referenced - KNOWN_FIELDS)
+    empty = sorted(
+        field
+        for field in (referenced & KNOWN_FIELDS)
+        if not str(context.get(field, "") or "").strip()
+    )
+    # Remove all syntactically complete placeholders before checking for stray
+    # braces; unknown names are reported separately from malformed syntax.
+    residual = PLACEHOLDER_RE.sub("", body)
+    malformed = "{{" in residual or "}}" in residual
+
+    return {
+        "can_generate": not unknown and not malformed,
+        "referenced_fields": sorted(referenced),
+        "empty_fields": empty,
+        "unknown_fields": unknown,
+        "malformed_placeholders": malformed,
+        "error": None,
+    }
+
+
+def render_template_text(body: str, context: dict[str, str]) -> str:
+    inspection = inspect_template_placeholders(body, context)
+    if inspection["error"]:
+        raise TemplateRenderError(inspection["error"])
+
+    unknown = inspection["unknown_fields"]
     if unknown:
         raise TemplateRenderError(
             "فیلدهای جایگزین پشتیبانی‌نشده در الگو وجود دارد: " + ", ".join(unknown)
         )
 
-    rendered = PLACEHOLDER_RE.sub(lambda match: context.get(match.group(1), ""), body)
-    if "{{" in rendered or "}}" in rendered:
+    if inspection["malformed_placeholders"]:
         raise TemplateRenderError("ساختار یکی از نشانگرهای جایگزینی الگو ناقص است")
-    return rendered
+
+    # Empty known fields intentionally render as blank until an approved,
+    # versioned required/optional policy exists for this exact template family.
+    return PLACEHOLDER_RE.sub(lambda match: context.get(match.group(1), ""), body)
 
 
 def _set_run_rtl(run, *, size_pt: int = 11, bold: bool | None = None) -> None:
