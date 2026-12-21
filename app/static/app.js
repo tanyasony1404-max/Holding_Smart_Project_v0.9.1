@@ -3119,6 +3119,63 @@ $("#contract-document-form").addEventListener("submit",async e=>{
   }
 });
 
+const templatePlaceholderLabels={
+  company_id:"شناسه شرکت",
+  contract_number:"شماره قرارداد",
+  title:"عنوان قرارداد",
+  contract_type:"نوع قرارداد",
+  contract_type_label:"عنوان نوع قرارداد",
+  counterparty_name:"نام طرف قرارداد",
+  counterparty_registration_no:"شناسه ثبت طرف قرارداد",
+  responsible_person:"مسئول قرارداد",
+  amount_minor:"مبلغ",
+  currency:"واحد پول",
+  start_date:"تاریخ شروع",
+  end_date:"تاریخ پایان",
+  notes:"یادداشت‌ها",
+  template_code:"کد الگو",
+  template_name:"نام الگو",
+  template_category:"دسته‌بندی الگو",
+  template_version:"نسخه الگو",
+  created_at:"زمان ایجاد قرارداد",
+  generated_at:"زمان تولید سند"
+};
+async function confirmContractTemplatePreflight(contractId,companyId,resultElement){
+  const report=await request(
+    "/api/contracts/"+Number(contractId)+"/documents/template-preflight?company_id="+encodeURIComponent(companyId)
+  );
+  if(!report.can_generate){
+    const reasons=[];
+    if(report.unknown_fields?.length){
+      reasons.push("فیلدهای پشتیبانی‌نشده: "+report.unknown_fields.join("، "));
+    }
+    if(report.malformed_placeholders){
+      reasons.push("ساختار یک یا چند جای‌نگهدار ناقص است.");
+    }
+    if(report.error)reasons.push(report.error);
+    const message="تولید سند متوقف شد: "+(reasons.join("؛ ")||"الگوی قرارداد قابل پردازش نیست.");
+    if(resultElement)resultElement.textContent=message;
+    throw new Error(message);
+  }
+  const emptyFields=Array.isArray(report.empty_fields)?report.empty_fields:[];
+  if(!emptyFields.length){
+    if(resultElement)resultElement.textContent="پیش‌بررسی الگو: جای‌نگهدار شناخته‌شده خالی شناسایی نشد.";
+    return true;
+  }
+  const labels=emptyFields.map(field=>templatePlaceholderLabels[field]||field);
+  const message=[
+    "پیش‌بررسی الگوی منتشرشده نشان داد مقدار این جای‌نگهدارها خالی است:",
+    labels.join("، "),
+    "",
+    "سیاست مصوب اجباری/اختیاری بودن فیلدها برای این قالب هنوز ثبت نشده است؛ سامانه اجباری بودن را فرض نمی‌کند.",
+    "در صورت ادامه، این مقدارها در فایل Word/PDF به‌صورت متن خالی درج می‌شوند.",
+    "",
+    "آیا تولید پیش‌نویس را با آگاهی از این هشدار ادامه می‌دهید؟"
+  ].join("\n");
+  if(resultElement)resultElement.textContent="هشدار پیش‌بررسی: "+labels.join("، ")+" — اجباری‌بودن فیلدها ارزیابی نشده است.";
+  return window.confirm(message);
+}
+
 $("#generate-contract-docx").addEventListener("click",async()=>{
   const form=$("#contract-document-form");
   const company=(form.elements.company_id.value||activeCompanyId||"").trim();
@@ -3132,6 +3189,8 @@ $("#generate-contract-docx").addEventListener("click",async()=>{
   }
   button.disabled=true;
   try{
+    const proceed=await confirmContractTemplatePreflight(contractId,company,result);
+    if(!proceed)return;
     const row=await request(`/api/contracts/${contractId}/documents/generate-docx?company_id=${encodeURIComponent(company)}`,{method:"POST"});
     result.textContent=`سند Word «${row.original_filename}» بر پایه نسخه منتشرشده الگو تولید و رمزنگاری شد؛ نسخه قرارداد ${row.version_number} تغییر نکرد.`;
     await loadContractDocuments();
@@ -3158,6 +3217,8 @@ $("#generate-contract-pdf").addEventListener("click",async()=>{
   }
   button.disabled=true;
   try{
+    const proceed=await confirmContractTemplatePreflight(contractId,company,result);
+    if(!proceed)return;
     const row=await request("/api/contracts/"+contractId+"/documents/generate-pdf?company_id="+encodeURIComponent(company),{method:"POST"});
     result.textContent="سند PDF «"+row.original_filename+"» از Snapshot دقیق الگوی منتشرشده تولید و رمزنگاری شد؛ نسخه قرارداد "+row.version_number+" تغییر نکرد.";
     await loadContractDocuments();
