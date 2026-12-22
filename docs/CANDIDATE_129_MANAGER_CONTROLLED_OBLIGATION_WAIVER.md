@@ -84,7 +84,7 @@ Artifact IDs:
 
 Downloaded and verified ZIP SHA-256:
 - Windows Portable outer CI artifact: 023e32502ed7329a19e85aa96393e1e7aae63270ee57cf7ac851b3415629eada.
-- Source Bundle outer CI artifact: 79ae97c38585be765e9900c39422913a773771b54f0ec72d32989d183fdc1e.
+- Source Bundle outer CI artifact: 79ae97c385dd85be765e9900c39422913a773771b54f0ec72d32989d183fdc1e.
 - Source Manifest outer CI artifact: 2e55221f19185ea6d1e542bb20f0f98bdcc1581bb72d787fa7d6ad5a387812e1.
 
 Integrity checks:
