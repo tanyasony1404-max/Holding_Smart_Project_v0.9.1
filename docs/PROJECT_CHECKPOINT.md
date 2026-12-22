@@ -668,3 +668,13 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Confirmed Dropbox uploads under `05_Final_Handover`: Portable CI1357 (44,512,880 bytes), Source Bundle CI1357 (648,156 bytes), Source Manifest CI1357 (9,801 bytes), and canonical consolidated `HoldingSmart_Candidate126_Local_Test_Delivery_2026-12-22_Revalidated.zip` (45,158,591 bytes, ID `id:dGNhxE6zp50AAAAAAAAGZg`).
 - A first upload under the unsuffixed consolidated name reports 45,150,767 bytes in Dropbox metadata, which differs from the verified local package size. The `Revalidated` Dropbox copy has the exact local byte size; use that path as the canonical Dropbox package. Keep the first upload as a superseded snapshot unless the user requests cleanup.
 - No production deployment. Portable remains Windows/SQLite/loopback single-user test; GO-LIVE=NO-GO. Whole-project weighted progress remains not calculable/owner-approved without WBS/weights.
+
+## Candidate 127 — contract amendment browser E2E — 2026-12-23
+
+- Branch: `feature/candidate-127-contract-amendment-browser-e2e-2026-12-23`; based on Candidate 126 branch; PR is to remain Draft until exact-head CI and review complete.
+- Gap found: amendment creation and before/after review already had API/persistence tests, but the authenticated browser lifecycle had no direct user-flow coverage for the amendment workbench.
+- Change: `tests/test_browser_e2e.py` now creates an amendment from the approved parent contract using the visible UI, verifies the published-template selection, exact approved parent-version snapshot, idempotency key, child lineage/hash and before/after diff, and proves that the parent remains approved on version 2 while the new amendment is an independent draft version 1. The pre-existing signed evidence, independent review and parent archive flow continues afterward.
+- Product/API behavior: no runtime code, schema, migration, approval, archive or authorization logic changed; this candidate adds regression coverage only.
+- Local checks: 45 focused contract/amendment/signature tests passed; Python compilation and JavaScript syntax checks passed. Chromium could not run locally because the Playwright browser binary is absent. Full-suite collection could not run because `psycopg` is absent; the broader non-PostgreSQL aggregate exceeded the local timeout and is not counted as passed.
+- Acceptance: exact-head GitHub Actions Linux/SQLite, PostgreSQL 16, authenticated Chromium and Windows jobs must all pass; code review is still required. No Go-Live claim.
+- Release gates remain open: SSO/MFA, independent security/penetration review, WORM/off-site audit, backup/restore/DR drill, monitoring/runbooks, 20+ company / 500+ user load/soak, owner decisions and UAT.
