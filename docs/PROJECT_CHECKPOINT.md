@@ -588,3 +588,25 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Added SQLite/API, RBAC/company-scope, UI, PostgreSQL concurrent idempotency and Chromium browser regression tests. CI on Candidate 118's exact head remains pending.
 - No migration was intentionally added; existing tables and integrity controls are reused. Full write-endpoint idempotency inventory and DOC-001 required-field policy remain open.
 - Production GO-LIVE remains NO-GO pending independent security, identity, audit-retention, backup/DR, load/soak and business UAT gates.
+
+
+### Candidate 121 — WCAG 2.2 contrast-token hardening (2026-12-22)
+
+- Branch `feature/candidate-121-wcag-contrast-fix-2026-12-22`; PR #136 is a Draft continuation stacked on Candidate 120, not merged into `main`.
+- Shared tokens were adjusted for secondary text, control borders and focus outlines. Automated luminance/contrast assertions cover text >=4.5:1 and non-text/focus >=3:1 for the targeted components.
+- Exact-head CI #1293 on `45d423eb2e3b3de2868ceaf2ea9be335f3b53191` reported Linux/SQLite 21/21, PostgreSQL 16 15/15, Chromium 10/10 and Windows smoke 15/15. This is targeted automated evidence, not a full manual WCAG 2.2 AA audit or certification.
+
+### Candidate 122 — DOC-001 template placeholder preflight (2026-12-22)
+
+- Branch `feature/candidate-122-template-placeholder-preflight-2026-12-22`; PR #137 is Draft/open and stacked on Candidate 121. Exact head `8b1373451442a88a6ea5116286f2a917fe454e76`.
+- Added company-scoped, specialist-authorized preflight for known-empty, unknown and malformed placeholders. It returns field identifiers only, does not disclose contract/template content, and does not infer legal requiredness. Empty known fields remain advisory until a versioned Legal/Business policy is approved.
+- DOCX/PDF generation uses the contract version returned by preflight; stale version returns 409. No database migration was introduced.
+- Exact-head CI #1308 / run ID `50910453572` completed successfully: Linux/SQLite 21/21, PostgreSQL 16 15/15, Chromium E2E 10/10, Windows smoke 15/15. The source manifest verified 187 records with no missing/mismatched path; outer/nested ZIP integrity checks passed.
+- Artifact IDs: Source `17485603094`; Manifest `17485458570`; Windows Portable `17484578622`. The portable package remains a single-user SQLite/loopback test/demo build, not a production deployment.
+
+### Candidate 123 — Chromium verification of template-preflight acknowledgement and version pin (2026-12-22)
+
+- Branch `feature/candidate-123-template-preflight-browser-e2e-2026-12-22`, created from Candidate 122 exact head `8b1373451442a88a6ea5116286f2a917fe454e76`; test update commit `307f83e557ad07bd1de4d4ae21df001eb1f8c3fb`.
+- Extends the existing browser lifecycle fixture to include two intentionally empty known placeholders (`start_date`, `notes`), acknowledges the Persian browser warning, verifies that the DOCX request carries `expected_current_version=2`, and confirms the generated Word draft in the UI.
+- Test-only change; no product code, schema, migration, authorization, workflow or legal policy changed. Local `py_compile` passed before the remote update. Exact-head browser/CI acceptance is pending and must be checked before merging.
+- Production remains NO-GO pending independent security, SSO/MFA, externally protected immutable audit, backup/DR, monitoring, load/soak for 20+ companies / 500+ users, owner decisions and UAT.
