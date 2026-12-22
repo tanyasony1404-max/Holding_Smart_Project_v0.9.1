@@ -442,8 +442,9 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 member for member in members
                 if "Template Manager" in member["full_name"]
             )
-            assignment_form = page.locator("#contract-obligation-assignment-form")
+            assignment_form = page.locator("#obligation-assignment-form")
             expect(page.locator("#contract-obligation-assignment-panel")).to_be_visible()
+            expect(assignment_form.locator('[name="obligation_id"]')).to_have_value(str(obligation["id"]))
             assignment_form.locator('[name="assigned_user_id"]').select_option(
                 str(manager_member["user_id"])
             )
@@ -459,19 +460,18 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assigned_obligation = assignment_response.json()
             assert assigned_obligation["assigned_user_id"] == manager_member["user_id"]
             assert assignment_response.request.headers.get("idempotency-key")
-            expect(page.locator("#contract-obligation-assignment-panel")).to_be_hidden()
             assigned_row = page.locator("#contract-obligation-selected-table tr").filter(
                 has_text="تحویل مرحله اول خدمات"
             )
             expect(assigned_row).to_contain_text("تخصیص دارد")
 
-            # The same UI can explicitly clear the organization-member assignment.
+            # The same existing assignment panel can explicitly clear that assignment.
             with page.expect_response(
                 lambda response: response.request.method == "GET"
                 and "/api/contract-obligations/assignees?" in response.url
             ):
                 assigned_row.locator("[data-obligation-assign]").click()
-            assignment_form = page.locator("#contract-obligation-assignment-form")
+            expect(assignment_form.locator('[name="obligation_id"]')).to_have_value(str(obligation["id"]))
             assignment_form.locator('[name="assigned_user_id"]').select_option("")
             with page.expect_response(
                 lambda response: response.request.method == "PUT"
