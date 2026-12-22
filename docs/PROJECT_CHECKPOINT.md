@@ -610,3 +610,17 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Extends the existing browser lifecycle fixture to include two intentionally empty known placeholders (`start_date`, `notes`), acknowledges the Persian browser warning, verifies that the DOCX request carries `expected_current_version=2`, and confirms the generated Word draft in the UI.
 - Test-only change; no product code, schema, migration, authorization, workflow or legal policy changed. CI #1312 confirmed the preflight assertions, then exposed an ambiguous legacy selector once both the generated Word draft and signed PNG were in the list. The selector was narrowed to the exact signed-PNG filename. Exact-head CI #1315 / run ID `51151108558` on `fa7f27e9b2af379b1b56c97f9e70fec8c3b1e766` completed successfully in all four jobs: Linux/SQLite, PostgreSQL 16, Chromium E2E and Windows smoke.
 - Production remains NO-GO pending independent security, SSO/MFA, externally protected immutable audit, backup/DR, monitoring, load/soak for 20+ companies / 500+ users, owner decisions and UAT.
+
+
+### Candidate 123 — exact-head acceptance refresh (2026-12-22)
+
+- PR #138 remains Draft/open and stacked on Candidate 122. Final branch head: `6343ef05994e8d8312dcfd8ee2b8d9d2cd635b71`.
+- Exact-head CI #1316 / run ID `51152095133` succeeded in all four jobs: Linux/SQLite, PostgreSQL 16, Chromium browser E2E and Windows smoke.
+- Artifacts from run #1316: Windows Portable `17587645764`; Source Bundle `17586474978`; Source Manifest `17586108544`. Parent release boundary remains a single-user SQLite/loopback test package.
+
+### Candidate 124 — PDF preflight and cancel-path browser verification (2026-12-22)
+
+- Branch `feature/candidate-124-pdf-preflight-browser-e2e-2026-12-22`, created from Candidate 123 exact head `6343ef05994e8d8312dcfd8ee2b8d9d2cd635b71`.
+- Extends the existing authenticated Chromium contract lifecycle test. It checks PDF preflight with empty known placeholders, verifies that dismissing the Persian warning sends no PDF generation request, then accepts the warning and requires HTTP 201 with `expected_current_version=2` plus the PDF success message.
+- Test-only change: no product API/schema/workflow/authorization or requiredness policy changed. Initial browser run showed the test asserted before the async preflight GET response returned; this was a synchronization flaw in the new test. The browser test now waits for the actual preflight response, checks `empty_fields`, and then verifies cancel/no-POST and accept/version-pinned PDF paths. Exact-head CI #1324 / run ID `51154912430` on `6a109799c7b1b5a2819c6179a57f16d21835322c` passed all four jobs (Linux/SQLite, PostgreSQL 16, Chromium, Windows smoke).
+- Production remains NO-GO pending independent security, identity/SSO/MFA, immutable external audit, backup/DR, load/soak for 20+ companies / 500+ users, monitoring, owner approvals and UAT.
