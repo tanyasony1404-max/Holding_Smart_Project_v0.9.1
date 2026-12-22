@@ -1,47 +1,63 @@
-# Candidate 126 — contract-obligation assignee UI and browser verification
+# Candidate 126 — selected-contract entry to the existing obligation-assignment module
 
 Date: 2026-12-22
-Parent: Candidate 125 final checkpoint commit aa23761146f13a963e0c7d15431e9be424846b75
-Branch: feature/candidate-126-contract-obligation-assignment-ui-2026-12-22
+Parent: Candidate 125 final checkpoint commit `aa23761146f13a963e0c7d15431e9be424846b75`
+Feature branch: `feature/candidate-126-contract-obligation-assignment-ui-2026-12-22`
+Pull request: [#141](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/141) (Draft/Open, not merged)
 
-## Finding
+## Finding and correction
 
-The contracts module already had a tenant-scoped obligation assignment API and transactional idempotency, but the selected-contract obligations panel exposed creation/editing without a direct organization-member assignment control. Assignment existed in the data/API layer without an easy end-user workflow on the contract screen.
+The project already contained a shared assignment panel and personal work queue in `app/static/contract_assignments.js`. The remaining user-flow gap was that a user viewing a contract's obligations had no direct action to open that shared panel with the specific obligation selected.
 
-## Implementation
+The first Candidate 126 attempt introduced a second static panel using the same DOM ID as the dynamically-created shared panel. Browser CI showed that the existing module then skipped creation of its form, leading to null-element `addEventListener` errors in both contract and commercial E2E tests. The duplicate static panel was removed; Candidate 126 now reuses the established panel. This avoids duplicate UI/persistence logic.
 
-- Added a compact assignment panel within the selected contract's obligations area.
-- Active open/in-progress obligations display a “تخصیص مسئول” action.
-- Opening the action retrieves only active members of the selected company through the existing specialist-authorized assignee endpoint.
-- The form shows only the member's display name, never email/session data; company, contract and obligation IDs are bound from the selected contract context.
-- Saving uses the existing PUT /api/contracts/{contract_id}/obligations/{obligation_id}/assignee API with a stable per-company/contract/obligation/payload Idempotency-Key.
-- The existing backend continues to enforce specialist role, company membership, active-member requirement, open-state check, append-only audit and transaction-scoped replay.
-- The UI asks for an active member when submitting; the endpoint still supports null/unassign for API clients.
+## Final behavior
 
-## Browser E2E added
+- Open/in-progress obligation rows in the selected contract table show a `تخصیص مسئول` action.
+- The action opens the existing shared assignment panel with the exact selected contract/obligation preselected.
+- The established panel loads active members of the current company and displays names only, without email or session data.
+- Assignment and unassignment both use the established API and persistent `Idempotency-Key` flow.
+- After a successful write, both the shared queue and the selected-contract obligations list are refreshed.
+- The existing personal work queue remains the single source of assignment UI and persistence.
 
-The authenticated contract lifecycle now creates an obligation from the selected contract panel, verifies HTTP 201 and the creation idempotency header, opens the assignment panel, fetches the active company-member list, selects the existing manager account, submits the assignment, and verifies the returned assigned_user_id, idempotency header and updated UI state.
+## Browser E2E
 
-The scenario uses the isolated company fixture and does not rely on any live organizational member or data.
+The authenticated Chromium contract lifecycle creates an obligation in the selected contract, opens the shared panel from that exact row, assigns the active same-company manager, verifies HTTP 200 and Idempotency-Key, and verifies the row shows `تخصیص دارد`. The obligation appears in the manager's personal queue. The specialist returns to the contract, clears the assignee, verifies `assigned_user_id: null` and checks the row returns to `تخصیص نیافته`.
 
-## Scope and safeguards
+## Exact-head verification
 
-- No database schema, migration or new table.
-- No new authorization semantics or backend bypass.
-- No cross-company selector content; server-side company authorization remains authoritative.
-- Closed/waived obligations do not expose the assignment action.
-- No changes to the archive gate, contract approval ordering, procurement trace or signature evidence rules.
+GitHub Actions run #1357 / ID `51160982679` on exact final branch head `9af4550d0c02326a352a857e6db0bd0a35c6e28a` completed successfully in all four jobs:
+- Linux/SQLite + pytest: PASS
+- PostgreSQL 16 integration: PASS
+- Chromium authenticated browser E2E: PASS
+- Windows smoke: PASS
+- Docker Compose/PostgreSQL runtime smoke: PASS
+- Dashboard JavaScript syntax checks: PASS
 
-## Verification status
+Earlier runs #1339/#1342 exposed the duplicate DOM ID. The issue was diagnosed from browser logs and removed by reusing the existing panel. The final exact-head run has no browser listener errors.
 
-- Product/UI and E2E changes are in the Candidate 126 branch; exact-head CI is pending.
-- Required gates: Linux/SQLite, PostgreSQL 16, Chromium authenticated browser E2E and Windows smoke.
-- Parent Candidate 125 code/test commit 6931ba0c5bd2f7e6e75cf967b2a13d8dc3aa2c9b passed all four CI jobs in run #1331. Candidate 125 documentation-final commit d8b8d62ddbfca6591687887a14b6e5e2cbb9114c run #1332 is the parent finalization gate and must complete successfully before dependent PR merging.
+## Artifact integrity and local test delivery
 
-## Acceptance criteria
+Artifact IDs from run #1357:
+- Windows Portable: `17591150888`
+- Source Manifest: `17590604508`
+- Source Bundle: `17590273385`
 
-- Specialist can open assignment for an open/in-progress obligation in the selected contract.
-- The selector includes only active company members and no emails/session details.
-- Assignment is saved with the existing idempotency key and receives HTTP 200.
-- The selected contract's obligation list reflects that an assignee is assigned.
-- Non-specialist and cross-company cases remain denied by the existing API; endpoint API/PostgreSQL scope tests remain required.
+Verification:
+- Source ZIP: 204 entries, CRC PASS, nested SHA-256 `caf994669c28c5621881c07ee89b741f1ae9cfcf2a3128586887c54a2e1058bd`.
+- Source Manifest: 191/191 hash matches; missing=0; mismatch=0; SHA-256 `05a24b368f60dfab2cc0cc69f9461bcc92e7ad4dcb8d6117b3bc9b59d7a56c58`.
+- Windows Portable ZIP: 1,518 entries, CRC PASS; nested SHA-256 `2bb72cbeb2627865a71bca15656ccdfac36d2368700ba99cf0e89af06db42a0a`.
+- Portable SHA256SUMS: 1,512/1,512 verified; missing=0; mismatch=0.
+- Consolidated local package: `HoldingSmart_Candidate126_Local_Test_Delivery_2026-12-22.zip`, 45,158,591 bytes, SHA-256 `132b705f1c8ae6eeb1148860164b757802101e29473c55749bc29c305b4985af`.
+
+## Scope and release boundary
+
+- No schema, migration or new table.
+- No backend authorization/API semantics changed.
+- Same-company active membership, specialist-role checks, obligation state constraints, audit and idempotency remain server-side.
+- The Portable package is Windows single-user, SQLite and loopback only. PostgreSQL was tested in CI/Compose but this is not a production deployment.
+- Production remains NO-GO pending independent security/penetration testing, SSO/MFA, externally protected immutable audit, backup/restore/DR, monitoring/runbooks, 20+ company / 500+ user load/soak, owner decisions and UAT.
+
+## Repository status note
+
+This report file was created directly on `main` by the file-creation action. That main commit is documentation-only; no Candidate 126 product source or runtime code is merged to `main`. PR #141 remains Draft/Open on its feature branch and has not been merged.
