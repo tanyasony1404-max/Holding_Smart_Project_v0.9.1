@@ -403,6 +403,68 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             expect(contract_row).to_be_visible()
             expect(contract_row.locator("td").nth(8)).to_contain_text("2")
 
+            # Candidate 126: register and assign an obligation through the contract UI.
+            contract_row.locator("[data-contract-obligations]").click()
+            expect(page.locator("#contract-obligation-selected-panel")).to_be_visible()
+            obligation_form = page.locator("#contract-obligation-form")
+            obligation_form.locator('[name="title"]').fill("تحویل مرحله اول خدمات")
+            obligation_form.locator('[name="obligation_type"]').select_option("delivery")
+            obligation_form.locator('[name="responsible_person"]').fill("واحد پیگیری قرارداد")
+            obligation_form.locator('[name="due_date"]').fill("2027-01-15")
+            obligation_form.locator('[name="reminder_date"]').fill("2027-01-10")
+            obligation_form.locator('[name="description"]').fill("تحویل و صورت‌جلسه مرحله نخست")
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith(f"/api/contracts/{contract_id}/obligations?company_id={company_id}")
+            ) as obligation_created_info:
+                obligation_form.locator("button.primary").click()
+            obligation_created = obligation_created_info.value
+            assert obligation_created.status == 201, obligation_created.text()
+            obligation = obligation_created.json()
+            assert obligation["contract_id"] == contract_id, obligation
+            assert obligation["title"] == "تحویل مرحله اول خدمات", obligation
+            assert obligation_created.request.headers.get("idempotency-key"), "Obligation creation must send its persistent retry key."
+            obligation_row = page.locator("#contract-obligation-selected-table tr").filter(
+                has_text="تحویل مرحله اول خدمات"
+            )
+            expect(obligation_row).to_be_visible()
+            expect(obligation_row).to_contain_text("تخصیص نیافته")
+
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and "/api/contract-obligations/assignees?" in response.url
+            ) as assignees_info:
+                obligation_row.locator("[data-obligation-assign]").click()
+            assignees_response = assignees_info.value
+            assert assignees_response.status == 200, assignees_response.text()
+            members = assignees_response.json()
+            manager_member = next(
+                member for member in members
+                if "Template Manager" in member["full_name"]
+            )
+            assignment_form = page.locator("#contract-obligation-assignment-form")
+            expect(page.locator("#contract-obligation-assignment-panel")).to_be_visible()
+            assignment_form.locator('[name="assigned_user_id"]').select_option(
+                str(manager_member["user_id"])
+            )
+            with page.expect_response(
+                lambda response: response.request.method == "PUT"
+                and response.url.endswith(
+                    f"/api/contracts/{contract_id}/obligations/{obligation['id']}/assignee?company_id={company_id}"
+                )
+            ) as assignment_info:
+                assignment_form.locator('button[type="submit"]').click()
+            assignment_response = assignment_info.value
+            assert assignment_response.status == 200, assignment_response.text()
+            assigned_obligation = assignment_response.json()
+            assert assigned_obligation["assigned_user_id"] == manager_member["user_id"]
+            assert assignment_response.request.headers.get("idempotency-key")
+            expect(page.locator("#contract-obligation-assignment-panel")).to_be_hidden()
+            assigned_row = page.locator("#contract-obligation-selected-table tr").filter(
+                has_text="تحویل مرحله اول خدمات"
+            )
+            expect(assigned_row).to_contain_text("تخصیص دارد")
+
             # Candidate 123: exercise template preflight and its version pin in Chromium.
             document_form = page.locator("#contract-document-form")
             document_form.locator('[name="company_id"]').fill(company_id)
