@@ -651,12 +651,14 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Local test delivery: `HoldingSmart_Candidate125_Local_Test_Delivery_2026-12-22.zip`, 45,150,767 bytes, SHA-256 `dc699be22b984b1acf99c6e8bcd340dad217ab6d01f8a8fe58d94dd44c98b9aa`.
 - Delivery is Windows single-user SQLite/loopback test only. PR remains Draft/Open; GO-LIVE remains NO-GO.
 
-### Candidate 126 — contract-obligation assignee UI (2026-12-22)
+### Candidate 126 — contract-obligation assignee entry from the selected contract (2026-12-22)
 
 - Branch: feature/candidate-126-contract-obligation-assignment-ui-2026-12-22, created from Candidate 125 checkpoint commit aa23761146f13a963e0c7d15431e9be424846b75.
-- Exposes the existing specialist-authorized, same-company assignee API from the selected-contract obligations panel. The UI loads only active company members, displays their names without email/session fields, and writes assignments with the existing transaction-scoped idempotency mechanism.
-- Adds authenticated Chromium coverage for contract obligation creation, active-member selection, idempotency header and assignment response/UI state.
-- Product changes: app/static/index.html and app/static/app.js; browser E2E: tests/test_browser_e2e.py. No schema/migration or backend authorization change.
-- Current code commits: UI eb41cf2a905a845c2f55ec6a6ecb7af6938846ea and 717bf6657c618a743cbff86ff287a1e03bbf9171; table markup 4a0130615ceacdaee0fb6be79ec3fe73d52b7139; browser E2E 7d33f738173cd20f7a74730664ba6fe6b234d3fa.
-- Report: docs/CANDIDATE_126_CONTRACT_OBLIGATION_ASSIGNMENT_UI.md. Exact-head CI is pending; no PASS claim until four jobs finish.
-- Existing API already enforces specialist authorization, same-company active membership, assignment idempotency and audit; Candidate 126 makes that capability usable from the contract panel.
+- Code audit found the existing `contract_assignments.js` module already provides a shared same-company assignment form and personal work queue. Candidate 126 now reuses that established panel from the selected contract's obligation row, rather than adding a second assignment form or duplicating persistence logic.
+- Open/in-progress obligation rows expose a direct `تخصیص مسئول` action. It opens the shared assignment panel with the exact selected obligation preselected; the existing shared module loads active company members, saves using its persistent `Idempotency-Key`, and refreshes the selected-contract obligation table after assign/unassign.
+- The selected-contract table indicates whether the obligation currently has an assignee. No email/session fields are added to the selector and no cross-company scope is introduced.
+- Authenticated Chromium E2E creates an obligation, assigns it to the active same-company manager, verifies the API response/idempotency and updated row, then removes the assignment and verifies the row returns to `تخصیص نیافته`.
+- No schema/migration/backend authorization changes. Product changes are limited to app/static/index.html, app/static/app.js and app/static/contract_assignments.js; E2E is in tests/test_browser_e2e.py.
+- Earlier CI failed because a new static element reused the ID of the dynamically-created shared panel, causing the existing assignment script to skip its own form creation. Candidate 126 now removes that duplicate ID and delegates to the existing shared panel. This correction was made after inspecting the real browser logs.
+- Current test commits: shared-panel integration app `398a0e178a3bbe74bb88cf46ed48b74cac733877`; helper export `48c5bfff2e04ec78076d1c9b37a7c1e657a62499`; browser assign/unassign `e381aec49af21518fb65f9c23ee1c826096775bb`; shared-module cleanup `9f00e8647223ecc35fbc3b9e2d1dcc0c3d9d1133`. Exact-head CI #1347 / run ID 51160264733 is currently pending on the latest head.
+- Report: docs/CANDIDATE_126_CONTRACT_OBLIGATION_ASSIGNMENT_UI.md. Do not mark accepted until Linux/SQLite, PostgreSQL 16, Chromium and Windows jobs all pass on the final head.
