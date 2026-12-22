@@ -440,9 +440,20 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 pdf_dialogs.append(dialog.message)
                 dialog.dismiss()
 
+            pdf_preflight_reports: list[dict] = []
+
+            def record_pdf_preflight(response) -> None:
+                if "/template-preflight?" in response.url:
+                    pdf_preflight_reports.append(response.json())
+
             page.on("request", record_pdf_request)
+            page.on("response", record_pdf_preflight)
+            expect(page.locator("#generate-contract-pdf")).to_be_enabled()
             page.once("dialog", cancel_pdf_after_warning)
             page.locator("#generate-contract-pdf").click()
+            assert pdf_preflight_reports, "PDF button did not call template preflight"
+            assert "start_date" in pdf_preflight_reports[-1]["empty_fields"], pdf_preflight_reports[-1]
+            assert "notes" in pdf_preflight_reports[-1]["empty_fields"], pdf_preflight_reports[-1]
             assert len(pdf_dialogs) == 1
             assert "تاریخ شروع" in pdf_dialogs[0]
             assert "یادداشت‌ها" in pdf_dialogs[0]
@@ -466,6 +477,7 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assert "سیاست مصوب اجباری/اختیاری" in pdf_dialogs[1]
             expect(page.locator("#contract-document-result")).to_contain_text("سند PDF")
             page.remove_listener("request", record_pdf_request)
+            page.remove_listener("response", record_pdf_preflight)
 
             # 5. The author submits the contract. Archive readiness must fail closed.
             set_contract_context(contract_id)
