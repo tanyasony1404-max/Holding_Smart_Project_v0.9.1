@@ -650,3 +650,21 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Integrity: Source archive 203 entries/CRC PASS; source Manifest 190/190 matched, no missing/mismatches; Portable archive 1,518 entries/CRC PASS; 1,512/1,512 portable checksums matched.
 - Local test delivery: `HoldingSmart_Candidate125_Local_Test_Delivery_2026-12-22.zip`, 45,150,767 bytes, SHA-256 `dc699be22b984b1acf99c6e8bcd340dad217ab6d01f8a8fe58d94dd44c98b9aa`.
 - Delivery is Windows single-user SQLite/loopback test only. PR remains Draft/Open; GO-LIVE remains NO-GO.
+
+### Candidate 126 — selected-contract entry to the existing obligation-assignment module (2026-12-22)
+
+- Root-cause correction: the first UI attempt duplicated the dynamically-created shared assignment panel's DOM ID. Chromium CI showed the shared module then had no form and raised null-element `addEventListener` errors. The duplicate static panel/duplicate app.js assignment form were removed.
+- `app/static/app.js` now adds an assignment action and assignment state to open/in-progress obligations in the selected contract panel; the action delegates to `window.openContractObligationAssignment` in the existing `app/static/contract_assignments.js` module. This module remains the sole assignment form/persistence path and refreshes the selected-contract obligations after each write.
+- Existing safeguards remain: active same-company member selector, specialist role, append-only audit, persistent Idempotency-Key and server-side authorization. No schema/migration/backend auth changes.
+- Authenticated Chromium E2E covers creation, direct selected-contract assignment, manager personal inbox, and specialist unassignment; current test commits `20e21f03e15fead44ffa6b7e6facd76c27f86936` and context ordering fix `9f8d28763865ead0f873dc1c13c7c63f78ca3c4c`.
+- Latest exact-head CI #1355 / run ID `51160825012` on `9f8d28763865ead0f873dc1c13c7c63f78ca3c4c` was queued at checkpoint time. No acceptance claim until Linux/SQLite, PostgreSQL 16, Chromium and Windows all pass on the exact final commit.
+- PR #141 remains Draft/Open/unmerged. Report: `docs/CANDIDATE_126_CONTRACT_OBLIGATION_ASSIGNMENT_UI.md`.
+
+### Candidate 126 — exact-head PASS and Dropbox binary delivery reconciliation (2026-12-22)
+
+- Exact final tested product head `9af4550d0c02326a352a857e6db0bd0a35c6e28a`; CI #1357 / run ID `51160982679` completed with success in Linux/SQLite, PostgreSQL 16, Chromium and Windows smoke. PR #141 remains Draft/Open/unmerged.
+- Artifacts from exact run #1357: Portable ID `17591150888`, Source Bundle ID `17590273385`, Manifest ID `17590604508`. Source ZIP 204 entries/CRC PASS; 191/191 manifest checks; Portable ZIP 1,518 entries/CRC PASS; embedded 1,512/1,512 checksums.
+- Local consolidated delivery path: `HoldingSmart_Candidate126_Local_Test_Delivery_2026-12-22.zip`; size 45,158,591 bytes; SHA-256 `132b705f1c8ae6eeb1148860164b757802101e29473c55749bc29c305b4985af`; outer ZIP CRC PASS.
+- Confirmed Dropbox uploads under `05_Final_Handover`: Portable CI1357 (44,512,880 bytes), Source Bundle CI1357 (648,156 bytes), Source Manifest CI1357 (9,801 bytes), and canonical consolidated `HoldingSmart_Candidate126_Local_Test_Delivery_2026-12-22_Revalidated.zip` (45,158,591 bytes, ID `id:dGNhxE6zp50AAAAAAAAGZg`).
+- A first upload under the unsuffixed consolidated name reports 45,150,767 bytes in Dropbox metadata, which differs from the verified local package size. The `Revalidated` Dropbox copy has the exact local byte size; use that path as the canonical Dropbox package. Keep the first upload as a superseded snapshot unless the user requests cleanup.
+- No production deployment. Portable remains Windows/SQLite/loopback single-user test; GO-LIVE=NO-GO. Whole-project weighted progress remains not calculable/owner-approved without WBS/weights.

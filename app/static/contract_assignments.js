@@ -130,6 +130,9 @@
       clearAssignmentIdempotencyKey(scope);
       setMessage(assignedUserId === null ? "تخصیص حسابی تعهد برداشته شد." : "تعهد به عضو انتخاب‌شده تخصیص یافت.");
       await refresh();
+      if(typeof window.loadSelectedContractObligations==="function"){
+        await window.loadSelectedContractObligations();
+      }
     } catch (error) {
       setMessage(error.message, true);
     } finally {
@@ -141,6 +144,22 @@
     const row = state.obligations.find(item => Number(item.id) === Number(form.elements.obligation_id.value));
     form.elements.assigned_user_id.value = row?.assigned_user_id ? String(row.assigned_user_id) : "";
   });
+
+  // Reuse this established company-scoped assignment form from a selected contract row.
+  window.openContractObligationAssignment = async (contractId, obligationId) => {
+    const company = currentCompany();
+    await refresh();
+    const row = state.obligations.find(item =>
+      Number(item.id) === Number(obligationId) &&
+      Number(item.contract_id) === Number(contractId)
+    );
+    if (!row) throw new Error("تعهد انتخاب‌شده در شرکت جاری یافت نشد یا قابل تخصیص نیست");
+    form.elements.obligation_id.value = String(row.id);
+    form.elements.obligation_id.dispatchEvent(new Event("change", { bubbles: true }));
+    form.elements.assigned_user_id.value = row.assigned_user_id ? String(row.assigned_user_id) : "";
+    setMessage("تعهد مربوط به قرارداد انتخاب‌شده بارگذاری شد؛ عضو فعال شرکت را انتخاب کنید.");
+    $("#contract-obligation-assignment-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   $("#refresh-obligation-assignment").addEventListener("click", refresh);
   $("#contract-form [name=company_id]")?.addEventListener("change", refresh);
