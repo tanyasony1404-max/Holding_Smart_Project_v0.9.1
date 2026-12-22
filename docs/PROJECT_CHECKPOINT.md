@@ -622,15 +622,16 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 - Branch `feature/candidate-124-pdf-preflight-browser-e2e-2026-12-22`, created from Candidate 123 exact head `6343ef05994e8d8312dcfd8ee2b8d9d2cd635b71`.
 - Extends the existing authenticated Chromium contract lifecycle test. It checks PDF preflight with empty known placeholders, verifies that dismissing the Persian warning sends no PDF generation request, then accepts the warning and requires HTTP 201 with `expected_current_version=2` plus the PDF success message.
-- Test-only change: no product API/schema/workflow/authorization or requiredness policy changed. Initial browser run showed the test asserted before the async preflight GET response returned; this was a synchronization flaw in the new test. The browser test now waits for the actual preflight response, checks `empty_fields`, and then verifies cancel/no-POST and accept/version-pinned PDF paths. Candidate 124 final exact-head CI rerun is pending; Candidate 123 CI does not count as Candidate 124 evidence.
+- Test-only change: no product API/schema/workflow/authorization or requiredness policy changed. Initial browser run showed the test asserted before the async preflight GET response returned; this was a synchronization flaw in the new test. The browser test now waits for the actual preflight response, checks `empty_fields`, and then verifies cancel/no-POST and accept/version-pinned PDF paths. Exact-head CI #1324 / run ID `51154912430` on `6a109799c7b1b5a2819c6179a57f16d21835322c` passed all four jobs.
 - Production remains NO-GO pending independent security, identity/SSO/MFA, immutable external audit, backup/DR, load/soak for 20+ companies / 500+ users, monitoring, owner approvals and UAT.
 
 
 ### Candidate 124 — exact-head test acceptance refresh (2026-12-22)
 
 - PR #139 remains Draft/open and stacked on Candidate 123. Final commit at this checkpoint: `6a109799c7b1b5a2819c6179a57f16d21835322c`.
-- CI #1324 / run ID `51154912430`: Linux/SQLite, PostgreSQL 16 and Windows smoke completed successfully; Chromium browser lifecycle was still running when this checkpoint was prepared. Do not mark Candidate 124 fully accepted until the browser job and overall run conclude successfully.
-- Artifact IDs from that exact run: Windows Portable `17589200291`; Source Bundle `17588073812`; Source Manifest `17587729573`.
+- CI #1324 / run ID `51154912430` on final head `6a109799c7b1b5a2819c6179a57f16d21835322c` completed successfully in all four jobs: Linux/SQLite, PostgreSQL 16, Chromium browser E2E and Windows smoke.
+- Artifact IDs: Windows Portable `17589200291`; Source Bundle `17588073812`; Source Manifest `17587729573`.
+- Local consolidated delivery archive: `HoldingSmart_Candidate124_Local_Test_Delivery_2026-12-22.zip` (45,146,794 bytes), SHA-256 `5fecf24c19b8cc368c75f65061384d917315bc549d35bcd6a5f98c1b12ad4c2a`. ZIP CRCs passed; source manifest 189/189 and portable SHA inventory 1,512/1,512 verified.
 
 ### Candidate 125 — contract-to-procurement traceability browser coverage (2026-12-22)
 
