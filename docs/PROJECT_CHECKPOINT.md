@@ -651,14 +651,11 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Local test delivery: `HoldingSmart_Candidate125_Local_Test_Delivery_2026-12-22.zip`, 45,150,767 bytes, SHA-256 `dc699be22b984b1acf99c6e8bcd340dad217ab6d01f8a8fe58d94dd44c98b9aa`.
 - Delivery is Windows single-user SQLite/loopback test only. PR remains Draft/Open; GO-LIVE remains NO-GO.
 
-### Candidate 126 — contract-obligation assignee entry from the selected contract (2026-12-22)
+### Candidate 126 — selected-contract entry to the existing obligation-assignment module (2026-12-22)
 
-- Branch: feature/candidate-126-contract-obligation-assignment-ui-2026-12-22, created from Candidate 125 checkpoint commit aa23761146f13a963e0c7d15431e9be424846b75.
-- Code audit found the existing `contract_assignments.js` module already provides a shared same-company assignment form and personal work queue. Candidate 126 now reuses that established panel from the selected contract's obligation row, rather than adding a second assignment form or duplicating persistence logic.
-- Open/in-progress obligation rows expose a direct `تخصیص مسئول` action. It opens the shared assignment panel with the exact selected obligation preselected; the existing shared module loads active company members, saves using its persistent `Idempotency-Key`, and refreshes the selected-contract obligation table after assign/unassign.
-- The selected-contract table indicates whether the obligation currently has an assignee. No email/session fields are added to the selector and no cross-company scope is introduced.
-- Authenticated Chromium E2E creates an obligation, assigns it to the active same-company manager, verifies the API response/idempotency and updated row, then removes the assignment and verifies the row returns to `تخصیص نیافته`.
-- No schema/migration/backend authorization changes. Product changes are limited to app/static/index.html, app/static/app.js and app/static/contract_assignments.js; E2E is in tests/test_browser_e2e.py.
-- Earlier CI failed because a new static element reused the ID of the dynamically-created shared panel, causing the existing assignment script to skip its own form creation. Candidate 126 now removes that duplicate ID and delegates to the existing shared panel. This correction was made after inspecting the real browser logs.
-- Current test commits: shared-panel integration app `398a0e178a3bbe74bb88cf46ed48b74cac733877`; helper export `48c5bfff2e04ec78076d1c9b37a7c1e657a62499`; browser assign/unassign `e381aec49af21518fb65f9c23ee1c826096775bb`; shared-module cleanup `9f00e8647223ecc35fbc3b9e2d1dcc0c3d9d1133`. Exact-head CI #1347 / run ID 51160264733 is currently pending on the latest head.
-- Report: docs/CANDIDATE_126_CONTRACT_OBLIGATION_ASSIGNMENT_UI.md. Do not mark accepted until Linux/SQLite, PostgreSQL 16, Chromium and Windows jobs all pass on the final head.
+- Root-cause correction: the first UI attempt duplicated the dynamically-created shared assignment panel's DOM ID. Chromium CI showed the shared module then had no form and raised null-element `addEventListener` errors. The duplicate static panel/duplicate app.js assignment form were removed.
+- `app/static/app.js` now adds an assignment action and assignment state to open/in-progress obligations in the selected contract panel; the action delegates to `window.openContractObligationAssignment` in the existing `app/static/contract_assignments.js` module. This module remains the sole assignment form/persistence path and refreshes the selected-contract obligations after each write.
+- Existing safeguards remain: active same-company member selector, specialist role, append-only audit, persistent Idempotency-Key and server-side authorization. No schema/migration/backend auth changes.
+- Authenticated Chromium E2E covers creation, direct selected-contract assignment, manager personal inbox, and specialist unassignment; current test commits `20e21f03e15fead44ffa6b7e6facd76c27f86936` and context ordering fix `9f8d28763865ead0f873dc1c13c7c63f78ca3c4c`.
+- Latest exact-head CI #1355 / run ID `51160825012` on `9f8d28763865ead0f873dc1c13c7c63f78ca3c4c` was queued at checkpoint time. No acceptance claim until Linux/SQLite, PostgreSQL 16, Chromium and Windows all pass on the exact final commit.
+- PR #141 remains Draft/Open/unmerged. Report: `docs/CANDIDATE_126_CONTRACT_OBLIGATION_ASSIGNMENT_UI.md`.
