@@ -468,8 +468,8 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
 
             # The assigned manager sees the work in the personal obligations inbox.
             login_as("template_manager")
-            page.locator("#contract-form [name=company_id]").fill(company_id)
             open_view("contracts")
+            page.locator("#contract-form [name=company_id]").fill(company_id)
             with page.expect_response(
                 lambda response: response.request.method == "GET"
                 and "/api/contract-obligations/mine?" in response.url
@@ -483,8 +483,8 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
 
             # The specialist returns to the contract and explicitly clears its assignment.
             login_as("author")
-            page.locator("#contract-form [name=company_id]").fill(company_id)
             open_view("contracts")
+            page.locator("#contract-form [name=company_id]").fill(company_id)
             contract_row = page.locator("#contracts-table tr").filter(has_text=contract_number)
             expect(contract_row).to_be_visible()
             contract_row.locator("[data-contract-obligations]").click()
