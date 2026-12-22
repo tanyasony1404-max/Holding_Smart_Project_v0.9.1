@@ -626,11 +626,14 @@ async function loadContractObligationRegister(){
     });
     $("#contract-obligations-table").innerHTML=rows.length?rows.map(row=>{
       let actions="";
+      const canWaive=canManageContractObligations(company);
       if(row.status==="open"){
         actions+="<button type='button' data-obligation-transition='in_progress' data-obligation-id='"+row.id+"' data-contract-id='"+row.contract_id+"'>شروع</button> ";
         actions+="<button type='button' data-obligation-transition='completed' data-obligation-id='"+row.id+"' data-contract-id='"+row.contract_id+"'>تکمیل</button> ";
+        if(canWaive)actions+="<button type='button' data-obligation-transition='waived' data-obligation-id='"+row.id+"' data-contract-id='"+row.contract_id+"'>صرف‌نظر از تعهد</button> ";
       }else if(row.status==="in_progress"){
         actions+="<button type='button' data-obligation-transition='completed' data-obligation-id='"+row.id+"' data-contract-id='"+row.contract_id+"'>تکمیل</button> ";
+        if(canWaive)actions+="<button type='button' data-obligation-transition='waived' data-obligation-id='"+row.id+"' data-contract-id='"+row.contract_id+"'>صرف‌نظر از تعهد</button> ";
       }
       actions+="<button type='button' data-obligation-select-contract='"+row.contract_id+"'>پرونده</button>";
       const stateClass=row.due_state==="overdue"?"danger":row.due_state==="due_today"?"warning":"";
@@ -887,12 +890,19 @@ $("#contract-obligations-table").addEventListener("click",async e=>{
   const action=e.target.closest("[data-obligation-transition]");
   if(!action)return;
   const target=action.dataset.obligationTransition;
+  const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
+  if(target==="waived"&&!canManageContractObligations(company)){
+    toast("صرف‌نظر از تعهد فقط برای مدیر مجاز است.");
+    return;
+  }
   let resolutionNote="";
-  if(target==="completed"){
-    resolutionNote=window.prompt("شرح انجام تعهد و مستند دریافت‌شده را وارد کنید:")||"";
+  if(target==="completed"||target==="waived"){
+    const prompt=target==="waived"
+      ?"دلیل و مستند تصمیم مدیر برای صرف‌نظر از تعهد را وارد کنید:"
+      :"شرح انجام تعهد و مستند دریافت‌شده را وارد کنید:";
+    resolutionNote=window.prompt(prompt)||"";
     if(!resolutionNote.trim())return;
   }
-  const company=($("#contract-form [name=company_id]")?.value||"company-demo").trim();
   const contractId=Number(action.dataset.contractId);
   const obligationId=Number(action.dataset.obligationId);
   const transitionPayload={resolution_note:resolutionNote};
@@ -913,7 +923,7 @@ $("#contract-obligations-table").addEventListener("click",async e=>{
     await loadContractObligationRegister();
     if(selectedObligationContract&&selectedObligationContract.contractId===contractId)await loadSelectedContractObligations();
     await loadContractExpiryWatch();
-    toast(target==="completed"?"تعهد تکمیل و نتیجه ثبت شد":"پیگیری تعهد آغاز شد");
+    toast(target==="completed"?"تعهد تکمیل و نتیجه ثبت شد":target==="waived"?"تعهد با ثبت دلیل مدیریتی مختومه شد":"پیگیری تعهد آغاز شد");
   }catch(err){toast(err.message)}
   finally{action.disabled=false}
 });
@@ -2247,6 +2257,14 @@ function syncCompanyFields(companyId){
 function canManageSignatureEvidence(companyId=activeCompanyId){
   // The unauthenticated development workspace may register test evidence, but
   // once a user signs in the company role is authoritative in every environment.
+  if(!sessionToken)return !authRequired;
+  const role=activeCompanyRoles.get(String(companyId||"").trim());
+  return Boolean(role&&roleOrder[role]>=roleOrder.manager);
+}
+function canManageContractObligations(companyId=activeCompanyId){
+  // Waiver is a managerial disposition. An authenticated user's selected-company
+  // membership is authoritative; only the explicit local development workspace
+  // may expose the action without a session.
   if(!sessionToken)return !authRequired;
   const role=activeCompanyRoles.get(String(companyId||"").trim());
   return Boolean(role&&roleOrder[role]>=roleOrder.manager);
