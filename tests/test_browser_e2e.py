@@ -428,6 +428,45 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assert "سیاست مصوب اجباری/اختیاری" in preflight_dialogs[0]
             expect(page.locator("#contract-document-result")).to_contain_text("سند Word")
 
+            # Candidate 124: PDF generation has the same advisory preflight and version pin.
+            pdf_dialogs: list[str] = []
+            pdf_requests: list[str] = []
+
+            def record_pdf_request(request) -> None:
+                if "/documents/generate-pdf" in request.url:
+                    pdf_requests.append(request.url)
+
+            def cancel_pdf_after_warning(dialog) -> None:
+                pdf_dialogs.append(dialog.message)
+                dialog.dismiss()
+
+            page.on("request", record_pdf_request)
+            page.once("dialog", cancel_pdf_after_warning)
+            page.locator("#generate-contract-pdf").click()
+            assert len(pdf_dialogs) == 1
+            assert "تاریخ شروع" in pdf_dialogs[0]
+            assert "یادداشت‌ها" in pdf_dialogs[0]
+            assert not pdf_requests  # Dismissing the warning must not write a PDF.
+            expect(page.locator("#contract-document-result")).to_contain_text("هشدار پیش‌بررسی")
+
+            def acknowledge_pdf_warning(dialog) -> None:
+                pdf_dialogs.append(dialog.message)
+                dialog.accept()
+
+            page.once("dialog", acknowledge_pdf_warning)
+            with page.expect_response(
+                lambda candidate: candidate.request.method == "POST"
+                and "/documents/generate-pdf" in candidate.url
+            ) as generated_pdf_info:
+                page.locator("#generate-contract-pdf").click()
+            generated_pdf = generated_pdf_info.value
+            assert generated_pdf.status == 201, generated_pdf.text()
+            assert "expected_current_version=2" in generated_pdf.url
+            assert len(pdf_dialogs) == 2
+            assert "سیاست مصوب اجباری/اختیاری" in pdf_dialogs[1]
+            expect(page.locator("#contract-document-result")).to_contain_text("سند PDF")
+            page.remove_listener("request", record_pdf_request)
+
             # 5. The author submits the contract. Archive readiness must fail closed.
             set_contract_context(contract_id)
             workflow_form = page.locator("#contract-workflow-form")
