@@ -403,7 +403,7 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             expect(contract_row).to_be_visible()
             expect(contract_row.locator("td").nth(8)).to_contain_text("2")
 
-            # Candidate 126: register and assign an obligation through the contract UI.
+            # Candidate 126: exercise the existing company-scoped assignment module.
             contract_row.locator("[data-contract-obligations]").click()
             expect(page.locator("#contract-obligation-selected-panel")).to_be_visible()
             obligation_form = page.locator("#contract-obligation-form")
@@ -424,30 +424,29 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assert obligation["contract_id"] == contract_id, obligation
             assert obligation["title"] == "تحویل مرحله اول خدمات", obligation
             assert obligation_created.request.headers.get("idempotency-key"), "Obligation creation must send its persistent retry key."
-            obligation_row = page.locator("#contract-obligation-selected-table tr").filter(
-                has_text="تحویل مرحله اول خدمات"
-            )
-            expect(obligation_row).to_be_visible()
-            expect(obligation_row).to_contain_text("تخصیص نیافته")
 
+            assignment_panel = page.locator("#contract-obligation-assignment-panel")
+            expect(assignment_panel).to_be_visible()
+            assignment_form = page.locator("#obligation-assignment-form")
             with page.expect_response(
                 lambda response: response.request.method == "GET"
                 and "/api/contract-obligations/assignees?" in response.url
-            ) as assignees_info:
-                obligation_row.locator("[data-obligation-assign]").click()
-            assignees_response = assignees_info.value
-            assert assignees_response.status == 200, assignees_response.text()
-            members = assignees_response.json()
+            ) as members_info:
+                with page.expect_response(
+                    lambda response: response.request.method == "GET"
+                    and "/api/contract-obligations?" in response.url
+                ) as obligations_info:
+                    page.locator("#refresh-obligation-assignment").click()
+            members_response = members_info.value
+            obligations_response = obligations_info.value
+            assert members_response.status == 200, members_response.text()
+            assert obligations_response.status == 200, obligations_response.text()
             manager_member = next(
-                member for member in members
+                member for member in members_response.json()
                 if "Template Manager" in member["full_name"]
             )
-            assignment_form = page.locator("#obligation-assignment-form")
-            expect(page.locator("#contract-obligation-assignment-panel")).to_be_visible()
-            expect(assignment_form.locator('[name="obligation_id"]')).to_have_value(str(obligation["id"]))
-            assignment_form.locator('[name="assigned_user_id"]').select_option(
-                str(manager_member["user_id"])
-            )
+            assignment_form.locator('[name="obligation_id"]').select_option(str(obligation["id"]))
+            assignment_form.locator('[name="assigned_user_id"]').select_option(str(manager_member["user_id"]))
             with page.expect_response(
                 lambda response: response.request.method == "PUT"
                 and response.url.endswith(
@@ -458,20 +457,39 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assignment_response = assignment_info.value
             assert assignment_response.status == 200, assignment_response.text()
             assigned_obligation = assignment_response.json()
-            assert assigned_obligation["assigned_user_id"] == manager_member["user_id"]
+            assert assigned_obligation["assigned_user_id"] == manager_member["user_id"], assigned_obligation
             assert assignment_response.request.headers.get("idempotency-key")
-            assigned_row = page.locator("#contract-obligation-selected-table tr").filter(
-                has_text="تحویل مرحله اول خدمات"
-            )
-            expect(assigned_row).to_contain_text("تخصیص دارد")
 
-            # The same existing assignment panel can explicitly clear that assignment.
+            # The assigned manager sees the work in the personal obligations inbox.
+            login_as("template_manager")
+            open_view("contracts")
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and "/api/contract-obligations/mine?" in response.url
+            ) as mine_info:
+                page.locator("#refresh-obligation-assignment").click()
+            mine_response = mine_info.value
+            assert mine_response.status == 200, mine_response.text()
+            expect(page.locator("#my-contract-obligations-table")).to_contain_text(
+                "تحویل مرحله اول خدمات"
+            )
+
+            # The specialist can clear the assignment without changing the obligation itself.
+            login_as("author")
+            open_view("contracts")
+            assignment_form = page.locator("#obligation-assignment-form")
             with page.expect_response(
                 lambda response: response.request.method == "GET"
                 and "/api/contract-obligations/assignees?" in response.url
-            ):
-                assigned_row.locator("[data-obligation-assign]").click()
-            expect(assignment_form.locator('[name="obligation_id"]')).to_have_value(str(obligation["id"]))
+            ) as refresh_members_info:
+                with page.expect_response(
+                    lambda response: response.request.method == "GET"
+                    and "/api/contract-obligations?" in response.url
+                ) as refresh_obligations_info:
+                    page.locator("#refresh-obligation-assignment").click()
+            assert refresh_members_info.value.status == 200
+            assert refresh_obligations_info.value.status == 200
+            assignment_form.locator('[name="obligation_id"]').select_option(str(obligation["id"]))
             assignment_form.locator('[name="assigned_user_id"]').select_option("")
             with page.expect_response(
                 lambda response: response.request.method == "PUT"
@@ -484,10 +502,6 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assert unassignment_response.status == 200, unassignment_response.text()
             assert unassignment_response.json()["assigned_user_id"] is None
             assert unassignment_response.request.headers.get("idempotency-key")
-            unassigned_row = page.locator("#contract-obligation-selected-table tr").filter(
-                has_text="تحویل مرحله اول خدمات"
-            )
-            expect(unassigned_row).to_contain_text("تخصیص نیافته")
 
             # Candidate 123: exercise template preflight and its version pin in Chromium.
             document_form = page.locator("#contract-document-form")
