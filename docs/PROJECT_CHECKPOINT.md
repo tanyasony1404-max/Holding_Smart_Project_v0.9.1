@@ -624,3 +624,18 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Extends the existing authenticated Chromium contract lifecycle test. It checks PDF preflight with empty known placeholders, verifies that dismissing the Persian warning sends no PDF generation request, then accepts the warning and requires HTTP 201 with `expected_current_version=2` plus the PDF success message.
 - Test-only change: no product API/schema/workflow/authorization or requiredness policy changed. Initial browser run showed the test asserted before the async preflight GET response returned; this was a synchronization flaw in the new test. The browser test now waits for the actual preflight response, checks `empty_fields`, and then verifies cancel/no-POST and accept/version-pinned PDF paths. Candidate 124 final exact-head CI rerun is pending; Candidate 123 CI does not count as Candidate 124 evidence.
 - Production remains NO-GO pending independent security, identity/SSO/MFA, immutable external audit, backup/DR, load/soak for 20+ companies / 500+ users, monitoring, owner approvals and UAT.
+
+
+### Candidate 124 — exact-head test acceptance refresh (2026-12-22)
+
+- PR #139 remains Draft/open and stacked on Candidate 123. Final commit at this checkpoint: `6a109799c7b1b5a2819c6179a57f16d21835322c`.
+- CI #1324 / run ID `51154912430`: Linux/SQLite, PostgreSQL 16 and Windows smoke completed successfully; Chromium browser lifecycle was still running when this checkpoint was prepared. Do not mark Candidate 124 fully accepted until the browser job and overall run conclude successfully.
+- Artifact IDs from that exact run: Windows Portable `17589200291`; Source Bundle `17588073812`; Source Manifest `17587729573`.
+
+### Candidate 125 — contract-to-procurement traceability browser coverage (2026-12-22)
+
+- Branch `feature/candidate-125-commercial-contract-rfq-trace-browser-e2e-2026-12-22`, created from Candidate 124 final branch commit `6a109799c7b1b5a2819c6179a57f16d21835322c`.
+- Extends the authenticated commercial Chromium E2E to create a company contract through the contracts UI, link it through the RFQ form, verify the RFQ saves the same contract identifier, award a quotation/create a purchase order, then verify the contract-side read-only trace panel shows the exact RFQ, PO and supplier.
+- Test-only change; the existing API/DB same-company checks and procurement inheritance are not rewritten. No API/schema/migration/business behavior changed.
+- Test commit: `5145e770bbc8a8bc54acf3bbde7733f2d521fd4b`. Candidate 125 report: `docs/CANDIDATE_125_COMMERCIAL_CONTRACT_TRACE_BROWSER_E2E.md`. Exact-head CI is pending; do not merge before Candidate 124 and Candidate 125 gates pass in dependency order.
+- Production remains NO-GO pending independent security, SSO/MFA, external immutable audit, backup/DR, monitoring, 20+ company / 500+ user load/soak, owner decisions and UAT.
