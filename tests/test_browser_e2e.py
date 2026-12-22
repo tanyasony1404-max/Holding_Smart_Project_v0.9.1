@@ -766,7 +766,11 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             # Candidate 128: exercise the independent amendment child through its
             # complete approval, signed-evidence, independent-review and archive gates.
             # The child is a separate contract record; its lifecycle must not mutate
-            # or archive the approved parent contract.
+            # or archive the approved parent contract. Readiness is manager-only, so
+            # inspect the initial draft as a manager rather than the specialist author.
+            login_as("template_manager")
+            open_view("contracts")
+            set_contract_context(amendment_contract_id)
             child_draft_readiness = fetch_archive_readiness(amendment_contract_id)
             assert child_draft_readiness["ready"] is False
             child_draft_blocker_codes = {
@@ -779,6 +783,8 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             expect(child_archive_button).to_be_disabled()
 
             # The amendment author submits the child; the parent remains untouched.
+            login_as("author")
+            open_view("contracts")
             set_contract_context(amendment_contract_id)
             child_workflow_form = page.locator("#contract-workflow-form")
             child_workflow_form.locator('[name="action"]').select_option("submit")
