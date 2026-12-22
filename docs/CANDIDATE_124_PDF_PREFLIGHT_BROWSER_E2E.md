@@ -29,9 +29,10 @@ The existing authenticated contract lifecycle test now:
 
 ## Verification status
 
-- Code/test commit: `b6bd41f11b63e3ebb142db9c564978f627fbb963`.
+- Initial exact-head browser run exposed a test synchronization defect: the test asserted immediately after clicking, before the asynchronous preflight GET response had returned. The UI had no assertion showing a product write defect. The test now waits for the real preflight response, validates `empty_fields`, and then validates the warning/cancel or accepted PDF path.
+- Test commits: initial PDF scenario `b6bd41f11b63e3ebb142db9c564978f627fbb963`; explicit preflight-response capture `91f83237bc8f49e7722efdd6dccaa1994402d688`; response-synchronized assertions `975ab0a7097d9c5a383557d46d1dbc1844413ba0`.
 - Parent Candidate 123 exact-head CI #1316 / run ID `51152095133` passed all four jobs: Linux/SQLite, PostgreSQL 16, Chromium E2E and Windows smoke.
-- Candidate 124 exact-head CI: pending. Do not treat the parent run as Candidate 124 test evidence.
+- Candidate 124 exact-head CI: rerun pending on the updated final branch head. Do not treat the parent run or the earlier failed unsynchronized test as Candidate 124 acceptance.
 - Production / GO-LIVE remains NO-GO pending independent security assessment, SSO/MFA, externally protected immutable audit, backup/DR, monitoring/runbooks, 20+ company / 500+ user load/soak, owner decisions and UAT.
 
 ## Acceptance criteria
