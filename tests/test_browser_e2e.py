@@ -531,6 +531,71 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assert unassignment_response.request.headers.get("idempotency-key")
             expect(obligation_row).to_contain_text("تخصیص نیافته")
 
+            # Candidate 129: waiver is a manager-controlled disposition, not a
+            # specialist action. The reason is mandatory and visible in the register.
+            specialist_register_row = page.locator("#contract-obligations-table tr").filter(
+                has_text="تحویل مرحله اول خدمات"
+            )
+            expect(specialist_register_row).to_be_visible()
+            expect(
+                specialist_register_row.locator('[data-obligation-transition="waived"]')
+            ).to_have_count(0)
+
+            login_as("template_manager")
+            open_view("contracts")
+            page.locator("#contract-form [name=company_id]").fill(company_id)
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and "/api/contract-obligations?" in response.url
+                and "status=open" in response.url
+            ) as manager_register_info:
+                page.locator("#contract-obligation-status").select_option("open")
+            assert manager_register_info.value.status == 200, manager_register_info.value.text()
+            manager_register_row = page.locator("#contract-obligations-table tr").filter(
+                has_text="تحویل مرحله اول خدمات"
+            )
+            expect(manager_register_row).to_be_visible()
+            waiver_button = manager_register_row.locator(
+                '[data-obligation-transition="waived"]'
+            )
+            expect(waiver_button).to_be_visible()
+            waiver_reason = (
+                "به استناد تصمیم ثبت‌شده مالک فرایند، دامنه تعهد از قرارداد خارج شد."
+            )
+            page.once("dialog", lambda dialog: dialog.accept(waiver_reason))
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith(
+                    f"/api/contracts/{contract_id}/obligations/{obligation['id']}/transition"
+                    f"?company_id={company_id}&target=waived"
+                )
+            ) as waiver_info:
+                waiver_button.click()
+            waiver_response = waiver_info.value
+            assert waiver_response.status == 200, waiver_response.text()
+            waived_obligation = waiver_response.json()
+            assert waived_obligation["status"] == "waived", waived_obligation
+            assert waived_obligation["due_state"] == "resolved", waived_obligation
+            assert waived_obligation["resolution_note"] == waiver_reason, waived_obligation
+            assert waiver_response.request.headers.get("idempotency-key")
+
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and "/api/contract-obligations?" in response.url
+                and "status=waived" in response.url
+            ) as waived_register_info:
+                page.locator("#contract-obligation-status").select_option("waived")
+            assert waived_register_info.value.status == 200
+            waived_register_row = page.locator("#contract-obligations-table tr").filter(
+                has_text="تحویل مرحله اول خدمات"
+            )
+            expect(waived_register_row).to_be_visible()
+            expect(waived_register_row).to_contain_text("صرف‌نظرشده")
+            expect(waived_register_row).to_contain_text("مختومه")
+            expect(
+                waived_register_row.locator("[data-obligation-transition]")
+            ).to_have_count(0)
+
             # Candidate 123: exercise template preflight and its version pin in Chromium.
             document_form = page.locator("#contract-document-form")
             document_form.locator('[name="company_id"]').fill(company_id)
