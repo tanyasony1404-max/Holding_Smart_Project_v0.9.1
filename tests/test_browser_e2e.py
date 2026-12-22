@@ -440,25 +440,26 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 pdf_dialogs.append(dialog.message)
                 dialog.dismiss()
 
-            pdf_preflight_reports: list[dict] = []
-
-            def record_pdf_preflight(response) -> None:
-                if "/template-preflight?" in response.url:
-                    pdf_preflight_reports.append(response.json())
-
             page.on("request", record_pdf_request)
-            page.on("response", record_pdf_preflight)
-            expect(page.locator("#generate-contract-pdf")).to_be_enabled()
             page.once("dialog", cancel_pdf_after_warning)
-            page.locator("#generate-contract-pdf").click()
-            assert pdf_preflight_reports, "PDF button did not call template preflight"
-            assert "start_date" in pdf_preflight_reports[-1]["empty_fields"], pdf_preflight_reports[-1]
-            assert "notes" in pdf_preflight_reports[-1]["empty_fields"], pdf_preflight_reports[-1]
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and "/documents/template-preflight?" in response.url
+            ) as pdf_preflight_info:
+                page.locator("#generate-contract-pdf").click()
+            pdf_preflight = pdf_preflight_info.value
+            assert pdf_preflight.status == 200, pdf_preflight.text()
+            pdf_preflight_report = pdf_preflight.json()
+            assert "start_date" in pdf_preflight_report["empty_fields"], pdf_preflight_report
+            assert "notes" in pdf_preflight_report["empty_fields"], pdf_preflight_report
+            expect(page.locator("#contract-document-result")).to_contain_text(
+                "هشدار پیش‌بررسی"
+            )
             assert len(pdf_dialogs) == 1
             assert "تاریخ شروع" in pdf_dialogs[0]
             assert "یادداشت‌ها" in pdf_dialogs[0]
+            assert "سیاست مصوب اجباری/اختیاری" in pdf_dialogs[0]
             assert not pdf_requests  # Dismissing the warning must not write a PDF.
-            expect(page.locator("#contract-document-result")).to_contain_text("هشدار پیش‌بررسی")
 
             def acknowledge_pdf_warning(dialog) -> None:
                 pdf_dialogs.append(dialog.message)
@@ -469,7 +470,17 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 lambda candidate: candidate.request.method == "POST"
                 and "/documents/generate-pdf" in candidate.url
             ) as generated_pdf_info:
-                page.locator("#generate-contract-pdf").click()
+                with page.expect_response(
+                    lambda response: response.request.method == "GET"
+                    and "/documents/template-preflight?" in response.url
+                ) as accepted_pdf_preflight_info:
+                    page.locator("#generate-contract-pdf").click()
+            accepted_pdf_preflight = accepted_pdf_preflight_info.value
+            assert accepted_pdf_preflight.status == 200, accepted_pdf_preflight.text()
+            assert {
+                "start_date",
+                "notes",
+            }.issubset(set(accepted_pdf_preflight.json()["empty_fields"]))
             generated_pdf = generated_pdf_info.value
             assert generated_pdf.status == 201, generated_pdf.text()
             assert "expected_current_version=2" in generated_pdf.url
@@ -477,7 +488,6 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assert "سیاست مصوب اجباری/اختیاری" in pdf_dialogs[1]
             expect(page.locator("#contract-document-result")).to_contain_text("سند PDF")
             page.remove_listener("request", record_pdf_request)
-            page.remove_listener("response", record_pdf_preflight)
 
             # 5. The author submits the contract. Archive readiness must fail closed.
             set_contract_context(contract_id)
