@@ -32,7 +32,7 @@ The existing lifecycle test continues after this step and still exercises submis
 
 - Browser test update commit: `307f83e557ad07bd1de4d4ae21df001eb1f8c3fb`; selector correction commit: recorded in the branch history.
 - Local syntax compilation of the modified test was successful before the remote branch update.
-- First CI run #1312 exposed a follow-on test-selector regression after the new Word draft was correctly generated: the older signed-evidence selector assumed a single document and became ambiguous when the draft DOCX and signed PNG both existed. The new preflight assertions had already passed. The selector is now scoped to the exact signed PNG filename; rerun CI is pending.
+- First CI run #1312 exposed a follow-on test-selector regression after the new Word draft was correctly generated: the older signed-evidence selector assumed a single document and became ambiguous when the draft DOCX and signed PNG both existed. The new preflight assertions had already passed. The selector was scoped to the exact signed PNG filename; exact-head run #1315 then passed all four CI jobs.
 - Production / GO-LIVE: NO-GO. This test does not close independent security, SSO/MFA, external immutable audit, backup/DR, 20+ company / 500+ user load/soak, monitoring, owner approval, or business UAT gates.
 
 ## Acceptance criteria
