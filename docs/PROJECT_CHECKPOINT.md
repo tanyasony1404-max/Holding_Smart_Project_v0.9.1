@@ -638,5 +638,15 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Branch `feature/candidate-125-commercial-contract-rfq-trace-browser-e2e-2026-12-22`, created from Candidate 124 final branch commit `6a109799c7b1b5a2819c6179a57f16d21835322c`.
 - Extends the authenticated commercial Chromium E2E to create a company contract through the contracts UI, link it through the RFQ form, verify the RFQ saves the same contract identifier, award a quotation/create a purchase order, then verify the contract-side read-only trace panel shows the exact RFQ, PO and supplier.
 - Test-only change; the existing API/DB same-company checks and procurement inheritance are not rewritten. No API/schema/migration/business behavior changed.
-- Test commit: `5145e770bbc8a8bc54acf3bbde7733f2d521fd4b`. Candidate 125 report: `docs/CANDIDATE_125_COMMERCIAL_CONTRACT_TRACE_BROWSER_E2E.md`. Exact-head CI is pending; do not merge before Candidate 124 and Candidate 125 gates pass in dependency order.
+- Test commit: `5145e770bbc8a8bc54acf3bbde7733f2d521fd4b`. Exact-head CI #1331 / run ID `51156505442` on final head `6931ba0c5bd2f7e6e75cf967b2a13d8dc3aa2c9b` passed all four jobs (Linux/SQLite, PostgreSQL 16, Chromium, Windows smoke). Report: `docs/CANDIDATE_125_COMMERCIAL_CONTRACT_TRACE_BROWSER_E2E.md`.
 - Production remains NO-GO pending independent security, SSO/MFA, external immutable audit, backup/DR, monitoring, 20+ company / 500+ user load/soak, owner decisions and UAT.
+
+
+### Candidate 125 — exact-head acceptance and artifact verification (2026-12-22)
+
+- PR #140 / branch `feature/candidate-125-commercial-contract-rfq-trace-browser-e2e-2026-12-22`, Draft/Open and not merged. Exact code/test commit tested: `6931ba0c5bd2f7e6e75cf967b2a13d8dc3aa2c9b`.
+- GitHub Actions #1331 / run ID `51156505442` succeeded in all four jobs: Linux/SQLite, PostgreSQL 16, Chromium authenticated browser E2E, Windows smoke.
+- Artifact IDs: Windows Portable `17589616981`; Source Bundle `17588611799`; Source Manifest `17589760373`.
+- Integrity: Source archive 203 entries/CRC PASS; source Manifest 190/190 matched, no missing/mismatches; Portable archive 1,518 entries/CRC PASS; 1,512/1,512 portable checksums matched.
+- Local test delivery: `HoldingSmart_Candidate125_Local_Test_Delivery_2026-12-22.zip`, 45,150,767 bytes, SHA-256 `dc699be22b984b1acf99c6e8bcd340dad217ab6d01f8a8fe58d94dd44c98b9aa`.
+- Delivery is Windows single-user SQLite/loopback test only. PR remains Draft/Open; GO-LIVE remains NO-GO.
