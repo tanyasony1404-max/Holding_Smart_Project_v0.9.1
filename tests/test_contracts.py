@@ -1568,3 +1568,141 @@ def test_direct_contract_creation_idempotency_preserves_company_and_role_authori
         )
         assert allowed.status_code == 201, allowed.text
         assert allowed.json()["company_id"] == company
+
+
+def test_contract_obligation_waiver_is_manager_only_and_idempotent():
+    company = "company-obligation-waiver"
+    password = "Obligation-Waiver-2026!"
+    specialist_email = "obligation.waiver.specialist@example.com"
+    manager_email = "obligation.waiver.manager@example.com"
+
+    with TestClient(app) as client:
+        create_user_membership(
+            specialist_email, "کارشناس تعهدات", password, company, "specialist"
+        )
+        create_user_membership(
+            manager_email, "مدیر تعهدات", password, company, "manager"
+        )
+
+        def login(email):
+            response = client.post(
+                "/api/auth/login", json={"email": email, "password": password}
+            )
+            assert response.status_code == 200, response.text
+            return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+        specialist_headers = login(specialist_email)
+        manager_headers = login(manager_email)
+
+        contract = client.post(
+            "/api/contracts",
+            headers=manager_headers,
+            json={
+                "company_id": company,
+                "contract_number": "OBL-WAIVER-001",
+                "title": "قرارداد دارای تعهد قابل تعیین‌تکلیف",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        created = client.post(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}",
+            headers=manager_headers,
+            json={
+                "title": "ارائه گزارش نهایی",
+                "obligation_type": "report",
+                "responsible_person": "واحد پیگیری",
+                "due_date": date.today().isoformat(),
+            },
+        )
+        assert created.status_code == 201, created.text
+        obligation_id = created.json()["id"]
+
+        transition_url = (
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=waived"
+        )
+        reason = "به استناد تصمیم ثبت‌شده مالک فرایند، تعهد از دامنه اجرا خارج شد."
+
+        # A specialist cannot waive, even when a reason is supplied.
+        forbidden = client.post(
+            transition_url,
+            headers=specialist_headers,
+            json={"resolution_note": reason},
+        )
+        assert forbidden.status_code == 403, forbidden.text
+
+        # A manager must provide a non-empty reason before closing the obligation.
+        missing_reason = client.post(
+            transition_url,
+            headers=manager_headers,
+            json={"resolution_note": "   "},
+        )
+        assert missing_reason.status_code == 422, missing_reason.text
+
+        key = "contract-obligation-waiver-idem-2026"
+        first = client.post(
+            transition_url,
+            headers={**manager_headers, "Idempotency-Key": key},
+            json={"resolution_note": reason},
+        )
+        assert first.status_code == 200, first.text
+        assert first.json()["status"] == "waived"
+        assert first.json()["due_state"] == "resolved"
+        assert first.json()["action_required"] is False
+        assert first.json()["resolution_note"] == reason
+        assert first.json()["resolved_at"]
+
+        replay = client.post(
+            transition_url,
+            headers={**manager_headers, "Idempotency-Key": key},
+            json={"resolution_note": reason},
+        )
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        # A changed reason cannot reuse the already-committed operation key.
+        mismatch = client.post(
+            transition_url,
+            headers={**manager_headers, "Idempotency-Key": key},
+            json={"resolution_note": "دلیل متفاوت"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        terminal_reopen = client.post(
+            f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
+            f"?company_id={company}&target=in_progress",
+            headers=manager_headers,
+            json={},
+        )
+        assert terminal_reopen.status_code == 409, terminal_reopen.text
+
+        register = client.get(
+            f"/api/contract-obligations?company_id={company}&status=waived",
+            headers=manager_headers,
+        )
+        assert register.status_code == 200, register.text
+        assert [row["id"] for row in register.json()] == [obligation_id]
+
+        with connect() as db:
+            events = db.execute(
+                "SELECT action,details_json FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract_obligation' "
+                "AND entity_id=? ORDER BY id",
+                (company, str(obligation_id)),
+            ).fetchall()
+            idempotency_rows = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.obligation.transition'",
+                (company,),
+            ).fetchone()["total"]
+
+        assert [row["action"] for row in events] == [
+            "contract_obligation.created",
+            "contract_obligation.status_changed",
+        ]
+        assert json.loads(events[-1]["details_json"])["new_status"] == "waived"
+        assert json.loads(events[-1]["details_json"])["resolution_note"] == reason
+        assert idempotency_rows == 1
