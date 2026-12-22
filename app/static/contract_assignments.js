@@ -148,8 +148,7 @@
   // Reuse this established company-scoped assignment form from a selected contract row.
   window.openContractObligationAssignment = async (contractId, obligationId) => {
     const company = currentCompany();
-    if (state.company !== company || !state.obligations.length) await refresh();
-    else await refresh();
+    await refresh();
     const row = state.obligations.find(item =>
       Number(item.id) === Number(obligationId) &&
       Number(item.contract_id) === Number(contractId)
