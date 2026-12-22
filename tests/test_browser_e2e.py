@@ -688,7 +688,7 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                     f"/api/contracts/{contract_id}/amendments?company_id={company_id}"
                 )
             ) as amendment_info:
-                amendment_form.locator('button[type="submit"]').click()
+                amendment_form.locator("button:not([type])").click()
             amendment_response = amendment_info.value
             assert amendment_response.status == 201, amendment_response.text()
             assert amendment_response.request.headers.get("idempotency-key")
