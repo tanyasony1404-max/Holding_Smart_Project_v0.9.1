@@ -465,6 +465,30 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             )
             expect(assigned_row).to_contain_text("تخصیص دارد")
 
+            # The same UI can explicitly clear the organization-member assignment.
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and "/api/contract-obligations/assignees?" in response.url
+            ):
+                assigned_row.locator("[data-obligation-assign]").click()
+            assignment_form = page.locator("#contract-obligation-assignment-form")
+            assignment_form.locator('[name="assigned_user_id"]').select_option("")
+            with page.expect_response(
+                lambda response: response.request.method == "PUT"
+                and response.url.endswith(
+                    f"/api/contracts/{contract_id}/obligations/{obligation['id']}/assignee?company_id={company_id}"
+                )
+            ) as unassignment_info:
+                assignment_form.locator('button[type="submit"]').click()
+            unassignment_response = unassignment_info.value
+            assert unassignment_response.status == 200, unassignment_response.text()
+            assert unassignment_response.json()["assigned_user_id"] is None
+            assert unassignment_response.request.headers.get("idempotency-key")
+            unassigned_row = page.locator("#contract-obligation-selected-table tr").filter(
+                has_text="تحویل مرحله اول خدمات"
+            )
+            expect(unassigned_row).to_contain_text("تخصیص نیافته")
+
             # Candidate 123: exercise template preflight and its version pin in Chromium.
             document_form = page.locator("#contract-document-form")
             document_form.locator('[name="company_id"]').fill(company_id)
