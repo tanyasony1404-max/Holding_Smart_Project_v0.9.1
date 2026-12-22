@@ -4,7 +4,7 @@
 **Date:** 2026-12-23  
 **Parent exact head:** Candidate 128 `14c135080cb3a405e509f8bc1ad75c941fba2145`  
 **Branch:** `feature/candidate-129-manager-controlled-obligation-waiver-2026-12-23`  
-**Status:** IMPLEMENTED / EXACT-HEAD CI PENDING / NOT MERGED  
+**Status:** IMPLEMENTED / EXACT-HEAD CI PASS / NOT MERGED  
 **Release:** `GO-LIVE=NO-GO`
 
 ## 1. Verified gap
@@ -53,10 +53,10 @@ The change supports least privilege / role-based access, company-context authori
 
 ## 6. Acceptance gates
 
-- Exact-head GitHub Actions must pass on one immutable commit: Linux/SQLite tests, PostgreSQL 16 integration, authenticated Chromium browser E2E and Windows smoke.
-- Inspect exact CI logs and repair any failure on a new head; parent run results are not substitutes for this candidate's exact-head acceptance.
+- Exact-head code/test CI completed PASS on commit 80ce7d5cae7d005670d1e4d81212cfb4732ad6c2 in run #1375: Linux/SQLite, PostgreSQL 16, authenticated Chromium and Windows smoke all succeeded.
+- Source Bundle, Source Manifest and Windows Portable from that exact run were downloaded and integrity-checked; 194/194 source hashes and 1,512/1,512 Portable checksums matched.
+- The final report-only branch head contains the acceptance receipt; any further source or test change requires a new exact-head acceptance run.
 - Review the stacked parent chain (Candidate 128 / PR #143 and earlier ancestors) before any merge. This candidate must remain unmerged until the chain is reviewed.
-- After exact-head CI passes, verify Source Bundle, Source Manifest and Windows Portable integrity, then record hashes and Dropbox read-back evidence in the project checkpoint.
 
 ## 7. Release boundary
 
