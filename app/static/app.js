@@ -676,7 +676,13 @@ async function loadSelectedContractObligations(){
   try{
     const rows=await request("/api/contracts/"+contractId+"/obligations?company_id="+encodeURIComponent(company));
     window.contractObligationRows=rows;
-    $("#contract-obligation-selected-table").innerHTML=rows.length?rows.map(row=>"<tr><td>"+escapeHtml(row.title)+"</td><td>"+escapeHtml(obligationTypeLabels[row.obligation_type]||row.obligation_type)+"</td><td>"+escapeHtml(row.responsible_person||"—")+"</td><td>"+escapeHtml(row.due_date)+"</td><td>"+escapeHtml(row.reminder_date||"—")+"</td><td>"+escapeHtml(obligationStatusLabels[row.status]||row.status)+"</td><td>"+escapeHtml(row.resolution_note||row.description||"—")+(["open","in_progress"].includes(row.status)?" <button type='button' data-obligation-edit='"+row.id+"'>ویرایش</button>":"")+"</td></tr>").join(""):"<tr><td colspan='7'>برای این قرارداد تعهدی ثبت نشده است.</td></tr>";
+    $("#contract-obligation-selected-table").innerHTML=rows.length?rows.map(row=>{
+      const active=["open","in_progress"].includes(row.status);
+      const assignmentState=row.assigned_user_id?"تخصیص دارد":"تخصیص نیافته";
+      const assignmentAction=active?" <button type='button' data-obligation-assign='"+row.id+"'>تخصیص مسئول</button>":"";
+      const editAction=active?" <button type='button' data-obligation-edit='"+row.id+"'>ویرایش</button>":"";
+      return "<tr><td>"+escapeHtml(row.title)+"</td><td>"+escapeHtml(obligationTypeLabels[row.obligation_type]||row.obligation_type)+"</td><td>"+escapeHtml(row.responsible_person||"—")+"</td><td>"+escapeHtml(row.due_date)+"</td><td>"+escapeHtml(row.reminder_date||"—")+"</td><td>"+escapeHtml(obligationStatusLabels[row.status]||row.status)+"</td><td>"+escapeHtml(row.resolution_note||row.description||"—")+editAction+"</td><td>"+assignmentState+assignmentAction+"</td></tr>";
+    }).join(""):"<tr><td colspan='8'>برای این قرارداد تعهدی ثبت نشده است.</td></tr>";
   }catch(err){
     $("#contract-obligation-selected-table").innerHTML="<tr><td colspan='7'>"+escapeHtml(err.message)+"</td></tr>";
     toast(err.message);
@@ -695,6 +701,67 @@ async function selectObligationContract(contractId){
   await loadSelectedContractObligations();
   $("#contract-obligation-selected-panel").scrollIntoView({behavior:"smooth",block:"start"});
 }
+
+async function openContractObligationAssignment(obligationId){
+  if(!selectedObligationContract)throw new Error("ابتدا پرونده قرارداد را انتخاب کنید");
+  const companyId=selectedObligationContract.companyId;
+  const contractId=Number(selectedObligationContract.contractId);
+  const row=(window.contractObligationRows||[]).find(item=>Number(item.id)===Number(obligationId));
+  if(!row||!["open","in_progress"].includes(row.status))throw new Error("فقط تعهد باز یا در حال انجام قابل تخصیص است");
+  const members=await request("/api/contract-obligations/assignees?company_id="+encodeURIComponent(companyId));
+  const select=$("#contract-obligation-assignment-form [name=assigned_user_id]");
+  select.innerHTML="<option value=''>بدون مسئول</option>"+members.map(member=>"<option value='"+Number(member.user_id)+"'>"+escapeHtml(member.full_name)+"</option>").join("");
+  $("#contract-obligation-assignment-form [name=company_id]").value=companyId;
+  $("#contract-obligation-assignment-form [name=contract_id]").value=String(contractId);
+  $("#contract-obligation-assignment-form [name=obligation_id]").value=String(obligationId);
+  select.value=row.assigned_user_id===null||row.assigned_user_id===undefined?"":String(row.assigned_user_id);
+  $("#contract-obligation-assignment-result").textContent="فقط اعضای فعال همین شرکت قابل انتخاب هستند.";
+  $("#contract-obligation-assignment-panel").classList.remove("hidden");
+  $("#contract-obligation-assignment-panel").scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function closeContractObligationAssignment(){
+  $("#contract-obligation-assignment-panel").classList.add("hidden");
+  $("#contract-obligation-assignment-form").reset();
+}
+$("#contract-obligation-selected-table").addEventListener("click",async event=>{
+  const button=event.target.closest("[data-obligation-assign]");
+  if(!button)return;
+  try{await openContractObligationAssignment(Number(button.dataset.obligationAssign))}
+  catch(error){toast(error.message)}
+});
+$("#contract-obligation-assignment-cancel").addEventListener("click",closeContractObligationAssignment);
+$("#contract-obligation-assignment-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(!selectedObligationContract)return;
+  const form=event.currentTarget,submit=form.querySelector('button[type="submit"]');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
+  const companyId=String(data.company_id||"").trim();
+  const contractId=Number(data.contract_id);
+  const obligationId=Number(data.obligation_id);
+  const assignedUserId=data.assigned_user_id?Number(data.assigned_user_id):null;
+  const payload={assigned_user_id:assignedUserId};
+  const scope="assign:"+companyId+":"+contractId+":"+obligationId;
+  try{
+    const idempotencyKey=await contractObligationIdempotencyKey(scope,{
+      company_id:companyId,contract_id:contractId,obligation_id:obligationId,payload
+    });
+    const row=await request("/api/contracts/"+contractId+"/obligations/"+obligationId+"/assignee?company_id="+encodeURIComponent(companyId),{
+      method:"PUT",headers:{"Idempotency-Key":idempotencyKey},body:JSON.stringify(payload)
+    });
+    clearContractObligationIdempotencyKey(scope);
+    $("#contract-obligation-assignment-result").textContent=row.assigned_user_id
+      ?"تخصیص مسئول برای تعهد با موفقیت ثبت شد."
+      :"تخصیص مسئول از تعهد برداشته شد.";
+    closeContractObligationAssignment();
+    await loadSelectedContractObligations();
+    toast("تخصیص مسئول تعهد ثبت شد");
+  }catch(error){
+    $("#contract-obligation-assignment-result").textContent=error.message;
+    toast(error.message);
+  }finally{if(submit)submit.disabled=false}
+});
 $("#refresh-contract-obligations").addEventListener("click",loadContractObligationRegister);
 
 $("#refresh-contract-expiry-watch").addEventListener("click",loadContractExpiryWatch);
