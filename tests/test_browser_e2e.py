@@ -268,9 +268,10 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                     str(contract_id)
                 )
 
-            def run_approval(stage: str) -> None:
+            def run_approval(stage: str, target_contract_id: int | None = None) -> None:
                 form = page.locator("#contract-workflow-form")
-                form.locator('[name="contract_id"]').fill(str(contract_id))
+                selected_contract_id = contract_id if target_contract_id is None else target_contract_id
+                form.locator('[name="contract_id"]').fill(str(selected_contract_id))
                 form.locator('[name="action"]').select_option("approve")
                 form.locator('[name="stage"]').select_option(stage)
                 form.locator("button").click()
@@ -278,11 +279,23 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                     "همه مراحل تأیید شدند" if stage == "executive" else "مرحله نسخه"
                 )
 
-            def check_readiness(contract_id: int):
+            def fetch_archive_readiness(target_contract_id: int) -> dict:
                 form = page.locator("#contract-signature-form")
                 form.locator('[name="company_id"]').fill(company_id)
-                form.locator('[name="contract_id"]').fill(str(contract_id))
-                page.locator("#check-contract-archive-readiness").click()
+                form.locator('[name="contract_id"]').fill(str(target_contract_id))
+                with page.expect_response(
+                    lambda response: response.request.method == "GET"
+                    and response.url.endswith(
+                        f"/api/contracts/{target_contract_id}/archive-readiness?company_id={company_id}"
+                    )
+                ) as readiness_info:
+                    page.locator("#check-contract-archive-readiness").click()
+                readiness_response = readiness_info.value
+                assert readiness_response.status == 200, readiness_response.text()
+                return readiness_response.json()
+
+            def check_readiness(target_contract_id: int):
+                fetch_archive_readiness(target_contract_id)
                 return page.locator("#contract-archive-readiness-summary")
 
             # 1. Author creates a company template and submits version 1 for review.
@@ -750,7 +763,157 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             expect(amendment_child_row).to_contain_text("پیش‌نویس")
             expect(amendment_child_row.locator("td").nth(8)).to_have_text("1")
 
-            # 7. A manager uploads the signed-copy evidence and records it.
+            # Candidate 128: exercise the independent amendment child through its
+            # complete approval, signed-evidence, independent-review and archive gates.
+            # The child is a separate contract record; its lifecycle must not mutate
+            # or archive the approved parent contract.
+            child_draft_readiness = fetch_archive_readiness(amendment_contract_id)
+            assert child_draft_readiness["ready"] is False
+            child_draft_blocker_codes = {
+                item["code"] for item in child_draft_readiness["blockers"]
+            }
+            assert "contract_not_approved" in child_draft_blocker_codes
+            assert "signature_evidence_missing" in child_draft_blocker_codes
+            child_archive_button = page.locator("#archive-contract-from-readiness")
+            expect(child_archive_button).to_be_hidden()
+            expect(child_archive_button).to_be_disabled()
+
+            # The amendment author submits the child; the parent remains untouched.
+            set_contract_context(amendment_contract_id)
+            child_workflow_form = page.locator("#contract-workflow-form")
+            child_workflow_form.locator('[name="action"]').select_option("submit")
+            child_workflow_form.locator("button").click()
+            expect(page.locator("#contract-workflow-result")).to_contain_text(
+                "برای بررسی ارسال شد"
+            )
+
+            # The same ordered, distinct legal/finance/executive authorities approve
+            # the amendment child version; approval of the parent is not inherited.
+            login_as("template_manager")
+            open_view("contracts")
+            set_contract_context(amendment_contract_id)
+            run_approval("legal", amendment_contract_id)
+
+            login_as("finance")
+            open_view("contracts")
+            set_contract_context(amendment_contract_id)
+            run_approval("finance", amendment_contract_id)
+
+            login_as("publisher")
+            open_view("contracts")
+            set_contract_context(amendment_contract_id)
+            run_approval("executive", amendment_contract_id)
+            child_approved_readiness = fetch_archive_readiness(amendment_contract_id)
+            assert child_approved_readiness["ready"] is False
+            assert "signature_evidence_missing" in {
+                item["code"] for item in child_approved_readiness["blockers"]
+            }
+            expect(page.locator("#archive-contract-from-readiness")).to_be_hidden()
+            expect(page.locator("#archive-contract-from-readiness")).to_be_disabled()
+
+            # A manager attaches the signed copy to the child record and records
+            # the signature evidence against the exact approved child version.
+            login_as("finance")
+            open_view("contracts")
+            set_contract_context(amendment_contract_id)
+            child_document_form = page.locator("#contract-document-form")
+            child_document_form.locator('[name="company_id"]').fill(company_id)
+            child_document_form.locator('[name="contract_id"]').fill(str(amendment_contract_id))
+            png_bytes = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC6sAAAAASUVORK5CYII="
+            )
+            child_document_form.locator('[name="file"]').set_input_files(
+                {
+                    "name": "signed-amendment-e2e.png",
+                    "mimeType": "image/png",
+                    "buffer": png_bytes,
+                }
+            )
+            child_document_form.locator("button.primary").click()
+            child_signature_document = page.locator(
+                '#contract-documents-table [data-signature-filename="signed-amendment-e2e.png"]'
+            )
+            expect(child_signature_document).to_be_visible()
+            child_signature_document.click()
+
+            child_signature_form = page.locator("#contract-signature-form")
+            child_signature_form.locator('[name="signer_name"]').fill("امضاکننده الحاقیه آزمایشی")
+            child_signature_form.locator('[name="signer_capacity"]').fill("نماینده مجاز")
+            child_signature_form.locator('[name="authority_reference"]').fill(
+                "مصوبه آزمایشی الحاقیه"
+            )
+            child_signature_form.locator('[name="signing_method"]').select_option("manual")
+            child_signature_form.locator('[name="signed_at"]').fill(
+                datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M")
+            )
+            child_signature_form.locator("button.primary").click()
+            expect(page.locator("#contract-signatures-table")).to_contain_text(
+                "امضاکننده الحاقیه آزمایشی"
+            )
+            expect(page.locator("#contract-signatures-table")).to_contain_text(
+                "در انتظار بررسی مستقل"
+            )
+            child_pending_readiness = fetch_archive_readiness(amendment_contract_id)
+            assert child_pending_readiness["ready"] is False
+            assert child_pending_readiness["pending_count"] == 1
+            assert "signature_review_pending" in {
+                item["code"] for item in child_pending_readiness["blockers"]
+            }
+            expect(page.locator("#archive-contract-from-readiness")).to_be_hidden()
+            expect(page.locator("#archive-contract-from-readiness")).to_be_disabled()
+
+            # A different senior manager reviews the amendment's evidence. Only
+            # after this independent acceptance may the child be archived.
+            login_as("independent_reviewer")
+            open_view("contracts")
+            set_contract_context(amendment_contract_id)
+            page.locator("#refresh-contract-signatures").click()
+            child_review_button = page.locator(
+                '#contract-signatures-table [data-signature-review="accepted"]'
+            )
+            expect(child_review_button).to_be_visible()
+            page.once(
+                "dialog",
+                lambda dialog: dialog.accept(
+                    "مدرک امضای الحاقیه با نسخه جاری و مشخصات ثبت‌شده تطبیق داده شد."
+                ),
+            )
+            child_review_button.click()
+            expect(page.locator("#contract-signatures-table")).to_contain_text(
+                "بررسی پذیرفته شد"
+            )
+            child_final_readiness = fetch_archive_readiness(amendment_contract_id)
+            assert child_final_readiness["ready"] is True
+            assert child_final_readiness["accepted_count"] == 1
+            child_archive_button = page.locator("#archive-contract-from-readiness")
+            expect(child_archive_button).to_be_visible()
+            expect(child_archive_button).to_be_enabled()
+            page.once("dialog", lambda dialog: dialog.accept())
+            child_archive_button.click()
+            expect(page.locator("#contract-workflow-result")).to_contain_text(
+                "بایگانی شد"
+            )
+            expect(child_archive_button).to_be_hidden()
+            expect(child_archive_button).to_be_disabled()
+            archived_child_row = page.locator("#contracts-table tr").filter(
+                has_text="BROWSER-E2E-CONTRACT-0001-AMD-01"
+            )
+            expect(archived_child_row).to_contain_text("بایگانی‌شده")
+
+            # Archiving the amendment child must not archive or rewrite its parent.
+            parent_after_child_archive = page.locator("#contracts-table tr").filter(
+                has_text=contract_number
+            )
+            expect(parent_after_child_archive).to_contain_text("تأییدشده")
+            expect(parent_after_child_archive).not_to_contain_text("بایگانی‌شده")
+            expect(parent_after_child_archive.locator("td").nth(8)).to_have_text("2")
+            parent_after_child_readiness = fetch_archive_readiness(contract_id)
+            assert parent_after_child_readiness["lifecycle_status"] == "approved"
+            assert parent_after_child_readiness["archive_status"] == "active"
+            assert parent_after_child_readiness["current_version"] == 2
+            assert parent_after_child_readiness["ready"] is False
+
+            # 7. A manager uploads the signed-copy evidence for the still-active parent.
             login_as("finance")
             open_view("contracts")
             set_contract_context(contract_id)
