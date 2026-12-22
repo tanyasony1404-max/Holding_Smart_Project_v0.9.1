@@ -32,19 +32,23 @@ The authenticated Chromium contract lifecycle creates an obligation in the selec
 - Closed/waived obligations do not expose the assignment action.
 - No archive gate, approval order, signature evidence, or procurement behavior changed.
 
-## Verification status
+## Exact-head verification — PASS
 
-- Earlier exact-head runs #1339/#1342 failed in Chromium because of the duplicate DOM ID. This is a genuine frontend integration defect that has been removed; it was not an API/authorization failure.
-- Current final E2E commit: `20e21f03e15fead44ffa6b7e6facd76c27f86936` adds direct selected-contract assignment and unassignment assertions.
-- A test context ordering correction is committed as `9f8d28763865ead0f873dc1c13c7c63f78ca3c4c`.
-- Latest exact-head CI run #1355 / run ID `51160825012` targets commit `9f8d28763865ead0f873dc1c13c7c63f78ca3c4c`; it was queued when this report was updated. Do not mark accepted until Linux/SQLite, PostgreSQL 16, Chromium and Windows jobs all pass on this exact head.
-- PR #141 remains Draft/Open and unmerged.
+- Final product/code/test head tested: `9af4550d0c02326a352a857e6db0bd0a35c6e28a`.
+- GitHub Actions run #1357 / ID `51160982679`: **completed / success**, with all four jobs green: Linux/SQLite pytest, PostgreSQL 16 integration, authenticated Chromium browser E2E, and Windows smoke. Docker/PostgreSQL runtime smoke and `node --check` for `app.js` and `contract_assignments.js` also passed.
+- PR #141 remains Draft/Open and unmerged; the exact tested branch head is unchanged by the docs-only follow-up commits.
 
-## Acceptance criteria
+## Artifact integrity and delivery
 
-- A user can start assignment from the selected contract's obligation row without navigating to a duplicate form.
-- The shared selector contains only active members of the selected company and exposes no email/session details.
-- Assignment and unassignment use idempotency keys and return HTTP 200.
-- Assignment appears in the assignee's personal work queue.
-- The selected contract's obligation table refreshes to show assigned/unassigned state.
-- All four CI jobs pass on the final branch commit.
+- Windows Portable artifact ID: `17591150888`; source bundle: `17590273385`; source manifest: `17590604508`.
+- Source ZIP: 204 entries, CRC PASS. Manifest: 191/191 hashes matched, missing=0, mismatch=0.
+- Windows Portable ZIP: 1,518 entries, CRC PASS. Embedded SHA256SUMS: 1,512/1,512 files matched, missing=0, mismatch=0.
+- Local consolidated package: `HoldingSmart_Candidate126_Local_Test_Delivery_2026-12-22.zip`; 45,158,591 bytes; SHA-256 `132b705f1c8ae6eeb1148860164b757802101e29473c55749bc29c305b4985af`; outer ZIP CRC PASS.
+- Dropbox contains the exact run #1357 components at `/Holding_Smart_Project_v0.9.1/05_Final_Handover/`: `HoldingSmart_Candidate126_Windows_Portable_CI1357.zip` (44,512,880 bytes), `HoldingSmart_Candidate126_Source_Bundle_CI1357.zip` (648,156 bytes), and `HoldingSmart_Candidate126_Source_Manifest_CI1357.zip` (9,801 bytes).
+- Canonical Dropbox package copy is `HoldingSmart_Candidate126_Local_Test_Delivery_2026-12-22_Revalidated.zip` (45,158,591 bytes; file ID `id:dGNhxE6zp50AAAAAAAAGZg`). Dropbox metadata confirms the exact size. An earlier initial upload using the unsuffixed filename reports 45,150,767 bytes; do not treat that initial snapshot as the byte-identical local ZIP or assign it the local SHA above.
+
+## Release boundary
+
+- The Windows Portable is for single-user Windows / SQLite / loopback local testing only. PostgreSQL was tested in CI/Compose; it has not been deployed to the organization's multi-company environment.
+- PR #141 remains Draft/Open and not merged. Production / GO-LIVE remains NO-GO pending source-admission/owner approval, independent security assessment, SSO/MFA, externally protected immutable audit, backup/DR, 20+ company / 500+ user load/soak, monitoring, owner decisions and UAT.
+- Candidate 126 branch-level verification is complete (4/4 CI jobs and artifact integrity); whole-project weighted progress is not asserted without an approved WBS, weights and acceptance denominator.
