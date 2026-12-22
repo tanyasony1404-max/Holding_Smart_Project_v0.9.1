@@ -642,6 +642,114 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             expect(page.locator("#archive-contract-from-readiness")).to_be_hidden()
             expect(page.locator("#archive-contract-from-readiness")).to_be_disabled()
 
+            # Candidate 127: create an amendment from the exact approved parent version
+            # through the rendered workbench; prove the parent snapshot stays untouched.
+            login_as("author")
+            open_view("contracts")
+            parent_row = page.locator("#contracts-table tr").filter(
+                has_text=contract_number
+            )
+            expect(parent_row).to_contain_text("تأییدشده")
+            expect(parent_row.locator("td").nth(8)).to_have_text("2")
+            amendment_action = parent_row.locator("[data-contract-amendments]")
+            expect(amendment_action).to_be_visible()
+            amendment_action.click()
+
+            amendment_panel = page.locator("#contract-amendment-panel")
+            expect(amendment_panel).to_be_visible()
+            amendment_form = page.locator("#contract-amendment-form")
+            amendment_form.locator('[name="template_id"]').select_option(template_id)
+            page.wait_for_function(
+                "() => document.querySelector('#contract-amendment-form [name=before_text]').value.includes('متن پایه قرارداد خدمات برای آزمون کامل مرورگر')"
+            )
+            before_text = amendment_form.locator('[name="before_text"]').input_value()
+            assert "متن پایه قرارداد خدمات برای آزمون کامل مرورگر" in before_text
+            amendment_after_text = (
+                "متن اصلاح‌شده الحاقیه آزمون مرورگر: دامنه خدمات با برنامه پیوست "
+                "و زمان‌بندی مورد توافق طرفین اجرا می‌شود."
+            )
+            amendment_form.locator('[name="contract_number"]').fill(
+                "BROWSER-E2E-CONTRACT-0001-AMD-01"
+            )
+            amendment_form.locator('[name="title"]').fill(
+                "الحاقیه اول قرارداد خدمات — آزمون مرورگر"
+            )
+            amendment_form.locator('[name="amendment_type"]').select_option("modifying")
+            amendment_form.locator('[name="reason"]').fill(
+                "تغییر مصوب در دامنه خدمات برای آزمون مسیر واقعی کاربر"
+            )
+            amendment_form.locator('[name="change_summary"]').fill(
+                "افزودن برنامه پیوست و شفاف‌سازی زمان‌بندی اجرا"
+            )
+            amendment_form.locator('[name="after_text"]').fill(amendment_after_text)
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith(
+                    f"/api/contracts/{contract_id}/amendments?company_id={company_id}"
+                )
+            ) as amendment_info:
+                amendment_form.locator('button[type="submit"]').click()
+            amendment_response = amendment_info.value
+            assert amendment_response.status == 201, amendment_response.text()
+            assert amendment_response.request.headers.get("idempotency-key")
+            amendment = amendment_response.json()
+            amendment_contract_id = int(amendment["amendment_contract_id"])
+            assert amendment["parent_contract_id"] == contract_id
+            assert amendment["parent_version_number"] == 2
+            assert amendment["amendment_number"] == 1
+            assert amendment["amendment_contract_number"] == "BROWSER-E2E-CONTRACT-0001-AMD-01"
+            assert amendment["amendment_status"] == "draft"
+            assert amendment["amendment_archive_status"] == "active"
+            assert len(amendment["parent_version_sha256"]) == 64
+            assert amendment["before_text"] == before_text
+            assert amendment["after_text"] == amendment_after_text
+
+            expect(page.locator("#contract-amendment-result")).to_contain_text(
+                "پرونده الحاقیه شماره 1"
+            )
+            expect(page.locator("#contract-amendment-child-lineage")).to_be_visible()
+            expect(page.locator("#contract-amendment-child-lineage-text")).to_contain_text(
+                contract_number
+            )
+            expect(page.locator("#contract-amendment-child-lineage-text")).to_contain_text(
+                "نسخه 2"
+            )
+            expect(page.locator("#contract-workflow-form [name=contract_id]")).to_have_value(
+                str(amendment_contract_id)
+            )
+            amendment_row = page.locator("#contract-amendments-table tr").filter(
+                has_text="BROWSER-E2E-CONTRACT-0001-AMD-01"
+            )
+            expect(amendment_row).to_be_visible()
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and response.url.endswith(
+                    f"/api/contracts/{amendment_contract_id}/amendment?company_id={company_id}"
+                )
+            ) as amendment_detail_info:
+                page.locator(
+                    f'#contract-amendments-table [data-amendment-view="{amendment_contract_id}"]'
+                ).click()
+            assert amendment_detail_info.value.status == 200
+            amendment_diff = page.locator("#contract-amendment-diff")
+            expect(amendment_diff).to_be_visible()
+            expect(amendment_diff).to_contain_text(
+                "متن پایه قرارداد خدمات برای آزمون کامل مرورگر"
+            )
+            expect(amendment_diff).to_contain_text(amendment_after_text)
+
+            # The parent remains approved on v2; the amendment is a separate v1 draft.
+            parent_row = page.locator("#contracts-table tr").filter(
+                has_text=contract_number
+            )
+            expect(parent_row).to_contain_text("تأییدشده")
+            expect(parent_row.locator("td").nth(8)).to_have_text("2")
+            amendment_child_row = page.locator("#contracts-table tr").filter(
+                has_text="BROWSER-E2E-CONTRACT-0001-AMD-01"
+            )
+            expect(amendment_child_row).to_contain_text("پیش‌نویس")
+            expect(amendment_child_row.locator("td").nth(8)).to_have_text("1")
+
             # 7. A manager uploads the signed-copy evidence and records it.
             login_as("finance")
             open_view("contracts")
