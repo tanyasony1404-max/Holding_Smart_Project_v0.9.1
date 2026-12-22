@@ -485,7 +485,7 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             )
             document_form.locator("button.primary").click()
             signature_document = page.locator(
-                '#contract-documents-table [data-signature-document]'
+                '#contract-documents-table [data-signature-filename="signed-contract-e2e.png"]'
             )
             expect(signature_document).to_be_visible()
             signature_document.click()
