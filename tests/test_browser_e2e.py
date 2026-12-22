@@ -873,6 +873,11 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             login_as("independent_reviewer")
             open_view("contracts")
             set_contract_context(amendment_contract_id)
+            child_reviewer_signature_form = page.locator("#contract-signature-form")
+            child_reviewer_signature_form.locator('[name="company_id"]').fill(company_id)
+            child_reviewer_signature_form.locator('[name="contract_id"]').fill(
+                str(amendment_contract_id)
+            )
             page.locator("#refresh-contract-signatures").click()
             child_review_button = page.locator(
                 '#contract-signatures-table [data-signature-review="accepted"]'
