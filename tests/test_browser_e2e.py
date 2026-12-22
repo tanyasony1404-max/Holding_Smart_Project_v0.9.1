@@ -295,6 +295,8 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             page.locator("#template-form [name=scope]").select_option("company")
             page.locator("#template-form [name=body]").fill(
                 "متن پایه قرارداد خدمات برای آزمون کامل مرورگر؛ "
+                "شماره {{contract_number}}، طرف {{counterparty_name}}، "
+                "تاریخ شروع {{start_date}} و یادداشت‌ها {{notes}}. "
                 "دامنه خدمات، مبلغ، مدت و تعهدات طرفین."
             )
             page.locator("#template-form button").click()
@@ -400,6 +402,31 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             contract_row = page.locator("#contracts-table tr").filter(has_text=contract_number)
             expect(contract_row).to_be_visible()
             expect(contract_row.locator("td").nth(8)).to_contain_text("2")
+
+            # Candidate 123: exercise template preflight and its version pin in Chromium.
+            document_form = page.locator("#contract-document-form")
+            document_form.locator('[name="company_id"]').fill(company_id)
+            document_form.locator('[name="contract_id"]').fill(str(contract_id))
+            preflight_dialogs: list[str] = []
+
+            def acknowledge_empty_template_fields(dialog) -> None:
+                preflight_dialogs.append(dialog.message)
+                dialog.accept()
+
+            page.once("dialog", acknowledge_empty_template_fields)
+            with page.expect_response(
+                lambda candidate: candidate.request.method == "POST"
+                and "/documents/generate-docx" in candidate.url
+            ) as generated_docx_info:
+                page.locator("#generate-contract-docx").click()
+            generated_docx = generated_docx_info.value
+            assert generated_docx.status == 201, generated_docx.text()
+            assert "expected_current_version=2" in generated_docx.url
+            assert len(preflight_dialogs) == 1
+            assert "تاریخ شروع" in preflight_dialogs[0]
+            assert "یادداشت‌ها" in preflight_dialogs[0]
+            assert "سیاست مصوب اجباری/اختیاری" in preflight_dialogs[0]
+            expect(page.locator("#contract-document-result")).to_contain_text("سند Word")
 
             # 5. The author submits the contract. Archive readiness must fail closed.
             set_contract_context(contract_id)
