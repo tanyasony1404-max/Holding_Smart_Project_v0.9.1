@@ -650,3 +650,13 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Integrity: Source archive 203 entries/CRC PASS; source Manifest 190/190 matched, no missing/mismatches; Portable archive 1,518 entries/CRC PASS; 1,512/1,512 portable checksums matched.
 - Local test delivery: `HoldingSmart_Candidate125_Local_Test_Delivery_2026-12-22.zip`, 45,150,767 bytes, SHA-256 `dc699be22b984b1acf99c6e8bcd340dad217ab6d01f8a8fe58d94dd44c98b9aa`.
 - Delivery is Windows single-user SQLite/loopback test only. PR remains Draft/Open; GO-LIVE remains NO-GO.
+
+### Candidate 126 — contract-obligation assignee UI (2026-12-22)
+
+- Branch: feature/candidate-126-contract-obligation-assignment-ui-2026-12-22, created from Candidate 125 checkpoint commit aa23761146f13a963e0c7d15431e9be424846b75.
+- Exposes the existing specialist-authorized, same-company assignee API from the selected-contract obligations panel. The UI loads only active company members, displays their names without email/session fields, and writes assignments with the existing transaction-scoped idempotency mechanism.
+- Adds authenticated Chromium coverage for contract obligation creation, active-member selection, idempotency header and assignment response/UI state.
+- Product changes: app/static/index.html and app/static/app.js; browser E2E: tests/test_browser_e2e.py. No schema/migration or backend authorization change.
+- Current code commits: UI eb41cf2a905a845c2f55ec6a6ecb7af6938846ea and 717bf6657c618a743cbff86ff287a1e03bbf9171; table markup 4a0130615ceacdaee0fb6be79ec3fe73d52b7139; browser E2E 7d33f738173cd20f7a74730664ba6fe6b234d3fa.
+- Report: docs/CANDIDATE_126_CONTRACT_OBLIGATION_ASSIGNMENT_UI.md. Exact-head CI is pending; no PASS claim until four jobs finish.
+- Existing API already enforces specialist authorization, same-company active membership, assignment idempotency and audit; Candidate 126 makes that capability usable from the contract panel.
