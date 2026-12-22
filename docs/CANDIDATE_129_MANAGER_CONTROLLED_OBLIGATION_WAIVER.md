@@ -63,3 +63,37 @@ The change supports least privilege / role-based access, company-context authori
 `GO-LIVE=NO-GO` remains. Independent security assessment, SSO/MFA, externally protected immutable audit, backup/restore/DR rehearsal, monitoring/runbooks, 20+ company / 500+ user load/soak, owner approvals, UAT, and production deployment remain separate release gates.
 
 **Whole-project weighted progress:** not calculated because a current approved WBS and weighting denominator are not evidenced. Candidate completion must not be presented as whole-project completion.
+
+
+## 8. Exact-head acceptance — PASS
+
+- Exact tested commit: 80ce7d5cae7d005670d1e4d81212cfb4732ad6c2.
+- GitHub Actions run #1375 / ID 51179194121: completed success; all four required jobs passed on this exact head:
+  - test — Linux/SQLite application suite and Docker/PostgreSQL runtime smoke.
+  - postgres-integration — PostgreSQL 16 integration suite.
+  - browser-e2e — authenticated real Chromium contract lifecycle including manager-only waiver.
+  - windows-smoke — Windows SQLite tests, launcher/API check, self-contained Portable build and Portable EXE smoke outside the source checkout.
+- CI: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51179194121
+
+## 9. Exact-run artifacts and integrity
+
+Artifact IDs:
+- Windows Portable: 17598481712.
+- Source Bundle: 17598571261.
+- Source Manifest: 17598446517.
+
+Downloaded and verified ZIP SHA-256:
+- Windows Portable outer CI artifact: 023e32502ed7329a19e85aa96393e1e7aae63270ee57cf7ac851b3415629eada.
+- Source Bundle outer CI artifact: 79ae97c38585be765e9900c39422913a773771b54f0ec72d32989d183fdc1e.
+- Source Manifest outer CI artifact: 2e55221f19185ea6d1e542bb20f0f98bdcc1581bb72d787fa7d6ad5a387812e1.
+
+Integrity checks:
+- All three outer ZIPs: CRC PASS.
+- Source inner ZIP: 207 entries, CRC PASS; source Manifest: 194/194 hashes matched, missing=0, mismatch=0.
+- Portable inner ZIP: 1,518 entries, CRC PASS; embedded SHA256SUMS: 1,512/1,512 hashes matched, missing=0, mismatch=0.
+
+## 10. Scoped completion
+
+Candidate 129 is accepted for the manager-controlled obligation-waiver UI and regression scope. The acceptance proves the new route through the current authenticated company-scoped UI and the existing server-side role, audit, idempotency and terminal-state controls. It does not mark the full contracts/commercial modules or whole project complete.
+
+PR #144 remains Draft/Open and unmerged, stacked on Candidate 128. No production release or merge to main is implied. GO-LIVE=NO-GO remains unchanged.
