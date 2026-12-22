@@ -244,8 +244,31 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             def expect_commercial_result(text: str) -> None:
                 expect(page.locator("#order-result")).to_contain_text(text)
 
-            # 1. Specialist registers an active supplier in the company directory.
             login_as("specialist")
+
+            # Candidate 125: create a contract dossier in the UI for RFQ linkage.
+            open_view("contracts")
+            contract_number = "BROWSER-COM-CONTRACT-001"
+            contract_form = page.locator("#contract-form")
+            contract_form.locator('[name="company_id"]').fill(company_id)
+            contract_form.locator('[name="contract_number"]').fill(contract_number)
+            contract_form.locator('[name="title"]').fill("قرارداد مرجع تأمین آزمایشی")
+            contract_form.locator('[name="contract_type"]').select_option("goods_purchase")
+            contract_form.locator('[name="counterparty_name"]').fill("تأمین‌کننده آزمایشی مرورگر")
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith("/api/contracts")
+            ) as contract_created_info:
+                page.locator("#contract-form-submit").click()
+            contract_created = contract_created_info.value
+            assert contract_created.status == 201, contract_created.text()
+            contract_id = int(contract_created.json()["id"])
+            contract_row = page.locator("#contracts-table tr").filter(
+                has_text=contract_number
+            )
+            expect(contract_row).to_be_visible()
+
+            # 1. Specialist registers an active supplier in the company directory.
             open_view("suppliers")
             supplier_name = "تأمین‌کننده آزمایشی مرورگر"
             page.locator("#supplier-form [name=company_id]").fill(company_id)
@@ -260,8 +283,16 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page.locator("#supplier-form button.primary").click()
             expect(page.locator("#suppliers-list")).to_contain_text(supplier_name)
 
-            # 2. Specialist creates an RFQ and explicitly invites the supplier.
+            # 2. Specialist creates an RFQ, links the same-company contract and invites the supplier.
             open_view("rfqs")
+            page.locator("#rfq-form [name=company_id]").fill(company_id)
+            rfq_contract = page.locator("#rfq-form [name=contract_id]")
+            page.wait_for_function(
+                "(id) => Array.from(document.querySelector('#rfq-form [name=contract_id]').options)"
+                ".some(option => option.value === String(id))",
+                arg=contract_id,
+            )
+            rfq_contract.select_option(str(contract_id))
             supplier_checkbox = page.locator(
                 "#rfq-supplier-options input[data-rfq-supplier]"
             )
@@ -270,7 +301,6 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             assert supplier_id and supplier_id.isdigit()
             supplier_checkbox.first.check()
             rfq_number = "BROWSER-COM-RFQ-001"
-            page.locator("#rfq-form [name=company_id]").fill(company_id)
             page.locator("#rfq-form [name=rfq_number]").fill(rfq_number)
             page.locator("#rfq-form [name=title]").fill(
                 "استعلام تأمین کالای آزمون مرورگر"
@@ -278,7 +308,16 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page.locator("#rfq-form [name=description]").fill(
                 "تأمین یک قلم کالای آزمایشی با بررسی کیفیت هنگام تحویل."
             )
-            page.locator("#rfq-form button.primary").click()
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith("/api/commercial/rfqs")
+            ) as rfq_created_info:
+                page.locator("#rfq-form button.primary").click()
+            rfq_created = rfq_created_info.value
+            assert rfq_created.status == 201, rfq_created.text()
+            rfq_payload = rfq_created.json()
+            assert rfq_payload["contract_id"] == contract_id, rfq_payload
+            assert rfq_payload["contract_number"] == contract_number, rfq_payload
             expect(page.locator("#rfq-result")).to_contain_text(
                 "استعلام با شناسه"
             )
@@ -349,6 +388,32 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 ).input_value()
             )
             assert order_id > 0
+
+            # Candidate 125: use the contract dossier to inspect the RFQ and inherited PO.
+            open_view("contracts")
+            page.locator("#contract-form [name=company_id]").fill(company_id)
+            page.locator("#refresh-contracts").click()
+            contract_row = page.locator("#contracts-table tr").filter(has_text=contract_number)
+            expect(contract_row).to_be_visible()
+            trace_button = contract_row.locator("[data-contract-procurement]")
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and f"/api/commercial/contracts/{contract_id}/procurement-trace?" in response.url
+            ) as trace_response_info:
+                trace_button.click()
+            trace_response = trace_response_info.value
+            assert trace_response.status == 200, trace_response.text()
+            trace_payload = trace_response.json()
+            assert trace_payload["contract_id"] == contract_id, trace_payload
+            assert trace_payload["rfq_count"] == 1, trace_payload
+            assert trace_payload["purchase_order_count"] == 1, trace_payload
+            assert trace_payload["rfqs"][0]["rfq_number"] == rfq_number, trace_payload
+            assert trace_payload["purchase_orders"][0]["po_number"] == po_number, trace_payload
+            assert trace_payload["purchase_orders"][0]["supplier_name"] == supplier_name, trace_payload
+            expect(page.locator("#contract-procurement-trace-panel")).to_be_visible()
+            expect(page.locator("#contract-procurement-rfqs")).to_contain_text(rfq_number)
+            expect(page.locator("#contract-procurement-orders")).to_contain_text(po_number)
+            expect(page.locator("#contract-procurement-orders")).to_contain_text(supplier_name)
 
             # 5. Manager creates the stock unit, catalog SKU and destination warehouse.
             open_view("inventory")
