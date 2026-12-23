@@ -20,7 +20,9 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
-      - run: python -m compileall -q app tests
+      - run: python -m compileall -q app scripts migrations tests
+      - name: Validate standards control register
+        run: python -m scripts.validate_standards_register
       - name: Run dashboard navigation and async form regressions
         run: pytest -q tests/test_dashboard_view_structure.py tests/test_commercial_ui_async_forms.py
       - run: node --check app/static/app.js

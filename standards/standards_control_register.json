@@ -1,0 +1,1004 @@
+{
+  "schema_version": "1.0",
+  "registry_id": "HS-STD-REG-001",
+  "project": "Holding_Smart_Project_v0.9.1",
+  "title": "Version-Pinned Standards Applicability, Control and Evidence Register",
+  "as_of": "2026-12-23",
+  "policy": {
+    "purpose": "Translate applicable standards into one reusable set of product/organizational controls, evidence and tests. Do not duplicate workflows for every standard.",
+    "evidence_status_values": [
+      "DESIGN_PRESENT",
+      "PARTIAL_DESIGN",
+      "IMPLEMENTED",
+      "CI_VERIFIED_LIMITED",
+      "OWNER_DECISION_REQUIRED",
+      "NOT_IMPLEMENTED",
+      "NOT_ASSESSED"
+    ],
+    "applicability_values": [
+      "CORE",
+      "TRIGGERED",
+      "ORGANIZATION",
+      "GUIDANCE",
+      "WATCH",
+      "OUT"
+    ],
+    "rule": "A standard listing, source link, code presence or passing CI does not establish full conformity, independent verification or certification."
+  },
+  "source_documents": [
+    {
+      "id": "R218",
+      "title": "Project-Specific ISO Standards Applicability & Implementation Register",
+      "revision": "23",
+      "date": "2026-11-14",
+      "purpose": "Baseline applicability and standard selection."
+    },
+    {
+      "id": "R220",
+      "title": "ISO Standards Crosswalk, Evidence Gap Register & Implementation Priorities",
+      "revision": "8",
+      "date": "2026-11-14",
+      "purpose": "21-control crosswalk, evidence status and owner decisions."
+    },
+    {
+      "id": "R219-IR",
+      "title": "Iran Candidate Jurisdiction Regulatory Applicability & Contracts/Commercial Control Mapping",
+      "revision": "2",
+      "date": "2026-11-14",
+      "purpose": "Candidate legal applicability; not legal sign-off."
+    },
+    {
+      "id": "ARCH-2026-12-16",
+      "title": "Project Discovery, Architecture & Assurance Baseline",
+      "revision": "2026-12-16",
+      "date": "2026-12-16",
+      "purpose": "Architecture and assurance baseline."
+    },
+    {
+      "id": "UAT-116",
+      "title": "Candidate 116 — Persian UAT and Reference Prompt Traceability",
+      "revision": "1",
+      "date": "2026-12-17",
+      "purpose": "Scenario and reference prompt mapping; manual UAT remains open."
+    }
+  ],
+  "standards": [
+    {
+      "id": "ISO-9001-2026",
+      "title": "ISO 9001:2026",
+      "edition": "Edition 6 (published 2026-09-16)",
+      "applicability": "ORGANIZATION",
+      "catalogue_status": "PUBLISHED_VERIFIED",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.iso.org/news/2026/09/ISO9001-2026",
+      "project_use": "Quality management for process quality, nonconformity and continual improvement. Certification is for an approved organization/scope, not the software product."
+    },
+    {
+      "id": "ISO-37301-2021",
+      "title": "ISO 37301:2021 + Amd 1:2024",
+      "edition": "2021 + Amendment 1:2024",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Compliance obligations and controls; owner must approve jurisdiction/entity mapping and the formal compliance obligations register."
+    },
+    {
+      "id": "ISO-27001-2022",
+      "title": "ISO/IEC 27001:2022 + Amd 1:2024",
+      "edition": "Edition 3 + Amendment 1:2024",
+      "applicability": "ORGANIZATION",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "ISMS requirements for the operating organization and defined scope; not a product certificate."
+    },
+    {
+      "id": "ISO-27002-2022",
+      "title": "ISO/IEC 27002:2022",
+      "edition": "Edition 3 (2022)",
+      "applicability": "GUIDANCE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Security-control guidance; not independently certifiable."
+    },
+    {
+      "id": "ISO-27005-2022",
+      "title": "ISO/IEC 27005:2022",
+      "edition": "2022 edition",
+      "applicability": "GUIDANCE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Information-security risk assessment and treatment methodology."
+    },
+    {
+      "id": "ISO-27017-2026",
+      "title": "ISO/IEC 27017:2026",
+      "edition": "Edition 2 (2026-07)",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_VERIFIED",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.iso.org/standard/27017",
+      "project_use": "Cloud controls and customer/provider responsibility; applicable to public, private and hybrid cloud."
+    },
+    {
+      "id": "ISO-27701-2025",
+      "title": "ISO/IEC 27701:2025",
+      "edition": "Edition 2 (2025-10)",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_VERIFIED",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.iso.org/standard/27701",
+      "project_use": "Privacy information management; applicability depends on PII processing and controller/processor roles."
+    },
+    {
+      "id": "ISO-12207-2026",
+      "title": "ISO/IEC/IEEE 12207:2026",
+      "edition": "Edition 2 (2026-04)",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_VERIFIED",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.iso.org/standard/90219.html",
+      "project_use": "Software lifecycle processes across acquisition, supply, development, operation, maintenance and retirement."
+    },
+    {
+      "id": "ISO-15288-2023",
+      "title": "ISO/IEC/IEEE 15288:2023",
+      "edition": "2023 edition",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "System lifecycle engineering across software, infrastructure, identity, data and service boundaries."
+    },
+    {
+      "id": "ISO-25010-2023",
+      "title": "ISO/IEC 25010:2023",
+      "edition": "Edition 2 (2023-11)",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_VERIFIED",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.iso.org/standard/78176.html",
+      "project_use": "Product quality model; convert characteristics into measurable and testable NFRs."
+    },
+    {
+      "id": "ISO-25019-2023",
+      "title": "ISO/IEC 25019:2023",
+      "edition": "Edition 1 (2023-11)",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Quality-in-use model; measure outcomes in the real user context separately from product quality."
+    },
+    {
+      "id": "ISO-29119-2-2021",
+      "title": "ISO/IEC/IEEE 29119-2:2021",
+      "edition": "Edition 2 (2021)",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Software testing processes, governance, planning, execution and evidence."
+    },
+    {
+      "id": "ISO-27036-2-2022",
+      "title": "ISO/IEC/IEEE 27036-2:2022",
+      "edition": "Edition 2 (2022)",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Information security in supplier relationships, including contractor and outsourced service risk."
+    },
+    {
+      "id": "ISO-15489-1-2016",
+      "title": "ISO 15489-1:2016",
+      "edition": "2016 edition",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Records management, metadata, authenticity, retention and disposition. Monitor revision work; do not treat a draft as published."
+    },
+    {
+      "id": "ISO-31000-2018",
+      "title": "ISO 31000:2018",
+      "edition": "2018 edition; successor work to monitor",
+      "applicability": "GUIDANCE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Enterprise and transaction risk guidance; monitor the official catalogue for revision status."
+    },
+    {
+      "id": "ISO-19011-2026",
+      "title": "ISO 19011:2026",
+      "edition": "Edition 4 (2026-05)",
+      "applicability": "GUIDANCE",
+      "catalogue_status": "PUBLISHED_VERIFIED",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.iso.org/standard/19011",
+      "project_use": "Audit principles and management-system audit programme guidance; not a certification standard."
+    },
+    {
+      "id": "ISO-37001-2025",
+      "title": "ISO 37001:2025",
+      "edition": "Edition 2 (2025-02)",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Anti-bribery management when transaction, intermediary, gifts, commissions or public/private interaction risk makes it applicable."
+    },
+    {
+      "id": "ISO-37002-2021",
+      "title": "ISO 37002:2021",
+      "edition": "2021 edition",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Whistleblowing management guidance only if a reporting channel/process is approved and in scope."
+    },
+    {
+      "id": "ISO-20400-2017",
+      "title": "ISO 20400:2017",
+      "edition": "2017 edition",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Sustainable procurement guidance only where policy and supplier/category criteria are approved."
+    },
+    {
+      "id": "ISO-44001-2017",
+      "title": "ISO 44001:2017",
+      "edition": "2017 edition; successor work to monitor",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Collaborative business relationship management for approved cross-company or inter-organizational joint projects."
+    },
+    {
+      "id": "ISO-22301-2019",
+      "title": "ISO 22301:2019 + Amd 1:2024",
+      "edition": "2019 + Amendment 1:2024",
+      "applicability": "ORGANIZATION",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Business continuity management; RTO/RPO and service criticality require owner approval."
+    },
+    {
+      "id": "ISO-20000-1-2018",
+      "title": "ISO/IEC 20000-1:2018 + Amd 1:2024",
+      "edition": "2018 + Amendment 1:2024",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "IT service management if the system is operated as a managed IT service."
+    },
+    {
+      "id": "ISO-27018-2025",
+      "title": "ISO/IEC 27018:2025",
+      "edition": "Edition 3 (2025-08)",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_VERIFIED",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.iso.org/standard/27018",
+      "project_use": "PII protection in public cloud when the cloud provider acts as PII processor."
+    },
+    {
+      "id": "ISO-42001-2023",
+      "title": "ISO/IEC 42001:2023",
+      "edition": "2023 edition",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "AI management system only if AI use cases enter formal production scope; current runtime intelligence is rule/workflow based."
+    },
+    {
+      "id": "ISO-10002-2018",
+      "title": "ISO 10002:2018",
+      "edition": "2018 edition",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Customer/supplier complaints handling if complaint-management processes are formally in scope."
+    },
+    {
+      "id": "ISO-14001-2026",
+      "title": "ISO 14001:2026",
+      "edition": "Edition 4 (2026-04)",
+      "applicability": "TRIGGERED",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Environmental management and procurement criteria only for approved entity/supplier/category scope."
+    },
+    {
+      "id": "ISO-10015-2019",
+      "title": "ISO 10015:2019",
+      "edition": "2019 edition",
+      "applicability": "OUT",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Training and competence guidance; outside current contracts/commercial product scope unless formally expanded."
+    },
+    {
+      "id": "ISO-30401-2018",
+      "title": "ISO 30401:2018 + Amd 1:2022 + Amd 2:2024",
+      "edition": "2018 + amendments; DIS successor is draft",
+      "applicability": "WATCH",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Knowledge management only if approved; do not substitute a draft successor for a published edition."
+    },
+    {
+      "id": "ISO-30301-2019",
+      "title": "ISO 30301:2019 + Amd 1:2024",
+      "edition": "2019 + Amendment 1:2024; successor draft to monitor",
+      "applicability": "WATCH",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Records management system at organization/group level; product controls alone do not establish an MSR."
+    },
+    {
+      "id": "ISO-29148-2018",
+      "title": "ISO/IEC/IEEE 29148:2018",
+      "edition": "2018 edition; revision activity to monitor",
+      "applicability": "WATCH",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Requirements engineering and traceability; verify successor publication before future baseline changes."
+    },
+    {
+      "id": "WCAG-2.2",
+      "title": "WCAG 2.2",
+      "edition": "W3C Recommendation (2023)",
+      "applicability": "CORE",
+      "catalogue_status": "W3C_RECOMMENDATION",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://www.w3.org/TR/WCAG22/",
+      "project_use": "Accessibility requirements for web UI; automated checks are not a complete conformance assessment."
+    },
+    {
+      "id": "OWASP-ASVS-5.0.0",
+      "title": "OWASP Application Security Verification Standard",
+      "edition": "5.0.0 Stable (2025-05-30)",
+      "applicability": "CORE",
+      "catalogue_status": "OWASP_STABLE",
+      "source_checked_on": "2026-12-23",
+      "official_source_url": "https://asvs.owasp.org/",
+      "project_use": "Application security verification baseline; requirements must be mapped and tested control-by-control."
+    },
+    {
+      "id": "OWASP-TOP10-2025",
+      "title": "OWASP Top 10",
+      "edition": "2025 edition",
+      "applicability": "GUIDANCE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Awareness of web application risk categories; not a substitute for ASVS or penetration testing."
+    },
+    {
+      "id": "OWASP-API-2023",
+      "title": "OWASP API Security Top 10",
+      "edition": "2023 edition",
+      "applicability": "GUIDANCE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "API risk guidance, including object-level authorization, resource consumption and sensitive business flows."
+    },
+    {
+      "id": "NIST-SSDF-800-218-1.1",
+      "title": "NIST SP 800-218 SSDF",
+      "edition": "v1.1 Final; monitor v1.2 draft status",
+      "applicability": "CORE",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Secure software development practices, vulnerability handling and release evidence."
+    },
+    {
+      "id": "NIST-CSF-2.0",
+      "title": "NIST Cybersecurity Framework",
+      "edition": "2.0 (2024)",
+      "applicability": "ORGANIZATION",
+      "catalogue_status": "PUBLISHED_BASELINE_REFRESH_REQUIRED",
+      "source_checked_on": "2026-11-14",
+      "official_source_url": null,
+      "project_use": "Organization-level cyber risk outcomes; profile and risk appetite require owner approval."
+    }
+  ],
+  "controls": [
+    {
+      "id": "ISO-GOV-001",
+      "title": "Governance and scope",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-9001-2026",
+        "ISO-37301-2021",
+        "ISO-27001-2022",
+        "NIST-CSF-2.0"
+      ],
+      "owner": "Management / Product Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "Release gates and security boundary; organization scope and acceptance authority remain open."
+        }
+      ]
+    },
+    {
+      "id": "ISO-QMS-001",
+      "title": "Process quality and continual improvement",
+      "priority": "P1",
+      "applicability": "ORGANIZATION",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-9001-2026",
+        "ISO-10002-2018"
+      ],
+      "owner": "Quality / Process Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "Operational release and corrective gates; formal group QMS not evidenced."
+        }
+      ]
+    },
+    {
+      "id": "ISO-CMS-001",
+      "title": "Compliance obligations register",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-37301-2021",
+        "ISO-27001-2022"
+      ],
+      "owner": "Legal / Compliance Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "app/contract_obligations.py",
+          "kind": "CODE",
+          "note": "Contract obligation lifecycle exists; it is not a complete legal obligations register."
+        },
+        {
+          "path": "tests/test_contracts.py",
+          "kind": "TEST",
+          "note": "Contract workflow and obligation behavior tests; legal applicability sign-off remains open."
+        }
+      ]
+    },
+    {
+      "id": "ISO-RISK-001",
+      "title": "Risk assessment and treatment",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-31000-2018",
+        "ISO-27005-2022",
+        "NIST-CSF-2.0"
+      ],
+      "owner": "Risk / Security / Business Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "Security and release risks listed; approved risk appetite and residual-risk acceptance are absent."
+        }
+      ]
+    },
+    {
+      "id": "ISO-SEC-001",
+      "title": "Identity, authorization and tenant isolation",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "CI_VERIFIED_LIMITED",
+      "standards": [
+        "ISO-27001-2022",
+        "ISO-27002-2022",
+        "OWASP-ASVS-5.0.0",
+        "OWASP-API-2023"
+      ],
+      "owner": "IAM / DBA / Security",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "app/auth.py",
+          "kind": "CODE",
+          "note": "Session, company membership and role authorization implementation."
+        },
+        {
+          "path": "tests/test_contracts.py",
+          "kind": "TEST",
+          "note": "Contract access and authorization regression coverage; independent security review remains open."
+        },
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "RLS and identity production gates."
+        }
+      ]
+    },
+    {
+      "id": "ISO-CLOUD-001",
+      "title": "Hybrid cloud responsibility and supplier boundary",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "OWNER_DECISION_REQUIRED",
+      "standards": [
+        "ISO-27017-2026",
+        "ISO-27036-2-2022",
+        "ISO-27001-2022"
+      ],
+      "owner": "Cloud / Platform / Security / Procurement",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "Provider, region, subprocessor and responsibility evidence are outstanding."
+        }
+      ]
+    },
+    {
+      "id": "ISO-PRIV-001",
+      "title": "Privacy and PII processing",
+      "priority": "P0",
+      "applicability": "TRIGGERED",
+      "status": "OWNER_DECISION_REQUIRED",
+      "standards": [
+        "ISO-27701-2025",
+        "ISO-27018-2025",
+        "ISO-27001-2022"
+      ],
+      "owner": "Privacy / Legal / Data Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "PII inventory, controller/processor roles, jurisdiction and retention need approval."
+        }
+      ]
+    },
+    {
+      "id": "ISO-AI-001",
+      "title": "AI system inventory and human oversight",
+      "priority": "P1",
+      "applicability": "TRIGGERED",
+      "status": "NOT_IMPLEMENTED",
+      "standards": [
+        "ISO-42001-2023",
+        "NIST-CSF-2.0"
+      ],
+      "owner": "AI / Product / Security / Data Owner",
+      "owner_decision_required": true,
+      "evidence": []
+    },
+    {
+      "id": "ISO-SWLC-001",
+      "title": "Software lifecycle and release provenance",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "CI_VERIFIED_LIMITED",
+      "standards": [
+        "ISO-12207-2026",
+        "ISO-15288-2023",
+        "NIST-SSDF-800-218-1.1"
+      ],
+      "owner": "Architecture / Release Engineering",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "kind": "CI",
+          "note": "CI jobs and artifact generation exist; current Candidate130 change still needs its own exact-head run."
+        },
+        {
+          "path": "scripts/release_manifest.py",
+          "kind": "CODE",
+          "note": "SHA-256 source manifest tooling."
+        }
+      ]
+    },
+    {
+      "id": "ISO-QUAL-001",
+      "title": "Product quality and quality-in-use metrics",
+      "priority": "P1",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-25010-2023",
+        "ISO-25019-2023",
+        "WCAG-2.2"
+      ],
+      "owner": "Product / QA / Service Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "Quality, accessibility and performance release gates; complete quantitative NFR baseline remains open."
+        }
+      ]
+    },
+    {
+      "id": "ISO-TEST-001",
+      "title": "Risk-based testing and evidence",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "CI_VERIFIED_LIMITED",
+      "standards": [
+        "ISO-29119-2-2021",
+        "ISO-19011-2026",
+        "OWASP-ASVS-5.0.0"
+      ],
+      "owner": "QA / Test Manager",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "kind": "CI",
+          "note": "Linux, PostgreSQL, Chromium and Windows jobs; does not equal UAT, independent audit or certification."
+        },
+        {
+          "path": "tests/test_contracts.py",
+          "kind": "TEST",
+          "note": "Contract API and workflow tests."
+        },
+        {
+          "path": "tests/test_commercial.py",
+          "kind": "TEST",
+          "note": "Commercial affairs API tests."
+        }
+      ]
+    },
+    {
+      "id": "ISO-REC-001",
+      "title": "Contract records, evidence and retention",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "CI_VERIFIED_LIMITED",
+      "standards": [
+        "ISO-15489-1-2016",
+        "ISO-30301-2019",
+        "ISO-27001-2022"
+      ],
+      "owner": "Records / Legal Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/CONTRACT_ARCHIVE_READINESS.md",
+          "kind": "DOCUMENT",
+          "note": "Version-pinned archive gate and signature evidence requirements."
+        },
+        {
+          "path": "docs/CONTRACT_APPROVAL_HISTORY.md",
+          "kind": "DOCUMENT",
+          "note": "Append-only approval decision history."
+        }
+      ]
+    },
+    {
+      "id": "ISO-PROC-001",
+      "title": "RFx, supplier evaluation and award governance",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-9001-2026",
+        "ISO-20400-2017",
+        "ISO-37001-2025"
+      ],
+      "owner": "Procurement / Legal / Finance",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "app/commercial.py",
+          "kind": "CODE",
+          "note": "Supplier, RFQ, quotation and award functions; organization procurement thresholds and routing remain owner decisions."
+        },
+        {
+          "path": "docs/COMMERCIAL_CONTRACT_TRACEABILITY.md",
+          "kind": "DOCUMENT",
+          "note": "Optional same-company RFQ-to-contract traceability; does not select external procurement route."
+        }
+      ]
+    },
+    {
+      "id": "ISO-ABMS-001",
+      "title": "Anti-bribery controls and third-party due diligence",
+      "priority": "P1",
+      "applicability": "TRIGGERED",
+      "status": "OWNER_DECISION_REQUIRED",
+      "standards": [
+        "ISO-37001-2025",
+        "ISO-37002-2021"
+      ],
+      "owner": "Compliance / Legal / Procurement",
+      "owner_decision_required": true,
+      "evidence": []
+    },
+    {
+      "id": "ISO-SUP-001",
+      "title": "Supplier and contractor security lifecycle",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "CI_VERIFIED_LIMITED",
+      "standards": [
+        "ISO-27036-2-2022",
+        "ISO-27017-2026",
+        "ISO-9001-2026"
+      ],
+      "owner": "Procurement / Security / Legal",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SUPPLIER_LIFECYCLE.md",
+          "kind": "DOCUMENT",
+          "note": "Company-scoped supplier lifecycle, status and retry safety."
+        },
+        {
+          "path": "docs/COMMERCIAL_STATE_IDEMPOTENCY.md",
+          "kind": "DOCUMENT",
+          "note": "Idempotency and audit transaction behavior for commercial mutations."
+        }
+      ]
+    },
+    {
+      "id": "ISO-JOINT-001",
+      "title": "Joint projects and intercompany collaboration",
+      "priority": "P1",
+      "applicability": "TRIGGERED",
+      "status": "OWNER_DECISION_REQUIRED",
+      "standards": [
+        "ISO-44001-2017",
+        "ISO-31000-2018"
+      ],
+      "owner": "Business / Project / Legal Owner",
+      "owner_decision_required": true,
+      "evidence": []
+    },
+    {
+      "id": "ISO-CONT-001",
+      "title": "Business continuity and recovery",
+      "priority": "P0",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-22301-2019",
+        "ISO-27001-2022"
+      ],
+      "owner": "Operations / Business Continuity Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "Backup, restore, DR, monitoring and runbook gates are listed; owner-approved BIA/RTO/RPO and drills remain open."
+        }
+      ]
+    },
+    {
+      "id": "ISO-SERVICE-001",
+      "title": "IT service management",
+      "priority": "P1",
+      "applicability": "TRIGGERED",
+      "status": "OWNER_DECISION_REQUIRED",
+      "standards": [
+        "ISO-20000-1-2018",
+        "ISO-22301-2019"
+      ],
+      "owner": "IT Service / Operations Owner",
+      "owner_decision_required": true,
+      "evidence": []
+    },
+    {
+      "id": "ISO-CAPA-001",
+      "title": "Complaints, nonconformity and corrective action",
+      "priority": "P1",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-9001-2026",
+        "ISO-10002-2018",
+        "ISO-37301-2021"
+      ],
+      "owner": "Quality / Process Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/SECURITY_AND_RELEASE_GATES.md",
+          "kind": "DOCUMENT",
+          "note": "Release findings and remediation gates; formal CAPA effectiveness workflow is not evidenced."
+        }
+      ]
+    },
+    {
+      "id": "ISO-AUDIT-001",
+      "title": "Independent audit programme and evidence sampling",
+      "priority": "P1",
+      "applicability": "CORE",
+      "status": "PARTIAL_DESIGN",
+      "standards": [
+        "ISO-19011-2026",
+        "ISO-27001-2022",
+        "ISO-29119-2-2021"
+      ],
+      "owner": "Internal Audit / Compliance Owner",
+      "owner_decision_required": true,
+      "evidence": [
+        {
+          "path": "docs/CONTRACT_APPROVAL_HISTORY.md",
+          "kind": "DOCUMENT",
+          "note": "Immutable decision history supports audit trail; appointed independent audit programme is outstanding."
+        }
+      ]
+    },
+    {
+      "id": "ISO-KNOW-001",
+      "title": "Knowledge management",
+      "priority": "P2",
+      "applicability": "TRIGGERED",
+      "status": "OWNER_DECISION_REQUIRED",
+      "standards": [
+        "ISO-30401-2018",
+        "ISO-10015-2019"
+      ],
+      "owner": "Knowledge / Business Owner",
+      "owner_decision_required": true,
+      "evidence": []
+    }
+  ],
+  "decisions": [
+    {
+      "id": "R220-DEC-01",
+      "question": "Which legal entities, sites and services are inside each management-system/certification scope?",
+      "owner": "Management / Product Owner",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-02",
+      "question": "Which jurisdiction and legal regime apply to contracts, signatures, privacy, retention, procurement and competition?",
+      "owner": "Legal / Compliance",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-03",
+      "question": "Who is controller/processor, data owner and privacy owner for each processing flow?",
+      "owner": "Privacy / DPO / Data Owner",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-04",
+      "question": "What classification, residency, retention, legal-hold, deletion and transfer rules apply?",
+      "owner": "Records / Legal / Security",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-05",
+      "question": "Is an organization-level QMS/CMS/ISMS/PIMS/AIMS/BCMS/MSR certification goal approved, and for which scope?",
+      "owner": "Management / relevant system owner",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-06",
+      "question": "Which procurement categories need anti-bribery, sustainable procurement or environmental criteria?",
+      "owner": "Procurement / Compliance / Legal",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-07",
+      "question": "Are whistleblowing, complaints, IT service management and enterprise knowledge management in scope?",
+      "owner": "Compliance / Service / Knowledge owners",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-08",
+      "question": "Which cloud provider, regions, subprocessors and shared-responsibility conditions apply?",
+      "owner": "Cloud / Platform / Security / Procurement",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-09",
+      "question": "What service criticalities, BIA, RTO/RPO and recovery acceptance criteria are approved?",
+      "owner": "Business Continuity / Service Owner",
+      "status": "OPEN"
+    },
+    {
+      "id": "R220-DEC-10",
+      "question": "Who appoints the independent internal auditor and selects an external certification body?",
+      "owner": "Audit Committee / Management",
+      "status": "OPEN"
+    }
+  ],
+  "release_gates": [
+    {
+      "id": "GATE-SOURCE-ADMISSION",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Canonical source provenance, owner/delegation, allowed branch/ref, commit/tree SHA and independent source checker are recorded."
+    },
+    {
+      "id": "GATE-SSO-MFA",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "SSO/MFA, recovery, identity lifecycle and policy are implemented and tested."
+    },
+    {
+      "id": "GATE-INDEPENDENT-SECURITY",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Independent architecture/security review, authorized penetration testing and remediation/retest evidence."
+    },
+    {
+      "id": "GATE-IMMUTABLE-AUDIT",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Off-host WORM retention and external chain-head anchoring are configured and tested."
+    },
+    {
+      "id": "GATE-DR",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Owner-approved BIA/RTO/RPO, encrypted off-site backup, isolated restore and DR drill."
+    },
+    {
+      "id": "GATE-LOAD-20X500",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Representative load/soak for more than 20 companies and more than 500 users with approved P95/P99 targets."
+    },
+    {
+      "id": "GATE-UAT",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Role-based Persian UAT for contract and commercial workflows with owner sign-off."
+    },
+    {
+      "id": "GATE-LEGAL-POLICY",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Legal jurisdiction, approved templates, signature authority, retention and procurement routing are owner-approved."
+    },
+    {
+      "id": "GATE-OPERATIONS",
+      "priority": "P0",
+      "status": "OPEN",
+      "acceptance": "Production TLS, secret/key lifecycle, monitoring, alerts, runbooks, rollback and deployment rehearsal."
+    }
+  ],
+  "ci_baseline": {
+    "commit": "45feba1512688ea217f3974b9d57fa7898e87104",
+    "run_number": 1379,
+    "run_id": 51186249137,
+    "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51186249137",
+    "interpretation": "Successful CI for the Candidate129 code head on the Candidate130 branch name before any Candidate130 commit; not validation of the new register files."
+  }
+}
