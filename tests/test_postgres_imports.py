@@ -93,6 +93,13 @@ def test_postgres_supplier_import_uses_tenant_rls_encrypted_rows_and_append_only
         )
         assert len(suppliers_before.json()) == 1
 
+        source_download = client.get(
+            f"/api/imports/batches/{batch['batch_id']}/source.csv?company_id={company}",
+            headers=headers,
+        )
+        assert source_download.status_code == 200, source_download.text
+        assert source_download.content == content
+
         decision = client.post(
             f"/api/imports/batches/{batch['batch_id']}/decisions?company_id={company}",
             headers=headers,
@@ -137,16 +144,28 @@ def test_postgres_supplier_import_uses_tenant_rls_encrypted_rows_and_append_only
         assert len(flags) == 5
         assert all(row[1] and row[2] for row in flags)
 
+        terminal_constraint = admin.execute(
+            """
+            SELECT pg_get_constraintdef(oid)
+            FROM pg_constraint
+            WHERE conrelid='public.import_batch_events'::regclass
+              AND conname='uq_import_batch_single_terminal_event'
+            """
+        ).fetchone()
+        assert terminal_constraint is not None
+        assert terminal_constraint[0] == "UNIQUE (batch_id)"
+
         batch_row = admin.execute(
             """
-            SELECT source_sha256,source_size_bytes,row_count
+            SELECT source_sha256,source_ciphertext,source_size_bytes,row_count
             FROM public.import_batches
             WHERE batch_id=%s AND company_id=%s
             """,
             (batch["batch_id"], company),
         ).fetchone()
         assert batch_row is not None
-        assert batch_row[2] == 2
+        assert batch_row[3] == 2
+        assert content not in bytes(batch_row[1])
 
         ciphertext = admin.execute(
             """
