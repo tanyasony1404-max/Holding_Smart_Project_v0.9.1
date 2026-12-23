@@ -4,7 +4,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from pydantic import BaseModel
-from .schemas import ContractCreate, ContractMetadataUpdate, ContractResponse
+from .schemas import ContractCreate, ContractMetadataUpdate, ContractResponse, serialize_contract_metadata
 from .idempotency import _claim_idempotency, _complete_idempotency
 
 from .database import connect, initialize, is_postgres, TransientTransactionError
@@ -210,9 +210,15 @@ def create_contract(
                 ),
             )
             db.execute(
-                """INSERT INTO contract_versions(contract_id,version_number,title_snapshot,body_snapshot,created_by)
-                   VALUES(?,?,?,?,?)""",
-                (cursor.lastrowid, 1, payload.title, "", actor["email"] if actor else "system-bootstrap"),
+                """INSERT INTO contract_versions(
+                       contract_id,version_number,title_snapshot,body_snapshot,
+                       metadata_snapshot_json,created_by
+                   ) VALUES(?,?,?,?,?,?)""",
+                (
+                    cursor.lastrowid, 1, payload.title, "",
+                    serialize_contract_metadata(payload),
+                    actor["email"] if actor else "system-bootstrap",
+                ),
             )
             row = db.execute(
                 "SELECT * FROM contracts WHERE id=? AND company_id=?",
@@ -310,13 +316,15 @@ def update_contract_metadata(
         try:
             db.execute(
                 """INSERT INTO contract_versions(
-                       contract_id,version_number,title_snapshot,body_snapshot,created_by
-                   ) VALUES(?,?,?,?,?)""",
+                       contract_id,version_number,title_snapshot,body_snapshot,
+                       metadata_snapshot_json,created_by
+                   ) VALUES(?,?,?,?,?,?)""",
                 (
                     contract_id,
                     next_version,
                     payload.title,
                     current_snapshot["body_snapshot"],
+                    serialize_contract_metadata(payload),
                     created_by,
                 ),
             )
