@@ -905,6 +905,45 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 '#contract-documents-table [data-signature-filename="signed-amendment-e2e.png"]'
             )
             expect(child_signature_document).to_be_visible()
+
+            # Candidate141: the Persian document form preflights and submits a multi-file batch.
+            child_batch_files = [
+                {
+                    "name": "batch-attachment-one.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": b"%PDF-1.7\\nCandidate141 browser batch one\\n",
+                },
+                {
+                    "name": "batch-attachment-two.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": b"%PDF-1.7\\nCandidate141 browser batch two\\n",
+                },
+            ]
+            child_document_form.locator('[name="file"]').set_input_files(child_batch_files)
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/documents/batch" in response.url
+                and "preflight_only=true" in response.url
+            ) as batch_preflight_info:
+                with page.expect_response(
+                    lambda response: response.request.method == "POST"
+                    and "/documents/batch" in response.url
+                    and "preflight_only=true" not in response.url
+                ) as batch_upload_info:
+                    child_document_form.locator("button.primary").click()
+            batch_preflight = batch_preflight_info.value
+            assert batch_preflight.status == 200, batch_preflight.text()
+            assert batch_preflight.json()["stored"] == 0
+            batch_upload = batch_upload_info.value
+            assert batch_upload.status == 201, batch_upload.text()
+            assert batch_upload.json()["created"] == 2
+            expect(page.locator("#contract-document-result")).to_contain_text("۲ فایل جدید ثبت شد")
+            expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-one.pdf")
+            expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-two.pdf")
+
+            child_signature_document = page.locator(
+                '#contract-documents-table [data-signature-filename="signed-amendment-e2e.png"]'
+            )
             child_signature_document.click()
 
             child_signature_form = page.locator("#contract-signature-form")
