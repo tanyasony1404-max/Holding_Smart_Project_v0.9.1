@@ -18,7 +18,7 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-version-form"' in page.text
         assert 'id="contract-versions-table"' in page.text
         assert 'id="contract-document-form"' in page.text
-        assert 'name="file" type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" multiple required' in page.text
+        assert 'name="file" type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg,.zip" multiple required' in page.text
         assert 'id="contract-document-result"' in page.text
         assert 'id="contract-obligation-register"' in page.text
         assert 'id="contract-obligation-form"' in page.text
