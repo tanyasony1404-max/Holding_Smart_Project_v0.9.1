@@ -916,10 +916,17 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 {
                     "name": "batch-attachment-two.pdf",
                     "mimeType": "application/pdf",
-                    "buffer": b"%PDF-1.7\\nCandidate141 browser batch two\\n",
+                    "buffer": b"%PDF-1.7\\nCandidate141 browser batch one\\n",
                 },
             ]
             child_document_form.locator('[name="file"]').set_input_files(child_batch_files)
+            batch_duplicate_dialogs: list[str] = []
+
+            def accept_batch_duplicate(dialog) -> None:
+                batch_duplicate_dialogs.append(dialog.message)
+                dialog.accept()
+
+            page.once("dialog", accept_batch_duplicate)
             with page.expect_response(
                 lambda response: response.request.method == "POST"
                 and "/documents/batch" in response.url
@@ -934,9 +941,14 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             batch_preflight = batch_preflight_info.value
             assert batch_preflight.status == 200, batch_preflight.text()
             assert batch_preflight.json()["stored"] == 0
+            assert batch_preflight.json()["results"][1]["batch_duplicate_of"] == 0
             batch_upload = batch_upload_info.value
             assert batch_upload.status == 201, batch_upload.text()
             assert batch_upload.json()["created"] == 2
+            assert batch_preflight.request.headers.get("idempotency-key")
+            assert batch_preflight.request.headers.get("idempotency-key") == batch_upload.request.headers.get("idempotency-key")
+            assert len(batch_duplicate_dialogs) == 1
+            assert "تکرار دقیق در همین بسته" in batch_duplicate_dialogs[0]
             expect(page.locator("#contract-document-result")).to_contain_text("۲ فایل جدید ثبت شد")
             expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-one.pdf")
             expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-two.pdf")
