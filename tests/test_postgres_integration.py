@@ -90,18 +90,18 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert migration_names == sorted(migration_names)
             assert len(migration_names) == 42
             assert migration_names[-11:] == [
-                            "031_restrict_obligation_lookup_privileges.sql",
-                            "032_contract_archive_approval_gate.sql",
-                            "033_api_idempotency_records.sql",
-                            "034_self_service_password_change.sql",
-                            "035_contract_approval_history_append_only.sql",
-                            "036_durable_document_write_intents.sql",
-                            "037_document_reconciler_service_identity.sql",
-                            "038_document_retention_review_controls.sql",
-                            "039_rfq_award_decision_ledger.sql",
-                            "040_contract_version_metadata_snapshot.sql",
-                            "041_contract_archive_all_approval_stages.sql",
-                        ]
+                "032_contract_archive_approval_gate.sql",
+                "033_api_idempotency_records.sql",
+                "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
+                "038_document_retention_review_controls.sql",
+                "039_rfq_award_decision_ledger.sql",
+                "040_contract_version_metadata_snapshot.sql",
+                "041_contract_archive_all_approval_stages.sql",
+                "042_contract_approval_insert_identity_guard.sql",
+            ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
                     """SELECT column_name FROM information_schema.columns
@@ -1368,18 +1368,18 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             assert restored_migration_names == sorted(restored_migration_names)
             assert len(restored_migration_names) == 42
             assert restored_migration_names[-11:] == [
-                            "031_restrict_obligation_lookup_privileges.sql",
-                            "032_contract_archive_approval_gate.sql",
-                            "033_api_idempotency_records.sql",
-                            "034_self_service_password_change.sql",
-                            "035_contract_approval_history_append_only.sql",
-                            "036_durable_document_write_intents.sql",
-                            "037_document_reconciler_service_identity.sql",
-                            "038_document_retention_review_controls.sql",
-                            "039_rfq_award_decision_ledger.sql",
-                            "040_contract_version_metadata_snapshot.sql",
-                            "041_contract_archive_all_approval_stages.sql",
-                        ]
+                "032_contract_archive_approval_gate.sql",
+                "033_api_idempotency_records.sql",
+                "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
+                "038_document_retention_review_controls.sql",
+                "039_rfq_award_decision_ledger.sql",
+                "040_contract_version_metadata_snapshot.sql",
+                "041_contract_archive_all_approval_stages.sql",
+                "042_contract_approval_insert_identity_guard.sql",
+            ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
