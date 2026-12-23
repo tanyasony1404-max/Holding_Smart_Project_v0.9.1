@@ -1369,6 +1369,21 @@
         "docs/CANDIDATE_133_EMPTY_PLACEHOLDER_ACKNOWLEDGEMENT_2026-12-23.md"
       ],
       "note": "Exact-head CI #1399 passed all four jobs. Known empty placeholders require explicit API acknowledgement; no legal required/optional rule was inferred; generated documents remain drafts. PR remains Draft/Open/unmerged."
+    },
+    {
+      "id": "CAND-135-PR150",
+      "candidate": "135",
+      "pr": 150,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Generate contract DOCX/PDF from the immutable metadata snapshot of the exact contract version",
+      "branch": "feature/candidate-135-document-generation-version-metadata-snapshot-2026-12-23",
+      "head_commit": "72f4f9a9c0a3da0e4afeaba53f49ee7665a8e2ac",
+      "source_paths": [
+        "app/documents.py",
+        "tests/test_document_generation.py",
+        "docs/CANDIDATE_135_VERSION_SNAPSHOT_DOCUMENT_GENERATION_2026-12-23.md"
+      ],
+      "note": "Preflight, DOCX and PDF use the exact current contract_versions metadata snapshot; missing/legacy/invalid snapshots are not inferred from mutable rows. Exact-head CI #1411 passed all four jobs. PR remains Draft/Open/unmerged."
     }
   ],
   "ci_evidence": [
@@ -1407,6 +1422,20 @@
       "scope": "Candidate133 exact-head server-side empty-placeholder acknowledgement; Linux 323 passed/58 skipped/1 warning, PostgreSQL16, authenticated Chromium, Windows launcher/auto-port/API health/portable build/out-of-checkout EXE smoke",
       "result": "SUCCESS",
       "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51373889824",
+      "jobs": [
+        "Linux/SQLite full pytest + Docker Compose PostgreSQL runtime smoke + source manifest/archive",
+        "PostgreSQL 16 integration",
+        "Authenticated Chromium browser E2E",
+        "Windows SQLite + auto-selected free port + API health + Portable EXE build + out-of-checkout smoke"
+      ]
+    },
+    {
+      "id": "CI-1411",
+      "run": 1411,
+      "commit": "72f4f9a9c0a3da0e4afeaba53f49ee7665a8e2ac",
+      "scope": "Candidate135 exact-head contract metadata snapshot document generation; Linux 326 passed/58 skipped/1 warning; PostgreSQL16 integration; authenticated Chromium; Windows auto-port/API health/Portable/out-of-checkout EXE",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51376165074",
       "jobs": [
         "Linux/SQLite full pytest + Docker Compose PostgreSQL runtime smoke + source manifest/archive",
         "PostgreSQL 16 integration",
