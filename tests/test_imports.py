@@ -296,7 +296,7 @@ def test_supplier_csv_row_validation_duplicate_within_batch_and_append_only_deci
         assert revise.status_code == 422, "Exact duplicate supplier code can never be force-created"
 
         commit = _commit(client, headers, company, batch)
-        assert commit.status_code == 200, commit.text
+        assert commit.status_code == 201, commit.text
         assert commit.json()["terminal_event"]["details"] == {
             "created": 1,
             "failed": 0,
