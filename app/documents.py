@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import logging
+import lzma
 import os
 import re
 import stat
@@ -13,6 +14,7 @@ import tempfile
 import unicodedata
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -1703,7 +1705,7 @@ def _inspect_contract_document_archive(
             try:
                 with archive.open(info, mode="r") as member:
                     data = member.read(MAX_DOCUMENT_BYTES + 1)
-            except (zipfile.BadZipFile, RuntimeError, EOFError, OSError) as exc:
+            except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, ValueError, zlib.error, lzma.LZMAError) as exc:
                 raise HTTPException(422, "خواندن یکی از ورودی‌های ZIP ناموفق بود") from exc
 
             if len(data) != int(info.file_size) or len(data) > MAX_DOCUMENT_BYTES:
