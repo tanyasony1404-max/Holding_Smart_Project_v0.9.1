@@ -66,7 +66,7 @@ Candidate141 به‌صورت شاخهٔ مستقل روی Candidate140 ایجا�
 
 آزمون‌ها مسیر پیش‌بررسی بدون ذخیره، duplicate داخل بسته و میان رکوردهای موجود، replay، تعارض محتوای تغییر یافته، رد کل بسته قبل از write در صورت فایل نامعتبر، محدودیت بیش از ۲۰ فایل، سقف مجموع حجم، خطای lookup پس از commit و محافظت در برابر دوبارکلیک را پوشش می‌دهند. آزمون PostgreSQL 16 و E2E مرورگر نیز اضافه شده‌اند. CI #1528 روی head دقیق `3df9655f2cf07aaaf2acbbad1b7b94308a9bed72` هر چهار job را موفق گذراند: Linux/SQLite با ۳۳۶ passed، ۶۰ skipped و ۱ warning؛ PostgreSQL16؛ Chromium E2E؛ Windows Portable/installer با تأیید ۱٬۵۱۲ هش SHA-256.
 
-**رکورد ردیابی:** MR-016 / UAT-BATCH-DOCUMENT-INGESTION / CAND-141-PR156. OCR، full-text search، ZIP/data migration، malware scanning و مدل مستقل بیمه همچنان پیاده نشده‌اند.
+**رکورد ردیابی:** MR-016 / UAT-BATCH-DOCUMENT-INGESTION / CAND-141-PR156. OCR، full-text search، ZIP عمومی برای مهاجرت داده، malware scanning و مدل مستقل بیمه همچنان پیاده نشده‌اند؛ پیش‌بررسی ZIP پیوست قرارداد در Candidate142 به‌صورت دامنهٔ محدود جدا ثبت شده است.
 
 ## به‌روزرسانی SMART MASTER و Candidate140 — 2026-12-24
 
@@ -97,5 +97,7 @@ Candidate142 به‌صورت شاخهٔ مستقل روی head مستندات/PR
 Candidate130 (CI #1381)، Candidate131 (CI #1386)، Candidate133 (CI #1399)، Candidate134 (CI #1405)، Candidate135 (CI #1411)، Candidate136 (CI #1417) و Candidate137 (CI #1431) روی commitهای دقیق در چهار job موفق شده‌اند. Candidate133: Linux/SQLite ۳۲۳ passed، ۵۸ skipped و ۱ warning؛ Candidate135: ۳۲۶ passed، ۵۸ skipped و ۱ warning؛ Candidate137: ۳۲۷ passed، ۵۹ skipped و ۱ warning. PostgreSQL16، Chromium احراز هویت‌شده و Windows Portable/out-of-checkout smoke نیز PASS. این موفقیت‌ها شواهد محدود مهندسی هستند. پذیرش UAT دستی، امنیت مستقل، آزمون بار بیش از ۲۰ شرکت/۵۰۰ کاربر، تصمیم‌های حقوقی/تدارکات، SSO/MFA، WORM و DR هنوز بازند. `GO-LIVE=NO-GO`.
 
 Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است (۳۲۹ passed، ۶۰ skipped، ۱ warning و چهار job موفق). Candidate141 / PR #156 در CI #1528 روی head کد/تست دقیق `3df9655f2cf07aaaf2acbbad1b7b94308a9bed72` چهار job را با موفقیت گذراند: Linux/SQLite با ۳۳۶ passed، ۶۰ skipped و ۱ warning؛ PostgreSQL 16؛ Chromium E2E شامل بارگذاری چندفایلی؛ Windows SQLite/launcher/auto-port/Portable EXE خارج از سورس و نصب‌گر پیش‌فرض Candidate141 با تطبیق ۱٬۵۱۲ هش SHA-256. لینک: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51456317950. قفل دوبارارسال فرم و fallback امن lookup تکرار پس از commit نیز در همین head آزموده شدند. PR همچنان Draft/Open/Unmerged است و main تغییر نکرده است.
+
+Candidate142 / PR #157 در شاخهٔ جداگانه قرار دارد؛ کد و تست ZIP preflight/import پیاده‌سازی شده، اما CI exact-head چهارمسیره هنوز اجرا نشده و هیچ ادعای PASS برای آن ثبت نمی‌شود. PR پس از تکمیل آزمون‌ها Draft/Open/Unmerged خواهد ماند.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.
