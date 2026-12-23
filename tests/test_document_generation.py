@@ -502,6 +502,96 @@ def test_docx_and_pdf_generation_require_server_side_acknowledgement_for_empty_p
         assert metadata["media_type"] == MIME_BY_EXTENSION[extension][0]
         assert metadata["version_number"] == 1
 
+
+@pytest.mark.parametrize("endpoint,extension", [
+    ("generate-docx", ".docx"),
+    ("generate-pdf", ".pdf"),
+])
+def test_document_generation_uses_immutable_version_metadata_snapshot_not_live_contract_row(
+    endpoint, extension, monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
+    body = "طرف قرارداد: {{counterparty_name}}"
+    with TestClient(app) as client:
+        template_id = create_published_template(client, body)
+        contract = create_contract_from_template(client, template_id)
+        contract_id = contract["id"]
+
+        # Simulate divergence in the mutable convenience/master row. The immutable
+        # version snapshot still contains the validated registration value.
+        with connect() as db:
+            db.execute(
+                "UPDATE contracts SET counterparty_name=? WHERE id=? AND company_id=?",
+                ("", contract_id, COMPANY),
+            )
+
+        preflight = client.get(
+            f"/api/contracts/{contract_id}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert preflight.status_code == 200, preflight.text
+        assert preflight.json()["status"] == "ready"
+        assert preflight.json()["empty_fields"] == []
+
+        generated = client.post(
+            f"/api/contracts/{contract_id}/documents/{endpoint}?company_id={COMPANY}&expected_current_version=1"
+        )
+        assert generated.status_code == 201, generated.text
+        metadata = generated.json()
+        downloaded = client.get(
+            f"/api/contracts/{contract_id}/documents/{metadata['id']}/download?company_id={COMPANY}"
+        )
+        assert downloaded.status_code == 200, downloaded.text
+
+        if extension == ".docx":
+            document_text = "\n".join(
+                paragraph.text for paragraph in Document(io.BytesIO(downloaded.content)).paragraphs
+            )
+        else:
+            from pypdf import PdfReader
+            document_text = "\n".join(
+                page.extract_text() or "" for page in PdfReader(io.BytesIO(downloaded.content)).pages
+            )
+        assert "شرکت نمونه طرف قرارداد" in document_text
+        assert metadata["media_type"] == MIME_BY_EXTENSION[extension][0]
+
+
+def test_document_preflight_and_generation_block_legacy_versions_without_metadata_snapshot(
+    monkeypatch, tmp_path
+):
+    from app.workflow import initialize_workflow
+
+    configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
+    with TestClient(app) as client:
+        template_id = create_published_template(
+            client, "طرف قرارداد: {{counterparty_name}}"
+        )
+        contract = create_contract_from_template(client, template_id)
+        contract_id = contract["id"]
+
+        # Simulate a database created before migration 040. Startup adds the
+        # default '{}' but must not guess historical values.
+        with connect() as db:
+            db.execute("ALTER TABLE contract_versions DROP COLUMN metadata_snapshot_json")
+        initialize_workflow()
+
+        preflight = client.get(
+            f"/api/contracts/{contract_id}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert preflight.status_code == 409
+        assert "نسخه جدید" in preflight.json()["detail"]
+
+        for endpoint in ("generate-docx", "generate-pdf"):
+            result = client.post(
+                f"/api/contracts/{contract_id}/documents/{endpoint}?company_id={COMPANY}&expected_current_version=1"
+            )
+            assert result.status_code == 409
+            assert "نسخه جدید" in result.json()["detail"]
+
+        assert client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={COMPANY}"
+        ).json() == []
+
+
 def test_template_preflight_blocks_unsupported_or_malformed_placeholders(monkeypatch, tmp_path):
     configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
     with TestClient(app) as client:
