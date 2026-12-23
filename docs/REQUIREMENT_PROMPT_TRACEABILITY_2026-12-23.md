@@ -34,7 +34,7 @@ CI نیز این اعتبارسنجی را اجرا می‌کند.
 - Candidate116 Persian UAT: شناسه‌های CON/COM/SEC/UX/PERF/AI/ENG/RELEASE و سناریوها خوانده شده‌اند.
 - R218 revision 23، R220 revision 8 و R219 jurisdiction mapping revision 2 خوانده شده‌اند.
 - Architecture & Assurance Baseline 2026-12-16 و فرمان عدم تکرار Source-first خوانده شده‌اند.
-- شاخه‌ها و PRهای Candidate117–133 و کد فعال قرارداد/بازرگانی بررسی شده‌اند؛ Candidate133 روی سر دقیق، هر چهار job CI #1399 را گذرانده است.
+- شاخه‌ها و PRهای Candidate117–135 و کد فعال قرارداد/بازرگانی بررسی شده‌اند؛ Candidate133 / CI #1399، Candidate134 / CI #1405 و Candidate135 / CI #1411 روی سرهای دقیق، هر چهار job را گذرانده‌اند.
 
 ## منبع امنیتی تکمیلیِ بررسی‌شده
 
@@ -62,10 +62,10 @@ CI نیز این اعتبارسنجی را اجرا می‌کند.
 
 ## شمار ردیف‌های ردیابی
 
-دفتر به‌صورت خودکار تعداد ۱۲ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۵ الزام Master Requirements، ۹ سناریوی UAT گروه‌بندی‌شده، ۶ رکورد Candidate/PR و ۳ شاهد CI دقیق را کنترل می‌کند. ۷ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
+دفتر به‌صورت خودکار تعداد ۱۲ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۵ الزام Master Requirements، ۹ سناریوی UAT گروه‌بندی‌شده، ۷ رکورد Candidate/PR و ۴ شاهد CI دقیق را کنترل می‌کند. ۷ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
 
 ## وضعیت انتشار
 
-Candidate130 (CI #1381)، Candidate131 (CI #1386) و Candidate133 (CI #1399) روی commitهای دقیق در چهار job موفق شده‌اند. Candidate133: Linux/SQLite با ۳۲۳ passed، ۵۸ skipped و یک warning؛ PostgreSQL 16، Chromium احراز هویت‌شده و Windows Portable خارج از پوشهٔ سورس هم PASS. این موفقیت‌ها شواهد محدود مهندسی هستند. پذیرش UAT دستی، امنیت مستقل، آزمون بار بیش از ۲۰ شرکت/۵۰۰ کاربر، تصمیم‌های حقوقی/تدارکات، SSO/MFA، WORM و DR هنوز بازند. `GO-LIVE=NO-GO`.
+Candidate130 (CI #1381)، Candidate131 (CI #1386)، Candidate133 (CI #1399)، Candidate134 (CI #1405) و Candidate135 (CI #1411) روی commitهای دقیق در چهار job موفق شده‌اند. Candidate133: Linux/SQLite ۳۲۳ passed، ۵۸ skipped و ۱ warning؛ Candidate135: ۳۲۶ passed، ۵۸ skipped و ۱ warning. PostgreSQL16، Chromium احراز هویت‌شده و Windows Portable/out-of-checkout smoke نیز PASS. این موفقیت‌ها شواهد محدود مهندسی هستند. پذیرش UAT دستی، امنیت مستقل، آزمون بار بیش از ۲۰ شرکت/۵۰۰ کاربر، تصمیم‌های حقوقی/تدارکات، SSO/MFA، WORM و DR هنوز بازند. `GO-LIVE=NO-GO`.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.
