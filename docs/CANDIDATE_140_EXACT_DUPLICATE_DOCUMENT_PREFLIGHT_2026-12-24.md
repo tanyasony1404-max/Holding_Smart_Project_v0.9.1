@@ -10,6 +10,7 @@ Add a safe, tenant-scoped way to identify byte-identical contract attachments be
 - Accepts one file through multipart upload; validates the original filename, supported file signature/media type and the existing 10 MiB size ceiling.
 - Computes SHA-256 in memory and looks for exact matches in contract_documents for the authenticated company only.
 - Requires the existing specialist company authorization level.
+- Uses a company/hash/created-time index on PostgreSQL (migration 043) and the matching SQLite initializer index, so the exact-hash lookup avoids a full document-table scan.
 - Returns at most 20 matching document descriptors, a total count, a truncation flag and automatic_merge=false.
 - Does not persist the submitted preflight bytes, create a write intent, create an audit mutation, or change existing document records.
 - Does not modify the ordinary document upload route, its metadata response, its idempotency fingerprint or its replay behavior.
@@ -32,7 +33,8 @@ SHA-256 equality identifies byte-identical content only. It does not establish t
 ## Tests
 
 - SQLite: exact same-company match, no mutation during preflight, and no cross-tenant information disclosure.
-- PostgreSQL 16 integration: same-company exact match and no results in a second company using the same bytes.
+- PostgreSQL 16 integration: same-company exact match, no results in a second company using the same bytes, and verification of the lookup index after migration 043.
+- SQLite initialization test: verifies the matching index is present.
 - Existing upload/idempotency behavior remains unchanged; upload responses do not include dynamic duplicate evidence.
 
 ## Limitations
