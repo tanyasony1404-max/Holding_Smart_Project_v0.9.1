@@ -42,7 +42,7 @@ def test_postgres_supplier_import_uses_tenant_rls_encrypted_rows_and_append_only
     company = "pg-import-" + uuid.uuid4().hex[:12]
     suffix = uuid.uuid4().hex[:8]
     password = "Postgres-Import-Password-2026!"
-    email = f"pg-import-{suffix}@example.test"
+    email = f"pg-import-{suffix}@example.com"
     create_user_membership(
         email, "PostgreSQL Import Specialist", password, company, "specialist"
     )
@@ -74,7 +74,7 @@ def test_postgres_supplier_import_uses_tenant_rls_encrypted_rows_and_append_only
                     "supplier_code": "PG-IMPORT-NEW-" + suffix,
                     "name": "New PostgreSQL supplier",
                     "national_id": "70000000002",
-                    "email": "new-import@example.test",
+                    "email": "new-import@example.com",
                     "phone": "+989120000000",
                 },
             ]
