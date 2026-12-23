@@ -60,7 +60,7 @@ Persian/English search requires a normalized search representation (for example 
 
 ## 5. Security, operations and standards gaps
 
-The source contains tenant authorization and PostgreSQL RLS, role-controlled workflows, append-only audit/approval ledgers, authenticated encrypted documents, session controls, security headers and archive gates. Candidate139 CI #1451 passed its four jobs on its exact source head. Candidate140 must pass its own exact-head CI before its feature can be accepted.
+The source contains tenant authorization and PostgreSQL RLS, role-controlled workflows, append-only audit/approval ledgers, authenticated encrypted documents, session controls, security headers and archive gates. Candidate139 CI #1451, Candidate140 CI #1475 and Candidate141 CI #1528 passed all four jobs on their recorded exact tested heads. This is limited engineering evidence, not an independent security assessment or production approval.
 
 Still open for a production deployment:
 
@@ -93,12 +93,12 @@ These are status proportions by requirement count, not a weighted project-comple
 
 The indexed source list contains 13 entries: 10 are marked full-text reviewed (76.9% of the indexed list); 1 stored conversation ZIP is not fully content-retrieved and 2 standalone master prompt/command files were not found in the prior search. Therefore a complete audit of every historical conversation/reference prompt is not claimed.
 
-The UAT registry contains 13 scenarios: 5 CI_VERIFIED_LIMITED, 4 PARTIAL, 1 TARGET_ONLY, 2 NOT_IMPLEMENTED (OCR/ML and insurance bounded context), and 1 OWNER_DECISION_REQUIRED (production release gate). Candidate141 batch upload has SQLite and PostgreSQL integration coverage and passed exact-head CI #1521 on code/test head afd175d11b21c0fb8e4f66ac4f8a0f26ee7502e9 (four jobs). Linux/SQLite: 335 passed, 60 skipped, 1 warning; PostgreSQL 16, authenticated Chromium E2E and Windows Portable/installer also passed. Manual UAT and independent review remain pending.
+The UAT registry contains 13 scenarios: 5 CI_VERIFIED_LIMITED, 4 PARTIAL, 1 TARGET_ONLY, 2 NOT_IMPLEMENTED (OCR/ML and insurance bounded context), and 1 OWNER_DECISION_REQUIRED (production release gate). Candidate141 batch upload has SQLite and PostgreSQL integration coverage and passed exact-head CI #1528 on code/test head 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72 (four jobs). Linux/SQLite: 336 passed, 60 skipped, 1 warning; PostgreSQL 16, authenticated Chromium E2E and Windows Portable/installer also passed. Windows also verified the default Candidate141 install path and 1,512 SHA-256 entries. Manual UAT and independent review remain pending.
 
 ## 7. Priority continuation plan
 
 1. Preserve Candidate140 exact duplicate preflight CI #1475 evidence; its PR remains unmerged pending review.
-2. Preserve Candidate141 exact-head CI #1521 evidence and complete manual UAT/review. Then build ZIP/data migration preview with immutable import batches, tenant isolation, row-level failures, dry-run reconciliation and explicit duplicate resolution—without automatic record merging.
+2. Preserve Candidate141 exact-head CI #1528 evidence and complete manual UAT/review. Then build ZIP/data migration preview with immutable import batches, tenant isolation, row-level failures, dry-run reconciliation and explicit duplicate resolution—without automatic record merging.
 3. Build OCR as an asynchronous, optional worker. First supported pipeline should preserve original bytes and record engine/version/language/confidence; Persian and English extraction must be separately tested; low-confidence output must require human review. Isolate the OCR process from the API and network by default.
 4. Add tenant-scoped full-text search over approved extracted content, starting with normalized Persian/English text. Verify SQLite and PostgreSQL behavior, query limits and no cross-tenant leakage.
 5. Formalize the insurance/asset/claims bounded context in a separate domain model and acceptance matrix before migration or workflow implementation.
