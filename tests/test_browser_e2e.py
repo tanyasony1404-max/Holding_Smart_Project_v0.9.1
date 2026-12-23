@@ -6,6 +6,7 @@ CI runs this file in a dedicated Chromium job with authentication required.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import socket
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -983,6 +985,93 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 "The UI must reject more than 20 files before issuing a batch API request"
             )
             page.remove_listener("request", record_rejected_batch_request)
+
+            # Candidate142: ZIP archive preview must be read-only, require explicit confirmation,
+            # and preserve the same idempotency key between preview and committed import.
+            zip_pdf_bytes = b"%PDF-1.7\\nCandidate142 browser ZIP attachment\\n"
+            zip_buffer = io.BytesIO()
+            with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("attachments/zip-first.pdf", zip_pdf_bytes)
+                archive.writestr("attachments/zip-second.pdf", zip_pdf_bytes)
+            zip_payload = {
+                "name": "candidate142-contract-documents.zip",
+                "mimeType": "application/zip",
+                "buffer": zip_buffer.getvalue(),
+            }
+            child_document_form.locator('[name="file"]').set_input_files(zip_payload)
+
+            archive_confirm_requests: list[str] = []
+
+            def record_archive_confirm_request(request) -> None:
+                if (
+                    request.method == "POST"
+                    and "/documents/archive-import" in request.url
+                    and "confirm=true" in request.url
+                ):
+                    archive_confirm_requests.append(request.url)
+
+            page.on("request", record_archive_confirm_request)
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/documents/archive-import" in response.url
+                and "confirm=true" not in response.url
+            ) as cancelled_archive_preview:
+                child_document_form.locator("button.primary").click()
+            cancelled_preview_response = cancelled_archive_preview.value
+            assert cancelled_preview_response.status == 200, cancelled_preview_response.text()
+            assert cancelled_preview_response.json()["preflight_only"] is True
+            assert cancelled_preview_response.json()["stored"] == 0
+            expect(page.locator("#contract-document-result")).to_contain_text(
+                "واردسازی ZIP لغو شد"
+            )
+            assert not archive_confirm_requests
+            expect(page.locator("#contract-documents-table")).to_contain_text(
+                "batch-attachment-one.pdf"
+            )
+
+            child_document_form.locator('[name="file"]').set_input_files(zip_payload)
+            archive_duplicate_dialogs: list[str] = []
+
+            def accept_archive_duplicate(dialog) -> None:
+                archive_duplicate_dialogs.append(dialog.message)
+                dialog.accept()
+
+            page.once("dialog", accept_archive_duplicate)
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/documents/archive-import" in response.url
+                and "confirm=true" not in response.url
+            ) as archive_preview_info:
+                with page.expect_response(
+                    lambda response: response.request.method == "POST"
+                    and "/documents/archive-import" in response.url
+                    and "confirm=true" in response.url
+                ) as archive_import_info:
+                    child_document_form.locator("button.primary").click()
+            archive_preview_response = archive_preview_info.value
+            assert archive_preview_response.status == 200, archive_preview_response.text()
+            assert archive_preview_response.json()["stored"] == 0
+            assert archive_preview_response.json()["ready_files"] == 2
+            assert archive_preview_response.json()["results"][0]["duplicate_check"]["match_count"] == 2
+            assert archive_preview_response.request.headers.get("idempotency-key")
+            archive_import_response = archive_import_info.value
+            assert archive_import_response.status == 201, archive_import_response.text()
+            assert archive_import_response.json()["created"] == 2
+            assert archive_import_response.json()["failed"] == 0
+            assert archive_preview_response.request.headers.get("idempotency-key") == archive_import_response.request.headers.get("idempotency-key")
+            assert len(archive_duplicate_dialogs) == 1
+            assert "تکرار دقیق داخل ZIP" in archive_duplicate_dialogs[0]
+            expect(page.locator("#contract-document-result")).to_contain_text(
+                "واردسازی ZIP: ۲ فایل جدید"
+            )
+            expect(page.locator("#contract-documents-table")).to_contain_text(
+                "zip-first.pdf"
+            )
+            expect(page.locator("#contract-documents-table")).to_contain_text(
+                "zip-second.pdf"
+            )
+            page.remove_listener("request", record_archive_confirm_request)
 
             child_signature_document = page.locator(
                 '#contract-documents-table [data-signature-filename="signed-amendment-e2e.png"]'
