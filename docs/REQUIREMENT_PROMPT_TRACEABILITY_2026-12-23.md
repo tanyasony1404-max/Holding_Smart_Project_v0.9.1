@@ -80,10 +80,12 @@ Candidate140 / PR #155 قابلیت پیش‌بررسی فقط‌خواندنی 
 
 ## شمار ردیف‌های ردیابی
 
-دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۲ سناریوی UAT گروه‌بندی‌شده، ۱۱ رکورد Candidate/PR و ۷ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
+دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۳ سناریوی UAT گروه‌بندی‌شده، ۱۲ رکورد Candidate/PR و ۸ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
 
 ## وضعیت انتشار
 
 Candidate130 (CI #1381)، Candidate131 (CI #1386)، Candidate133 (CI #1399)، Candidate134 (CI #1405)، Candidate135 (CI #1411)، Candidate136 (CI #1417) و Candidate137 (CI #1431) روی commitهای دقیق در چهار job موفق شده‌اند. Candidate133: Linux/SQLite ۳۲۳ passed، ۵۸ skipped و ۱ warning؛ Candidate135: ۳۲۶ passed، ۵۸ skipped و ۱ warning؛ Candidate137: ۳۲۷ passed، ۵۹ skipped و ۱ warning. PostgreSQL16، Chromium احراز هویت‌شده و Windows Portable/out-of-checkout smoke نیز PASS. این موفقیت‌ها شواهد محدود مهندسی هستند. پذیرش UAT دستی، امنیت مستقل، آزمون بار بیش از ۲۰ شرکت/۵۰۰ کاربر، تصمیم‌های حقوقی/تدارکات، SSO/MFA، WORM و DR هنوز بازند. `GO-LIVE=NO-GO`.
+
+Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است (۳۲۹ passed، ۶۰ skipped، ۱ warning و چهار job موفق). Candidate141 / PR #156 به‌صورت شاخهٔ مستقل، آزمون batch document upload را اضافه می‌کند؛ exact-head CI آن هنوز pending است و در شمار ۸ شاهد موفق CI وارد نشده است.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.
