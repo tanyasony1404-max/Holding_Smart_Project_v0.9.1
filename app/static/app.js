@@ -3263,21 +3263,33 @@ async function uploadContractDocumentArchive(form,file,company,contractId,result
     clearContractWorkflowIdempotencyKey(scope);
     return;
   }
-  const imported=await requestWithMetadata(archivePath+"&confirm=true",{
-    method:"POST",
-    headers:{"Idempotency-Key":idempotencyKey},
-    body:buildPayload()
-  });
+  let imported;
+  try{
+    imported=await requestWithMetadata(archivePath+"&confirm=true",{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:buildPayload()
+    });
+  }catch(err){
+    throw new Error(
+      "ثبت بسته ZIP با خطا مواجه شد. به‌دلیل ثبت مستقل فایل‌ها، ممکن است بعضی موارد قبلاً ذخیره شده باشند؛ برای تکمیل، همان ZIP را بدون تغییر و برای همین قرارداد دوباره ارسال کنید. جزئیات: "+err.message
+    );
+  }
   const saved=imported.body;
   await loadContractDocuments();
   const created=Number(saved.created)||0;
   const replayed=Number(saved.replayed)||0;
   const failed=Number(saved.failed)||0;
+  const failedDetails=(saved.results||[])
+    .filter(item=>item.status==="failed")
+    .map(item=>(item.archive_path||item.filename)+": "+(item.error?.detail||"خطای نامشخص"))
+    .join("؛ ");
   result.textContent="واردسازی ZIP: "+created.toLocaleString("fa-IR")+" فایل جدید، "
     +replayed.toLocaleString("fa-IR")+" replay و "+failed.toLocaleString("fa-IR")
     +" فایل ناموفق.";
   if(failed){
-    result.textContent+=" موارد موفق حفظ شده‌اند؛ برای retry همان ZIP را با همان کلید و بدون تغییر دوباره ارسال کنید.";
+    result.textContent+=" موارد موفق حفظ شده‌اند؛ برای retry همان ZIP را با همان کلید و بدون تغییر دوباره ارسال کنید."
+      +(failedDetails?" خطاها: "+failedDetails:"");
     toast("واردسازی ZIP نتیجه جزئی داشت؛ فایل‌های موفق حذف نشده‌اند.");
     return;
   }
