@@ -35,7 +35,7 @@ Implemented in the current source:
 - SHA-256 plaintext integrity metadata and encrypted-object hashes in the write-intent/reconciliation path.
 - Attachment pinned to an exact contract version; immutable document metadata and guarded archive interactions.
 - Durable write intents, lease-fenced reconciliation and append-only retention review evidence.
-- Candidate140 adds a read-only exact SHA-256 duplicate preflight scoped to the current company. It never merges or deletes records and does not change upload idempotency responses.
+- Candidate140 adds a read-only exact SHA-256 duplicate preflight scoped to the current company, backed by migration 043 / a matching SQLite index. It never merges or deletes records and does not change upload idempotency responses.
 
 Not implemented or not evidenced by the current source:
 
