@@ -47,6 +47,7 @@ def test_postgres_application_role_cannot_spoof_or_escalate_contract_approval_in
         "legal": (f"approval-legal-{suffix}@example.com", "manager"),
         "finance": (f"approval-finance-{suffix}@example.com", "manager"),
         "manager_escalation": (f"approval-manager-{suffix}@example.com", "manager"),
+        "specialist": (f"approval-specialist-{suffix}@example.com", "specialist"),
         "executive": (f"approval-executive-{suffix}@example.com", "senior_manager"),
     }
     user_ids = {
@@ -71,6 +72,81 @@ def test_postgres_application_role_cannot_spoof_or_escalate_contract_approval_in
             headers=headers["author"],
         )
         assert submitted.status_code == 200, submitted.text
+
+        # A valid member cannot target a contract owned by another tenant.
+        foreign_company = "pg-approval-insert-guard-foreign-" + suffix
+        foreign_author_email = f"approval-foreign-author-{suffix}@example.com"
+        foreign_author_id = create_user_membership(
+            foreign_author_email, "Foreign Tenant Author", password, foreign_company, "manager"
+        )
+        foreign_headers = _login(client, foreign_author_email, password)
+        foreign_created = client.post("/api/contracts", headers=foreign_headers, json={
+            "company_id": foreign_company,
+            "contract_number": "PG-APPROVAL-FOREIGN-" + suffix,
+            "title": "Foreign tenant approval guard",
+        })
+        assert foreign_created.status_code == 201, foreign_created.text
+        foreign_contract_id = foreign_created.json()["id"]
+        foreign_submitted = client.post(
+            f"/api/contracts/{foreign_contract_id}/submit?company_id={foreign_company}",
+            headers=foreign_headers,
+        )
+        assert foreign_submitted.status_code == 200, foreign_submitted.text
+
+        # A signed context cannot be bound to a tenant where the actor is not a member.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="signed user and company context"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["legal"], foreign_company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'legal',?,'approved','non-member tenant context')""",
+                    (foreign_contract_id, members["legal"][0]),
+                )
+
+        # A valid context for company A still cannot write to a company B contract.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="outside the authenticated company"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["legal"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'legal',?,'approved','cross-tenant target')""",
+                    (foreign_contract_id, members["legal"][0]),
+                )
+
+        # A valid tenant member still cannot insert approval evidence while a contract is draft.
+        draft_created = client.post("/api/contracts", headers=headers["author"], json={
+            "company_id": company,
+            "contract_number": "PG-APPROVAL-DRAFT-" + suffix,
+            "title": "Draft status approval guard",
+        })
+        assert draft_created.status_code == 201, draft_created.text
+        draft_contract_id = draft_created.json()["id"]
+        with pytest.raises(psycopg.errors.CheckViolation, match="current version in review"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["legal"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'legal',?,'approved','draft contract cannot be approved')""",
+                    (draft_contract_id, members["legal"][0]),
+                )
+
+        # A specialist is a valid company member but does not hold approval authority.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="role is not permitted"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["specialist"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'legal',?,'approved','specialist role is insufficient')""",
+                    (contract_id, members["specialist"][0]),
+                )
 
         # No signed user/company context must not permit direct ledger writes.
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="signed user and company context"):
