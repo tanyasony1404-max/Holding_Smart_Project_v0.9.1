@@ -1,0 +1,113 @@
+# SMART MASTER Continuation — Scope, Evidence and Gap Register — 2026-12-24
+
+## 1. Verified project baseline
+
+Repository: tanyasony1404-max/Holding_Smart_Project_v0.9.1
+
+Active Candidate139 accepted test head before Candidate140: f30669f9f908c58350ae04a9904d2c59b08acf4a.
+
+Candidate139 PR: #154, Draft/Open/Unmerged. Base is the Candidate138 line; main remains unchanged. Candidate140 is a separate stacked branch based on the exact Candidate139 head.
+
+The current product source and requirements register describe a modular-monolith web application for holding-company contracts and commercial affairs. The current source includes contract templates/creation/version snapshots, approval and signature evidence, archive gates, amendments, obligations/assignments/requests, encrypted contract documents, suppliers, RFQs, quotations, purchase orders, receiving/quality checks, returns, inventory and reports.
+
+Technology currently evidenced: Python 3.11+ / FastAPI, static Persian RTL JavaScript UI, SQLite for single-device development/portable mode, PostgreSQL 16 as the multi-user target, versioned SQL migrations, AES-GCM encrypted document objects, durable document write intents and a reconciliation worker.
+
+## 2. Domain-boundary reconciliation
+
+The new SMART MASTER message requests data for insured parties, properties, projects, policies, endorsements, claims, finance and marketing. The current 15-item master-requirements register and active codebase do not define or implement those entities as an insurance product. The current product baseline remains contracts and commercial affairs for a holding.
+
+Implementation policy for the continuation:
+
+- Preserve contracts and commercial affairs as the active core.
+- Treat the newly named insurance/asset/claims capabilities as a separately requested bounded-context extension, not as fields silently added to contracts, suppliers or purchase orders.
+- Do not merge independent records by similarity or infer relationships from names alone.
+- Keep the extension in the requirements/gap register until its entity ownership, company boundaries, legal roles, lifecycle states, retention rules, accounting relationships and approval matrix are specified. The requested entity families are recorded; no insurance schema or legal workflow is claimed as implemented.
+- Common platform capabilities (document protection, audit, tenant authorization, search infrastructure, import validation and reporting) can be shared through explicit interfaces.
+
+This separation prevents insurance claim/payment data, property ownership and policyholder identity from being incorrectly represented as contract or procurement data.
+
+## 3. Current document-management evidence
+
+Implemented in the current source:
+
+- Single-file contract attachment upload with a 10 MiB per-file limit and PDF, DOCX, XLSX, PNG and JPEG type validation.
+- AES-256-GCM authenticated encryption for stored objects.
+- SHA-256 plaintext integrity metadata and encrypted-object hashes in the write-intent/reconciliation path.
+- Attachment pinned to an exact contract version; immutable document metadata and guarded archive interactions.
+- Durable write intents, lease-fenced reconciliation and append-only retention review evidence.
+- Candidate140 adds a read-only exact SHA-256 duplicate preflight scoped to the current company. It never merges or deletes records and does not change upload idempotency responses.
+
+Not implemented or not evidenced by the current source:
+
+- OCR engine or OCR job queue for Persian/English.
+- Full-text search over file contents, FTS/GIN search index or semantic/vector search.
+- Perceptual/near-duplicate detection; Candidate140 only identifies byte-identical files by SHA-256.
+- Batch upload, ZIP/package ingestion or bulk migration wizard.
+- Malware scanning/quarantine integration.
+- Automated document type classification, entity extraction, tags and human-reviewed OCR correction provenance.
+- General archive entities linking the same document to multiple authorized business objects outside contract attachments.
+
+These are explicit follow-up work items, not assumed capabilities.
+
+## 4. Data search and migration gaps
+
+Current reports include CSV/Excel-oriented exports, but the requirements register classifies replacement/integration of existing file and spreadsheet stores as partial. No complete source-to-target mapping, import preview, dry-run, row-level rejection file, reconciliation ledger or rollback evidence has been established.
+
+Before bulk imports, the platform needs an import batch ledger with source-file hash, source system, tenant, mapping version, row-level validation state, idempotency key, duplicate candidates, approved resolution and immutable audit. Import must never silently update or merge existing independent entities.
+
+Persian/English search requires a normalized search representation (for example Persian/Arabic Yeh and Kaf normalization, diacritic handling and token-boundary tests) while preserving original content. Any normalization must be versioned and must not overwrite original documents or names.
+
+## 5. Security, operations and standards gaps
+
+The source contains tenant authorization and PostgreSQL RLS, role-controlled workflows, append-only audit/approval ledgers, authenticated encrypted documents, session controls, security headers and archive gates. Candidate139 CI #1451 passed its four jobs on its exact source head. Candidate140 must pass its own exact-head CI before its feature can be accepted.
+
+Still open for a production deployment:
+
+- SSO/MFA and organization identity lifecycle.
+- Deployment TLS, secure secret/KMS management and documented key rotation/recovery.
+- Independent SAST/DAST, dependency/supply-chain assessment, threat-model review and penetration test.
+- SBOM and release provenance evidence for the final signed distribution.
+- WORM/off-host audit retention and incident detection/response exercises.
+- Backup/restore and DR test against the intended production topology, not only CI database backup/restore.
+- Load/soak/concurrency tests against an approved profile for 20+ companies and 500+ users.
+- Manual UAT, keyboard/screen-reader/contrast assessment and release owner sign-off.
+- Final legal decisions for data residency, retention/legal hold, privacy roles, contract signature authority and procurement thresholds.
+
+The versioned standards register currently records 36 standards, 21 control families, 10 decision records and 9 release gates. This is an implementation/control register, not a declaration of conformance or certification.
+
+SEO is not imposed on the authenticated internal application. If a public marketing website is commissioned, its public routes, sitemap, robots, canonical metadata, structured data and Core Web Vitals will be handled as a separate public-site scope. Private records, APIs and authenticated application routes must remain non-indexable.
+
+## 6. Requirements evidence distribution at this checkpoint
+
+The checked-in master register contains 15 master requirements:
+
+- 6 are marked CI_VERIFIED_LIMITED (40.0% by item count).
+- 5 are marked PARTIAL (33.3%).
+- 2 are GOVERNANCE (13.3%).
+- 1 is TARGET_ONLY (6.7%).
+- 1 is OWNER_DECISION_REQUIRED (6.7%).
+
+These are status proportions by requirement count, not a weighted project-completion percentage and not evidence that the whole product is complete.
+
+The indexed source list contains 12 entries: 9 are marked full-text reviewed (75.0% of the indexed list); 1 stored conversation ZIP is not fully content-retrieved and 2 standalone master prompt/command files were not found in the prior search. Therefore a complete audit of every historical conversation/reference prompt is not claimed.
+
+The UAT registry contains 9 scenarios: 5 CI_VERIFIED_LIMITED, 1 PARTIAL, 1 TARGET_ONLY, 1 NOT_IMPLEMENTED (AI/OCR/ML decision support), and 1 OWNER_DECISION_REQUIRED (production release gate).
+
+## 7. Priority continuation plan
+
+1. Close Candidate140 exact duplicate preflight with exact-head SQLite, PostgreSQL 16, browser and Windows CI evidence.
+2. Build batch document ingestion and data-migration preview with immutable import batches, tenant isolation, duplicate candidates and explicit resolution—without automatic record merging.
+3. Build OCR as an asynchronous, optional worker. First supported pipeline should preserve original bytes and record engine/version/language/confidence; Persian and English extraction must be separately tested; low-confidence output must require human review. Isolate the OCR process from the API and network by default.
+4. Add tenant-scoped full-text search over approved extracted content, starting with normalized Persian/English text. Verify SQLite and PostgreSQL behavior, query limits and no cross-tenant leakage.
+5. Formalize the insurance/asset/claims bounded context in a separate domain model and acceptance matrix before migration or workflow implementation.
+6. Close production gates: SSO/MFA, TLS, secrets, SBOM, independent security review, monitoring, restore/DR, performance, accessibility and UAT.
+7. Reconcile all reference prompts when the conversation ZIP and standalone master prompt/command sources can actually be retrieved.
+
+## 8. Evidence discipline
+
+- A feature is Implemented when source code exists.
+- It is Tested only for the specific test command and environment that passed.
+- CI success applies to the exact commit and jobs shown in its run; it does not prove production readiness.
+- Verified, Independently Assessed and Certified require separate evidence and must not be inferred from CI.
+- No overall weighted completion percentage is asserted until a scope-approved WBS and weights exist.
+- GO-LIVE remains NO-GO for the intended multi-company, 500+ user production deployment.
