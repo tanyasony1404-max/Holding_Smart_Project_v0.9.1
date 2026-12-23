@@ -238,12 +238,10 @@ def test_batch_document_upload_is_idempotent_and_reports_exact_duplicates(
 def test_batch_post_commit_duplicate_lookup_failure_does_not_hide_saved_document(
     monkeypatch, tmp_path
 ):
-    from fastapi import HTTPException
-
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
 
     def unavailable_duplicate_lookup(**kwargs):
-        raise HTTPException(403, "membership changed after persistence")
+        raise RuntimeError("transient database lookup failure")
 
     monkeypatch.setattr(
         documents_module, "_exact_duplicate_document_evidence", unavailable_duplicate_lookup
