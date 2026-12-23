@@ -60,11 +60,19 @@ CI نیز این اعتبارسنجی را اجرا می‌کند.
 - `NOT_IMPLEMENTED` / `NOT_ASSESSED`: پیاده‌سازی/ارزیابی قابل اثبات نیست.
 - `UNKNOWN_SOURCE_NOT_RETRIEVED`: منبع یا متن هنوز بازیابی نشده است.
 
+## به‌روزرسانی Candidate141 — ورود چندسندی — 2026-12-24
+
+Candidate141 به‌صورت شاخهٔ مستقل روی Candidate140 ایجاد شد. قابلیت بارگذاری ۱ تا ۲۰ فایل در یک درخواست، پیش‌بررسی صرفاً خواندنی تکرار دقیق، اعتبارسنجی همهٔ فایل‌ها پیش از اولین write، محدودیت ۵۰ مگابایت برای مجموع بسته و write-intent مستقل برای هر فایل را اضافه می‌کند. برای هر فایل کلید idempotency از batch key و index ساخته می‌شود. پاسخ ۲۰۱ برای ایجاد کامل، ۲۰۰ برای replay کامل و ۲۰۷ برای نتیجهٔ جزئی است؛ در ۲۰۷ بخشی از فایل‌ها ممکن است از قبل commit شده باشند و نباید به‌عنوان rollback کامل تفسیر شود. retry باید همان batch key، ترتیب و بایت‌ها را حفظ کند. رابط فارسی چندفایلی، پیش‌بررسی SHA-256 و قفل ارسال دوبارهٔ فرم نیز به این جریان متصل شده‌اند.
+
+آزمون‌ها مسیر پیش‌بررسی بدون ذخیره، duplicate داخل بسته و میان رکوردهای موجود، replay، تعارض محتوای تغییر یافته، رد کل بسته قبل از write در صورت فایل نامعتبر، محدودیت بیش از ۲۰ فایل، سقف مجموع حجم، خطای lookup پس از commit و محافظت در برابر دوبارکلیک را پوشش می‌دهند. آزمون PostgreSQL 16 و E2E مرورگر نیز اضافه شده‌اند. CI #1528 روی head دقیق `3df9655f2cf07aaaf2acbbad1b7b94308a9bed72` هر چهار job را موفق گذراند: Linux/SQLite با ۳۳۶ passed، ۶۰ skipped و ۱ warning؛ PostgreSQL16؛ Chromium E2E؛ Windows Portable/installer با تأیید ۱٬۵۱۲ هش SHA-256.
+
+**رکورد ردیابی:** MR-016 / UAT-BATCH-DOCUMENT-INGESTION / CAND-141-PR156. OCR، full-text search، ZIP/data migration، malware scanning و مدل مستقل بیمه همچنان پیاده نشده‌اند.
+
 ## به‌روزرسانی SMART MASTER و Candidate140 — 2026-12-24
 
 پرامپت جدید کاربر به‌عنوان منبع SMART-MASTER-2026-12-24 ثبت شد. سه ردیف جدید به دفتر افزوده شد:
 
-- MR-016: بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار — PARTIAL؛ بارگذاری رمزگذاری‌شده و پیش‌بررسی SHA-256 دقیق وجود دارد، OCR/FTS/semantic/batch هنوز پیاده نشده است.
+- MR-016: بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار — PARTIAL؛ بارگذاری رمزگذاری‌شده، پیش‌بررسی SHA-256 دقیق، بارگذاری دسته‌ای محدود و رابط چندفایلی فارسی اضافه شده‌اند؛ OCR/FTS/semantic، ZIP/bulk migration و malware scanning هنوز پیاده نشده‌اند.
 - MR-017: مهاجرت دسته‌ای Excel/CSV و تطبیق رکوردها — PARTIAL؛ خروجی/گزارش وجود دارد، واردسازی با mapping/dry-run/reconciliation کامل نیست.
 - MR-018: دامنه مستقل بیمه‌گذاران، املاک، پروژه‌ها، بیمه‌نامه‌ها، الحاقیه‌ها و خسارت‌ها — NOT_IMPLEMENTED؛ درخواست ثبت شده اما هیچ schema یا گردش‌کار بیمه‌ای ادعای پیاده‌سازی ندارد. این دامنه باید از قرارداد و امور بازرگانی مستقل بماند.
 
@@ -72,10 +80,12 @@ Candidate140 / PR #155 قابلیت پیش‌بررسی فقط‌خواندنی 
 
 ## شمار ردیف‌های ردیابی
 
-دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۲ سناریوی UAT گروه‌بندی‌شده، ۱۱ رکورد Candidate/PR و ۷ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
+دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۳ سناریوی UAT گروه‌بندی‌شده، ۱۲ رکورد Candidate/PR و ۱۰ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
 
 ## وضعیت انتشار
 
 Candidate130 (CI #1381)، Candidate131 (CI #1386)، Candidate133 (CI #1399)، Candidate134 (CI #1405)، Candidate135 (CI #1411)، Candidate136 (CI #1417) و Candidate137 (CI #1431) روی commitهای دقیق در چهار job موفق شده‌اند. Candidate133: Linux/SQLite ۳۲۳ passed، ۵۸ skipped و ۱ warning؛ Candidate135: ۳۲۶ passed، ۵۸ skipped و ۱ warning؛ Candidate137: ۳۲۷ passed، ۵۹ skipped و ۱ warning. PostgreSQL16، Chromium احراز هویت‌شده و Windows Portable/out-of-checkout smoke نیز PASS. این موفقیت‌ها شواهد محدود مهندسی هستند. پذیرش UAT دستی، امنیت مستقل، آزمون بار بیش از ۲۰ شرکت/۵۰۰ کاربر، تصمیم‌های حقوقی/تدارکات، SSO/MFA، WORM و DR هنوز بازند. `GO-LIVE=NO-GO`.
+
+Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است (۳۲۹ passed، ۶۰ skipped، ۱ warning و چهار job موفق). Candidate141 / PR #156 در CI #1528 روی head کد/تست دقیق `3df9655f2cf07aaaf2acbbad1b7b94308a9bed72` چهار job را با موفقیت گذراند: Linux/SQLite با ۳۳۶ passed، ۶۰ skipped و ۱ warning؛ PostgreSQL 16؛ Chromium E2E شامل بارگذاری چندفایلی؛ Windows SQLite/launcher/auto-port/Portable EXE خارج از سورس و نصب‌گر پیش‌فرض Candidate141 با تطبیق ۱٬۵۱۲ هش SHA-256. لینک: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51456317950. قفل دوبارارسال فرم و fallback امن lookup تکرار پس از commit نیز در همین head آزموده شدند. PR همچنان Draft/Open/Unmerged است و main تغییر نکرده است.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.

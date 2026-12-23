@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -47,6 +48,9 @@ from .document_write_intents import (
 router = APIRouter(prefix="/api", tags=["contract-documents"])
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+MAX_BATCH_DOCUMENTS = 20
+MAX_BATCH_DOCUMENT_BYTES = 50 * 1024 * 1024
+LOGGER = logging.getLogger(__name__)
 
 
 def _contract_context_from_version_snapshot(contract: dict[str, Any]) -> dict[str, Any]:
@@ -1562,6 +1566,203 @@ async def exact_duplicate_document_check(
         "size_bytes": len(data),
         "media_type": media_type,
         "duplicate_check": evidence,
+    }
+
+
+@router.post("/contracts/{contract_id}/documents/batch")
+async def upload_contract_documents_batch(
+    contract_id: int,
+    response: Response,
+    company_id: str = Query(min_length=1, max_length=80),
+    files: list[UploadFile] = File(...),
+    idempotency_key: str = Header(
+        alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+    preflight_only: bool = Query(default=False),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Upload a bounded batch using one durable, independently idempotent intent per file.
+
+    All payloads are validated before the first write. The storage/database boundary
+    is not atomic across files; a persistence failure can therefore produce a partial
+    batch. Each item has a deterministic key derived from the batch key and its index,
+    allowing safe retries with the same file order and bytes.
+    """
+    if not files:
+        raise HTTPException(422, "حداقل یک فایل برای بارگذاری دسته‌ای لازم است")
+    if len(files) > MAX_BATCH_DOCUMENTS:
+        raise HTTPException(
+            413, f"حداکثر تعداد فایل در هر بسته {MAX_BATCH_DOCUMENTS} است"
+        )
+
+    version_number = _current_contract_version(
+        company_id=company_id, contract_id=contract_id, actor=actor
+    )
+    prepared: list[dict[str, Any]] = []
+    aggregate_bytes = 0
+    try:
+        for index, upload in enumerate(files):
+            filename = _safe_original_name(upload.filename)
+            data = await upload.read(MAX_DOCUMENT_BYTES + 1)
+            if not data:
+                raise HTTPException(
+                    422, f"فایل شماره {index + 1} خالی است"
+                )
+            if len(data) > MAX_DOCUMENT_BYTES:
+                raise HTTPException(
+                    413, f"حجم فایل شماره {index + 1} از ۱۰ مگابایت بیشتر است"
+                )
+            aggregate_bytes += len(data)
+            if aggregate_bytes > MAX_BATCH_DOCUMENT_BYTES:
+                raise HTTPException(
+                    413, "حجم مجموع فایل‌های بسته از ۵۰ مگابایت بیشتر است"
+                )
+            prepared.append({
+                "index": index,
+                "filename": filename,
+                "plaintext": data,
+                "media_type": _detect_media_type(
+                    filename, upload.content_type, data
+                ),
+            })
+    finally:
+        for upload in files:
+            await upload.close()
+
+    batch_id = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    if preflight_only:
+        seen_hashes: dict[str, int] = {}
+        preflight_results: list[dict[str, Any]] = []
+        for item in prepared:
+            digest = hashlib.sha256(item["plaintext"]).hexdigest()
+            duplicate_evidence = _exact_duplicate_document_evidence(
+                company_id=company_id,
+                sha256=digest,
+                exclude_document_id="",
+                actor=actor,
+            )
+            first_batch_index = seen_hashes.get(digest)
+            if first_batch_index is None:
+                seen_hashes[digest] = int(item["index"])
+            preflight_results.append({
+                "index": int(item["index"]),
+                "filename": item["filename"],
+                "size_bytes": len(item["plaintext"]),
+                "sha256": digest,
+                "duplicate_check": duplicate_evidence,
+                "batch_duplicate_of": first_batch_index,
+            })
+        response.status_code = 200
+        response.headers["X-Document-Batch-Id"] = batch_id
+        return {
+            "batch_id": batch_id,
+            "company_id": company_id,
+            "contract_id": contract_id,
+            "version_number": version_number,
+            "preflight_only": True,
+            "stored": 0,
+            "atomic": True,
+            "automatic_merge": False,
+            "results": preflight_results,
+        }
+
+    store = EncryptedDocumentStore()
+    results: list[dict[str, Any]] = []
+    created_count = 0
+    replayed_count = 0
+    failed_count = 0
+
+    for item in prepared:
+        index = int(item["index"])
+        per_file_key = "batch-" + hashlib.sha256(
+            f"{idempotency_key}\x00{index}".encode("utf-8")
+        ).hexdigest()
+        try:
+            metadata, intent_id, replayed = _persist_contract_document(
+                store=store,
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                plaintext=item["plaintext"],
+                filename=item["filename"],
+                media_type=item["media_type"],
+                operation_kind="upload",
+                idempotency_key=per_file_key,
+                actor=actor,
+                audit_action="contract.document_uploaded",
+                audit_details={
+                    "batch_id": batch_id,
+                    "batch_position": index + 1,
+                    "batch_size": len(prepared),
+                },
+            )
+            try:
+                duplicate_evidence = _exact_duplicate_document_evidence(
+                    company_id=company_id,
+                    sha256=metadata["sha256"],
+                    exclude_document_id=metadata["id"],
+                    actor=actor,
+                )
+            except Exception:
+                # Persistence is already committed. A secondary evidence lookup
+                # must never misreport a saved file as failed or encourage a new key.
+                LOGGER.exception(
+                    "Batch document %s committed but exact duplicate evidence lookup failed",
+                    metadata["id"],
+                )
+                duplicate_evidence = {
+                    "status": "not_checked",
+                    "match_type": "sha256",
+                    "match_count": None,
+                    "matches": [],
+                    "truncated": False,
+                    "automatic_merge": False,
+                }
+            status = "replayed" if replayed else "created"
+            if replayed:
+                replayed_count += 1
+            else:
+                created_count += 1
+            results.append({
+                "index": index,
+                "status": status,
+                "document": metadata,
+                "intent_id": intent_id,
+                "duplicate_check": duplicate_evidence,
+            })
+        except HTTPException as exc:
+            failed_count += 1
+            results.append({
+                "index": index,
+                "status": "failed",
+                "filename": item["filename"],
+                "error": {
+                    "status_code": int(exc.status_code),
+                    "detail": str(exc.detail),
+                },
+            })
+
+    response.headers["X-Document-Batch-Id"] = batch_id
+    if failed_count:
+        response.status_code = 207
+    elif replayed_count == len(prepared):
+        response.status_code = 200
+        response.headers["Idempotency-Replayed"] = "true"
+    else:
+        response.status_code = 201
+    return {
+        "batch_id": batch_id,
+        "company_id": company_id,
+        "contract_id": contract_id,
+        "version_number": version_number,
+        "total_files": len(prepared),
+        "created": created_count,
+        "replayed": replayed_count,
+        "failed": failed_count,
+        "complete": failed_count == 0,
+        "atomic": False,
+        "retry_with_same_idempotency_key": failed_count > 0,
+        "results": results,
     }
 
 

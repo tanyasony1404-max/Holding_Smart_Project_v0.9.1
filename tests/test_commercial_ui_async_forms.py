@@ -49,6 +49,24 @@ def test_stock_item_submit_captures_form_before_await():
     assert "await loadStockCatalog(" in handler
 
 
+
+def test_contract_document_submit_disables_button_and_restores_after_request():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#contract-document-form").addEventListener',
+        "const templatePlaceholderLabels=",
+    )
+    _assert_form_is_captured_before_first_await(handler)
+    assert "if(submit?.disabled)return" in handler
+    assert "if(submit)submit.disabled=true" in handler
+    assert "finally{" in handler
+    assert "if(submit)submit.disabled=false" in handler
+    assert handler.index("if(submit)submit.disabled=true") < handler.index("try{")
+    assert handler.index("finally{") > handler.index("catch(err)")
+
+
+
 def test_contract_create_submit_captures_form_before_await():
     source = APP_JS.read_text(encoding="utf-8")
     handler = _handler(

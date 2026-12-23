@@ -18,6 +18,7 @@ def test_dashboard_and_static_assets_are_served():
         assert 'id="contract-version-form"' in page.text
         assert 'id="contract-versions-table"' in page.text
         assert 'id="contract-document-form"' in page.text
+        assert 'name="file" type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" multiple required' in page.text
         assert 'id="contract-document-result"' in page.text
         assert 'id="contract-obligation-register"' in page.text
         assert 'id="contract-obligation-form"' in page.text
@@ -133,6 +134,9 @@ def test_dashboard_and_static_assets_are_served():
         assert 'updateSignatureEvidenceAccess()' in js.text
         assert 'async function downloadContractDocument' in js.text
         assert '$("#contract-document-form").addEventListener("submit"' in js.text
+        assert "async function uploadContractDocumentBatch" in js.text
+        assert "preflight_only=true" in js.text
+        assert 'payload.append("files",file,file.name)' in js.text
         assert '/documents?company_id=' in js.text
         assert 'Array.from(document.querySelectorAll(\'input[name="company_id"],#order-company,#audit-company\'))' in js.text
         assert 'Array.from(document.querySelectorAll(".nav-item"))' in js.text

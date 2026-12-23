@@ -1018,14 +1018,15 @@
       "id": "MR-016",
       "title": "بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار",
       "status": "PARTIAL",
-      "summary": "بارگذاری رمزگذاری‌شده و اتصال نسخه‌ای سند و پیش‌بررسی SHA-256 دقیق در حال توسعه است؛ OCR، FTS محتوایی، جست‌وجوی معنایی، batch ingestion و malware scanning هنوز پیاده نشده‌اند.",
+      "summary": "بارگذاری رمزگذاری‌شده، پیوست نسخه‌ای، preflight تکرار دقیق و بارگذاری دسته‌ای محدود با write-intent مستقل برای هر فایل پیاده شده‌اند؛ OCR، FTS محتوایی، جست‌وجوی معنایی، ZIP/bulk migration و malware scanning هنوز پیاده نشده‌اند.",
       "source_paths": [
         "app/documents.py",
         "app/document_retention.py"
       ],
       "test_paths": [
         "tests/test_documents.py",
-        "tests/test_document_retention.py"
+        "tests/test_document_retention.py",
+        "tests/test_postgres_integration.py"
       ]
     },
     {
@@ -1406,6 +1407,39 @@
         "Policy, endorsement, claim and property lifecycle states",
         "Financial/accounting relationships, legal authority and retention rules"
       ]
+    },
+    {
+      "id": "UAT-BATCH-DOCUMENT-INGESTION",
+      "title": "بارگذاری و پیش‌بررسی چندسندی، idempotency و نتیجه جزئی",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-016"
+      ],
+      "source_ids": [
+        "SMART-MASTER-2026-12-24"
+      ],
+      "source_paths": [
+        "app/documents.py",
+        "app/static/index.html",
+        "app/static/app.js",
+        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md",
+        "docs/CANDIDATE_141_BATCH_UPLOAD_TEST_RUNBOOK_FA.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_dashboard.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "ci_runs": [
+        1521
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Approved batch concurrency and per-company quotas",
+        "ZIP/package ingestion, bulk migration mapping and row-level reconciliation",
+        "Malware scanning/quarantine and OCR review policy"
+      ]
     }
   ],
   "candidate_history": [
@@ -1574,6 +1608,35 @@
         "tests/test_postgres_integration.py"
       ],
       "note": "Exact implementation/test head e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6 passed all four Candidate140 CI #1470 jobs. This included migration 043 and its restore-count repair, PostgreSQL 16, 329 passed/60 skipped/1 warning in Linux suite, browser E2E and Windows Portable/installer. A documentation count correction followed on the branch at a5ff749d75f0a3312fc4a3b8d13f3b7015a4f605 and is being rechecked by the next exact-head run. PR remains Draft/Open/Unmerged."
+    },
+    {
+      "id": "CAND-141-PR156",
+      "candidate": "141",
+      "pr": 156,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Bounded batch contract document upload, read-only preflight and per-file idempotent retry",
+      "branch": "feature/candidate-141-batch-contract-document-upload-2026-12-24",
+      "head_commit": "3df9655f2cf07aaaf2acbbad1b7b94308a9bed72",
+      "base_commit": "287a8d5f22b1ea50ede53d8392fd9bb6e1a85711",
+      "source_paths": [
+        "app/documents.py",
+        "app/static/index.html",
+        "app/static/app.js",
+        "scripts/windows/Install-HoldingSmart-TestKit.ps1",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_dashboard.py",
+        "tests/test_browser_e2e.py",
+        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md",
+        "docs/CANDIDATE_141_BATCH_UPLOAD_TEST_RUNBOOK_FA.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_dashboard.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test base 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Exact-head CI #1528 on 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72 passed all four jobs: Linux/SQLite 336 passed, 60 skipped, 1 warning; PostgreSQL16 integration; authenticated Chromium batch-upload E2E; Windows SQLite/launcher/auto-port/Portable EXE out-of-source and Candidate141 default installer SHA-256 verification (1,512 files). Includes bounded batch/preflight, per-file write intents/idempotency, post-commit duplicate-evidence fallback and UI double-submit guard. Manual UAT, OCR/FTS, ZIP/Excel migration, malware scan, production security and scale gates remain open."
     }
   ],
   "ci_evidence": [
@@ -1687,6 +1750,34 @@
         "PostgreSQL 16: migration 043 index creation, exact duplicate evidence and tenant boundary, backup/restore and all listed integration suites",
         "Authenticated Chromium browser end-to-end",
         "Windows SQLite tests, automatic free-port launcher, API/health, Portable build, out-of-checkout EXE and installer SHA-256 integrity verification"
+      ]
+    },
+    {
+      "id": "CI-1521",
+      "run": 1521,
+      "commit": "afd175d11b21c0fb8e4f66ac4f8a0f26ee7502e9",
+      "scope": "Candidate141 exact duplicate preflight, bounded multi-file contract document upload, Persian dashboard confirmation/idempotent retry, PostgreSQL 16, Chromium E2E, Windows Portable and default installer",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51454694753",
+      "jobs": [
+        "test: Linux/SQLite pytest 335 passed, 60 skipped, 1 warning; 27 framework sections, 18 master requirements, 13 UAT scenarios and 12 candidate/PR entries validated; Docker builds, PostgreSQL runtime smoke and source manifest/archive",
+        "postgres-integration: PostgreSQL 16 migrations and integration suites, document duplicate preflight, batch preflight/upload/idempotent replay and backup/restore",
+        "browser-e2e: authenticated Chromium contract lifecycle; Candidate141 multi-file selection, no-write preflight, duplicate confirmation, same idempotency key, upload, UI result/list refresh and pre-network count guard",
+        "windows-smoke: SQLite tests, local launcher/health, automatic port, Portable build, EXE outside source and installer default Candidate141 archive extraction; SHA-256 verification passed for 1,512 files"
+      ]
+    },
+    {
+      "id": "CI-1528",
+      "run": 1528,
+      "commit": "3df9655f2cf07aaaf2acbbad1b7b94308a9bed72",
+      "scope": "Candidate141 final batch document upload code/test head, post-commit duplicate-evidence failure handling, UI double-submit guard, PostgreSQL16 integration, authenticated Chromium batch-upload E2E, Windows Portable and Candidate141 installer default path",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51456317950",
+      "jobs": [
+        "Linux/SQLite: 336 passed, 60 skipped, 1 warning; 27 framework sections, 18 master requirements, 13 UAT scenarios, 12 Candidate/PR records and 9 prior exact CI evidence rows validated; Docker builds and PostgreSQL runtime smoke passed",
+        "PostgreSQL 16 integration: migrations and contract/commercial suites including batch preflight/upload/idempotent replay and database backup/restore passed",
+        "Authenticated Chromium: contract lifecycle E2E including Candidate141 multi-file preflight, duplicate confirmation, upload and UI result/list refresh passed",
+        "Windows: SQLite test suite, launcher and authenticated API, automatic free port with port 8000 occupied, Portable EXE outside source, installer default Candidate141 archive path and SHA-256 verification of 1,512 files passed"
       ]
     }
   ],
@@ -1812,6 +1903,10 @@
     {
       "id": "UAT-INSURANCE-001",
       "description": "Separate insurance and asset bounded context"
+    },
+    {
+      "id": "UAT-BATCH-DOC-INGESTION-001",
+      "description": "Bounded multi-file contract attachment upload, read-only duplicate preflight and per-file idempotent retry"
     }
   ],
   "r220_decisions": [

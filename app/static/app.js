@@ -3132,20 +3132,124 @@ async function downloadContractDocument(documentId,filename){
   anchor.remove();
   window.setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
 }
+async function uploadContractDocumentBatch(form,files,company,contractId,result){
+  const descriptors=[];
+  for(const file of files){
+    const bytes=await file.arrayBuffer();
+    const digest=await crypto.subtle.digest("SHA-256",bytes);
+    const sha256=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+    descriptors.push({
+      name:file.name,
+      size:file.size,
+      last_modified:file.lastModified,
+      type:file.type||"",
+      sha256
+    });
+  }
+  const scope="contract-documents-batch:"+company+":"+contractId;
+  const idempotencyKey=await contractWorkflowIdempotencyKey(scope,{
+    action:"batch-contract-document-upload",
+    company_id:company,
+    contract_id:contractId,
+    files:descriptors
+  });
+  const batchPath="/api/contracts/"+contractId+"/documents/batch?company_id="+encodeURIComponent(company);
+  const buildPayload=()=>{
+    const payload=new FormData();
+    files.forEach(file=>payload.append("files",file,file.name));
+    return payload;
+  };
+  const preflight=await requestWithMetadata(batchPath+"&preflight_only=true",{
+    method:"POST",
+    headers:{"Idempotency-Key":idempotencyKey},
+    body:buildPayload()
+  });
+  const duplicateRows=(preflight.body.results||[]).filter(item=>
+    Number(item.duplicate_check?.match_count||0)>0||item.batch_duplicate_of!==null
+  );
+  if(duplicateRows.length){
+    const names=duplicateRows.map(item=>item.filename).join("، ");
+    const details=duplicateRows.map(item=>{
+      const existing=Number(item.duplicate_check?.match_count||0);
+      return item.filename+": "+(existing?existing.toLocaleString("fa-IR")+" نسخه مشابه در شرکت":"تکرار دقیق در همین بسته");
+    }).join("\n");
+    if(!window.confirm("پیش‌بررسی، محتوای کاملاً یکسان را برای این فایل‌ها یافت: "+names+". هیچ فایلی هنوز ذخیره نشده است.\n\n"+details+"\n\nآیا با وجود تکرار، هر فایل به‌صورت رکورد مستقل بارگذاری شود؟")){
+      result.textContent="بارگذاری لغو شد؛ پیش‌بررسی فقط‌خواندنی بود و فایلی ذخیره نشد.";
+      clearContractWorkflowIdempotencyKey(scope);
+      return;
+    }
+  }
+  const uploaded=await requestWithMetadata(batchPath,{
+    method:"POST",
+    headers:{"Idempotency-Key":idempotencyKey},
+    body:buildPayload()
+  });
+  const body=uploaded.body;
+  await loadContractDocuments();
+  const rows=Array.isArray(body.results)?body.results:[];
+  const failed=rows.filter(item=>item.status==="failed");
+  const created=Number(body.created)||0;
+  const replayed=Number(body.replayed)||0;
+  const summary=[];
+  if(created)summary.push(created.toLocaleString("fa-IR")+" فایل جدید ثبت شد");
+  if(replayed)summary.push(replayed.toLocaleString("fa-IR")+" فایل قبلی بازیابی/تأیید شد");
+  if(failed.length)summary.push(failed.length.toLocaleString("fa-IR")+" فایل ناموفق بود");
+  const errors=failed.map(item=>item.filename+": "+(item.error?.detail||"خطای نامشخص")).join("؛ ");
+  result.textContent="نتیجه بسته: "+(summary.join("، ")||"بدون تغییر")+". "+(errors?"جزئیات: "+errors:"همه موارد کامل شدند.");
+  if(failed.length){
+    result.textContent+=" برای تلاش مجدد، همین فایل‌ها را با همان ترتیب نگه دارید و دوباره ارسال کنید؛ فایل‌های موفق حذف نشده‌اند.";
+    toast("بارگذاری چندسندی به‌صورت جزئی انجام شد؛ نتیجه هر فایل را بررسی کنید.");
+    return;
+  }
+  clearContractWorkflowIdempotencyKey(scope);
+  form.elements.file.value="";
+  toast("بسته اسناد با موفقیت پردازش شد.");
+}
+
 $("#contract-document-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
   const company=(form.elements.company_id.value||activeCompanyId||"").trim();
   const contractId=Number(form.elements.contract_id.value||0);
-  const file=form.elements.file.files?.[0];
+  const files=Array.from(form.elements.file.files||[]);
   const result=$("#contract-document-result");
-  if(!company||!contractId||!file){
-    result.textContent="شرکت، شناسه قرارداد و فایل را انتخاب کنید.";
+  if(!company||!contractId||!files.length){
+    result.textContent="شرکت، شناسه قرارداد و حداقل یک فایل را انتخاب کنید.";
     return;
   }
-  const payload=new FormData();
-  payload.append("file",file,file.name);
+  const maxDocumentBytes=10*1024*1024;
+  const maxBatchBytes=50*1024*1024;
+  if(files.length>20){
+    result.textContent="در هر بسته حداکثر ۲۰ فایل قابل انتخاب است.";
+    toast(result.textContent);
+    return;
+  }
+  if(files.some(file=>file.size===0)){
+    result.textContent="فایل خالی قابل بارگذاری نیست.";
+    toast(result.textContent);
+    return;
+  }
+  if(files.some(file=>file.size>maxDocumentBytes)){
+    result.textContent="حجم هر فایل نباید از ۱۰ مگابایت بیشتر باشد.";
+    toast(result.textContent);
+    return;
+  }
+  if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes){
+    result.textContent="حجم مجموع فایل‌های بسته نباید از ۵۰ مگابایت بیشتر باشد.";
+    toast(result.textContent);
+    return;
+  }
+  if(submit)submit.disabled=true;
   try{
+    if(files.length>1){
+      await uploadContractDocumentBatch(form,files,company,contractId,result);
+      return;
+    }
+    const file=files[0];
+    const payload=new FormData();
+    payload.append("file",file,file.name);
     const row=await request(`/api/contracts/${contractId}/documents?company_id=${encodeURIComponent(company)}`,{method:"POST",body:payload});
     result.textContent=`پیوست «${row.original_filename}» با موفقیت رمزنگاری و به نسخه ${row.version_number} متصل شد.`;
     await loadContractDocuments();
@@ -3154,6 +3258,8 @@ $("#contract-document-form").addEventListener("submit",async e=>{
   }catch(err){
     result.textContent=err.message;
     toast(err.message);
+  }finally{
+    if(submit)submit.disabled=false;
   }
 });
 

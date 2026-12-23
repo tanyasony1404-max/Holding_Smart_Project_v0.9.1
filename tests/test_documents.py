@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
 from app.auth import create_user_membership
+from app import documents as documents_module
 from app.main import app
 
 
@@ -178,6 +179,377 @@ def test_exact_duplicate_document_preflight_is_tenant_scoped_and_read_only(
         assert other_evidence["match_count"] == 0
         assert other_evidence["matches"] == []
         assert other_evidence["automatic_merge"] is False
+
+
+def test_batch_document_upload_is_idempotent_and_reports_exact_duplicates(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    document_bytes = b"%PDF-1.7\nsame bytes in a batch\n"
+    batch_key = "candidate141-batch-key-001"
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-documents-company")
+        contract_id = contract["id"]
+        files = [
+            ("files", ("first-copy.pdf", document_bytes, "application/pdf")),
+            ("files", ("second-copy.pdf", document_bytes, "application/pdf")),
+        ]
+        first = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-documents-company",
+            headers={"Idempotency-Key": batch_key},
+            files=files,
+        )
+        assert first.status_code == 201, first.text
+        body = first.json()
+        assert body["total_files"] == 2
+        assert body["created"] == 2
+        assert body["replayed"] == 0
+        assert body["failed"] == 0
+        assert body["complete"] is True
+        assert body["atomic"] is False
+        first_ids = [item["document"]["id"] for item in body["results"]]
+        assert len(set(first_ids)) == 2
+        assert body["results"][0]["duplicate_check"]["match_count"] == 0
+        assert body["results"][1]["duplicate_check"]["match_count"] == 1
+        assert body["results"][1]["duplicate_check"]["matches"][0]["document_id"] == first_ids[0]
+        assert body["results"][1]["duplicate_check"]["automatic_merge"] is False
+
+        retry = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-documents-company",
+            headers={"Idempotency-Key": batch_key},
+            files=files,
+        )
+        assert retry.status_code == 200, retry.text
+        replay = retry.json()
+        assert replay["created"] == 0
+        assert replay["replayed"] == 2
+        assert replay["failed"] == 0
+        assert [item["document"]["id"] for item in replay["results"]] == first_ids
+        assert all(item["status"] == "replayed" for item in replay["results"])
+
+        listed = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id=batch-documents-company"
+        )
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()] == first_ids
+
+
+def test_batch_post_commit_duplicate_lookup_failure_does_not_hide_saved_document(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+
+    def unavailable_duplicate_lookup(**kwargs):
+        raise RuntimeError("transient database lookup failure")
+
+    monkeypatch.setattr(
+        documents_module, "_exact_duplicate_document_evidence", unavailable_duplicate_lookup
+    )
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-post-commit-company")
+        result = client.post(
+            f"/api/contracts/{contract['id']}/documents/batch?company_id=batch-post-commit-company",
+            headers={"Idempotency-Key": "candidate141-batch-key-004"},
+            files=[("files", ("saved.pdf", b"%PDF-1.7\\nsaved\\n", "application/pdf"))],
+        )
+        assert result.status_code == 201, result.text
+        body = result.json()
+        assert body["created"] == 1
+        assert body["failed"] == 0
+        assert body["results"][0]["status"] == "created"
+        assert body["results"][0]["duplicate_check"]["status"] == "not_checked"
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=batch-post-commit-company"
+        )
+        assert listed.status_code == 200
+        assert len(listed.json()) == 1
+        assert listed.json()[0]["id"] == body["results"][0]["document"]["id"]
+
+
+def test_batch_upload_recovers_after_unexpected_error_with_partial_commit(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    original_persist = documents_module._persist_contract_document
+    calls = {"count": 0}
+
+    def fail_second_write_once(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("simulated transient storage interruption")
+        return original_persist(**kwargs)
+
+    monkeypatch.setattr(
+        documents_module, "_persist_contract_document", fail_second_write_once
+    )
+
+    files = [
+        ("files", ("first.pdf", b"%PDF-1.7\\nfirst stable item\\n", "application/pdf")),
+        ("files", ("second.pdf", b"%PDF-1.7\\nsecond retry item\\n", "application/pdf")),
+    ]
+    batch_key = "candidate141-batch-key-006"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_contract(client, "batch-runtime-recovery-company")
+        contract_id = contract["id"]
+        path = (
+            f"/api/contracts/{contract_id}/documents/batch"
+            "?company_id=batch-runtime-recovery-company"
+        )
+        first_attempt = client.post(
+            path, headers={"Idempotency-Key": batch_key}, files=files
+        )
+        assert first_attempt.status_code == 500
+
+        after_partial = client.get(
+            f"/api/contracts/{contract_id}/documents"
+            "?company_id=batch-runtime-recovery-company"
+        )
+        assert after_partial.status_code == 200
+        assert len(after_partial.json()) == 1
+        committed_id = after_partial.json()[0]["id"]
+
+        retry = client.post(
+            path, headers={"Idempotency-Key": batch_key}, files=files
+        )
+        assert retry.status_code == 201, retry.text
+        body = retry.json()
+        assert body["created"] == 1
+        assert body["replayed"] == 1
+        assert body["failed"] == 0
+        assert body["results"][0]["status"] == "replayed"
+        assert body["results"][0]["document"]["id"] == committed_id
+        assert body["results"][1]["status"] == "created"
+
+        final_list = client.get(
+            f"/api/contracts/{contract_id}/documents"
+            "?company_id=batch-runtime-recovery-company"
+        )
+        assert final_list.status_code == 200
+        assert len(final_list.json()) == 2
+        assert committed_id in {item["id"] for item in final_list.json()}
+
+
+def test_batch_document_upload_validates_entire_payload_before_writing(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    batch_key = "candidate141-batch-key-002"
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-validation-company")
+        contract_id = contract["id"]
+        rejected = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-validation-company",
+            headers={"Idempotency-Key": batch_key},
+            files=[
+                ("files", ("valid.pdf", b"%PDF-1.7\nvalid\n", "application/pdf")),
+                ("files", ("unsupported.exe", b"MZ\x00\x01", "application/octet-stream")),
+            ],
+        )
+        assert rejected.status_code == 415, rejected.text
+        listed = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id=batch-validation-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_batch_document_upload_enforces_aggregate_byte_limit_before_writing(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    monkeypatch.setattr(documents_module, "MAX_BATCH_DOCUMENT_BYTES", 20)
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-byte-limit-company")
+        files = [
+            ("files", ("first.pdf", b"%PDF-1.7\\n1234567890\\n", "application/pdf")),
+            ("files", ("second.pdf", b"%PDF-1.7\\n1234567890\\n", "application/pdf")),
+        ]
+        rejected = client.post(
+            f"/api/contracts/{contract['id']}/documents/batch?company_id=batch-byte-limit-company",
+            headers={"Idempotency-Key": "candidate141-batch-key-005"},
+            files=files,
+        )
+        assert rejected.status_code == 413, rejected.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=batch-byte-limit-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_batch_document_upload_rejects_more_than_twenty_files(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-limit-company")
+        files = [
+            ("files", (f"document-{index}.pdf", b"%PDF-1.7\nx\n", "application/pdf"))
+            for index in range(21)
+        ]
+        rejected = client.post(
+            f"/api/contracts/{contract['id']}/documents/batch?company_id=batch-limit-company",
+            headers={"Idempotency-Key": "candidate141-batch-key-003"},
+            files=files,
+        )
+        assert rejected.status_code == 413, rejected.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=batch-limit-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_batch_document_upload_is_idempotent_and_reports_exact_duplicates(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    document_bytes = b"%PDF-1.7\\nsame bytes in a batch\\n"
+    batch_key = "candidate141-batch-key-001"
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-documents-company")
+        contract_id = contract["id"]
+        files = [
+            ("files", ("first-copy.pdf", document_bytes, "application/pdf")),
+            ("files", ("second-copy.pdf", document_bytes, "application/pdf")),
+        ]
+        preflight = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-documents-company&preflight_only=true",
+            headers={"Idempotency-Key": batch_key},
+            files=files,
+        )
+        assert preflight.status_code == 200, preflight.text
+        preflight_body = preflight.json()
+        assert preflight_body["preflight_only"] is True
+        assert preflight_body["stored"] == 0
+        assert preflight_body["atomic"] is True
+        assert preflight_body["automatic_merge"] is False
+        assert preflight_body["results"][0]["duplicate_check"]["match_count"] == 0
+        assert preflight_body["results"][1]["batch_duplicate_of"] == 0
+        assert preflight_body["results"][1]["duplicate_check"]["automatic_merge"] is False
+        empty_list = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id=batch-documents-company"
+        )
+        assert empty_list.status_code == 200
+        assert empty_list.json() == []
+
+        first = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-documents-company",
+            headers={"Idempotency-Key": batch_key},
+            files=files,
+        )
+        assert first.status_code == 201, first.text
+        body = first.json()
+        assert body["total_files"] == 2
+        assert body["created"] == 2
+        assert body["replayed"] == 0
+        assert body["failed"] == 0
+        assert body["complete"] is True
+        assert body["atomic"] is False
+        first_ids = [item["document"]["id"] for item in body["results"]]
+        assert len(set(first_ids)) == 2
+        assert body["results"][0]["duplicate_check"]["match_count"] == 0
+        assert body["results"][1]["duplicate_check"]["match_count"] == 1
+        assert body["results"][1]["duplicate_check"]["matches"][0]["document_id"] == first_ids[0]
+        assert body["results"][1]["duplicate_check"]["automatic_merge"] is False
+
+        existing_duplicate = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-documents-company&preflight_only=true",
+            headers={"Idempotency-Key": batch_key},
+            files=[("files", ("another-copy.pdf", document_bytes, "application/pdf"))],
+        )
+        assert existing_duplicate.status_code == 200, existing_duplicate.text
+        assert existing_duplicate.json()["results"][0]["duplicate_check"]["match_count"] == 2
+        assert existing_duplicate.json()["stored"] == 0
+
+        retry = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-documents-company",
+            headers={"Idempotency-Key": batch_key},
+            files=files,
+        )
+        assert retry.status_code == 200, retry.text
+        replay = retry.json()
+        assert replay["created"] == 0
+        assert replay["replayed"] == 2
+        assert replay["failed"] == 0
+        assert [item["document"]["id"] for item in replay["results"]] == first_ids
+        assert all(item["status"] == "replayed" for item in replay["results"])
+
+        altered_files = [
+            ("files", ("first-copy.pdf", document_bytes, "application/pdf")),
+            ("files", ("second-copy.pdf", b"%PDF-1.7\\ndifferent bytes\\n", "application/pdf")),
+        ]
+        partial_retry = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-documents-company",
+            headers={"Idempotency-Key": batch_key},
+            files=altered_files,
+        )
+        assert partial_retry.status_code == 207, partial_retry.text
+        partial = partial_retry.json()
+        assert partial["replayed"] == 1
+        assert partial["created"] == 0
+        assert partial["failed"] == 1
+        assert partial["results"][0]["status"] == "replayed"
+        assert partial["results"][1]["status"] == "failed"
+        assert partial["results"][1]["error"]["status_code"] == 409
+
+        listed = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id=batch-documents-company"
+        )
+        assert listed.status_code == 200
+        assert len(listed.json()) == 2
+        assert {item["id"] for item in listed.json()} == set(first_ids)
+
+
+def test_batch_document_upload_validates_entire_payload_before_writing(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    batch_key = "candidate141-batch-key-002"
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-validation-company")
+        contract_id = contract["id"]
+        rejected = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id=batch-validation-company",
+            headers={"Idempotency-Key": batch_key},
+            files=[
+                ("files", ("valid.pdf", b"%PDF-1.7\\nvalid\\n", "application/pdf")),
+                ("files", ("unsupported.exe", b"MZ\\x00\\x01", "application/octet-stream")),
+            ],
+        )
+        assert rejected.status_code == 415, rejected.text
+        listed = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id=batch-validation-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_batch_document_upload_rejects_more_than_twenty_files(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-limit-company")
+        files = [
+            ("files", (f"document-{index}.pdf", b"%PDF-1.7\\nx\\n", "application/pdf"))
+            for index in range(21)
+        ]
+        rejected = client.post(
+            f"/api/contracts/{contract['id']}/documents/batch?company_id=batch-limit-company",
+            headers={"Idempotency-Key": "candidate141-batch-key-003"},
+            files=files,
+        )
+        assert rejected.status_code == 413, rejected.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=batch-limit-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
 
 
 def test_document_upload_rejects_unsupported_type_and_oversize(monkeypatch, tmp_path):

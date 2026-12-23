@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PortableArchivePath = (Join-Path $PSScriptRoot "HoldingSmart_Candidate140_Windows_Portable_ReadyToExtract.zip"),
+    [string]$PortableArchivePath = (Join-Path $PSScriptRoot "HoldingSmart_Candidate141_Windows_Portable_ReadyToExtract.zip"),
     [string]$DestinationPath = (Join-Path $PSScriptRoot "Windows-Portable"),
     [switch]$ExtractOnly,
     [switch]$SkipFirstUser,
@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not [System.Environment]::Is64BitOperatingSystem) {
-    throw "Holding Smart Candidate140 Portable requires 64-bit Windows."
+    throw "Holding Smart Candidate141 Portable requires 64-bit Windows."
 }
 if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     throw "LOCALAPPDATA is not available for the current Windows user."

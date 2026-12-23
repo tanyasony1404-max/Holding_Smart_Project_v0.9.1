@@ -166,7 +166,11 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
         from playwright.sync_api import expect, sync_playwright
 
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            chromium_executable = os.getenv("HOLDING_SMART_CHROMIUM_EXECUTABLE")
+            launch_options = {"headless": True}
+            if chromium_executable:
+                launch_options["executable_path"] = chromium_executable
+            browser = playwright.chromium.launch(**launch_options)
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
             page.set_default_timeout(20_000)
 
@@ -905,6 +909,84 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 '#contract-documents-table [data-signature-filename="signed-amendment-e2e.png"]'
             )
             expect(child_signature_document).to_be_visible()
+
+            # Candidate141: the Persian document form preflights and submits a multi-file batch.
+            child_batch_files = [
+                {
+                    "name": "batch-attachment-one.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": b"%PDF-1.7\\nCandidate141 browser batch one\\n",
+                },
+                {
+                    "name": "batch-attachment-two.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": b"%PDF-1.7\\nCandidate141 browser batch one\\n",
+                },
+            ]
+            child_document_form.locator('[name="file"]').set_input_files(child_batch_files)
+            batch_duplicate_dialogs: list[str] = []
+
+            def accept_batch_duplicate(dialog) -> None:
+                batch_duplicate_dialogs.append(dialog.message)
+                dialog.accept()
+
+            page.once("dialog", accept_batch_duplicate)
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/documents/batch" in response.url
+                and "preflight_only=true" in response.url
+            ) as batch_preflight_info:
+                with page.expect_response(
+                    lambda response: response.request.method == "POST"
+                    and "/documents/batch" in response.url
+                    and "preflight_only=true" not in response.url
+                ) as batch_upload_info:
+                    child_document_form.locator("button.primary").click()
+            batch_preflight = batch_preflight_info.value
+            assert batch_preflight.status == 200, batch_preflight.text()
+            assert batch_preflight.json()["stored"] == 0
+            assert batch_preflight.json()["results"][1]["batch_duplicate_of"] == 0
+            batch_upload = batch_upload_info.value
+            assert batch_upload.status == 201, batch_upload.text()
+            assert batch_upload.json()["created"] == 2
+            assert batch_preflight.request.headers.get("idempotency-key")
+            assert batch_preflight.request.headers.get("idempotency-key") == batch_upload.request.headers.get("idempotency-key")
+            assert len(batch_duplicate_dialogs) == 1
+            assert "تکرار دقیق در همین بسته" in batch_duplicate_dialogs[0]
+            expect(page.locator("#contract-document-result")).to_contain_text("۲ فایل جدید ثبت شد")
+            expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-one.pdf")
+            expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-two.pdf")
+
+            rejected_batch_requests: list[str] = []
+
+            def record_rejected_batch_request(request) -> None:
+                if request.method == "POST" and "/documents/batch" in request.url:
+                    rejected_batch_requests.append(request.url)
+
+            page.on("request", record_rejected_batch_request)
+            too_many_browser_files = [
+                {
+                    "name": f"too-many-{index}.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": b"%PDF-1.7",
+                }
+                for index in range(21)
+            ]
+            child_document_form.locator('[name="file"]').set_input_files(
+                too_many_browser_files
+            )
+            child_document_form.locator("button.primary").click()
+            expect(page.locator("#contract-document-result")).to_contain_text(
+                "حداکثر ۲۰ فایل"
+            )
+            assert not rejected_batch_requests, (
+                "The UI must reject more than 20 files before issuing a batch API request"
+            )
+            page.remove_listener("request", record_rejected_batch_request)
+
+            child_signature_document = page.locator(
+                '#contract-documents-table [data-signature-filename="signed-amendment-e2e.png"]'
+            )
             child_signature_document.click()
 
             child_signature_form = page.locator("#contract-signature-form")
