@@ -6,7 +6,7 @@ Repository: tanyasony1404-max/Holding_Smart_Project_v0.9.1
 
 Candidate139 accepted test head: f30669f9f908c58350ae04a9904d2c59b08acf4a. Candidate140 exact tested base: 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711.
 
-Candidate139 PR #154, Candidate140 PR #155 and Candidate141 PR #156 are Draft/Open/Unmerged; main remains unchanged. Candidate142 is a separate stacked branch based on Candidate141's current documentation head.
+Candidate139 PR #154, Candidate140 PR #155 and Candidate141 PR #156 are Draft/Open/Unmerged; main remains unchanged. Candidate142 is a separate stacked branch based on Candidate141's current documentation head and is not yet merged.
 
 The current product source and requirements register describe a modular-monolith web application for holding-company contracts and commercial affairs. The current source includes contract templates/creation/version snapshots, approval and signature evidence, archive gates, amendments, obligations/assignments/requests, encrypted contract documents, suppliers, RFQs, quotations, purchase orders, receiving/quality checks, returns, inventory and reports.
 
@@ -37,6 +37,7 @@ Implemented in the current source:
 - Durable write intents, lease-fenced reconciliation and append-only retention review evidence.
 - Candidate140 adds a read-only exact SHA-256 duplicate preflight scoped to the current company, backed by migration 043 / a matching SQLite index. It never merges or deletes records and does not change upload idempotency responses.
 - Candidate141 adds bounded multi-file contract attachment upload (1–20 files, 10 MiB each, 50 MiB aggregate), read-only batch preflight, one durable write intent per file, per-file idempotency derived from a batch key and index, and separate created/replayed/failed results. HTTP 207 can mean some items are already committed; retries must use the same key, order and bytes. No automatic merge/delete occurs.
+- Candidate142 adds a safe in-memory ZIP preview and explicit-confirmation import for contract attachments only. Compressed ZIP ≤50 MiB, ≤100 entries, ≤20 document files, ≤10 MiB per file, ≤50 MiB total expanded and ratio ≤200:1. Encrypted archives, unsupported compression, path traversal, symlink/special files, duplicate paths and invalid file signatures are rejected. Preview creates no document/write-intent records; confirmation uses the existing AES-GCM and per-file idempotency/write-intent state machine. Per-file commits are non-atomic and must be retried with identical ZIP bytes and idempotency key.
 - Candidate142 adds a read-only in-memory ZIP preflight and explicit-confirmation import for contract attachments only. It enforces compressed-size, entry-count, per-file/aggregate uncompressed-size, compression-ratio, compression-method, path traversal, symlink/special-file, duplicate-path and signature/extension checks. On confirmation each file is committed with the existing encrypted store and its own write-intent/idempotency key. Preview performs no document writes; invalid entries block confirmation; partial commits are not atomic and require same-ZIP/same-key retry.
 
 Not implemented or not evidenced by the current source:
@@ -45,6 +46,7 @@ Not implemented or not evidenced by the current source:
 - Full-text search over file contents, FTS/GIN search index or semantic/vector search.
 - Perceptual/near-duplicate detection; Candidate140 only identifies byte-identical files by SHA-256.
 - General ZIP package ingestion and bulk migration wizard with source mapping/reconciliation outside contract attachments. Candidate142 only handles a bounded ZIP containing contract attachment files; it is not a data migration wizard and it does not implement source mapping/reconciliation.
+- Malware scanning/quarantine remains absent; magic-byte and extension validation is not malware detection.
 - Malware scanning/quarantine integration.
 - Automated document type classification, entity extraction, tags and human-reviewed OCR correction provenance.
 - General archive entities linking the same document to multiple authorized business objects outside contract attachments.
@@ -94,7 +96,7 @@ These are status proportions by requirement count, not a weighted project-comple
 
 The indexed source list contains 13 entries: 10 are marked full-text reviewed (76.9% of the indexed list); 1 stored conversation ZIP is not fully content-retrieved and 2 standalone master prompt/command files were not found in the prior search. Therefore a complete audit of every historical conversation/reference prompt is not claimed.
 
-The UAT registry contains 14 scenarios: 5 CI_VERIFIED_LIMITED, 5 PARTIAL, 1 TARGET_ONLY, 2 NOT_IMPLEMENTED (OCR/ML and insurance bounded context), and 1 OWNER_DECISION_REQUIRED (production release gate). Candidate141 batch upload passed exact-head CI #1528 on code/test head 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72; Candidate142 ZIP preview/import is newly implemented and its exact-head CI is pending. Candidate142 must pass SQLite, PostgreSQL 16, authenticated Chromium cancel/confirm E2E, and Windows Portable/installer smoke before its test status is upgraded. Manual UAT and independent review remain pending.
+The UAT registry contains 14 scenarios: 5 CI_VERIFIED_LIMITED, 5 PARTIAL, 1 TARGET_ONLY, 2 NOT_IMPLEMENTED (OCR/ML and insurance bounded context), and 1 OWNER_DECISION_REQUIRED (production release gate). Candidate141 batch upload passed exact-head CI #1528 on code/test head 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72. Candidate142 ZIP preview/import is under development and its exact-head CI is pending; the test plan includes SQLite, PostgreSQL 16, authenticated Chromium cancel/confirm E2E, and Windows Portable/installer smoke. Manual UAT and independent review remain pending.
 
 ## 7. Priority continuation plan
 
