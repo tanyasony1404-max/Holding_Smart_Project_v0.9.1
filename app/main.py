@@ -27,6 +27,7 @@ from .contract_signatures import (
     router as contract_signatures_router,
     initialize_contract_signatures,
     require_contract_signature_approval,
+    require_contract_approval_stages,
 )
 
 
@@ -542,6 +543,9 @@ def change_contract_status(
             except DomainError as exc:
                 raise HTTPException(409, str(exc)) from exc
             # The database trigger repeats this guard so direct SQL cannot bypass it.
+            require_contract_approval_stages(
+                db, company_id, contract_id, contract.current_version
+            )
             require_contract_signature_approval(
                 db, company_id, contract_id, contract.current_version
             )
