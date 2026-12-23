@@ -1029,7 +1029,8 @@
         "tests/test_document_retention.py",
         "tests/test_postgres_integration.py",
         "tests/test_browser_e2e.py",
-        "tests/test_commercial_ui_async_forms.py"
+        "tests/test_commercial_ui_async_forms.py",
+        "tests/test_dashboard.py"
       ]
     },
     {
