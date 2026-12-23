@@ -23,6 +23,7 @@ from .contract_obligations import router as contract_obligations_router, initial
 from .contract_assignments import router as contract_assignments_router, initialize_contract_assignments
 from .contract_amendments import router as contract_amendments_router, initialize_contract_amendments
 from .reports import router as reports_router
+from .imports import router as imports_router, initialize_imports
 from .contract_signatures import (
     router as contract_signatures_router,
     initialize_contract_signatures,
@@ -38,6 +39,7 @@ async def lifespan(_: FastAPI):
     initialize_commercial()
     initialize_auth()
     initialize_audit()
+    initialize_imports()
     initialize_documents()
     initialize_document_retention()
     initialize_contract_requests()
@@ -130,6 +132,7 @@ async def add_security_headers(request, call_next):
 
 app.include_router(workflow_router)
 app.include_router(commercial_router)
+app.include_router(imports_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(documents_router)
