@@ -1,0 +1,1558 @@
+{
+  "schema_version": "1.0",
+  "registry_id": "HS-REQ-TRACE-001",
+  "project": "Holding_Smart_Project_v0.9.1",
+  "generated_on": "2026-12-23",
+  "governance": {
+    "rule": "Trace every reviewed requirement to source document, module, code, tests, exact CI evidence and open owner decision. Implementation, testing, independent verification, legal approval and certification are separate states.",
+    "no_restart": true,
+    "separate_projects_preserved": true,
+    "history_audit_complete": false,
+    "overall_progress_percentage": null,
+    "go_live": "NO-GO",
+    "statuses": [
+      "CI_VERIFIED_LIMITED",
+      "PARTIAL",
+      "IMPLEMENTED_UNVERIFIED",
+      "DESIGN_PRESENT",
+      "GOVERNANCE",
+      "OWNER_DECISION_REQUIRED",
+      "MANUAL_UAT_REQUIRED",
+      "TARGET_ONLY",
+      "NOT_IMPLEMENTED",
+      "NOT_ASSESSED",
+      "UNKNOWN_SOURCE_NOT_RETRIEVED",
+      "OUT_OF_SCOPE"
+    ]
+  },
+  "source_documents": [
+    {
+      "id": "FRAMEWORK-26",
+      "title": "چارچوب مهندسی محصول و توسعه نرم‌افزار، ۲۶ بخش",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/05_Final_Handover/FRAMEWORK_ORIGINAL_26_SECTIONS_20261030.txt",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "متن اصلی و عنوان‌های بخش صفر تا ۲۶ مرور شده است."
+    },
+    {
+      "id": "MR-REGISTER",
+      "title": "MASTER_REQUIREMENTS_REGISTER",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/01_Development/MASTER_REQUIREMENTS_REGISTER.md",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "۱۵ الزام پایه و تصمیم‌های باز."
+    },
+    {
+      "id": "UAT-116",
+      "title": "Candidate 116 — Persian UAT and Reference Prompt Traceability",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/05_Final_Handover/Candidate 116 — Persian UAT and Reference Prompt Traceability — 2026-12-17.paper",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "سناریوها و شناسه‌های CON/COM/SEC/UX/PERF/AI/ENG/RELEASE."
+    },
+    {
+      "id": "R218",
+      "title": "Project-Specific ISO Standards Applicability & Implementation Register",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/06_Standards_Compliance/R218 — Project-Specific ISO Standards Applicability & Implementation Register v1.0 — Holding Smart — 2026-11-14.paper",
+      "review_status": "REVIEWED_FULL_TEXT_REV23",
+      "notes": "دامنه و شمول استانداردها و خانواده کنترل."
+    },
+    {
+      "id": "R220",
+      "title": "ISO Standards Crosswalk, Evidence Gap Register & Implementation Priorities",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/06_Standards_Compliance/R219 — ISO Standards Crosswalk, Evidence Gap Register & Implementation Priorities v1.0 — Holding Smart — 2026-11-14.paper",
+      "review_status": "REVIEWED_FULL_TEXT_REV8",
+      "notes": "۲۱ خانواده کنترل، وضعیت شواهد و تصمیمات مالک."
+    },
+    {
+      "id": "R219-IR",
+      "title": "Iran Candidate Jurisdiction Regulatory Applicability & Contracts/Commercial Control Mapping",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/06_Standards_Compliance/R219 — Iran Candidate Jurisdiction Regulatory Applicability & Contracts_Commercial Control Mapping v1.0 — Holding Smart — 2026-11-14.paper",
+      "review_status": "REVIEWED_FULL_TEXT_REV2",
+      "notes": "شمول حقوقی اولیه مشروط؛ نظر حقوقی قطعی نیست."
+    },
+    {
+      "id": "ARCH-2026-12-16",
+      "title": "Project Discovery, Architecture & Assurance Baseline",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/06_Standards_Compliance/Project Discovery, Architecture & Assurance Baseline — 2026-12-16.paper",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "معماری modular monolith، مرحله واقعی و گیت‌های تضمین."
+    },
+    {
+      "id": "EXEC-DIR",
+      "title": "Non-Repetition, Source-First Engineering and Delivery",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/01_Development/EXECUTION_DIRECTIVE — Non-Repetition, Source-First Engineering and Delivery — 2026-12-06.paper",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "عدم تکرار، Source-first، گزارش delta و کنترل ادغام."
+    },
+    {
+      "id": "HISTORY-ZIP",
+      "title": "Archive of stored conversation/development history",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/02_Conversation_History/تاریخچه_توسعه_سامانه_هوشمند_هلدینگ_v0.9.1.zip",
+      "review_status": "STORED_CONTENT_NOT_RETRIEVED",
+      "notes": "فایل ZIP موجود و سابقه صحت/تعداد اعضا ثبت شده، اما متن کامل آن در این مسیر بازیابی نشده است."
+    },
+    {
+      "id": "MASTER-PROMPT-2.0",
+      "title": "Standalone MASTER PROMPT 2.0",
+      "location": "Dropbox/Library search",
+      "review_status": "NOT_FOUND_IN_SEARCH",
+      "notes": "سند مستقل قابل تأیید پیدا نشده؛ ادعای مرور متن مستقل وجود ندارد."
+    },
+    {
+      "id": "MASTER-COMMAND",
+      "title": "Standalone MASTER COMMAND | Intelligent Software Engineering, Analysis & Continuous Delivery",
+      "location": "Dropbox/Library search",
+      "review_status": "NOT_FOUND_IN_SEARCH",
+      "notes": "سند مستقل قابل تأیید پیدا نشده؛ ادعای مرور متن مستقل وجود ندارد."
+    }
+  ],
+  "framework_sections": [
+    {
+      "id": "F26-00",
+      "title": "شناسنامه و محدوده اولیه محصول",
+      "status": "PARTIAL",
+      "summary": "سامانه قرارداد و امور بازرگانی هلدینگ وجود دارد؛ دامنه حقوقی و تأیید رسمی مالک هنوز باز است.",
+      "source_paths": [
+        "app/main.py",
+        "app/workflow.py",
+        "app/commercial.py"
+      ],
+      "test_paths": [
+        "tests/test_contracts.py",
+        "tests/test_commercial.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-001",
+        "MR-002",
+        "MR-003",
+        "MR-004"
+      ],
+      "open_reference_ids": []
+    },
+    {
+      "id": "F26-01",
+      "title": "مأموریت، نقش‌ها و مسئولیت‌ها",
+      "status": "PARTIAL",
+      "summary": "نقش‌های فعلی user/specialist/manager/senior_manager در کد کنترل می‌شوند؛ ماتریس اختیار سازمانی/تفویض نیازمند تأیید مالک است.",
+      "source_paths": [
+        "app/auth.py",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_auth.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-006",
+        "MR-014"
+      ],
+      "open_reference_ids": []
+    },
+    {
+      "id": "F26-02",
+      "title": "شناخت مسئله و کشف نیازمندی",
+      "status": "DESIGN_PRESENT",
+      "summary": "خط مبنای معماری و نیازمندی‌ها مستندند؛ آرشیو کامل گفتگوها از نظر محتوا کامل بررسی نشده است.",
+      "source_paths": [
+        "docs/PROJECT_DISCOVERY_ARCHITECTURE_SECURITY_BASELINE_2026-12-16.md"
+      ],
+      "test_paths": [
+        "tests/test_dashboard_view_structure.py"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "linked_requirement_ids": [
+        "MR-001",
+        "MR-005"
+      ],
+      "open_reference_ids": [
+        "HISTORY-ZIP",
+        "MASTER-PROMPT-2.0",
+        "MASTER-COMMAND"
+      ]
+    },
+    {
+      "id": "F26-03",
+      "title": "تشخیص نوع محصول و معماری",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "Modular monolith وب با FastAPI، PostgreSQL هدف و SQLite محلی؛ تأیید معماری production باز است.",
+      "source_paths": [
+        "app/main.py",
+        "app/database.py",
+        "docs/PROJECT_DISCOVERY_ARCHITECTURE_SECURITY_BASELINE_2026-12-16.md"
+      ],
+      "test_paths": [
+        "tests/test_database.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-001",
+        "MR-003",
+        "MR-004"
+      ],
+      "open_reference_ids": [
+        "ARCH-2026-12-16"
+      ]
+    },
+    {
+      "id": "F26-04",
+      "title": "تحلیل تخصصی و مراجع رسمی",
+      "status": "PARTIAL",
+      "summary": "رجیستر نسخه‌دار استانداردها و کنترل‌ها وجود دارد؛ ارزیابی بندبه‌بند، شمول حقوقی و گواهی باز است.",
+      "source_paths": [
+        "standards/standards_control_register.json",
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_standards_register.py"
+      ],
+      "source_ids": [
+        "R218",
+        "R220",
+        "R219-IR"
+      ],
+      "open_reference_ids": [
+        "MR-014"
+      ]
+    },
+    {
+      "id": "F26-05",
+      "title": "نیازمندی‌های قابل‌آزمون",
+      "status": "PARTIAL",
+      "summary": "این دفتر نیازمندی‌های بازیابی‌شده را به ماژول/کد/آزمون وصل می‌کند؛ متن مستقل پرامپ‌های پیدا نشده و کل تاریخچه هنوز ردیابی کامل نشده است.",
+      "source_paths": [
+        "docs/requirement_prompt_traceability.json",
+        "docs/REQUIREMENT_PROMPT_TRACEABILITY_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_requirement_traceability.py"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "linked_requirement_ids": [
+        "MR-001",
+        "MR-015"
+      ],
+      "open_reference_ids": [
+        "HISTORY-ZIP",
+        "MASTER-PROMPT-2.0",
+        "MASTER-COMMAND"
+      ]
+    },
+    {
+      "id": "F26-06",
+      "title": "ساختار سازمانی و جداسازی چندشرکتی",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "Membership، مجوز سرورمحور و PostgreSQL tenant RLS در CI بررسی می‌شوند؛ ظرفیت نماینده ۲۰+ شرکت/۵۰۰+ کاربر بارسنجی نشده است.",
+      "source_paths": [
+        "app/auth.py",
+        "app/commercial.py",
+        "migrations/versions/002_tenant_row_level_security.sql"
+      ],
+      "test_paths": [
+        "tests/test_auth.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-003",
+        "MR-014"
+      ],
+      "open_reference_ids": []
+    },
+    {
+      "id": "F26-07",
+      "title": "شخصی‌سازی و سیاست‌های قالب",
+      "status": "PARTIAL",
+      "summary": "قالب company/personal موجود است؛ inheritance سطح holding/unit و SHARED_GROUP بدون مدل عضویت مصوب فعال نیست.",
+      "source_paths": [
+        "app/workflow.py",
+        "docs/TEMPLATE_CONTRACT_CREATION_IDEMPOTENCY.md"
+      ],
+      "test_paths": [
+        "tests/test_workflow.py",
+        "tests/test_template_contract_creation_idempotency.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-008",
+        "MR-009"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-01"
+      ]
+    },
+    {
+      "id": "F26-08",
+      "title": "مرزبندی ماژول‌ها و قراردادها",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "ماژول‌های قرارداد، بازرگانی، سند، الحاقیه، تعهد و درخواست جدا هستند؛ موجودی کامل interfaceهای بیرونی هنوز ناقص است.",
+      "source_paths": [
+        "app/workflow.py",
+        "app/commercial.py",
+        "app/contract_amendments.py",
+        "app/contract_obligations.py",
+        "app/contract_requests.py"
+      ],
+      "test_paths": [
+        "tests/test_contracts.py",
+        "tests/test_commercial.py",
+        "tests/test_contract_amendments.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-001",
+        "MR-011",
+        "MR-015"
+      ],
+      "open_reference_ids": []
+    },
+    {
+      "id": "F26-09",
+      "title": "فناوری و وابستگی‌ها",
+      "status": "PARTIAL",
+      "summary": "Python/FastAPI، SQLite/PostgreSQL و Windows Portable در حال استفاده‌اند؛ lock سخت‌گیرانه، offline wheelhouse کامل و سیاست نسخه production بازند.",
+      "source_paths": [
+        "pyproject.toml",
+        ".github/workflows/ci.yml",
+        "scripts/release_manifest.py"
+      ],
+      "test_paths": [
+        "tests/test_release_manifest.py",
+        "tests/test_windows_portable_entry.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08"
+      ]
+    },
+    {
+      "id": "F26-10",
+      "title": "مدل داده، تراکنش و نگهداری",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "Migrationهای نسخه‌دار و PG16 CI وجود دارند؛ retention/legal-hold و فراداده تاریخی برای نسخه‌های قدیمی نیازمند سیاست مالک است.",
+      "source_paths": [
+        "migrations/runner.py",
+        "migrations/versions/040_contract_version_metadata_snapshot.sql",
+        "app/database.py"
+      ],
+      "test_paths": [
+        "tests/test_postgres_contract_metadata_snapshots.py",
+        "tests/test_database.py",
+        "tests/test_document_retention.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-010",
+        "MR-014"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-04"
+      ]
+    },
+    {
+      "id": "F26-11",
+      "title": "فارسی، RTL، تاریخ و داده متنی",
+      "status": "PARTIAL",
+      "summary": "Dashboard فارسی/RTL و بررسی نحوی JS وجود دارد؛ فونت/تقویم/مرتب‌سازی/bidi و دسترس‌پذیری به UAT انسانی نیاز دارند.",
+      "source_paths": [
+        "app/static/app.js",
+        "app/static/index.html",
+        "app/static/styles.css"
+      ],
+      "test_paths": [
+        "tests/test_dashboard.py",
+        "tests/test_dashboard_view_structure.py",
+        "tests/test_accessibility_tokens.py"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "open_reference_ids": [
+        "UAT-UX-001"
+      ]
+    },
+    {
+      "id": "F26-12",
+      "title": "گزارش‌ها و خروجی‌ها",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "گزارش عملیاتی و CSV/PDF تست دارند؛ کاتالوگ گزارش مصوب و تطبیق مالی UAT باز است.",
+      "source_paths": [
+        "app/reports.py",
+        "app/pdf_generation.py"
+      ],
+      "test_paths": [
+        "tests/test_reports.py",
+        "tests/test_pdf_generation.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-012"
+      ],
+      "linked_uat_ids": [
+        "UAT-COM-008"
+      ],
+      "open_reference_ids": []
+    },
+    {
+      "id": "F26-13",
+      "title": "یکپارچه‌سازی با سامانه‌های بیرونی",
+      "status": "OWNER_DECISION_REQUIRED",
+      "summary": "مسیر رسمی Procurement/ERP/IdP/امضای معتبر انتخاب نشده؛ هر اتصال نیازمند مالک، ارائه‌دهنده و policy است.",
+      "source_paths": [
+        "app/commercial.py",
+        "app/contract_signatures.py"
+      ],
+      "test_paths": [
+        "tests/test_commercial.py",
+        "tests/test_contract_signatures.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08",
+        "R220-DEC-02"
+      ]
+    },
+    {
+      "id": "F26-14",
+      "title": "استقرار محلی/ایران/قطع اینترنت",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "Windows portable روی loopback و پورت آزاد خودکار تست شده؛ نصب آفلاین کامل و production hybrid هنوز تأیید نشده.",
+      "source_paths": [
+        "scripts/windows/Start-HoldingSmart.ps1",
+        "scripts/run_windows.ps1",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_windows_portable_entry.py"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "linked_requirement_ids": [
+        "MR-004"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08"
+      ]
+    },
+    {
+      "id": "F26-15",
+      "title": "امنیت و حریم خصوصی",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "RBAC، tenant RLS، سند رمزگذاری‌شده، audit append-only و idempotency در مسیرهای منتخب CI دارند؛ SSO/MFA، pentest و privacy sign-off باز است.",
+      "source_paths": [
+        "app/auth.py",
+        "app/audit.py",
+        "app/documents.py",
+        "app/idempotency.py",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_auth.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_documents.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-014"
+      ],
+      "linked_uat_ids": [
+        "UAT-SEC-001",
+        "UAT-SEC-003"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-02",
+        "R220-DEC-03",
+        "R220-DEC-04"
+      ]
+    },
+    {
+      "id": "F26-16",
+      "title": "عملکرد و ظرفیت",
+      "status": "TARGET_ONLY",
+      "summary": "۲۰+ شرکت و ۵۰۰+ کاربر هدف ثبت‌شده است؛ load/soak نماینده و P95/P99 مصوب در دست نیست.",
+      "source_paths": [
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_postgres_integration.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-003"
+      ],
+      "linked_uat_ids": [
+        "UAT-PERF-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-09"
+      ]
+    },
+    {
+      "id": "F26-17",
+      "title": "رابط کاربری و دسترس‌پذیری",
+      "status": "PARTIAL",
+      "summary": "Dashboard و browser E2E موجود است؛ ارزیابی انسانی کامل WCAG 2.2 AA انجام نشده است.",
+      "source_paths": [
+        "app/static/index.html",
+        "app/static/app.js",
+        "app/static/styles.css",
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_accessibility_tokens.py",
+        "tests/test_browser_e2e.py",
+        "tests/test_dashboard_view_structure.py"
+      ],
+      "source_ids": [],
+      "linked_uat_ids": [
+        "UAT-UX-001",
+        "UAT-UX-002"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-05"
+      ]
+    },
+    {
+      "id": "F26-18",
+      "title": "هوشمندی و خودکارسازی",
+      "status": "NOT_IMPLEMENTED",
+      "summary": "قواعد گردش‌کار و validation وجود دارد؛ LLM/OCR/ML تصمیم‌یار production اثبات نشده و نباید فرض شود.",
+      "source_paths": [
+        "app/workflow.py",
+        "app/commercial.py",
+        "docs/PROJECT_DISCOVERY_ARCHITECTURE_SECURITY_BASELINE_2026-12-16.md"
+      ],
+      "test_paths": [
+        "tests/test_workflow.py"
+      ],
+      "source_ids": [],
+      "linked_uat_ids": [
+        "UAT-AI-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-07"
+      ]
+    },
+    {
+      "id": "F26-19",
+      "title": "استانداردهای کدنویسی و SDLC",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "CI، manifest و validatorهای source/requirements وجود دارند؛ بررسی مستقل زنجیره تأمین و امنیت باز است.",
+      "source_paths": [
+        ".github/workflows/ci.yml",
+        "scripts/release_manifest.py",
+        "scripts/validate_standards_register.py"
+      ],
+      "test_paths": [
+        "tests/test_release_manifest.py",
+        "tests/test_standards_register.py",
+        "tests/test_requirement_traceability.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-10"
+      ]
+    },
+    {
+      "id": "F26-20",
+      "title": "پیاده‌سازی واقعی نرم‌افزار",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "ماژول‌های عملیاتی و نسخه قابل اجرای Windows Portable وجود دارند؛ تکمیل تمام قابلیت‌ها یا UAT محصول ادعا نمی‌شود.",
+      "source_paths": [
+        "app/main.py",
+        "app/workflow.py",
+        "app/commercial.py"
+      ],
+      "test_paths": [
+        "tests/test_contracts.py",
+        "tests/test_commercial.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "open_reference_ids": []
+    },
+    {
+      "id": "F26-21",
+      "title": "راهبرد آزمون و معیار پذیرش",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "CI دقیق شامل Linux، PostgreSQL16، Chromium و Windows است؛ UAT دستی و security assessment مستقل باقی است.",
+      "source_paths": [
+        ".github/workflows/ci.yml",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_contracts.py",
+        "tests/test_commercial.py",
+        "tests/test_postgres_contract_metadata_snapshots.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-10"
+      ]
+    },
+    {
+      "id": "F26-22",
+      "title": "نصب، استقرار و عملیات",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "launcher، provision و Portable مستقل در CI تست شده‌اند؛ TLS/backup/DR/monitoring/runbook استقرار تولید باز است.",
+      "source_paths": [
+        "scripts/windows/Start-HoldingSmart.ps1",
+        "scripts/windows/Provision-First-User.ps1",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_windows_portable_entry.py",
+        "tests/test_db_maintenance.py"
+      ],
+      "source_ids": [],
+      "linked_uat_ids": [
+        "UAT-RELEASE-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08",
+        "R220-DEC-09"
+      ]
+    },
+    {
+      "id": "F26-23",
+      "title": "حافظه پایدار و سوابق پروژه",
+      "status": "PARTIAL",
+      "summary": "Dropbox checkpoint/master و GitHub versioning وجود دارد؛ محتوای کامل ZIP تاریخچه در این ادامه مرور نشده است.",
+      "source_paths": [
+        "docs/REQUIREMENT_PROMPT_TRACEABILITY_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_requirement_traceability.py"
+      ],
+      "source_ids": [
+        "EXEC-DIR",
+        "HISTORY-ZIP"
+      ],
+      "open_reference_ids": [
+        "MASTER-PROMPT-2.0",
+        "MASTER-COMMAND"
+      ]
+    },
+    {
+      "id": "F26-24",
+      "title": "کنترل کیفیت مستقل",
+      "status": "NOT_ASSESSED",
+      "summary": "CI معادل ارزیابی مستقل نیست؛ کدریویو مستقل، pentest و ممیزی رسمی هنوز مستند نیست.",
+      "source_paths": [
+        "docs/SECURITY_AND_RELEASE_GATES.md",
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_postgres_integration.py"
+      ],
+      "source_ids": [],
+      "linked_uat_ids": [
+        "UAT-RELEASE-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-10"
+      ]
+    },
+    {
+      "id": "F26-25",
+      "title": "معیار تکمیل و تحویل",
+      "status": "PARTIAL",
+      "summary": "Source/Portable/Manifest در CI تولید می‌شوند؛ انتشار production، امضای UAT سازمانی و امنیت مستقل باز است.",
+      "source_paths": [
+        "docs/CANDIDATE_131_CONTRACT_VERSION_METADATA_SNAPSHOTS.md",
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_release_manifest.py",
+        "tests/test_windows_portable_entry.py"
+      ],
+      "source_ids": [],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-05",
+        "R220-DEC-09"
+      ]
+    },
+    {
+      "id": "F26-26",
+      "title": "فرمان نهایی و استمرار اجرا",
+      "status": "GOVERNANCE",
+      "summary": "Source-first و non-repetition اعمال می‌شود؛ تکمیل هر فاز مشروط به شواهد و آزمون است.",
+      "source_paths": [
+        "docs/requirement_prompt_traceability.json",
+        "docs/REQUIREMENT_PROMPT_TRACEABILITY_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_requirement_traceability.py"
+      ],
+      "source_ids": [
+        "EXEC-DIR"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "open_reference_ids": [
+        "MASTER-PROMPT-2.0",
+        "MASTER-COMMAND"
+      ]
+    }
+  ],
+  "master_requirements": [
+    {
+      "id": "MR-001",
+      "title": "سامانه یکپارچه قراردادها و امور بازرگانی هلدینگ",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "ماژول‌های قرارداد/بازرگانی و آزمون دارند؛ پذیرش کامل همه فرایندها باز است.",
+      "source_paths": [
+        "app/main.py",
+        "app/workflow.py",
+        "app/commercial.py"
+      ],
+      "test_paths": [
+        "tests/test_contracts.py",
+        "tests/test_commercial.py"
+      ],
+      "framework_ids": [
+        "F26-03",
+        "F26-08"
+      ]
+    },
+    {
+      "id": "MR-002",
+      "title": "اولویت نسخه نخست قراردادها و امور بازرگانی",
+      "status": "GOVERNANCE",
+      "summary": "اولویت دامنه ثبت شده؛ زمان‌بندی/تصویب release تصمیم مالک است.",
+      "source_paths": [
+        "docs/REQUIREMENT_PROMPT_TRACEABILITY_2026-12-23.md"
+      ],
+      "test_paths": [],
+      "framework_ids": [
+        "F26-00",
+        "F26-26"
+      ]
+    },
+    {
+      "id": "MR-003",
+      "title": "هدف مقیاس بیش از ۲۰ شرکت و بیش از ۵۰۰ کاربر",
+      "status": "TARGET_ONLY",
+      "summary": "Multi-company model و PG CI وجود دارد؛ load/soak نماینده نداریم.",
+      "source_paths": [
+        "app/auth.py",
+        "migrations/versions/002_tenant_row_level_security.sql"
+      ],
+      "test_paths": [
+        "tests/test_postgres_integration.py"
+      ],
+      "framework_ids": [
+        "F26-06",
+        "F26-16"
+      ]
+    },
+    {
+      "id": "MR-004",
+      "title": "زیرساخت ترکیبی و ابر کنترل‌شده سازمانی",
+      "status": "OWNER_DECISION_REQUIRED",
+      "summary": "معماری هدف مستند است؛ ارائه‌دهنده/region/shared responsibility و استقرار سرور نیازمند تصمیم است.",
+      "source_paths": [
+        "docs/PROJECT_DISCOVERY_ARCHITECTURE_SECURITY_BASELINE_2026-12-16.md"
+      ],
+      "test_paths": [
+        "tests/test_windows_portable_entry.py"
+      ],
+      "framework_ids": [
+        "F26-14",
+        "F26-22"
+      ]
+    },
+    {
+      "id": "MR-005",
+      "title": "جایگزینی/یکپارچه‌سازی فایل و Excel",
+      "status": "PARTIAL",
+      "summary": "CSV/report موجود است؛ import mapping و reconciliation کامل اثبات نشده.",
+      "source_paths": [
+        "app/reports.py",
+        "app/commercial.py"
+      ],
+      "test_paths": [
+        "tests/test_reports.py",
+        "tests/test_commercial.py"
+      ],
+      "framework_ids": [
+        "F26-12"
+      ]
+    },
+    {
+      "id": "MR-006",
+      "title": "تیم داخلی به‌همراه پیمانکار",
+      "status": "GOVERNANCE",
+      "summary": "چرخه حیات و کنترل پیمانکار طراحی شده؛ مسئولیت/اختیار واقعی باید سازمانی تأیید شود.",
+      "source_paths": [
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_release_manifest.py"
+      ],
+      "framework_ids": [
+        "F26-01",
+        "F26-19"
+      ]
+    },
+    {
+      "id": "MR-007",
+      "title": "ماژول‌های هدفمند، ساده و حرفه‌ای",
+      "status": "PARTIAL",
+      "summary": "Modular monolith و ماژول‌های محدود پیاده‌اند؛ UX و task efficiency نیاز به UAT دارد.",
+      "source_paths": [
+        "app/workflow.py",
+        "app/commercial.py"
+      ],
+      "test_paths": [
+        "tests/test_dashboard_view_structure.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "framework_ids": [
+        "F26-07",
+        "F26-08",
+        "F26-17"
+      ]
+    },
+    {
+      "id": "MR-008",
+      "title": "قالب رسمی/شخصی، طبقه‌بندی و پیش‌فرض‌ها",
+      "status": "PARTIAL",
+      "summary": "company/personal موجود است؛ inheritance و مرجع انتشار رسمی به سیاست نیاز دارد.",
+      "source_paths": [
+        "app/workflow.py",
+        "docs/TEMPLATE_CONTRACT_CREATION_IDEMPOTENCY.md"
+      ],
+      "test_paths": [
+        "tests/test_workflow.py",
+        "tests/test_template_contract_creation_idempotency.py"
+      ],
+      "framework_ids": [
+        "F26-07"
+      ]
+    },
+    {
+      "id": "MR-009",
+      "title": "ایجاد قرارداد از قالب منتشرشده و ثبت",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "ساخت از قالب منتشرشده، template version و metadata snapshot در تست/CI پوشش دارند؛ placeholderهای required باید با policy مصوب تکمیل شوند.",
+      "source_paths": [
+        "app/workflow.py",
+        "app/schemas.py",
+        "app/document_generation.py"
+      ],
+      "test_paths": [
+        "tests/test_template_contract_creation_idempotency.py",
+        "tests/test_contract_metadata_snapshots.py",
+        "tests/test_document_generation.py"
+      ],
+      "framework_ids": [
+        "F26-07",
+        "F26-10"
+      ]
+    },
+    {
+      "id": "MR-010",
+      "title": "بایگانی پس از تکمیل تأیید و شواهد",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "archive readiness به approval/version/signature review متصل است؛ retention و legal-hold policy تأیید نشده.",
+      "source_paths": [
+        "app/contract_signatures.py",
+        "docs/CONTRACT_ARCHIVE_READINESS.md",
+        "docs/CONTRACT_APPROVAL_HISTORY.md"
+      ],
+      "test_paths": [
+        "tests/test_contract_signatures.py",
+        "tests/test_contracts.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "framework_ids": [
+        "F26-10",
+        "F26-15"
+      ]
+    },
+    {
+      "id": "MR-011",
+      "title": "حوزه مستقل کامل برای امور قراردادها",
+      "status": "PARTIAL",
+      "summary": "ماژول قرارداد، الحاقیه، تعهد، درخواست، امضا و گزارش وجود دارد؛ UAT سرتاسری محصول کامل نیست.",
+      "source_paths": [
+        "app/main.py",
+        "app/contract_amendments.py",
+        "app/contract_obligations.py",
+        "app/contract_requests.py",
+        "app/contract_signatures.py"
+      ],
+      "test_paths": [
+        "tests/test_contract_amendments.py",
+        "tests/test_contracts.py",
+        "tests/test_contract_signatures.py"
+      ],
+      "framework_ids": [
+        "F26-08"
+      ]
+    },
+    {
+      "id": "MR-012",
+      "title": "گزارش، ممیزی، کیفیت و هوشمندی هدفمند",
+      "status": "PARTIAL",
+      "summary": "Audit و گزارش وجود دارد؛ AI تصمیم‌یار production پیاده نشده و KPI مالک‌دار هنوز کامل نیست.",
+      "source_paths": [
+        "app/audit.py",
+        "app/reports.py",
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_audit.py",
+        "tests/test_reports.py"
+      ],
+      "framework_ids": [
+        "F26-12",
+        "F26-18"
+      ]
+    },
+    {
+      "id": "MR-013",
+      "title": "جلوگیری از تکرار فرایند و درخواست",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "Idempotency برای عملیات منتخب قرارداد/بازرگانی تست شده؛ همه write endpointها الزاماً پوشش ندارند.",
+      "source_paths": [
+        "app/idempotency.py",
+        "docs/COMMERCIAL_STATE_IDEMPOTENCY.md",
+        "docs/CONTRACT_VERSION_PINNED_WORKFLOW_IDEMPOTENCY.md"
+      ],
+      "test_paths": [
+        "tests/test_contracts.py",
+        "tests/test_commercial.py",
+        "tests/test_postgres_contract_version_idempotency.py"
+      ],
+      "framework_ids": [
+        "F26-19",
+        "F26-21"
+      ]
+    },
+    {
+      "id": "MR-014",
+      "title": "گردش‌کار مشترک با تفکیک شرکت و منبع",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "server authorization و tenant RLS در مسیرهای منتخب CI دارد؛ امنیت مستقل باز است.",
+      "source_paths": [
+        "app/auth.py",
+        "migrations/versions/002_tenant_row_level_security.sql",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_auth.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "framework_ids": [
+        "F26-06",
+        "F26-15"
+      ]
+    },
+    {
+      "id": "MR-015",
+      "title": "کد اجرایی، آزمون، نصب و تحویل مستند",
+      "status": "CI_VERIFIED_LIMITED",
+      "summary": "CI exact-head #1386 موفق و Source/Portable/Manifest تولید شده؛ تکمیل کل محصول یا production اثبات نیست.",
+      "source_paths": [
+        ".github/workflows/ci.yml",
+        "scripts/release_manifest.py",
+        "docs/CANDIDATE_131_CONTRACT_VERSION_METADATA_SNAPSHOTS.md"
+      ],
+      "test_paths": [
+        "tests/test_release_manifest.py",
+        "tests/test_windows_portable_entry.py",
+        "tests/test_postgres_contract_metadata_snapshots.py"
+      ],
+      "framework_ids": [
+        "F26-19",
+        "F26-21",
+        "F26-22",
+        "F26-25"
+      ]
+    }
+  ],
+  "uat_scenarios": [
+    {
+      "id": "UAT-CON-CORE",
+      "title": "الگو، ثبت قرارداد و نسخه‌بندی",
+      "status": "CI_VERIFIED_LIMITED",
+      "requirements": [
+        "MR-008",
+        "MR-009"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "source_paths": [
+        "app/workflow.py",
+        "app/main.py"
+      ],
+      "test_paths": [
+        "tests/test_workflow.py",
+        "tests/test_contracts.py",
+        "tests/test_template_contract_creation_idempotency.py",
+        "tests/test_contract_metadata_snapshots.py"
+      ],
+      "ci_runs": [
+        1381,
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Approved template library and authority",
+        "Required/optional field policy by contract family",
+        "Holding/unit template inheritance scope"
+      ]
+    },
+    {
+      "id": "UAT-CON-APPROVAL-ARCHIVE",
+      "title": "گردش تأیید، مدرک امضا و گیت بایگانی",
+      "status": "CI_VERIFIED_LIMITED",
+      "requirements": [
+        "MR-010"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "source_paths": [
+        "app/contract_signatures.py",
+        "docs/CONTRACT_ARCHIVE_READINESS.md",
+        "docs/CONTRACT_APPROVAL_HISTORY.md"
+      ],
+      "test_paths": [
+        "tests/test_contract_signatures.py",
+        "tests/test_contracts.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "ci_runs": [
+        1381,
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Signer authority and legal validity of signature",
+        "Records retention and legal-hold policy"
+      ]
+    },
+    {
+      "id": "UAT-CON-CHANGE-OBLIGATION",
+      "title": "الحاقیه، تعهد و واگذاری/صرف‌نظر تعهد",
+      "status": "CI_VERIFIED_LIMITED",
+      "requirements": [
+        "MR-011",
+        "MR-013"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "source_paths": [
+        "app/contract_amendments.py",
+        "app/contract_obligations.py",
+        "app/contract_assignments.py",
+        "docs/CANDIDATE_129_MANAGER_CONTROLLED_OBLIGATION_WAIVER.md"
+      ],
+      "test_paths": [
+        "tests/test_contract_amendments.py",
+        "tests/test_contract_assignments.py",
+        "tests/test_contracts.py"
+      ],
+      "ci_runs": [
+        1375,
+        1378,
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Legal/business policy for amendment approvals and waiver authority"
+      ]
+    },
+    {
+      "id": "UAT-COM-CORE",
+      "title": "تأمین‌کننده، RFQ، پیشنهاد، انتخاب، سفارش، دریافت/QC و مرجوعی",
+      "status": "CI_VERIFIED_LIMITED",
+      "requirements": [
+        "MR-001",
+        "MR-005",
+        "MR-012",
+        "MR-013"
+      ],
+      "source_ids": [
+        "UAT-116"
+      ],
+      "source_paths": [
+        "app/commercial.py",
+        "docs/SUPPLIER_LIFECYCLE.md",
+        "docs/COMMERCIAL_STATE_IDEMPOTENCY.md",
+        "docs/COMMERCIAL_CONTRACT_TRACEABILITY.md"
+      ],
+      "test_paths": [
+        "tests/test_commercial.py",
+        "tests/test_supplier_lifecycle.py",
+        "tests/test_postgres_commercial_inventory_idempotency.py",
+        "tests/test_commercial_browser_e2e.py"
+      ],
+      "ci_runs": [
+        1381,
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Approved procurement routing and purchasing thresholds",
+        "Conflict-of-interest policy, custody and scoring rules"
+      ]
+    },
+    {
+      "id": "UAT-SEC-BASELINE",
+      "title": "هویت، نقش، جداسازی شرکت، ممیزی و حفاظت اسناد",
+      "status": "CI_VERIFIED_LIMITED",
+      "requirements": [
+        "MR-014"
+      ],
+      "source_ids": [
+        "UAT-116",
+        "R218",
+        "R220"
+      ],
+      "source_paths": [
+        "app/auth.py",
+        "app/audit.py",
+        "app/documents.py",
+        "app/idempotency.py",
+        "docs/SECURITY_AND_RELEASE_GATES.md"
+      ],
+      "test_paths": [
+        "tests/test_auth.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_documents.py",
+        "tests/test_audit.py"
+      ],
+      "ci_runs": [
+        1381,
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "SSO/MFA and recovery",
+        "Independent pentest and security review",
+        "WORM/off-host audit, key management and DR"
+      ]
+    },
+    {
+      "id": "UAT-UX-RTL",
+      "title": "داشبورد فارسی/RTL، خوانایی و دسترس‌پذیری",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-007",
+        "MR-012"
+      ],
+      "source_ids": [
+        "UAT-116",
+        "FRAMEWORK-26"
+      ],
+      "source_paths": [
+        "app/static/index.html",
+        "app/static/app.js",
+        "app/static/styles.css"
+      ],
+      "test_paths": [
+        "tests/test_dashboard.py",
+        "tests/test_dashboard_view_structure.py",
+        "tests/test_accessibility_tokens.py",
+        "tests/test_browser_e2e.py"
+      ],
+      "ci_runs": [
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Full WCAG 2.2 AA keyboard/screen-reader/contrast human assessment",
+        "Task-based testing on target Windows/browser fleet"
+      ]
+    },
+    {
+      "id": "UAT-PERF-500",
+      "title": "بیش از ۲۰ شرکت و ۵۰۰ کاربر",
+      "status": "TARGET_ONLY",
+      "requirements": [
+        "MR-003"
+      ],
+      "source_ids": [
+        "UAT-116",
+        "R220"
+      ],
+      "source_paths": [
+        "docs/SECURITY_AND_RELEASE_GATES.md",
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_postgres_integration.py"
+      ],
+      "ci_runs": [
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Approved P95/P99 thresholds, concurrency profile and load/soak environment"
+      ]
+    },
+    {
+      "id": "SCENARIO-AI-SCOPE",
+      "title": "هوشمندی مبتنی بر AI/OCR/ML",
+      "status": "NOT_IMPLEMENTED",
+      "requirements": [
+        "MR-012"
+      ],
+      "source_ids": [
+        "UAT-116",
+        "FRAMEWORK-26"
+      ],
+      "source_paths": [
+        "app/workflow.py",
+        "docs/PROJECT_DISCOVERY_ARCHITECTURE_SECURITY_BASELINE_2026-12-16.md"
+      ],
+      "test_paths": [
+        "tests/test_workflow.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": false,
+      "open_questions": [
+        "Owner decision on AI scope, data, accuracy, human review and risk assessment"
+      ]
+    },
+    {
+      "id": "SCENARIO-RELEASE-GATE",
+      "title": "نصب production، عملیات، بازیابی، امنیت مستقل و UAT نهایی",
+      "status": "OWNER_DECISION_REQUIRED",
+      "requirements": [
+        "MR-004",
+        "MR-015"
+      ],
+      "source_ids": [
+        "UAT-116",
+        "R218",
+        "R220",
+        "EXEC-DIR"
+      ],
+      "source_paths": [
+        ".github/workflows/ci.yml",
+        "docs/SECURITY_AND_RELEASE_GATES.md",
+        "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_windows_portable_entry.py",
+        "tests/test_db_maintenance.py",
+        "tests/test_pg_maintenance_postgres.py"
+      ],
+      "ci_runs": [
+        1386
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Production hosting, TLS, SSO/MFA, secrets manager, backup/DR, WORM, monitoring, penetration test and owner UAT sign-off"
+      ]
+    }
+  ],
+  "candidate_history": [
+    {
+      "id": "CAND-117-PR130",
+      "candidate": "117",
+      "pr": 130,
+      "status": "SIBLING_CONFLICT_NOT_MERGED",
+      "title": "Sibling draft metadata route and metadata_snapshot_json design",
+      "source_paths": [
+        "app/main.py",
+        "app/workflow.py"
+      ],
+      "note": "This sibling design was not merged; route differs from active /metadata. Candidate131 reconciles snapshots on the active chain."
+    },
+    {
+      "id": "CAND-118-PR133",
+      "candidate": "118",
+      "pr": 133,
+      "status": "ACTIVE_CHAIN_BASELINE",
+      "title": "Draft contract metadata editing through /metadata",
+      "source_paths": [
+        "app/main.py",
+        "app/schemas.py"
+      ],
+      "note": "Active behavior retained; contract number edit policy remains an owner decision."
+    },
+    {
+      "id": "CAND-129-PR144",
+      "candidate": "129",
+      "pr": 144,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Manager-controlled obligation waiver",
+      "source_paths": [
+        "app/contract_obligations.py",
+        "app/static/app.js"
+      ],
+      "note": "Final exact-head CI #1378 passed; stacked PR remains unmerged."
+    },
+    {
+      "id": "CAND-130-PR145",
+      "candidate": "130",
+      "pr": 145,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Standards applicability/control/evidence register and CI validator",
+      "source_paths": [
+        "standards/standards_control_register.json",
+        "scripts/validate_standards_register.py"
+      ],
+      "note": "Exact-head CI #1381 passed all four jobs."
+    },
+    {
+      "id": "CAND-131-PR146",
+      "candidate": "131",
+      "pr": 146,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Contract metadata snapshots across six version creation paths",
+      "source_paths": [
+        "app/schemas.py",
+        "app/main.py",
+        "app/workflow.py",
+        "app/contract_amendments.py",
+        "app/contract_requests.py",
+        "migrations/versions/040_contract_version_metadata_snapshot.sql"
+      ],
+      "note": "Exact-head CI #1386 passed all four jobs; historical versions without evidence remain unknown."
+    }
+  ],
+  "ci_evidence": [
+    {
+      "id": "CI-1381",
+      "run": 1381,
+      "commit": "8114d25beb1a7322743970fed6ef8ff9ea637d9e",
+      "scope": "Candidate130 standards register final exact head",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51362411235",
+      "jobs": [
+        "Linux/SQLite",
+        "PostgreSQL 16",
+        "Chromium E2E",
+        "Windows smoke"
+      ]
+    },
+    {
+      "id": "CI-1386",
+      "run": 1386,
+      "commit": "201d9c5b1846dbfcd6b7e0398e8d294170b3d407",
+      "scope": "Candidate131 metadata snapshot final exact head",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51366310964",
+      "jobs": [
+        "Linux/SQLite full pytest + manifest/source archive",
+        "PostgreSQL 16 including metadata snapshot test",
+        "Authenticated Chromium E2E",
+        "Windows SQLite + launcher + portable build + out-of-checkout EXE smoke"
+      ]
+    }
+  ],
+  "unresolved_history": [
+    {
+      "id": "HIST-001",
+      "source_id": "HISTORY-ZIP",
+      "status": "UNKNOWN_SOURCE_NOT_RETRIEVED",
+      "reason": "The stored ZIP could not be fully content-extracted in this continuation; metadata/integrity inventory is not a full text audit."
+    },
+    {
+      "id": "HIST-002",
+      "source_id": "MASTER-PROMPT-2.0",
+      "status": "UNKNOWN_SOURCE_NOT_RETRIEVED",
+      "reason": "No separate authoritative standalone file was found in Dropbox/Library search."
+    },
+    {
+      "id": "HIST-003",
+      "source_id": "MASTER-COMMAND",
+      "status": "UNKNOWN_SOURCE_NOT_RETRIEVED",
+      "reason": "No separate authoritative standalone file was found in Dropbox/Library search."
+    }
+  ],
+  "owner_decisions": [
+    {
+      "id": "DEC-PROJ-001",
+      "topic": "contract_number editing during draft metadata changes",
+      "status": "OPEN",
+      "owner": "Legal / Product Owner",
+      "impact": "Candidate117 sibling and active Candidate118 behavior differ; Candidate131 retains active behavior."
+    },
+    {
+      "id": "DEC-PROJ-002",
+      "topic": "approved contract templates and required/optional placeholders by contract family",
+      "status": "OPEN",
+      "owner": "Legal / Contract Process Owner",
+      "impact": "Do not invent legal clauses or required fields; preflight must use approved family schema."
+    },
+    {
+      "id": "DEC-PROJ-003",
+      "topic": "official procurement routing between the stored alternative handoff chains",
+      "status": "OPEN",
+      "owner": "Procurement / Legal / Product Owner",
+      "impact": "Do not select R280→R229→R394→R231 or R227/R280→R231 without owner decision."
+    },
+    {
+      "id": "DEC-PROJ-004",
+      "topic": "signature authority, e-sign provider and legal evidence",
+      "status": "OPEN",
+      "owner": "Legal / Authorized Signatory Owner",
+      "impact": "Document hash and review record do not prove legal authority or qualified signature validity."
+    },
+    {
+      "id": "DEC-PROJ-005",
+      "topic": "holding/unit template inheritance and SHARED_GROUP semantics",
+      "status": "OPEN",
+      "owner": "Product / IAM Owner",
+      "impact": "Do not expose cross-company shared scope without approved group membership model."
+    },
+    {
+      "id": "DEC-PROJ-006",
+      "topic": "SSO/MFA, cloud region/provider, privacy controller/processor, retention and legal hold",
+      "status": "OPEN",
+      "owner": "Security / Privacy / Legal / Platform",
+      "impact": "Production security/compliance gates cannot close without explicit owner evidence."
+    },
+    {
+      "id": "DEC-PROJ-007",
+      "topic": "RTO/RPO, load targets, 500+ user profile and independent security assessment",
+      "status": "OPEN",
+      "owner": "Operations / Business / Security Owner",
+      "impact": "No production readiness claim is inferred from CI smoke."
+    }
+  ],
+  "uat_reference_ids": [
+    {
+      "id": "UAT-COM-008",
+      "description": "Commercial reporting and CSV export"
+    },
+    {
+      "id": "UAT-SEC-001",
+      "description": "Role and tenant access checks"
+    },
+    {
+      "id": "UAT-SEC-003",
+      "description": "Audit/event trail checks"
+    },
+    {
+      "id": "UAT-PERF-001",
+      "description": "20+ companies and 500+ users scale target"
+    },
+    {
+      "id": "UAT-UX-001",
+      "description": "Persian RTL dashboard"
+    },
+    {
+      "id": "UAT-UX-002",
+      "description": "Contrast, keyboard and accessibility"
+    },
+    {
+      "id": "UAT-AI-001",
+      "description": "AI/OCR/ML decision-support scope"
+    },
+    {
+      "id": "UAT-RELEASE-001",
+      "description": "Security, operations and Go/No-Go gates"
+    }
+  ],
+  "r220_decisions": [
+    {
+      "id": "R220-DEC-01",
+      "question": "Which legal entities, sites and services are inside each management-system/certification scope?",
+      "owner": "Management / Product Owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-02",
+      "question": "Which jurisdiction and legal regime apply to contracts, signatures, privacy, retention, procurement and competition?",
+      "owner": "Legal / Compliance",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-03",
+      "question": "Who is controller/processor, data owner and privacy owner for each processing flow?",
+      "owner": "Privacy / DPO / Data Owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-04",
+      "question": "What classification, residency, retention, legal-hold, deletion and transfer rules apply?",
+      "owner": "Records / Legal / Security",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-05",
+      "question": "Is an organization-level QMS/CMS/ISMS/PIMS/AIMS/BCMS/MSR certification goal approved, and for which scope?",
+      "owner": "Management / relevant system owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-06",
+      "question": "Which procurement categories need anti-bribery, sustainable procurement or environmental criteria?",
+      "owner": "Procurement / Compliance / Legal",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-07",
+      "question": "Are whistleblowing, complaints, IT service management and enterprise knowledge management in scope?",
+      "owner": "Compliance / Service / Knowledge owners",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-08",
+      "question": "Which cloud provider, regions, subprocessors and shared-responsibility conditions apply?",
+      "owner": "Cloud / Platform / Security / Procurement",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-09",
+      "question": "What service criticalities, BIA, RTO/RPO and recovery acceptance criteria are approved?",
+      "owner": "Business Continuity / Service Owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-10",
+      "question": "Who appoints the independent internal auditor and selects an external certification body?",
+      "owner": "Audit Committee / Management",
+      "status": "OPEN",
+      "source_id": "R220"
+    }
+  ]
+}
