@@ -112,7 +112,7 @@
       const url=URL.createObjectURL(blob);
       const link=document.createElement("a");
       link.href=url;link.download="supplier-import-source.csv";link.rel="noopener";
-      document.body.append(link);link.click();link.remove();URL.revokeObjectURL(url);
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(error){toast(error.message);}
   }
 
