@@ -151,7 +151,7 @@ def test_supplier_csv_preview_is_read_only_encrypts_rows_and_requires_explicit_d
                 "SELECT source_ciphertext FROM import_batches WHERE batch_id=?",
                 (preview["batch_id"],),
             ).fetchone()["source_ciphertext"]
-            assert b"کد تکراری" not in bytes(stored["payload_ciphertext"])
+            assert "کد تکراری".encode("utf-8") not in bytes(stored["payload_ciphertext"])
             assert content not in bytes(encrypted_source)
             assert db.execute(
                 "SELECT COUNT(*) AS count FROM import_batch_decisions WHERE batch_id=?",
