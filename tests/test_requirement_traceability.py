@@ -90,8 +90,20 @@ def test_all_ten_r220_owner_decisions_are_kept_separate_from_project_decisions()
     assert {row["id"] for row in data["r220_decisions"]} == {
         f"R220-DEC-{number:02d}" for number in range(1, 11)
     }
-    assert len(data["owner_decisions"]) == 7
+    assert len(data["owner_decisions"]) == 8
     assert all(row["id"].startswith("DEC-PROJ-") for row in data["owner_decisions"])
+
+
+def test_smart_master_new_requests_are_traced_without_claiming_implementation():
+    data = load_registry()
+    requirements = {item["id"]: item for item in data["master_requirements"]}
+    assert requirements["MR-016"]["status"] == "PARTIAL"
+    assert requirements["MR-017"]["status"] == "PARTIAL"
+    assert requirements["MR-018"]["status"] == "NOT_IMPLEMENTED"
+    uat = {item["id"]: item for item in data["uat_scenarios"]}
+    assert uat["UAT-DOC-ARCHIVE-INTELLIGENCE"]["requirements"] == ["MR-016"]
+    assert uat["UAT-DATA-IMPORT-RECONCILIATION"]["requirements"] == ["MR-017"]
+    assert uat["UAT-INSURANCE-BOUNDED-CONTEXT"]["requirements"] == ["MR-018"]
 
 
 def test_ci_evidence_must_be_successful_and_have_github_url():

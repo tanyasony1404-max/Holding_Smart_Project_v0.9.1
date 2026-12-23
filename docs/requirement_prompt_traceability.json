@@ -109,6 +109,13 @@
       "location": "Dropbox:/Holding_Smart_Project_v0.9.1/04_Reports/R105 — Security Master Meta-Prompt v9.0 Audit and Unified Architecture Baseline v1.1 — 2026-11-07.paper",
       "review_status": "REVIEWED_FULL_TEXT",
       "notes": "Full Dropbox Paper text retrieved and reviewed in this continuation: 39,580 characters, 535 lines, 22 top-level sections. Historical security meta-prompt audit/proposed engineering baseline only; explicitly NOT_APPROVED, NOT_IMPLEMENTED and NOT_A_CERTIFICATION. This is a separate R105 source and is not the missing standalone MASTER PROMPT 2.0."
+    },
+    {
+      "id": "SMART-MASTER-2026-12-24",
+      "title": "SMART MASTER CONTINUATION — Scope, implementation, security, archive, data, SEO and delivery requirements",
+      "location": "Conversation/current-turn user prompt — 2026-12-24",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "Full user-provided prompt reviewed. New document-OCR/import/insurance-domain requests are separately traced; requested scope is not misrepresented as implemented."
     }
   ],
   "framework_sections": [
@@ -1006,6 +1013,44 @@
         "F26-22",
         "F26-25"
       ]
+    },
+    {
+      "id": "MR-016",
+      "title": "بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار",
+      "status": "PARTIAL",
+      "summary": "بارگذاری رمزگذاری‌شده و اتصال نسخه‌ای سند و پیش‌بررسی SHA-256 دقیق در حال توسعه است؛ OCR، FTS محتوایی، جست‌وجوی معنایی، batch ingestion و malware scanning هنوز پیاده نشده‌اند.",
+      "source_paths": [
+        "app/documents.py",
+        "app/document_retention.py"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_document_retention.py"
+      ]
+    },
+    {
+      "id": "MR-017",
+      "title": "مهاجرت دسته‌ای داده، Excel/CSV و تطبیق رکوردها",
+      "status": "PARTIAL",
+      "summary": "گزارش/خروجی CSV و Excel وجود دارد؛ واردسازی دسته‌ای با mapping، dry-run، گزارش ردیفی، reconciliation و حل تعارض تأییدشده اثبات نشده است.",
+      "source_paths": [
+        "app/reports.py",
+        "app/commercial.py"
+      ],
+      "test_paths": [
+        "tests/test_reports.py",
+        "tests/test_commercial.py"
+      ]
+    },
+    {
+      "id": "MR-018",
+      "title": "دامنهٔ جداگانه بیمه، بیمه‌گذار، دارایی/ملک، بیمه‌نامه، الحاقیه و خسارت",
+      "status": "NOT_IMPLEMENTED",
+      "summary": "این خانوادهٔ دامنه در پیام SMART MASTER درخواست شده، اما در مدل داده و کد فعلی سامانه قرارداد و بازرگانی وجود ندارد؛ باید به‌عنوان bounded context جداگانه طراحی شود و نباید با قرارداد/تأمین‌کننده ادغام یا از روی نام رکوردها حدس زده شود.",
+      "source_paths": [
+        "docs/SMART_MASTER_CONTINUATION_GAP_REGISTER_2026-12-24.md"
+      ],
+      "test_paths": []
     }
   ],
   "uat_scenarios": [
@@ -1287,6 +1332,80 @@
       "open_questions": [
         "Production hosting, TLS, SSO/MFA, secrets manager, backup/DR, WORM, monitoring, penetration test and owner UAT sign-off"
       ]
+    },
+    {
+      "id": "UAT-DOC-ARCHIVE-INTELLIGENCE",
+      "title": "بایگانی اسناد، OCR، جست‌وجوی محتوایی و تشخیص تکرار",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-016"
+      ],
+      "source_ids": [
+        "SMART-MASTER-2026-12-24"
+      ],
+      "source_paths": [
+        "app/documents.py",
+        "app/document_retention.py"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_document_retention.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Persian/English OCR engine, isolation and confidence thresholds",
+        "Approved file types and malware scanning policy",
+        "Batch upload size, retention, indexing and human-review rules"
+      ]
+    },
+    {
+      "id": "UAT-DATA-IMPORT-RECONCILIATION",
+      "title": "واردسازی دسته‌ای Excel/CSV و تطبیق رکوردها",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-017"
+      ],
+      "source_ids": [
+        "SMART-MASTER-2026-12-24"
+      ],
+      "source_paths": [
+        "app/reports.py",
+        "app/commercial.py"
+      ],
+      "test_paths": [
+        "tests/test_reports.py",
+        "tests/test_commercial.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Authoritative source systems and field mappings",
+        "Conflict resolution and duplicate-record approval policy",
+        "Rollback, import batch ownership and row-level rejection evidence"
+      ]
+    },
+    {
+      "id": "UAT-INSURANCE-BOUNDED-CONTEXT",
+      "title": "دامنه مستقل بیمه‌گذاران، املاک، پروژه‌ها، بیمه‌نامه‌ها، الحاقیه‌ها و خسارت‌ها",
+      "status": "NOT_IMPLEMENTED",
+      "requirements": [
+        "MR-018"
+      ],
+      "source_ids": [
+        "SMART-MASTER-2026-12-24"
+      ],
+      "source_paths": [
+        "docs/SMART_MASTER_CONTINUATION_GAP_REGISTER_2026-12-24.md"
+      ],
+      "test_paths": [],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Data ownership and tenant boundaries",
+        "Policy, endorsement, claim and property lifecycle states",
+        "Financial/accounting relationships, legal authority and retention rules"
+      ]
     }
   ],
   "candidate_history": [
@@ -1434,6 +1553,27 @@
         "docs/CANDIDATE_137_DATABASE_APPROVAL_ARCHIVE_GATE_2026-12-23.md"
       ],
       "note": "Closes a reproduced direct-SQL archive bypass. API, SQLite trigger and PostgreSQL migration 041 require approved legal/finance/executive ledger rows for the exact current version. Exact-head CI #1431 passed all four jobs; Linux 327 passed/59 skipped/1 warning. PR remains Draft/Open/unmerged."
+    },
+    {
+      "id": "CAND-140-PR155",
+      "candidate": "140",
+      "pr": 155,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Tenant-scoped read-only exact SHA-256 document duplicate preflight and indexed lookup",
+      "branch": "feature/candidate-140-document-exact-duplicate-evidence-2026-12-24",
+      "head_commit": "e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6",
+      "base_commit": "f30669f9f908c58350ae04a9904d2c59b08acf4a",
+      "source_paths": [
+        "app/documents.py",
+        "migrations/versions/043_contract_document_hash_lookup.sql",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "note": "Exact implementation/test head e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6 passed all four Candidate140 CI #1470 jobs. This included migration 043 and its restore-count repair, PostgreSQL 16, 329 passed/60 skipped/1 warning in Linux suite, browser E2E and Windows Portable/installer. A documentation count correction followed on the branch at a5ff749d75f0a3312fc4a3b8d13f3b7015a4f605 and is being rechecked by the next exact-head run. PR remains Draft/Open/Unmerged."
     }
   ],
   "ci_evidence": [
@@ -1534,6 +1674,20 @@
         "Authenticated Chromium browser E2E",
         "Windows SQLite + launcher + free-port selection + API health + Portable EXE build + out-of-checkout smoke"
       ]
+    },
+    {
+      "id": "CI-1470",
+      "run": 1470,
+      "commit": "e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6",
+      "scope": "Candidate140 exact duplicate document preflight, PostgreSQL migration 043 and company/hash index, traceability validation, SQLite/Windows Portable, guided installer and authenticated Chromium browser lifecycle",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51437281094",
+      "jobs": [
+        "Linux/SQLite: 329 passed, 60 skipped, 1 warning; Docker builds and PostgreSQL runtime smoke; standards and requirement traceability validators",
+        "PostgreSQL 16: migration 043 index creation, exact duplicate evidence and tenant boundary, backup/restore and all listed integration suites",
+        "Authenticated Chromium browser end-to-end",
+        "Windows SQLite tests, automatic free-port launcher, API/health, Portable build, out-of-checkout EXE and installer SHA-256 integrity verification"
+      ]
     }
   ],
   "unresolved_history": [
@@ -1605,6 +1759,13 @@
       "status": "OPEN",
       "owner": "Operations / Business / Security Owner",
       "impact": "No production readiness claim is inferred from CI smoke."
+    },
+    {
+      "id": "DEC-PROJ-008",
+      "topic": "insurance, policyholder, property, project and claims bounded-context scope",
+      "status": "OPEN",
+      "owner": "Product / Insurance Domain Owner / Legal / Finance",
+      "impact": "The requested entities remain a separate domain until ownership, lifecycle, policy, accounting, retention and authorization rules are specified; no cross-domain auto-linking is permitted."
     }
   ],
   "uat_reference_ids": [
@@ -1639,6 +1800,18 @@
     {
       "id": "UAT-RELEASE-001",
       "description": "Security, operations and Go/No-Go gates"
+    },
+    {
+      "id": "UAT-DOC-ARCHIVE-001",
+      "description": "OCR, batch archive, content search and exact duplicate evidence"
+    },
+    {
+      "id": "UAT-DATA-IMPORT-001",
+      "description": "Excel/CSV import, reconciliation and duplicate resolution"
+    },
+    {
+      "id": "UAT-INSURANCE-001",
+      "description": "Separate insurance and asset bounded context"
     }
   ],
   "r220_decisions": [

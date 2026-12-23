@@ -215,6 +215,8 @@ def initialize_documents() -> None:
         );
         CREATE INDEX IF NOT EXISTS ix_contract_documents_company_contract
             ON contract_documents(company_id,contract_id,version_number,created_at);
+        CREATE INDEX IF NOT EXISTS ix_contract_documents_company_sha_created
+            ON contract_documents(company_id,sha256,created_at DESC,id DESC);
         CREATE TRIGGER IF NOT EXISTS trg_contract_documents_insert_guard
         BEFORE INSERT ON contract_documents
         WHEN
@@ -467,6 +469,59 @@ def _current_contract_version(
         if row is None:
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
         return int(row["current_version"])
+
+
+def _exact_duplicate_document_evidence(
+    *,
+    company_id: str,
+    sha256: str,
+    exclude_document_id: str,
+    actor: dict | None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Return tenant-scoped exact-content matches without merging or hiding records.
+
+    SHA-256 equality identifies byte-identical uploads only. It does not imply
+    that two records have the same legal/business purpose, so callers receive
+    evidence and must decide whether the new attachment is appropriate.
+    """
+    if not 1 <= int(limit) <= 100:
+        raise ValueError("duplicate evidence limit must be between 1 and 100")
+    with connect() as db:
+        authorize_company(db, actor, company_id, "specialist")
+        total_row = db.execute(
+            """SELECT COUNT(*) AS total
+               FROM contract_documents
+               WHERE company_id=? AND sha256=? AND id<>?""",
+            (company_id, sha256, exclude_document_id),
+        ).fetchone()
+        rows = db.execute(
+            """SELECT id,contract_id,version_number,original_filename,created_at
+               FROM contract_documents
+               WHERE company_id=? AND sha256=? AND id<>?
+               ORDER BY created_at DESC,id DESC
+               LIMIT ?""",
+            (company_id, sha256, exclude_document_id, int(limit)),
+        ).fetchall()
+    total = int(total_row["total"] if total_row else 0)
+    matches = [
+        {
+            "document_id": row["id"],
+            "contract_id": int(row["contract_id"]),
+            "version_number": int(row["version_number"]),
+            "original_filename": row["original_filename"],
+            "created_at": row["created_at"],
+        }
+        for row in rows
+    ]
+    return {
+        "status": "exact_match_found" if total else "no_exact_match_found",
+        "match_type": "sha256",
+        "match_count": total,
+        "matches": matches,
+        "truncated": total > len(matches),
+        "automatic_merge": False,
+    }
 
 
 def _document_metadata_for_intent(db, *, intent_id: str, company_id: str):
@@ -1474,6 +1529,39 @@ def reconcile_company_document_write_intents(
         "counts": counts,
         "results": results,
         "automatic_deletion": False,
+    }
+
+
+@router.post("/companies/{company_id}/documents/exact-duplicate-check")
+async def exact_duplicate_document_check(
+    company_id: str,
+    file: UploadFile = File(...),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Check for byte-identical same-company documents without storing the upload.
+
+    This is a read-only preflight. It never merges, replaces, deletes, or mutates
+    existing document metadata and it does not change upload idempotency results.
+    """
+    _safe_original_name(file.filename)
+    data = await file.read(MAX_DOCUMENT_BYTES + 1)
+    if not data:
+        raise HTTPException(422, "فایل خالی قابل بررسی نیست")
+    if len(data) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(413, "حداکثر حجم مجاز هر سند ۱۰ مگابایت است")
+    media_type = _detect_media_type(file.filename, file.content_type, data)
+    evidence = _exact_duplicate_document_evidence(
+        company_id=company_id,
+        sha256=hashlib.sha256(data).hexdigest(),
+        exclude_document_id="",
+        actor=actor,
+    )
+    return {
+        "company_id": company_id,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size_bytes": len(data),
+        "media_type": media_type,
+        "duplicate_check": evidence,
     }
 
 

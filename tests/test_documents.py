@@ -24,10 +24,10 @@ def configure_document_store(monkeypatch, root: Path):
     monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(root))
 
 
-def create_contract(client, company_id="documents-company"):
+def create_contract(client, company_id="documents-company", contract_number="DOC-001"):
     response = client.post("/api/contracts", json={
         "company_id": company_id,
-        "contract_number": "DOC-001",
+        "contract_number": contract_number,
         "title": "قرارداد دارای پیوست",
     })
     assert response.status_code == 201
@@ -109,6 +109,75 @@ def test_encrypted_document_upload_list_download_and_tenant_scope(monkeypatch, t
             f"/api/contracts/{contract_id}/documents/{metadata['id']}/download?company_id=another-company"
         )
         assert wrong_document.status_code == 404
+
+
+def test_exact_duplicate_document_preflight_is_tenant_scoped_and_read_only(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    document_bytes = b"%PDF-1.7\nbyte-identical evidence\n"
+
+    with TestClient(app) as client:
+        first_contract = create_contract(
+            client, "duplicate-company", contract_number="DUP-001"
+        )
+        first_upload = client.post(
+            f"/api/contracts/{first_contract['id']}/documents?company_id=duplicate-company",
+            files={"file": ("first-copy.pdf", document_bytes, "application/pdf")},
+        )
+        assert first_upload.status_code == 201, first_upload.text
+        first_document_id = first_upload.json()["id"]
+        assert "duplicate_check" not in first_upload.json()
+        with connect() as db:
+            index_names = {
+                row["name"] for row in db.execute("PRAGMA index_list(contract_documents)")
+            }
+        assert "ix_contract_documents_company_sha_created" in index_names
+
+        second_contract = create_contract(
+            client, "duplicate-company", contract_number="DUP-002"
+        )
+        preflight = client.post(
+            "/api/companies/duplicate-company/documents/exact-duplicate-check",
+            files={"file": ("second-copy.pdf", document_bytes, "application/pdf")},
+        )
+        assert preflight.status_code == 200, preflight.text
+        assert preflight.json()["sha256"] == hashlib.sha256(document_bytes).hexdigest()
+        evidence = preflight.json()["duplicate_check"]
+        assert evidence["status"] == "exact_match_found"
+        assert evidence["match_type"] == "sha256"
+        assert evidence["match_count"] == 1
+        assert evidence["matches"] == [{
+            "document_id": first_document_id,
+            "contract_id": first_contract["id"],
+            "version_number": 1,
+            "original_filename": "first-copy.pdf",
+            "created_at": evidence["matches"][0]["created_at"],
+        }]
+        assert evidence["automatic_merge"] is False
+        assert "object_key" not in evidence["matches"][0]
+
+        # Preflight does not create metadata or encrypted objects for the second contract.
+        second_list = client.get(
+            f"/api/contracts/{second_contract['id']}/documents?company_id=duplicate-company"
+        )
+        assert second_list.status_code == 200
+        assert second_list.json() == []
+
+        # Identical bytes in a separate tenant must not reveal the first tenant's records.
+        other_contract = create_contract(
+            client, "other-duplicate-company", contract_number="DUP-OTHER-001"
+        )
+        other_preflight = client.post(
+            "/api/companies/other-duplicate-company/documents/exact-duplicate-check",
+            files={"file": ("other-copy.pdf", document_bytes, "application/pdf")},
+        )
+        assert other_preflight.status_code == 200, other_preflight.text
+        other_evidence = other_preflight.json()["duplicate_check"]
+        assert other_evidence["status"] == "no_exact_match_found"
+        assert other_evidence["match_count"] == 0
+        assert other_evidence["matches"] == []
+        assert other_evidence["automatic_merge"] is False
 
 
 def test_document_upload_rejects_unsupported_type_and_oversize(monkeypatch, tmp_path):
