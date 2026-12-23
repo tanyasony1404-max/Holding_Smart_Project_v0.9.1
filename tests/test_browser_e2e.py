@@ -166,7 +166,11 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
         from playwright.sync_api import expect, sync_playwright
 
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            chromium_executable = os.getenv("HOLDING_SMART_CHROMIUM_EXECUTABLE")
+            launch_options = {"headless": True}
+            if chromium_executable:
+                launch_options["executable_path"] = chromium_executable
+            browser = playwright.chromium.launch(**launch_options)
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
             page.set_default_timeout(20_000)
 
