@@ -511,11 +511,30 @@ def test_document_generation_uses_immutable_version_metadata_snapshot_not_live_c
     endpoint, extension, monkeypatch, tmp_path
 ):
     configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
-    body = "طرف قرارداد: {{counterparty_name}}"
+    body = "Snapshot: {{counterparty_name}}"
+    pinned_value = "SNAPSHOT-PINNED-001"
     with TestClient(app) as client:
         template_id = create_published_template(client, body)
-        contract = create_contract_from_template(client, template_id)
-        contract_id = contract["id"]
+        created = client.post(
+            f"/api/templates/{template_id}/contracts",
+            json={
+                "company_id": COMPANY,
+                "contract_number": "SNAPSHOT-001",
+                "title": "Version-pinned metadata",
+                "contract_type": "service",
+                "counterparty_name": pinned_value,
+                "counterparty_registration_no": "REG-SNAPSHOT-001",
+                "responsible_person": "Snapshot owner",
+                "amount_minor": 15000000,
+                "currency": "IRR",
+                "start_date": "2026-12-01",
+                "end_date": "2027-11-30",
+                "notes": "Snapshot test",
+                "created_by": "snapshot-test",
+            },
+        )
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
 
         # Simulate divergence in the mutable convenience/master row. The immutable
         # version snapshot still contains the validated registration value.
@@ -551,7 +570,7 @@ def test_document_generation_uses_immutable_version_metadata_snapshot_not_live_c
             document_text = "\n".join(
                 page.extract_text() or "" for page in PdfReader(io.BytesIO(downloaded.content)).pages
             )
-        assert "شرکت نمونه طرف قرارداد" in document_text
+        assert pinned_value in document_text
         assert metadata["media_type"] == MIME_BY_EXTENSION[extension][0]
 
 
