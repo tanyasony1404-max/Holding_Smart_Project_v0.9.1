@@ -1619,6 +1619,7 @@ def _inspect_contract_document_archive(
                 not raw_name
                 or "\x00" in raw_name
                 or "\\" in raw_name
+                or ":" in raw_name
                 or raw_name.startswith("/")
                 or re.match(r"^[A-Za-z]:", raw_name)
             ):
@@ -1642,6 +1643,11 @@ def _inspect_contract_document_archive(
 
             if info.is_dir():
                 continue
+            if file_index >= MAX_BATCH_DOCUMENTS:
+                raise HTTPException(
+                    413,
+                    f"تعداد فایل‌های ZIP از سقف {MAX_BATCH_DOCUMENTS} بیشتر است",
+                )
 
             path_key = normalized_path.casefold()
             if path_key in seen_paths:
@@ -1784,6 +1790,11 @@ async def import_contract_document_archive(
         await archive_file.close()
         raise HTTPException(415, "نوع محتوای بسته ZIP مجاز نیست")
 
+    version_number = _current_contract_version(
+        company_id=company_id,
+        contract_id=contract_id,
+        actor=actor,
+    )
     try:
         archive_bytes = await archive_file.read(MAX_DOCUMENT_ARCHIVE_BYTES + 1)
     finally:
@@ -1791,12 +1802,6 @@ async def import_contract_document_archive(
 
     if not archive_bytes or len(archive_bytes) > MAX_DOCUMENT_ARCHIVE_BYTES:
         raise HTTPException(413, "حجم بسته ZIP باید کمتر از ۵۰ مگابایت باشد")
-
-    version_number = _current_contract_version(
-        company_id=company_id,
-        contract_id=contract_id,
-        actor=actor,
-    )
     archive_sha256 = hashlib.sha256(archive_bytes).hexdigest()
     prepared, preview_results = _inspect_contract_document_archive(
         archive_bytes=archive_bytes,
