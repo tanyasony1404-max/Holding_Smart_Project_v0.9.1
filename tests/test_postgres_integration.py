@@ -602,6 +602,19 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert document["sha256"] == hashlib.sha256(document_bytes).hexdigest()
         assert document["version_number"] == 1
 
+        exact_duplicate_preflight = client.post(
+            f"/api/companies/{company}/documents/exact-duplicate-check",
+            headers=headers,
+            files={"file": ("duplicate-agreement.pdf", document_bytes, "application/pdf")},
+        )
+        assert exact_duplicate_preflight.status_code == 200, exact_duplicate_preflight.text
+        duplicate_evidence = exact_duplicate_preflight.json()["duplicate_check"]
+        assert duplicate_evidence["status"] == "exact_match_found"
+        assert duplicate_evidence["match_type"] == "sha256"
+        assert duplicate_evidence["match_count"] == 1
+        assert duplicate_evidence["matches"][0]["document_id"] == document["id"]
+        assert duplicate_evidence["automatic_merge"] is False
+
         document_list = client.get(
             f"/api/contracts/{contract_id}/documents?company_id={company}",
             headers=headers,
@@ -633,6 +646,18 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "title": "Other tenant contract",
         })
         assert other_contract.status_code == 201
+
+        cross_tenant_duplicate_preflight = client.post(
+            f"/api/companies/{other_company}/documents/exact-duplicate-check",
+            headers=headers,
+            files={"file": ("other-tenant-copy.pdf", document_bytes, "application/pdf")},
+        )
+        assert cross_tenant_duplicate_preflight.status_code == 200, cross_tenant_duplicate_preflight.text
+        other_duplicate_evidence = cross_tenant_duplicate_preflight.json()["duplicate_check"]
+        assert other_duplicate_evidence["status"] == "no_exact_match_found"
+        assert other_duplicate_evidence["match_count"] == 0
+        assert other_duplicate_evidence["matches"] == []
+        assert other_duplicate_evidence["automatic_merge"] is False
 
         cross_tenant_document = client.get(
             f"/api/contracts/{contract_id}/documents?company_id={other_company}",
