@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -49,6 +50,7 @@ router = APIRouter(prefix="/api", tags=["contract-documents"])
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_BATCH_DOCUMENTS = 20
 MAX_BATCH_DOCUMENT_BYTES = 50 * 1024 * 1024
+LOGGER = logging.getLogger(__name__)
 
 
 def _contract_context_from_version_snapshot(contract: dict[str, Any]) -> dict[str, Any]:
@@ -1701,9 +1703,13 @@ async def upload_contract_documents_batch(
                     exclude_document_id=metadata["id"],
                     actor=actor,
                 )
-            except HTTPException:
+            except Exception:
                 # Persistence is already committed. A secondary evidence lookup
                 # must never misreport a saved file as failed or encourage a new key.
+                LOGGER.exception(
+                    "Batch document %s committed but exact duplicate evidence lookup failed",
+                    metadata["id"],
+                )
                 duplicate_evidence = {
                     "status": "not_checked",
                     "match_type": "sha256",
