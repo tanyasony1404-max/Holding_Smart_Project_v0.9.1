@@ -11,6 +11,7 @@ CREATE TABLE public.import_batches (
     entity_type TEXT NOT NULL CHECK(entity_type='supplier'),
     source_filename TEXT NOT NULL,
     source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+    source_ciphertext BYTEA NOT NULL,
     source_size_bytes INTEGER NOT NULL
         CHECK(source_size_bytes BETWEEN 1 AND 2097152),
     row_count INTEGER NOT NULL CHECK(row_count BETWEEN 1 AND 500),
