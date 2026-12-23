@@ -626,7 +626,10 @@ def _batch_response(db, batch: dict[str, Any]) -> dict[str, Any]:
         "status": str(event["event_type"]) if event else "previewed",
         "summary": summary,
         "rows": rows,
-        "results": [\n            {**dict(row), "created_at": _json_timestamp(row["created_at"])}\n            for row in results\n        ],
+        "results": [
+            {**dict(row), "created_at": _json_timestamp(row["created_at"])}
+            for row in results
+        ],
         "terminal_event": (
             {
                 "event_type": event["event_type"],
