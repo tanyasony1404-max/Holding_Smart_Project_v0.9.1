@@ -102,6 +102,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "041_contract_archive_all_approval_stages.sql",
                 "042_contract_approval_insert_identity_guard.sql",
                 "043_contract_document_hash_lookup.sql",
+                "044_controlled_supplier_csv_import.sql",
             ]
             document_hash_index = db.execute(
                 """SELECT to_regclass('public.ix_contract_documents_company_sha_created')
@@ -1446,7 +1447,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 43
+            assert len(restored_migration_names) == 44
             expected_restored_migration_suffix = [
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
@@ -1460,6 +1461,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "041_contract_archive_all_approval_stages.sql",
                 "042_contract_approval_insert_identity_guard.sql",
                 "043_contract_document_hash_lookup.sql",
+                "044_controlled_supplier_csv_import.sql",
             ]
             assert restored_migration_names[-len(expected_restored_migration_suffix):] == expected_restored_migration_suffix
             assert restored_migration_names[:22][-8:] == [
