@@ -3230,7 +3230,7 @@ $("#generate-contract-docx").addEventListener("click",async()=>{
     const preflight=await confirmContractTemplatePreflight(contractId,company,result);
     if(!preflight)return;
     const row=await request(
-      `/api/contracts/${contractId}/documents/generate-docx?company_id=${encodeURIComponent(company)}&expected_current_version=${encodeURIComponent(String(preflight.contract_version))}`,
+      `/api/contracts/${contractId}/documents/generate-docx?company_id=${encodeURIComponent(company)}&expected_current_version=${encodeURIComponent(String(preflight.contract_version))}${preflight.empty_fields?.length?"&acknowledge_empty_fields=true":""}`,
       {method:"POST"}
     );
     result.textContent=`سند Word «${row.original_filename}» بر پایه نسخه منتشرشده الگو تولید و رمزنگاری شد؛ نسخه قرارداد ${row.version_number} تغییر نکرد.`;
@@ -3262,7 +3262,8 @@ $("#generate-contract-pdf").addEventListener("click",async()=>{
     if(!preflight)return;
     const row=await request(
       "/api/contracts/"+contractId+"/documents/generate-pdf?company_id="+encodeURIComponent(company)+
-        "&expected_current_version="+encodeURIComponent(String(preflight.contract_version)),
+        "&expected_current_version="+encodeURIComponent(String(preflight.contract_version))+
+        (preflight.empty_fields?.length?"&acknowledge_empty_fields=true":""),
       {method:"POST"}
     );
     result.textContent="سند PDF «"+row.original_filename+"» از Snapshot دقیق الگوی منتشرشده تولید و رمزنگاری شد؛ نسخه قرارداد "+row.version_number+" تغییر نکرد.";
