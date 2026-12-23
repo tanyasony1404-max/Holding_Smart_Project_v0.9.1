@@ -1384,6 +1384,56 @@
         "docs/CANDIDATE_135_VERSION_SNAPSHOT_DOCUMENT_GENERATION_2026-12-23.md"
       ],
       "note": "Preflight, DOCX and PDF use the exact current contract_versions metadata snapshot; missing/legacy/invalid snapshots are not inferred from mutable rows. Exact-head CI #1411 passed all four jobs. PR remains Draft/Open/unmerged."
+    },
+    {
+      "id": "CAND-134-PR149",
+      "candidate": "134",
+      "pr": 149,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "R105 security source and exact Candidate133 CI traceability",
+      "branch": "feature/candidate-134-r105-source-and-ci-traceability-2026-12-23",
+      "head_commit": "89cd2f492f94e604e228ab7932e752e60d7e69cb",
+      "source_paths": [
+        "docs/requirement_prompt_traceability.json",
+        "docs/REQUIREMENT_PROMPT_TRACEABILITY_2026-12-23.md",
+        "docs/CANDIDATE_134_R105_SOURCE_AND_CI_EVIDENCE_2026-12-23.md"
+      ],
+      "note": "Recorded the fully retrieved R105 as a separately classified proposal and reconciled Candidate133 exact CI evidence. Exact-head CI #1405 passed all four jobs; PR remains Draft/Open/unmerged."
+    },
+    {
+      "id": "CAND-136-PR151",
+      "candidate": "136",
+      "pr": 151,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Candidate135 exact CI and immutable metadata snapshot traceability",
+      "branch": "feature/candidate-136-candidate135-ci-and-snapshot-traceability-2026-12-23",
+      "head_commit": "91a6af41f1df226e5a7416dc5642c517fd9e0262",
+      "source_paths": [
+        "docs/requirement_prompt_traceability.json",
+        "docs/REQUIREMENT_PROMPT_TRACEABILITY_2026-12-23.md",
+        "docs/CANDIDATE_136_CANDIDATE135_CI_TRACEABILITY_2026-12-23.md"
+      ],
+      "note": "Records Candidate135 and CI #1411 exact-head evidence. Candidate136's own exact-head CI #1417 then passed all four jobs; PR remains Draft/Open/unmerged."
+    },
+    {
+      "id": "CAND-137-PR152",
+      "candidate": "137",
+      "pr": 152,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Database-enforced legal, finance and executive approval-stage archive gate",
+      "branch": "feature/candidate-137-database-enforced-contract-approval-archive-gate-2026-12-23",
+      "head_commit": "a95870e6eda589f3729099b8a6d9ab23497f58ec",
+      "source_paths": [
+        "app/contract_signatures.py",
+        "app/main.py",
+        "migrations/versions/041_contract_archive_all_approval_stages.sql",
+        "tests/test_contract_signatures.py",
+        "tests/test_contract_amendments.py",
+        "tests/test_postgres_signature_review_idempotency.py",
+        "tests/test_postgres_integration.py",
+        "docs/CANDIDATE_137_DATABASE_APPROVAL_ARCHIVE_GATE_2026-12-23.md"
+      ],
+      "note": "Closes a reproduced direct-SQL archive bypass. API, SQLite trigger and PostgreSQL migration 041 require approved legal/finance/executive ledger rows for the exact current version. Exact-head CI #1431 passed all four jobs; Linux 327 passed/59 skipped/1 warning. PR remains Draft/Open/unmerged."
     }
   ],
   "ci_evidence": [
@@ -1441,6 +1491,48 @@
         "PostgreSQL 16 integration",
         "Authenticated Chromium browser E2E",
         "Windows SQLite + auto-selected free port + API health + Portable EXE build + out-of-checkout smoke"
+      ]
+    },
+    {
+      "id": "CI-1405",
+      "run": 1405,
+      "commit": "89cd2f492f94e604e228ab7932e752e60d7e69cb",
+      "scope": "Candidate134 exact-head source/evidence traceability and R105 source registration; Linux/SQLite, PostgreSQL16, authenticated Chromium, Windows Portable smoke",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51375106562",
+      "jobs": [
+        "Linux/SQLite",
+        "PostgreSQL 16 integration",
+        "Authenticated Chromium browser E2E",
+        "Windows Portable smoke"
+      ]
+    },
+    {
+      "id": "CI-1417",
+      "run": 1417,
+      "commit": "91a6af41f1df226e5a7416dc5642c517fd9e0262",
+      "scope": "Candidate136 exact-head traceability reconciliation; source, requirements, UAT, decisions and exact prior CI evidence validators; four-job CI",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51377167267",
+      "jobs": [
+        "Linux/SQLite full pytest and source manifest/archive",
+        "PostgreSQL 16 integration",
+        "Authenticated Chromium browser E2E",
+        "Windows launcher/Portable/out-of-checkout EXE smoke"
+      ]
+    },
+    {
+      "id": "CI-1431",
+      "run": 1431,
+      "commit": "a95870e6eda589f3729099b8a6d9ab23497f58ec",
+      "scope": "Candidate137 exact-head archive approval-stage enforcement; Linux 327 passed/59 skipped/1 warning; PostgreSQL 16 migration 041 and direct-SQL bypass regression; authenticated Chromium; Windows auto-port/Portable/out-of-checkout EXE",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51380021684",
+      "jobs": [
+        "Linux/SQLite full pytest + standards/traceability validators + Docker/PostgreSQL runtime smoke + source manifest/archive",
+        "PostgreSQL16 integration including migration 041 and direct-SQL archive bypass regression",
+        "Authenticated Chromium browser E2E",
+        "Windows SQLite + launcher + free-port selection + API health + Portable EXE build + out-of-checkout smoke"
       ]
     }
   ],
