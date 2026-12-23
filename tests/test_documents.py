@@ -270,6 +270,69 @@ def test_batch_post_commit_duplicate_lookup_failure_does_not_hide_saved_document
         assert listed.json()[0]["id"] == body["results"][0]["document"]["id"]
 
 
+def test_batch_upload_recovers_after_unexpected_error_with_partial_commit(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    original_persist = documents_module._persist_contract_document
+    calls = {"count": 0}
+
+    def fail_second_write_once(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("simulated transient storage interruption")
+        return original_persist(**kwargs)
+
+    monkeypatch.setattr(
+        documents_module, "_persist_contract_document", fail_second_write_once
+    )
+
+    files = [
+        ("files", ("first.pdf", b"%PDF-1.7\\nfirst stable item\\n", "application/pdf")),
+        ("files", ("second.pdf", b"%PDF-1.7\\nsecond retry item\\n", "application/pdf")),
+    ]
+    batch_key = "candidate141-batch-key-006"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_contract(client, "batch-runtime-recovery-company")
+        contract_id = contract["id"]
+        path = (
+            f"/api/contracts/{contract_id}/documents/batch"
+            "?company_id=batch-runtime-recovery-company"
+        )
+        first_attempt = client.post(
+            path, headers={"Idempotency-Key": batch_key}, files=files
+        )
+        assert first_attempt.status_code == 500
+
+        after_partial = client.get(
+            f"/api/contracts/{contract_id}/documents"
+            "?company_id=batch-runtime-recovery-company"
+        )
+        assert after_partial.status_code == 200
+        assert len(after_partial.json()) == 1
+        committed_id = after_partial.json()[0]["id"]
+
+        retry = client.post(
+            path, headers={"Idempotency-Key": batch_key}, files=files
+        )
+        assert retry.status_code == 201, retry.text
+        body = retry.json()
+        assert body["created"] == 1
+        assert body["replayed"] == 1
+        assert body["failed"] == 0
+        assert body["results"][0]["status"] == "replayed"
+        assert body["results"][0]["document"]["id"] == committed_id
+        assert body["results"][1]["status"] == "created"
+
+        final_list = client.get(
+            f"/api/contracts/{contract_id}/documents"
+            "?company_id=batch-runtime-recovery-company"
+        )
+        assert final_list.status_code == 200
+        assert len(final_list.json()) == 2
+        assert committed_id in {item["id"] for item in final_list.json()}
+
+
 def test_batch_document_upload_validates_entire_payload_before_writing(
     monkeypatch, tmp_path
 ):
