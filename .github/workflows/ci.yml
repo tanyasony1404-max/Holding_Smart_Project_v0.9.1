@@ -331,13 +331,13 @@ jobs:
           Write-Host "Windows portable package SHA-256:"
           Get-FileHash -Algorithm SHA256 "holding-smart-windows-portable.zip"
 
-      - name: Test guided Windows installer default Candidate141 package path
+      - name: Test guided Windows installer default Candidate142 package path
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $installRoot = Join-Path $env:RUNNER_TEMP "holding-smart-guided-installer"
           $installerDirectory = Join-Path $PWD "scripts\windows"
-          $expectedArchive = Join-Path $installerDirectory "HoldingSmart_Candidate141_Windows_Portable_ReadyToExtract.zip"
+          $expectedArchive = Join-Path $installerDirectory "HoldingSmart_Candidate142_Windows_Portable_ReadyToExtract.zip"
           Copy-Item -LiteralPath "$PWD\holding-smart-windows-portable.zip" -Destination $expectedArchive
           try {
             # Exercise the installer's actual default PortableArchivePath, not an override.
@@ -347,7 +347,7 @@ jobs:
                 throw "Guided installer failed to deploy required file: $required"
               }
             }
-            Write-Host "Candidate141 installer default archive path extracted the Portable package and verified its SHA-256 manifest."
+            Write-Host "Candidate142 installer default archive path extracted the Portable package and verified its SHA-256 manifest."
           } finally {
             Remove-Item -LiteralPath $expectedArchive -Force -ErrorAction SilentlyContinue
           }
