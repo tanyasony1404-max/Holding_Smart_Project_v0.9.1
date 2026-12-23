@@ -26,7 +26,7 @@ def test_duplicate_framework_or_requirement_identifier_is_rejected():
 
 def test_unknown_source_document_reference_is_rejected():
     data = load_registry()
-    data["master_requirements"][0]["source_ids"].append("MISSING-SOURCE")
+    data["master_requirements"][0]["source_ids"] = ["MISSING-SOURCE"]
     assert any("unknown source id" in e for e in validate_registry(data, root=ROOT))
 
 
