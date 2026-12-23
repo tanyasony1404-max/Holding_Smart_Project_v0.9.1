@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import os
 import re
 import stat
 import tempfile
+import unicodedata
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -50,6 +53,9 @@ router = APIRouter(prefix="/api", tags=["contract-documents"])
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_BATCH_DOCUMENTS = 20
 MAX_BATCH_DOCUMENT_BYTES = 50 * 1024 * 1024
+MAX_DOCUMENT_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_DOCUMENT_ARCHIVE_ENTRIES = 100
+MAX_DOCUMENT_ARCHIVE_RATIO = 200
 LOGGER = logging.getLogger(__name__)
 
 
@@ -1566,6 +1572,372 @@ async def exact_duplicate_document_check(
         "size_bytes": len(data),
         "media_type": media_type,
         "duplicate_check": evidence,
+    }
+
+
+def _inspect_contract_document_archive(
+    *,
+    archive_bytes: bytes,
+    company_id: str,
+    actor: dict | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Safely inspect a ZIP of contract attachments without writing any content.
+
+    Rejects path traversal, absolute/drive paths, symlinks, encrypted ZIP entries,
+    special files, duplicate archive paths, oversized entries, excessive expansion,
+    and archives with too many central-directory entries. Each regular file is then
+    checked with the same extension/signature validation as ordinary uploads.
+    """
+    if not archive_bytes or len(archive_bytes) > MAX_DOCUMENT_ARCHIVE_BYTES:
+        raise HTTPException(413, "حجم بسته ZIP باید کمتر از ۵۰ مگابایت باشد")
+
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(archive_bytes), mode="r")
+    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+        raise HTTPException(422, "ساختار فایل ZIP معتبر نیست") from exc
+
+    prepared: list[dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    seen_hashes: dict[str, int] = {}
+    aggregate_bytes = 0
+    file_index = 0
+
+    with archive:
+        infos = archive.infolist()
+        if not infos:
+            raise HTTPException(422, "بسته ZIP خالی است")
+        if len(infos) > MAX_DOCUMENT_ARCHIVE_ENTRIES:
+            raise HTTPException(
+                413,
+                f"تعداد ورودی‌های ZIP از سقف {MAX_DOCUMENT_ARCHIVE_ENTRIES} بیشتر است",
+            )
+
+        for info in infos:
+            raw_name = info.filename or ""
+            if (
+                not raw_name
+                or "\x00" in raw_name
+                or "\\" in raw_name
+                or raw_name.startswith("/")
+                or re.match(r"^[A-Za-z]:", raw_name)
+            ):
+                raise HTTPException(422, "مسیر یکی از ورودی‌های ZIP ناامن است")
+
+            normalized_path = unicodedata.normalize("NFC", raw_name)
+            parts = normalized_path.split("/")
+            if any(part in ("", ".", "..") for part in parts[:-1]) or (
+                not info.is_dir() and parts[-1] in ("", ".", "..")
+            ):
+                raise HTTPException(422, "مسیر یکی از ورودی‌های ZIP ناامن است")
+
+            mode = (info.external_attr >> 16) & 0xFFFF
+            file_type = stat.S_IFMT(mode)
+            if stat.S_ISLNK(mode) or file_type not in (
+                0,
+                stat.S_IFREG,
+                stat.S_IFDIR,
+            ):
+                raise HTTPException(422, "ZIP شامل پیوند نمادین یا فایل ویژه است")
+
+            if info.is_dir():
+                continue
+
+            path_key = normalized_path.casefold()
+            if path_key in seen_paths:
+                raise HTTPException(422, "مسیر تکراری در ZIP وجود دارد")
+            seen_paths.add(path_key)
+
+            if info.flag_bits & 0x1:
+                raise HTTPException(422, "ZIP رمزگذاری‌شده پشتیبانی نمی‌شود")
+
+            if info.file_size <= 0:
+                results.append({
+                    "index": file_index,
+                    "archive_path": normalized_path,
+                    "filename": _safe_original_name(parts[-1]),
+                    "status": "rejected",
+                    "error_code": "empty_file",
+                    "detail": "فایل خالی است",
+                })
+                file_index += 1
+                continue
+
+            if info.file_size > MAX_DOCUMENT_BYTES:
+                results.append({
+                    "index": file_index,
+                    "archive_path": normalized_path,
+                    "filename": _safe_original_name(parts[-1]),
+                    "status": "rejected",
+                    "error_code": "file_too_large",
+                    "detail": "حجم فایل از ۱۰ مگابایت بیشتر است",
+                })
+                file_index += 1
+                continue
+
+            aggregate_bytes += int(info.file_size)
+            if aggregate_bytes > MAX_BATCH_DOCUMENT_BYTES:
+                raise HTTPException(413, "حجم بازشدهٔ مجموع فایل‌های ZIP از ۵۰ مگابایت بیشتر است")
+
+            if info.compress_size <= 0 or (
+                info.file_size / max(info.compress_size, 1)
+            ) > MAX_DOCUMENT_ARCHIVE_RATIO:
+                raise HTTPException(413, "نسبت فشرده‌سازی ZIP بیش از حد مجاز است")
+
+            try:
+                with archive.open(info, mode="r") as member:
+                    data = member.read(MAX_DOCUMENT_BYTES + 1)
+            except (zipfile.BadZipFile, RuntimeError, EOFError, OSError) as exc:
+                raise HTTPException(422, "خواندن یکی از ورودی‌های ZIP ناموفق بود") from exc
+
+            if len(data) != int(info.file_size) or len(data) > MAX_DOCUMENT_BYTES:
+                raise HTTPException(422, "اندازهٔ واقعی یکی از ورودی‌های ZIP با فهرست آن سازگار نیست")
+
+            filename = _safe_original_name(parts[-1])
+            try:
+                media_type = _detect_media_type(
+                    filename, "application/octet-stream", data
+                )
+            except HTTPException as exc:
+                results.append({
+                    "index": file_index,
+                    "archive_path": normalized_path,
+                    "filename": filename,
+                    "size_bytes": len(data),
+                    "status": "rejected",
+                    "error_code": "unsupported_or_invalid_file",
+                    "detail": str(exc.detail),
+                })
+                file_index += 1
+                continue
+
+            digest = hashlib.sha256(data).hexdigest()
+            try:
+                duplicate_evidence = _exact_duplicate_document_evidence(
+                    company_id=company_id,
+                    sha256=digest,
+                    exclude_document_id="",
+                    actor=actor,
+                )
+            except HTTPException:
+                raise
+            first_batch_index = seen_hashes.get(digest)
+            if first_batch_index is None:
+                seen_hashes[digest] = file_index
+
+            prepared.append({
+                "index": file_index,
+                "archive_path": normalized_path,
+                "filename": filename,
+                "plaintext": data,
+                "media_type": media_type,
+                "sha256": digest,
+                "duplicate_check": duplicate_evidence,
+                "batch_duplicate_of": first_batch_index,
+            })
+            results.append({
+                "index": file_index,
+                "archive_path": normalized_path,
+                "filename": filename,
+                "size_bytes": len(data),
+                "sha256": digest,
+                "media_type": media_type,
+                "status": "ready",
+                "duplicate_check": duplicate_evidence,
+                "batch_duplicate_of": first_batch_index,
+            })
+            file_index += 1
+
+    if file_index == 0:
+        raise HTTPException(422, "بسته ZIP فاقد فایل سند قابل بررسی است")
+    return prepared, results
+
+
+@router.post("/contracts/{contract_id}/documents/archive-import")
+async def import_contract_document_archive(
+    contract_id: int,
+    response: Response,
+    company_id: str = Query(min_length=1, max_length=80),
+    archive_file: UploadFile = File(..., alias="archive"),
+    confirm: bool = Query(default=False),
+    idempotency_key: str = Header(
+        alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Preview a ZIP safely; persist its files only after a separate explicit confirm.
+
+    The preview never creates document records, encrypted objects, write intents or
+    mutation audit events. The confirmation request must use the same ZIP bytes and
+    Idempotency-Key. Each extracted item is committed through the existing encrypted
+    document/write-intent path using a deterministic per-entry idempotency key.
+    """
+    filename = _safe_original_name(archive_file.filename)
+    if Path(filename).suffix.lower() != ".zip":
+        await archive_file.close()
+        raise HTTPException(415, "فقط بسته ZIP برای پیش‌بررسی پذیرفته می‌شود")
+    if archive_file.content_type and archive_file.content_type not in (
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/octet-stream",
+    ):
+        await archive_file.close()
+        raise HTTPException(415, "نوع محتوای بسته ZIP مجاز نیست")
+
+    try:
+        archive_bytes = await archive_file.read(MAX_DOCUMENT_ARCHIVE_BYTES + 1)
+    finally:
+        await archive_file.close()
+
+    if not archive_bytes or len(archive_bytes) > MAX_DOCUMENT_ARCHIVE_BYTES:
+        raise HTTPException(413, "حجم بسته ZIP باید کمتر از ۵۰ مگابایت باشد")
+
+    version_number = _current_contract_version(
+        company_id=company_id,
+        contract_id=contract_id,
+        actor=actor,
+    )
+    archive_sha256 = hashlib.sha256(archive_bytes).hexdigest()
+    prepared, preview_results = _inspect_contract_document_archive(
+        archive_bytes=archive_bytes,
+        company_id=company_id,
+        actor=actor,
+    )
+    rejected_count = sum(
+        1 for item in preview_results if item["status"] == "rejected"
+    )
+    archive_id = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+
+    if not confirm:
+        response.status_code = 200
+        response.headers["X-Document-Archive-Id"] = archive_id
+        return {
+            "archive_id": archive_id,
+            "archive_sha256": archive_sha256,
+            "archive_size_bytes": len(archive_bytes),
+            "company_id": company_id,
+            "contract_id": contract_id,
+            "version_number": version_number,
+            "preflight_only": True,
+            "confirm_required": True,
+            "stored": 0,
+            "ready_files": len(prepared),
+            "rejected_files": rejected_count,
+            "automatic_merge": False,
+            "results": preview_results,
+        }
+
+    if rejected_count:
+        raise HTTPException(
+            422,
+            "بسته ZIP شامل فایل‌های نامعتبر است؛ پیش از تأیید، فایل‌های ردشده را از بسته خارج کنید",
+        )
+    if not prepared:
+        raise HTTPException(422, "بسته ZIP فایل مجاز قابل ثبت ندارد")
+
+    store = EncryptedDocumentStore()
+    created_count = 0
+    replayed_count = 0
+    failed_count = 0
+    results: list[dict[str, Any]] = []
+
+    for item in prepared:
+        index = int(item["index"])
+        per_file_key = "archive-" + hashlib.sha256(
+            f"{idempotency_key}\x00{index}".encode("utf-8")
+        ).hexdigest()
+        try:
+            metadata, intent_id, replayed = _persist_contract_document(
+                store=store,
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                plaintext=item["plaintext"],
+                filename=item["filename"],
+                media_type=item["media_type"],
+                operation_kind="upload",
+                idempotency_key=per_file_key,
+                actor=actor,
+                audit_action="contract.document_uploaded",
+                audit_details={
+                    "archive_id": archive_id,
+                    "archive_sha256": archive_sha256,
+                    "archive_position": index,
+                    "archive_size": len(prepared),
+                },
+            )
+            try:
+                duplicate_evidence = _exact_duplicate_document_evidence(
+                    company_id=company_id,
+                    sha256=metadata["sha256"],
+                    exclude_document_id=metadata["id"],
+                    actor=actor,
+                )
+            except Exception:
+                LOGGER.exception(
+                    "Archive document %s committed but duplicate evidence lookup failed",
+                    metadata["id"],
+                )
+                duplicate_evidence = {
+                    "status": "not_checked",
+                    "match_type": "sha256",
+                    "match_count": None,
+                    "matches": [],
+                    "truncated": False,
+                    "automatic_merge": False,
+                }
+
+            status = "replayed" if replayed else "created"
+            if replayed:
+                replayed_count += 1
+            else:
+                created_count += 1
+            results.append({
+                "index": index,
+                "archive_path": item["archive_path"],
+                "status": status,
+                "document": metadata,
+                "intent_id": intent_id,
+                "duplicate_check": duplicate_evidence,
+                "batch_duplicate_of": item["batch_duplicate_of"],
+            })
+        except HTTPException as exc:
+            failed_count += 1
+            results.append({
+                "index": index,
+                "archive_path": item["archive_path"],
+                "filename": item["filename"],
+                "status": "failed",
+                "error": {
+                    "status_code": int(exc.status_code),
+                    "detail": str(exc.detail),
+                },
+            })
+
+    response.headers["X-Document-Archive-Id"] = archive_id
+    if failed_count:
+        response.status_code = 207
+    elif replayed_count == len(prepared):
+        response.status_code = 200
+        response.headers["Idempotency-Replayed"] = "true"
+    else:
+        response.status_code = 201
+
+    return {
+        "archive_id": archive_id,
+        "archive_sha256": archive_sha256,
+        "company_id": company_id,
+        "contract_id": contract_id,
+        "version_number": version_number,
+        "total_files": len(prepared),
+        "created": created_count,
+        "replayed": replayed_count,
+        "failed": failed_count,
+        "complete": failed_count == 0,
+        "atomic": False,
+        "retry_with_same_idempotency_key": failed_count > 0,
+        "automatic_merge": False,
+        "results": results,
     }
 
 
