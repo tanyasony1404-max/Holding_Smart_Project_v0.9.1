@@ -1609,28 +1609,26 @@
       "status": "DRAFT_OPEN_UNMERGED",
       "title": "Bounded batch contract document upload, read-only preflight and per-file idempotent retry",
       "branch": "feature/candidate-141-batch-contract-document-upload-2026-12-24",
-      "head_commit": "ce53bc1ce6ddc2fe9a6daeadcc31f9be99088c88",
+      "head_commit": "b4b1bb076fc1a4260d8a1083dfd9c586ff11f96b",
       "base_commit": "287a8d5f22b1ea50ede53d8392fd9bb6e1a85711",
       "source_paths": [
         "app/documents.py",
-        "app/static/app.js",
         "app/static/index.html",
-        "scripts/windows/Install-HoldingSmart-TestKit.ps1",
-        ".github/workflows/ci.yml",
+        "app/static/app.js",
         "tests/test_documents.py",
         "tests/test_postgres_integration.py",
+        "tests/test_dashboard.py",
         "tests/test_browser_e2e.py",
         "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md",
-        "docs/CANDIDATE_141_BATCH_UPLOAD_TEST_RUNBOOK_FA.md",
-        "docs/CANDIDATE_141_WINDOWS_INSTALL_FA.md",
-        "docs/CANDIDATE_141_USER_GUIDE_FA.md"
+        "docs/CANDIDATE_141_BATCH_UPLOAD_TEST_RUNBOOK_FA.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
         "tests/test_postgres_integration.py",
+        "tests/test_dashboard.py",
         "tests/test_browser_e2e.py"
       ],
-      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test head 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Implements bounded 1–20 file / 50 MiB aggregate contract attachment upload; read-only batch preflight; one durable write intent per file; per-index idempotency; full payload validation; HTTP 201/200/207 recovery semantics; per-item results; and a post-commit duplicate-evidence fallback. Persian UI hashes exact file bytes for retry fingerprint, confirms exact duplicates before write, and checks count/size before reading. Chromium E2E covers in-batch duplicate confirmation, the shared preflight/upload key, and UI rejection of more than 20 files. Candidate141 has Persian install/user guides and a Candidate141-default PowerShell installer; the Windows CI step tests the actual default archive name. Exact-head CI is pending; no CI_VERIFIED_LIMITED status is claimed yet."
+      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test base 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Current branch head b4b1bb076fc1a4260d8a1083dfd9c586ff11f96b. Adds bounded 1–20 file/50 MiB upload, no-write duplicate preflight, per-file durable write-intents and idempotency, 201/200/207 outcomes, Persian multi-file/duplicate-confirmation UI, pre-network count/size/empty-file rejection, dashboard and real-browser E2E. Local document/dashboard/traceability suites pass separately (15/17/14); compileall and JS syntax checks pass. CI #1504 passed all four jobs on earlier head 70f29ea4d11a8ad0881bfdccd3fdf7e5fc1b88f1; current exact head awaits Run #1518. Do not apply prior-run PASS to this head."
     }
   ],
   "ci_evidence": [
