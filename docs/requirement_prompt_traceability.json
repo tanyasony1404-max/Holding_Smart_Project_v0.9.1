@@ -1609,19 +1609,26 @@
       "status": "DRAFT_OPEN_UNMERGED",
       "title": "Bounded batch contract document upload, read-only preflight and per-file idempotent retry",
       "branch": "feature/candidate-141-batch-contract-document-upload-2026-12-24",
-      "head_commit": "557f14a06a32d82fbe9406a88219c6b8d1399c3d",
+      "head_commit": "5ff885d0c3fde81a69a2f6dbdac59fcb963fd2c5",
       "base_commit": "287a8d5f22b1ea50ede53d8392fd9bb6e1a85711",
       "source_paths": [
         "app/documents.py",
+        "app/static/index.html",
+        "app/static/app.js",
         "tests/test_documents.py",
         "tests/test_postgres_integration.py",
-        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md"
+        "tests/test_dashboard.py",
+        "tests/test_browser_e2e.py",
+        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md",
+        "docs/CANDIDATE_141_BATCH_UPLOAD_TEST_RUNBOOK_FA.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
-        "tests/test_postgres_integration.py"
+        "tests/test_postgres_integration.py",
+        "tests/test_dashboard.py",
+        "tests/test_browser_e2e.py"
       ],
-      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test head 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Implements bounded batch upload, read-only in-batch/company duplicate preflight, one durable write intent per file, per-index idempotency, full-payload validation, partial-result semantics and post-commit duplicate-evidence fallback. Local compileall passed; tests/test_documents.py has 15 passing tests; selected QA suite passed 38 tests. PostgreSQL 16 integration was added but exact-head CI #1493 is queued/pending; no CI_VERIFIED_LIMITED status is claimed yet."
+      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test head 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Includes bounded batch upload, read-only batch/company duplicate preflight, per-file durable write intent/idempotency, 201/200/207 semantics, post-commit duplicate-evidence fallback, Persian multi-file picker and confirmation/result UI, dashboard/browser E2E tests. Current head: 5ff885d0c3fde81a69a2f6dbdac59fcb963fd2c5. Exact-head CI pending; no CI_VERIFIED_LIMITED status is claimed."
     }
   ],
   "ci_evidence": [
