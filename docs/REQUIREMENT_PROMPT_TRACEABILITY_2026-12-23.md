@@ -80,7 +80,7 @@ Candidate140 / PR #155 قابلیت پیش‌بررسی فقط‌خواندنی 
 
 ## شمار ردیف‌های ردیابی
 
-دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۳ سناریوی UAT گروه‌بندی‌شده، ۱۲ رکورد Candidate/PR و ۸ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
+دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۳ سناریوی UAT گروه‌بندی‌شده، ۱۲ رکورد Candidate/PR و ۹ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
 
 ## وضعیت انتشار
 
@@ -89,3 +89,5 @@ Candidate130 (CI #1381)، Candidate131 (CI #1386)، Candidate133 (CI #1399)، Ca
 Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است (۳۲۹ passed، ۶۰ skipped، ۱ warning و چهار job موفق). Candidate141 / PR #156 در CI #1504 روی head قبلی `70f29ea4d11a8ad0881bfdccd3f7e5fc1b88f1` چهار job موفق داشت (۳۳۴ passed، ۶۰ skipped، ۱ warning؛ PostgreSQL16، Browser E2E و Windows Portable). سرآیند فعلی PR #156 به `b4b1bb076fc1a4260d8a1083dfd9c586ff11f96b` ارتقا یافته و برای همین head اجرای CI #1518 در صف است؛ بنابراین CI #1504 فقط شاهد نسخهٔ قبلی است و هنوز به‌عنوان شاهد exact-head فعلی محسوب نمی‌شود.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.
+
+Candidate141 / PR #156 روی code/test head دقیق `afd175d11b21c0fb8e4f66ac4f8a0f26ee7502e9` در CI #1521 / `51454694753` چهار job موفق داشت: Linux/SQLite با ۳۳۵ passed، ۶۰ skipped و ۱ warning؛ PostgreSQL 16؛ Chromium E2E چندفایلی؛ Windows Portable/installer و تطبیق SHA-256 ۱٬۵۱۲ فایل. فایل traceability بعداً در commit `2902646c6f16659575eecff931a96be11e88c47d` به‌روزرسانی شد؛ CI #1521 دقیقاً کد و تست را آزمود و این commit بعدی تغییر مستنداتی/ردیابی است.
