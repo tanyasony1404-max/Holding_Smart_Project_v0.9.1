@@ -72,6 +72,29 @@ def test_postgres_application_role_cannot_spoof_or_escalate_contract_approval_in
         )
         assert submitted.status_code == 200, submitted.text
 
+        # No signed user/company context must not permit direct ledger writes.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="signed user and company context"):
+            with connect() as db:
+                db.execute("BEGIN")
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'legal',?,'approved','missing identity context')""",
+                    (contract_id, members["author"][0]),
+                )
+
+        # Even with a valid signed identity, a version creator cannot approve itself.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="creator cannot approve"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["author"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'legal',?,'approved','creator self-approval')""",
+                    (contract_id, members["author"][0]),
+                )
+
         # The app-role connection has a valid signed tenant/user context, but
         # the caller cannot put a different person's email in the ledger.
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="approver_id"):
@@ -103,6 +126,18 @@ def test_postgres_application_role_cannot_spoof_or_escalate_contract_approval_in
             json={"stage": "legal", "approver_id": members["legal"][0], "decision": "approved"},
         )
         assert legal.status_code == 200, legal.text
+        # The same authenticated user cannot write a second approval stage directly.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="multiple stages"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["legal"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'finance',?,'approved','repeat approver')""",
+                    (contract_id, members["legal"][0]),
+                )
+
         finance = client.post(
             f"/api/contracts/{contract_id}/approvals?company_id={company}",
             headers=headers["finance"],
