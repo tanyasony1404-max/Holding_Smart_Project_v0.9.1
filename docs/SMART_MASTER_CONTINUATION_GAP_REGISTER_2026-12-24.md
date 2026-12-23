@@ -79,19 +79,20 @@ SEO is not imposed on the authenticated internal application. If a public market
 
 ## 6. Requirements evidence distribution at this checkpoint
 
-The checked-in master register contains 15 master requirements:
+The checked-in master register contains 18 master requirements:
 
 - 6 are marked CI_VERIFIED_LIMITED (40.0% by item count).
-- 5 are marked PARTIAL (33.3%).
+- 7 are marked PARTIAL (38.9%).
 - 2 are GOVERNANCE (13.3%).
 - 1 is TARGET_ONLY (6.7%).
-- 1 is OWNER_DECISION_REQUIRED (6.7%).
+- 1 is OWNER_DECISION_REQUIRED (5.6%).
+- 1 is NOT_IMPLEMENTED (5.6%).
 
 These are status proportions by requirement count, not a weighted project-completion percentage and not evidence that the whole product is complete.
 
-The indexed source list contains 12 entries: 9 are marked full-text reviewed (75.0% of the indexed list); 1 stored conversation ZIP is not fully content-retrieved and 2 standalone master prompt/command files were not found in the prior search. Therefore a complete audit of every historical conversation/reference prompt is not claimed.
+The indexed source list contains 13 entries: 10 are marked full-text reviewed (76.9% of the indexed list); 1 stored conversation ZIP is not fully content-retrieved and 2 standalone master prompt/command files were not found in the prior search. Therefore a complete audit of every historical conversation/reference prompt is not claimed.
 
-The UAT registry contains 9 scenarios: 5 CI_VERIFIED_LIMITED, 1 PARTIAL, 1 TARGET_ONLY, 1 NOT_IMPLEMENTED (AI/OCR/ML decision support), and 1 OWNER_DECISION_REQUIRED (production release gate).
+The UAT registry contains 12 scenarios: 5 CI_VERIFIED_LIMITED, 3 PARTIAL, 1 TARGET_ONLY, 2 NOT_IMPLEMENTED (OCR/ML and insurance bounded context), and 1 OWNER_DECISION_REQUIRED (production release gate).
 
 ## 7. Priority continuation plan
 
