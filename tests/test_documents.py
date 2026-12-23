@@ -758,6 +758,82 @@ def test_zip_archive_enforces_entry_count_and_expansion_ratio(
         assert listed.json() == []
 
 
+def test_zip_archive_partial_commit_recovers_with_same_key_and_same_bytes(
+    monkeypatch, tmp_path
+):
+    from fastapi import HTTPException
+
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    archive_bytes = _build_document_zip([
+        ("zip-first.pdf", b"%PDF-1.7\nfirst archive item\n"),
+        ("zip-second.pdf", b"%PDF-1.7\nsecond archive item\n"),
+    ])
+    original_persist = documents_module._persist_contract_document
+    fail_second_once = {"armed": True}
+
+    def fail_second_persist_once(**kwargs):
+        if kwargs["filename"] == "zip-second.pdf" and fail_second_once["armed"]:
+            fail_second_once["armed"] = False
+            raise HTTPException(503, "transient archive item failure")
+        return original_persist(**kwargs)
+
+    monkeypatch.setattr(
+        documents_module, "_persist_contract_document", fail_second_persist_once
+    )
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-partial-retry-company")
+        key = "candidate142-zip-partial-retry-key"
+        url = (
+            f"/api/contracts/{contract['id']}/documents/archive-import"
+            "?company_id=zip-partial-retry-company"
+        )
+        payload = {"archive": ("partial-retry.zip", archive_bytes, "application/zip")}
+        preview = client.post(url, headers={"Idempotency-Key": key}, files=payload)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["stored"] == 0
+
+        partial = client.post(
+            url + "&confirm=true",
+            headers={"Idempotency-Key": key},
+            files=payload,
+        )
+        assert partial.status_code == 207, partial.text
+        partial_body = partial.json()
+        assert partial_body["created"] == 1
+        assert partial_body["replayed"] == 0
+        assert partial_body["failed"] == 1
+        assert partial_body["atomic"] is False
+        first_id = partial_body["results"][0]["document"]["id"]
+        assert partial_body["results"][1]["status"] == "failed"
+
+        after_partial = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-partial-retry-company"
+        )
+        assert after_partial.status_code == 200
+        assert [row["id"] for row in after_partial.json()] == [first_id]
+
+        retry = client.post(
+            url + "&confirm=true",
+            headers={"Idempotency-Key": key},
+            files=payload,
+        )
+        assert retry.status_code == 201, retry.text
+        retry_body = retry.json()
+        assert retry_body["created"] == 1
+        assert retry_body["replayed"] == 1
+        assert retry_body["failed"] == 0
+        assert retry_body["results"][0]["document"]["id"] == first_id
+        assert retry_body["results"][0]["status"] == "replayed"
+        assert retry_body["results"][1]["status"] == "created"
+
+        final_list = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-partial-retry-company"
+        )
+        assert final_list.status_code == 200
+        assert len(final_list.json()) == 2
+
+
 def test_zip_archive_rejects_invalid_container_duplicate_paths_and_unknown_compression(
     monkeypatch, tmp_path
 ):
