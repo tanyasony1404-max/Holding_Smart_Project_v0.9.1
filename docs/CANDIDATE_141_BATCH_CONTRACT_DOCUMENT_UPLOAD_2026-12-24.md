@@ -76,3 +76,12 @@ This is bounded multi-file upload, not a ZIP/package import wizard or enterprise
 ## Release state
 
 Candidate141 is a stacked draft based on Candidate140. It is not merged into main or a production release. Exact-head CI and review are required before acceptance.
+
+## Persian dashboard UI
+
+The contract document panel now accepts multi-file selection through the existing RTL Persian form. For a multi-file selection, the browser calculates local SHA-256 fingerprints to produce a stable batch idempotency key, calls the read-only preflight endpoint, displays a confirmation dialog when exact duplicates exist, and submits the batch only after confirmation. The result summary separates created, replayed and failed items and keeps the selected files/idempotency key available after partial results. Single-file selection retains the legacy single-upload API. Browser E2E drives the same form and asserts preflight, confirmation, consistent idempotency key, upload and list refresh.
+
+
+## Browser test environment
+
+The Playwright test harness supports optional HOLDING_SMART_CHROMIUM_EXECUTABLE for environments that provide a system Chromium executable. When absent, CI uses Playwright's managed Chromium. This changes only the test harness and does not configure the production application browser.
