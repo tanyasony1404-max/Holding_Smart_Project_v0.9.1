@@ -308,6 +308,7 @@ def test_dashboard_exposes_docx_generation_control():
     assert "String(preflight.contract_version)" in script
     assert "window.confirm(message)?report:null" in script
     assert "requiredness_policy" not in script  # The UI uses the API report, not a client-authored policy.
+    assert "acknowledge_empty_fields=true" in script
     assert "سیاست مصوب اجباری/اختیاری بودن فیلدها برای این قالب هنوز ثبت نشده است" in script
     assert "button.disabled=true" in script
 
@@ -419,19 +420,87 @@ def test_template_preflight_reports_empty_known_fields_without_inventing_require
         assert data["requiredness_assessed"] is False
         assert data["requiredness_policy"] == "not_configured"
         assert data["empty_fields_are_blocking"] is False
+        assert data["acknowledgement_required"] is True
         # The preflight is diagnostic only: no contract values or template body leak.
         assert "body_snapshot" not in data
         assert "counterparty_name" not in data
         assert "طرف قرارداد" not in str(data)
 
-        # Preserve the current rendering contract: known empty values render blank,
-        # and an advisory warning does not block draft document generation.
-        generated = client.post(
+        # Empty known fields are not declared legally mandatory, but a direct API
+        # caller must now acknowledge the same warning shown in the browser UI.
+        blocked = client.post(
             f"/api/contracts/{contract_id}/documents/generate-docx?company_id={COMPANY}"
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert "acknowledge_empty_fields=true" in blocked.json()["detail"]
+        assert client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={COMPANY}"
+        ).json() == []
+
+        generated = client.post(
+            f"/api/contracts/{contract_id}/documents/generate-docx?company_id={COMPANY}&acknowledge_empty_fields=true"
         )
         assert generated.status_code == 201, generated.text
         assert generated.json()["version_number"] == 1
+        with connect() as db:
+            audit = db.execute(
+                """SELECT details_json FROM audit_events
+                   WHERE entity_type='contract_document' AND entity_id=?""",
+                (generated.json()["id"],),
+            ).fetchone()
+        assert '"empty_placeholder_acknowledged":true' in audit["details_json"]
+        assert '"empty_placeholder_count":4' in audit["details_json"]
 
+
+
+@pytest.mark.parametrize("endpoint,extension", [
+    ("generate-docx", ".docx"),
+    ("generate-pdf", ".pdf"),
+])
+def test_docx_and_pdf_generation_require_server_side_acknowledgement_for_empty_placeholders(
+    endpoint, extension, monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
+    with TestClient(app) as client:
+        template_id = create_published_template(
+            client, "طرف قرارداد: {{counterparty_name}}"
+        )
+        created = client.post(
+            f"/api/templates/{template_id}/contracts",
+            json={
+                "company_id": COMPANY,
+                "contract_number": "ACK-EMPTY-001",
+                "title": "قرارداد با مقدار خالی",
+                "counterparty_name": "",
+                "created_by": "acknowledgement-test",
+            },
+        )
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        preflight = client.get(
+            f"/api/contracts/{contract_id}/documents/template-preflight?company_id={COMPANY}"
+        )
+        assert preflight.status_code == 200, preflight.text
+        assert preflight.json()["acknowledgement_required"] is True
+        assert preflight.json()["empty_fields"] == ["counterparty_name"]
+
+        without_acknowledgement = client.post(
+            f"/api/contracts/{contract_id}/documents/{endpoint}?company_id={COMPANY}&expected_current_version=1"
+        )
+        assert without_acknowledgement.status_code == 409
+        assert "counterparty_name" in without_acknowledgement.json()["detail"]
+        assert client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={COMPANY}"
+        ).json() == []
+
+        acknowledged = client.post(
+            f"/api/contracts/{contract_id}/documents/{endpoint}?company_id={COMPANY}&expected_current_version=1&acknowledge_empty_fields=true"
+        )
+        assert acknowledged.status_code == 201, acknowledged.text
+        metadata = acknowledged.json()
+        assert metadata["media_type"] == MIME_BY_EXTENSION[extension][0]
+        assert metadata["version_number"] == 1
 
 def test_template_preflight_blocks_unsupported_or_malformed_placeholders(monkeypatch, tmp_path):
     configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
