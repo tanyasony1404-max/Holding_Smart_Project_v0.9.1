@@ -500,9 +500,17 @@ def _terminal_status(db, batch_id: str) -> str:
 
 
 def _get_batch_or_404(db, batch_id: str, company_id: str, *, lock: bool = False):
-    suffix = " FOR UPDATE" if lock and is_postgres() else ""
+    if lock and is_postgres():
+        # SELECT FOR UPDATE requires UPDATE privilege in PostgreSQL, which the
+        # append-only import ledger intentionally withholds from holding_app.
+        # A transaction-scoped advisory lock serializes this batch without
+        # widening table privileges or making its immutable row updatable.
+        db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+            (f"holding.import-batch:{company_id}:{batch_id}",),
+        )
     batch = db.execute(
-        "SELECT * FROM import_batches WHERE batch_id=? AND company_id=?" + suffix,
+        "SELECT * FROM import_batches WHERE batch_id=? AND company_id=?",
         (batch_id, company_id),
     ).fetchone()
     if batch is None:
