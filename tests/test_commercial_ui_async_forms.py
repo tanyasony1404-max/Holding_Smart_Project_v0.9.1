@@ -77,8 +77,10 @@ def test_contract_document_archive_import_preflights_then_requires_explicit_conf
     )
     assert "preflight_only" not in archive or "archivePath" in archive
     assert archive.index("const preview=await requestWithMetadata(archivePath") < archive.index("window.confirm(prompt)")
-    assert archive.index("window.confirm(prompt)") < archive.index('archivePath+"&confirm=true"')
-    assert archive.index('archivePath+"&confirm=true"') < archive.index("await requestWithMetadata")
+    confirmation_index = archive.index("window.confirm(prompt)")
+    confirmed_path_index = archive.index('archivePath+"&confirm=true"')
+    assert confirmation_index < confirmed_path_index
+    assert archive.index("await requestWithMetadata", confirmed_path_index) > confirmed_path_index
     assert archive.count('headers:{"Idempotency-Key":idempotencyKey}') == 2
     assert "clearContractWorkflowIdempotencyKey(scope)" in archive
     assert "rejected_files" in archive
