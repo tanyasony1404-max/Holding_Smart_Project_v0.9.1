@@ -88,8 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 43
-            assert migration_names[-12:] == [
+            assert len(migration_names) == 44
+            assert migration_names[-13:] == [
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
                 "034_self_service_password_change.sql",
