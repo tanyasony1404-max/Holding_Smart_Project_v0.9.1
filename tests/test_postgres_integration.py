@@ -88,9 +88,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 40
+            assert len(migration_names) == 41
             assert migration_names[-11:] == [
-                            "030_rfq_contract_link.sql",
                             "031_restrict_obligation_lookup_privileges.sql",
                             "032_contract_archive_approval_gate.sql",
                             "033_api_idempotency_records.sql",
@@ -101,6 +100,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                             "038_document_retention_review_controls.sql",
                             "039_rfq_award_decision_ledger.sql",
                             "040_contract_version_metadata_snapshot.sql",
+                            "041_contract_archive_all_approval_stages.sql",
                         ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
@@ -1366,9 +1366,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 40
+            assert len(restored_migration_names) == 41
             assert restored_migration_names[-11:] == [
-                            "030_rfq_contract_link.sql",
                             "031_restrict_obligation_lookup_privileges.sql",
                             "032_contract_archive_approval_gate.sql",
                             "033_api_idempotency_records.sql",
@@ -1379,6 +1378,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                             "038_document_retention_review_controls.sql",
                             "039_rfq_award_decision_ledger.sql",
                             "040_contract_version_metadata_snapshot.sql",
+                            "041_contract_archive_all_approval_stages.sql",
                         ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
@@ -1572,9 +1572,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 40
+            assert len(restored_migration_names) == 41
             assert restored_migration_names[-11:] == [
-                            "030_rfq_contract_link.sql",
                             "031_restrict_obligation_lookup_privileges.sql",
                             "032_contract_archive_approval_gate.sql",
                             "033_api_idempotency_records.sql",
@@ -1585,6 +1584,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                             "038_document_retention_review_controls.sql",
                             "039_rfq_award_decision_ledger.sql",
                             "040_contract_version_metadata_snapshot.sql",
+                            "041_contract_archive_all_approval_stages.sql",
                         ]
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
