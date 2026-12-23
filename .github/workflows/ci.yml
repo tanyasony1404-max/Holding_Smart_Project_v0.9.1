@@ -331,6 +331,19 @@ jobs:
           Write-Host "Windows portable package SHA-256:"
           Get-FileHash -Algorithm SHA256 "holding-smart-windows-portable.zip"
 
+      - name: Test guided Windows installer extraction and integrity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installRoot = Join-Path $env:RUNNER_TEMP "holding-smart-guided-installer"
+          & ".\scripts\windows\Install-HoldingSmart-TestKit.ps1" -PortableArchivePath "$PWD\holding-smart-windows-portable.zip" -DestinationPath $installRoot -ExtractOnly
+          foreach ($required in @("HoldingSmart.exe","Provision-First-User.ps1","Set-HoldingSmartEnvironment.ps1","Start-HoldingSmart.ps1")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $installRoot $required) -PathType Leaf)) {
+              throw "Guided installer failed to deploy required file: $required"
+            }
+          }
+          Write-Host "Guided installer extracted the portable package and verified its SHA-256 manifest."
+      
       - uses: actions/upload-artifact@v4
         with:
           name: holding-smart-windows-portable
