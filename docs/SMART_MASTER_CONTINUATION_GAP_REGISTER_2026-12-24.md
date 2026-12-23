@@ -81,10 +81,10 @@ SEO is not imposed on the authenticated internal application. If a public market
 
 The checked-in master register contains 18 master requirements:
 
-- 6 are marked CI_VERIFIED_LIMITED (40.0% by item count).
+- 6 are marked CI_VERIFIED_LIMITED (33.3% by item count).
 - 7 are marked PARTIAL (38.9%).
-- 2 are GOVERNANCE (13.3%).
-- 1 is TARGET_ONLY (6.7%).
+- 2 are GOVERNANCE (11.1%).
+- 1 is TARGET_ONLY (5.6%).
 - 1 is OWNER_DECISION_REQUIRED (5.6%).
 - 1 is NOT_IMPLEMENTED (5.6%).
 
