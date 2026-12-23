@@ -1,8 +1,8 @@
 """Tenant-scoped, encrypted and append-only CSV import preview/commit workflow.
 
-Candidate142 intentionally supports supplier CSV only. The source file itself is
-not retained; its SHA-256, size and safe filename are stored for provenance.
-Parsed row payloads are encrypted with the application's document AES-256-GCM key.
+Candidate142 intentionally supports supplier CSV only. The original source file and each parsed row payload are retained encrypted with
+the application's document AES-256-GCM key. The source SHA-256 and safe filename
+are stored for integrity and provenance.
 """
 from __future__ import annotations
 
