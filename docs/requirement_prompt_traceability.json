@@ -1609,7 +1609,7 @@
       "status": "DRAFT_OPEN_UNMERGED",
       "title": "Bounded batch contract document upload, read-only preflight and per-file idempotent retry",
       "branch": "feature/candidate-141-batch-contract-document-upload-2026-12-24",
-      "head_commit": "e48e7e45b29cf6ebb3eb735294c630e7ffcef7d2",
+      "head_commit": "557f14a06a32d82fbe9406a88219c6b8d1399c3d",
       "base_commit": "287a8d5f22b1ea50ede53d8392fd9bb6e1a85711",
       "source_paths": [
         "app/documents.py",
@@ -1621,7 +1621,7 @@
         "tests/test_documents.py",
         "tests/test_postgres_integration.py"
       ],
-      "note": "Adds a 1–20 file / 50 MiB bounded batch route using the existing per-file encrypted write-intent ledger, preflight_only mode, per-file deterministic idempotency and 201/200/207 result semantics. Local focused SQLite document tests are pending final rerun; exact-head CI has not yet been recorded."
+      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test head 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Implements bounded batch upload, read-only in-batch/company duplicate preflight, one durable write intent per file, per-index idempotency, full-payload validation, partial-result semantics and post-commit duplicate-evidence fallback. Local compileall passed; tests/test_documents.py has 15 passing tests; selected QA suite passed 38 tests. PostgreSQL 16 integration was added but exact-head CI #1493 is queued/pending; no CI_VERIFIED_LIMITED status is claimed yet."
     }
   ],
   "ci_evidence": [
