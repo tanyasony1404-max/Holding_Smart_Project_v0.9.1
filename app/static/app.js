@@ -3206,6 +3206,86 @@ async function uploadContractDocumentBatch(form,files,company,contractId,result)
   toast("بسته اسناد با موفقیت پردازش شد.");
 }
 
+async function uploadContractDocumentArchive(form,file,company,contractId,result){
+  const bytes=await file.arrayBuffer();
+  const digest=await crypto.subtle.digest("SHA-256",bytes);
+  const archiveSha256=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  const scope="contract-document-archive:"+company+":"+contractId;
+  const idempotencyKey=await contractWorkflowIdempotencyKey(scope,{
+    action:"contract-document-zip-import",
+    company_id:company,
+    contract_id:contractId,
+    archive_sha256:archiveSha256,
+    size:file.size,
+    last_modified:file.lastModified
+  });
+  const archivePath="/api/contracts/"+contractId+"/documents/archive-import?company_id="+encodeURIComponent(company);
+  const buildPayload=()=>{
+    const payload=new FormData();
+    payload.append("archive",file,file.name);
+    return payload;
+  };
+  const preview=await requestWithMetadata(archivePath,{
+    method:"POST",
+    headers:{"Idempotency-Key":idempotencyKey},
+    body:buildPayload()
+  });
+  const body=preview.body;
+  const rejected=Number(body.rejected_files)||0;
+  const ready=Number(body.ready_files)||0;
+  if(rejected){
+    const details=(body.results||[])
+      .filter(item=>item.status==="rejected")
+      .map(item=>(item.archive_path||item.filename)+": "+(item.detail||"فایل نامعتبر"))
+      .join("؛ ");
+    result.textContent="پیش‌بررسی ZIP، "+rejected.toLocaleString("fa-IR")+" فایل نامعتبر یافت. هیچ فایلی ذخیره نشد. "+details;
+    clearContractWorkflowIdempotencyKey(scope);
+    toast("بسته ZIP دارای فایل نامعتبر است؛ هیچ فایلی ذخیره نشد.");
+    return;
+  }
+  if(!ready){
+    result.textContent="در بسته ZIP فایل سند مجاز پیدا نشد؛ هیچ فایلی ذخیره نشد.";
+    clearContractWorkflowIdempotencyKey(scope);
+    return;
+  }
+  const duplicates=(body.results||[]).filter(item=>
+    Number(item.duplicate_check?.match_count||0)>0||item.batch_duplicate_of!==null
+  );
+  const duplicateDetails=duplicates.map(item=>{
+    const count=Number(item.duplicate_check?.match_count||0);
+    return item.archive_path+": "+(count?count.toLocaleString("fa-IR")+" مورد مشابه در شرکت":"تکرار دقیق داخل ZIP");
+  }).join("\n");
+  const prompt="پیش‌بررسی بسته ZIP کامل شد. "+ready.toLocaleString("fa-IR")+" فایل معتبر آمادهٔ ثبت است و هیچ فایلی هنوز ذخیره نشده است."
+    +(duplicates.length?"\n\nتکرارهای دقیق:\n"+duplicateDetails:"")
+    +"\n\nآیا پس از بررسی، ثبت مستقل فایل‌های معتبر را تأیید می‌کنید؟";
+  if(!window.confirm(prompt)){
+    result.textContent="واردسازی ZIP لغو شد؛ پیش‌بررسی فقط‌خواندنی بود و فایلی ذخیره نشد.";
+    clearContractWorkflowIdempotencyKey(scope);
+    return;
+  }
+  const imported=await requestWithMetadata(archivePath+"&confirm=true",{
+    method:"POST",
+    headers:{"Idempotency-Key":idempotencyKey},
+    body:buildPayload()
+  });
+  const saved=imported.body;
+  await loadContractDocuments();
+  const created=Number(saved.created)||0;
+  const replayed=Number(saved.replayed)||0;
+  const failed=Number(saved.failed)||0;
+  result.textContent="واردسازی ZIP: "+created.toLocaleString("fa-IR")+" فایل جدید، "
+    +replayed.toLocaleString("fa-IR")+" replay و "+failed.toLocaleString("fa-IR")
+    +" فایل ناموفق.";
+  if(failed){
+    result.textContent+=" موارد موفق حفظ شده‌اند؛ برای retry همان ZIP را با همان کلید و بدون تغییر دوباره ارسال کنید.";
+    toast("واردسازی ZIP نتیجه جزئی داشت؛ فایل‌های موفق حذف نشده‌اند.");
+    return;
+  }
+  clearContractWorkflowIdempotencyKey(scope);
+  form.elements.file.value="";
+  toast("پیش‌بررسی و واردسازی ZIP با موفقیت انجام شد.");
+}
+
 $("#contract-document-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
@@ -3221,8 +3301,15 @@ $("#contract-document-form").addEventListener("submit",async e=>{
   }
   const maxDocumentBytes=10*1024*1024;
   const maxBatchBytes=50*1024*1024;
+  const zipFiles=files.filter(file=>/\.zip$/i.test(file.name));
+  const isArchive=files.length===1&&zipFiles.length===1;
   if(files.length>20){
     result.textContent="در هر بسته حداکثر ۲۰ فایل قابل انتخاب است.";
+    toast(result.textContent);
+    return;
+  }
+  if(zipFiles.length&&!isArchive){
+    result.textContent="برای پیش‌بررسی ZIP فقط یک فایل ZIP را به‌تنهایی انتخاب کنید.";
     toast(result.textContent);
     return;
   }
@@ -3231,18 +3318,30 @@ $("#contract-document-form").addEventListener("submit",async e=>{
     toast(result.textContent);
     return;
   }
-  if(files.some(file=>file.size>maxDocumentBytes)){
-    result.textContent="حجم هر فایل نباید از ۱۰ مگابایت بیشتر باشد.";
-    toast(result.textContent);
-    return;
-  }
-  if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes){
-    result.textContent="حجم مجموع فایل‌های بسته نباید از ۵۰ مگابایت بیشتر باشد.";
-    toast(result.textContent);
-    return;
+  if(isArchive){
+    if(files[0].size>maxBatchBytes){
+      result.textContent="حجم بسته ZIP نباید از ۵۰ مگابایت بیشتر باشد.";
+      toast(result.textContent);
+      return;
+    }
+  }else{
+    if(files.some(file=>file.size>maxDocumentBytes)){
+      result.textContent="حجم هر فایل نباید از ۱۰ مگابایت بیشتر باشد.";
+      toast(result.textContent);
+      return;
+    }
+    if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes){
+      result.textContent="حجم مجموع فایل‌های بسته نباید از ۵۰ مگابایت بیشتر باشد.";
+      toast(result.textContent);
+      return;
+    }
   }
   if(submit)submit.disabled=true;
   try{
+    if(isArchive){
+      await uploadContractDocumentArchive(form,files[0],company,contractId,result);
+      return;
+    }
     if(files.length>1){
       await uploadContractDocumentBatch(form,files,company,contractId,result);
       return;
