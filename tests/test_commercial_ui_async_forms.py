@@ -75,16 +75,38 @@ def test_contract_document_archive_import_preflights_then_requires_explicit_conf
         "async function uploadContractDocumentArchive",
         "async function uploadContractDocumentBatch",
     )
-    assert "preflight_only" not in archive or "archivePath" in archive
-    assert archive.index("const preview=await requestWithMetadata(archivePath") < archive.index("window.confirm(prompt)")
+    preview_index = archive.index("const preview=await requestWithMetadata(archivePath")
     confirmation_index = archive.index("window.confirm(prompt)")
     confirmed_path_index = archive.index('archivePath+"&confirm=true"')
-    assert confirmation_index < confirmed_path_index
-    assert archive.index("await requestWithMetadata", confirmed_path_index) > confirmed_path_index
+    confirmed_request_index = archive.index("await requestWithMetadata", confirmed_path_index)
+    assert preview_index < confirmation_index < confirmed_path_index < confirmed_request_index
     assert archive.count('headers:{"Idempotency-Key":idempotencyKey}') == 2
     assert "clearContractWorkflowIdempotencyKey(scope)" in archive
     assert "rejected_files" in archive
-    assert "stored" not in archive or "preflight" in archive
+    assert "ready_files" in archive
+    assert "confirm=true" in archive
+    assert "batch_duplicate_of" in archive
+
+
+def test_contract_document_archive_preserves_idempotency_key_and_rejects_mixed_zip_selection():
+    source = APP_JS.read_text(encoding="utf-8")
+    archive = _handler(
+        source,
+        "async function uploadContractDocumentArchive",
+        "async function uploadContractDocumentBatch",
+    )
+    assert "archive_sha256:archiveSha256" in archive
+    assert "archivePath" in archive
+    assert archive.count('headers:{"Idempotency-Key":idempotencyKey}') == 2
+    assert 'archivePath+"&confirm=true"' in archive
+    handler = _handler(
+        source,
+        '$("#contract-document-form").addEventListener',
+        "const templatePlaceholderLabels=",
+    )
+    assert "const zipFiles=files.filter(file=>/\\.zip$/i.test(file.name)" in handler
+    assert "if(zipFiles.length&&!isArchive)" in handler
+    assert "برای پیش‌بررسی ZIP فقط یک فایل ZIP را به‌تنهایی انتخاب کنید." in handler
 
 
 def test_contract_document_submit_routes_single_zip_separately_from_multi_file_batch():
