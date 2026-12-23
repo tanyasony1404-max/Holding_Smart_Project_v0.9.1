@@ -295,6 +295,31 @@ def test_batch_document_upload_validates_entire_payload_before_writing(
         assert listed.json() == []
 
 
+def test_batch_document_upload_enforces_aggregate_byte_limit_before_writing(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    monkeypatch.setattr(documents_module, "MAX_BATCH_DOCUMENT_BYTES", 20)
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-byte-limit-company")
+        files = [
+            ("files", ("first.pdf", b"%PDF-1.7\\n1234567890\\n", "application/pdf")),
+            ("files", ("second.pdf", b"%PDF-1.7\\n1234567890\\n", "application/pdf")),
+        ]
+        rejected = client.post(
+            f"/api/contracts/{contract['id']}/documents/batch?company_id=batch-byte-limit-company",
+            headers={"Idempotency-Key": "candidate141-batch-key-005"},
+            files=files,
+        )
+        assert rejected.status_code == 413, rejected.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=batch-byte-limit-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
 def test_batch_document_upload_rejects_more_than_twenty_files(monkeypatch, tmp_path):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
 
