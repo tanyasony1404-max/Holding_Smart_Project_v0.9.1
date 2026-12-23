@@ -21,6 +21,112 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _login(client, email: str, password: str) -> dict[str, str]:
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
+
+def test_postgres_archive_requires_all_three_approval_ledger_rows_even_when_status_is_spoofed(
+    monkeypatch, tmp_path
+):
+    """A direct status update must not bypass the durable approval-stage ledger."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "archive-stage-gate"))
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-archive-stage-" + suffix
+    password = "Postgres-Archive-Stage-2026!"
+    author_email = f"archive-stage-author-{suffix}@example.com"
+    reviewer_email = f"archive-stage-reviewer-{suffix}@example.com"
+    create_user_membership(author_email, "Archive Stage Author", password, company, "manager")
+    create_user_membership(reviewer_email, "Archive Stage Reviewer", password, company, "manager")
+
+    with TestClient(app) as client:
+        author_login = _login(client, author_email, password)
+        reviewer_login = _login(client, reviewer_email, password)
+
+        created = client.post("/api/contracts", headers=author_login, json={
+            "company_id": company,
+            "contract_number": "PG-ARCHIVE-STAGE-" + suffix,
+            "title": "PostgreSQL archive approval-stage gate",
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        # Simulate a SQL caller changing status fields without any approval rows.
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            admin.execute(
+                """UPDATE public.contracts
+                   SET status='approved',approved_version=current_version
+                   WHERE company_id=%s AND id=%s""",
+                (company, contract_id),
+            )
+            approval_count = admin.execute(
+                "SELECT COUNT(*) FROM public.contract_approvals WHERE contract_id=%s",
+                (contract_id,),
+            ).fetchone()[0]
+        assert approval_count == 0
+
+        signed_copy = client.post(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=author_login,
+            files={"file": ("signed-copy.pdf", b"%PDF-1.7\\narchive stage evidence\\n", "application/pdf")},
+        )
+        assert signed_copy.status_code == 201, signed_copy.text
+        signed_at = datetime.now(timezone.utc).isoformat()
+        evidence = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            headers=author_login,
+            json={
+                "signer_name": "Authorized Representative",
+                "signer_capacity": "Chief Executive Officer",
+                "authority_reference": "board-resolution-" + suffix,
+                "signing_method": "manual",
+                "signed_at": signed_at,
+                "evidence_document_id": signed_copy.json()["id"],
+            },
+        )
+        assert evidence.status_code == 201, evidence.text
+        reviewed = client.post(
+            f"/api/contracts/{contract_id}/signatures/{evidence.json()['id']}/review?company_id={company}",
+            headers=reviewer_login,
+            json={"decision": "accepted", "review_note": "signature evidence independently reviewed"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+
+        readiness = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}",
+            headers=author_login,
+        )
+        assert readiness.status_code == 200, readiness.text
+        assert readiness.json()["ready"] is False
+        assert readiness.json()["missing_approval_stages"] == ["legal", "finance", "executive"]
+
+        archive = client.post(
+            f"/api/contracts/{contract_id}/transition?target=archived&company_id={company}",
+            headers=author_login,
+        )
+        assert archive.status_code == 409, archive.text
+
+        # Database trigger is authoritative even when the API is bypassed.
+        with pytest.raises(psycopg.errors.CheckViolation, match="legal, finance, and executive"):
+            with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+                admin.execute(
+                    """UPDATE public.contracts
+                       SET archive_status='archived',archived_at=CURRENT_TIMESTAMP,
+                           archived_by='database-bypass-test'
+                       WHERE company_id=%s AND id=%s""",
+                    (company, contract_id),
+                )
+        with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
+            archived = admin.execute(
+                "SELECT archive_status FROM public.contracts WHERE company_id=%s AND id=%s",
+                (company, contract_id),
+            ).fetchone()[0]
+        assert archived == "active"
+
+
 def test_postgres_signature_review_and_archive_replay_under_concurrency(monkeypatch, tmp_path):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "signature-evidence"))

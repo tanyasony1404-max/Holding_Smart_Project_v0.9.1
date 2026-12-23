@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -295,6 +296,7 @@ def test_archive_readiness_reports_blockers_and_recomputes_after_independent_rev
         assert {item["code"] for item in draft_readiness.json()["blockers"]} == {
             "contract_not_approved",
             "approved_version_not_current",
+            "approval_stages_incomplete",
             "signature_evidence_missing",
         }
 
@@ -420,6 +422,101 @@ def test_signature_evidence_requires_timezone_and_rejects_non_pdf_or_image(monke
             json=signature_payload(png_copy.json()["id"]),
         )
         assert valid.status_code == 201
+
+
+
+def test_archive_requires_all_three_stage_approval_ledger_rows_even_when_status_is_spoofed(
+    monkeypatch, tmp_path
+):
+    """Database and API gates must reject status-only approval without stage evidence."""
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "archive-stage-ledger-gate"
+
+    with TestClient(app) as client:
+        created = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "ARCHIVE-STAGE-GATE-001",
+            "title": "قرارداد آزمون جلوگیری از دور زدن تأییدها",
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        # Simulate a direct SQL caller that changes the convenience status columns
+        # without creating the three append-only approval decisions.
+        with connect() as db:
+            db.execute(
+                """UPDATE contracts
+                   SET status='approved',approved_version=current_version
+                   WHERE id=? AND company_id=?""",
+                (contract_id, company),
+            )
+            assert db.execute(
+                "SELECT COUNT(*) AS n FROM contract_approvals WHERE contract_id=?",
+                (contract_id,),
+            ).fetchone()["n"] == 0
+
+        signed_copy = upload_signed_copy(client, contract_id, company)
+        evidence = client.post(
+            f"/api/contracts/{contract_id}/signatures?company_id={company}",
+            json=signature_payload(signed_copy["id"]),
+        )
+        assert evidence.status_code == 201, evidence.text
+
+        reviewer_email = "archive-stage-reviewer@example.com"
+        reviewer_password = "Archive-Stage-Reviewer-Password-2026"
+        create_user_membership(
+            reviewer_email, "Archive Stage Reviewer", reviewer_password,
+            company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": reviewer_password
+        })
+        assert login.status_code == 200, login.text
+        reviewer_headers = {
+            "Authorization": "Bearer " + login.json()["access_token"]
+        }
+        reviewed = client.post(
+            f"/api/contracts/{contract_id}/signatures/{evidence.json()['id']}/review?company_id={company}",
+            headers=reviewer_headers,
+            json={"decision": "accepted", "review_note": "مدرک امضا بررسی شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+
+        readiness = client.get(
+            f"/api/contracts/{contract_id}/archive-readiness?company_id={company}"
+        )
+        assert readiness.status_code == 200, readiness.text
+        ready = readiness.json()
+        assert ready["ready"] is False
+        assert ready["missing_approval_stages"] == ["legal", "finance", "executive"]
+        assert "approval_stages_incomplete" in {
+            item["code"] for item in ready["blockers"]
+        }
+        assert ready["accepted_count"] == 1
+
+        # The API gives a controlled 409 rather than relying on a database 500.
+        api_archive = client.post(
+            f"/api/contracts/{contract_id}/transition?target=archived&company_id={company}"
+        )
+        assert api_archive.status_code == 409, api_archive.text
+        assert "legal" in api_archive.json()["detail"]
+
+        # A caller bypassing the API still cannot flip archive_status directly.
+        with pytest.raises(sqlite3.IntegrityError, match="legal, finance, and executive"):
+            with connect() as db:
+                db.execute(
+                    "UPDATE contracts SET archive_status='archived' WHERE id=? AND company_id=?",
+                    (contract_id, company),
+                )
+        with connect() as db:
+            state = db.execute(
+                """SELECT status,approved_version,current_version,archive_status
+                   FROM contracts WHERE id=? AND company_id=?""",
+                (contract_id, company),
+            ).fetchone()
+            assert state["status"] == "approved"
+            assert state["approved_version"] == state["current_version"]
+            assert state["archive_status"] == "active"
 
 
 def test_archive_requires_latest_independent_review_for_every_signature_evidence_item(

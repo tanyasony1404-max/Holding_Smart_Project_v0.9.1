@@ -20,6 +20,7 @@ from .audit import write_audit
 from .database import connect, is_postgres
 from .documents import EncryptedDocumentStore
 from .idempotency import _claim_idempotency, _complete_idempotency
+from .workflow import APPROVAL_STAGES
 
 router = APIRouter(prefix="/api", tags=["contract-signature-evidence"])
 ALLOWED_EVIDENCE_MEDIA_TYPES = {"application/pdf", "image/png", "image/jpeg"}
@@ -253,6 +254,22 @@ def initialize_contract_signatures() -> None:
          )
         BEGIN
             SELECT RAISE(ABORT, 'contract archive requires the currently approved contract version');
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_contracts_archive_approval_stage_gate
+        BEFORE UPDATE OF archive_status ON contracts
+        WHEN NEW.archive_status='archived' AND OLD.archive_status<>'archived'
+         AND NEW.status='approved'
+         AND NEW.approved_version IS NOT NULL
+         AND NEW.approved_version=NEW.current_version
+         AND (
+            SELECT COUNT(*) FROM contract_approvals a
+            WHERE a.contract_id=NEW.id
+              AND a.version_number=NEW.current_version
+              AND a.decision='approved'
+         ) <> 3
+        BEGIN
+            SELECT RAISE(ABORT, 'contract archive requires approved legal, finance, and executive stages for the current version');
         END;
 
         CREATE TRIGGER IF NOT EXISTS trg_contracts_archive_signature_gate
@@ -508,6 +525,31 @@ def list_contract_signature_evidence(
 
 
 
+def _contract_approval_decisions(db, company_id: str, contract_id: int, version_number: int) -> dict[str, str]:
+    rows = db.execute(
+        """SELECT a.stage,a.decision
+           FROM contract_approvals a
+           JOIN contracts c ON c.id=a.contract_id
+           WHERE c.company_id=? AND a.contract_id=? AND a.version_number=?""",
+        (company_id, contract_id, version_number),
+    ).fetchall()
+    return {row["stage"]: row["decision"] for row in rows}
+
+
+def require_contract_approval_stages(
+    db, company_id: str, contract_id: int, version_number: int
+) -> None:
+    """Fail closed unless every configured approval stage approved this exact version."""
+    decisions = _contract_approval_decisions(db, company_id, contract_id, version_number)
+    missing = [stage for stage in APPROVAL_STAGES if decisions.get(stage) != "approved"]
+    if missing:
+        raise HTTPException(
+            409,
+            "بایگانی مجاز نیست؛ تأییدهای ثبت‌شده نسخه جاری برای این مراحل ناقص است: "
+            + "، ".join(missing),
+        )
+
+
 @router.get("/contracts/{contract_id}/archive-readiness")
 def get_contract_archive_readiness(
     contract_id: int,
@@ -531,6 +573,17 @@ def get_contract_archive_readiness(
             raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
 
         current_version = int(contract["current_version"])
+        approval_decisions = _contract_approval_decisions(
+            db, company_id, contract_id, current_version
+        )
+        approval_stages = [
+            {"stage": stage, "decision": approval_decisions.get(stage, "pending")}
+            for stage in APPROVAL_STAGES
+        ]
+        missing_approval_stages = [
+            stage for stage in APPROVAL_STAGES
+            if approval_decisions.get(stage) != "approved"
+        ]
         evidence_rows = db.execute(
             """SELECT s.id,s.signer_name,s.signer_capacity,s.authority_reference,
                       s.version_number,s.signed_at,s.signing_method,
@@ -580,6 +633,14 @@ def get_contract_archive_readiness(
                 "code": "approved_version_not_current",
                 "message": "نسخه جاری همان نسخه تأییدشده نیست؛ نسخه باید دوباره بررسی و تأیید شود.",
             })
+        if missing_approval_stages:
+            blockers.append({
+                "code": "approval_stages_incomplete",
+                "message": (
+                    "مراحل تأیید نسخه جاری کامل نیستند: "
+                    + "، ".join(missing_approval_stages)
+                ),
+            })
         if not items:
             blockers.append({
                 "code": "signature_evidence_missing",
@@ -606,6 +667,8 @@ def get_contract_archive_readiness(
             "archive_status": contract["archive_status"],
             "current_version": current_version,
             "approved_version": contract["approved_version"],
+            "approval_stages": approval_stages,
+            "missing_approval_stages": missing_approval_stages,
             "ready": ready,
             "blockers": blockers,
             "signature_count": len(items),
