@@ -325,7 +325,11 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
                 page.locator("#supplier-import-save-decisions").click()
             decisions_saved = decision_info.value
             assert decisions_saved.status == 200, decisions_saved.text()
-            expect(page.locator("#supplier-import-preview")).to_contain_text("رد شد")
+            expect(
+                page.locator(
+                    '#supplier-import-preview select[data-import-decision][data-row-number="2"]'
+                )
+            ).to_have_value("skip")
 
             with page.expect_download() as source_download_info:
                 page.locator("#supplier-import-download-source").click()
