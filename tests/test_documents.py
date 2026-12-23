@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
 from app.auth import create_user_membership
+from app import documents as documents_module
 from app.main import app
 
 
@@ -232,6 +233,41 @@ def test_batch_document_upload_is_idempotent_and_reports_exact_duplicates(
         )
         assert listed.status_code == 200
         assert [item["id"] for item in listed.json()] == first_ids
+
+
+def test_batch_post_commit_duplicate_lookup_failure_does_not_hide_saved_document(
+    monkeypatch, tmp_path
+):
+    from fastapi import HTTPException
+
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+
+    def unavailable_duplicate_lookup(**kwargs):
+        raise HTTPException(403, "membership changed after persistence")
+
+    monkeypatch.setattr(
+        documents_module, "_exact_duplicate_document_evidence", unavailable_duplicate_lookup
+    )
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "batch-post-commit-company")
+        result = client.post(
+            f"/api/contracts/{contract['id']}/documents/batch?company_id=batch-post-commit-company",
+            headers={"Idempotency-Key": "candidate141-batch-key-004"},
+            files=[("files", ("saved.pdf", b"%PDF-1.7\\nsaved\\n", "application/pdf"))],
+        )
+        assert result.status_code == 201, result.text
+        body = result.json()
+        assert body["created"] == 1
+        assert body["failed"] == 0
+        assert body["results"][0]["status"] == "created"
+        assert body["results"][0]["duplicate_check"]["status"] == "not_checked"
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=batch-post-commit-company"
+        )
+        assert listed.status_code == 200
+        assert len(listed.json()) == 1
+        assert listed.json()[0]["id"] == body["results"][0]["document"]["id"]
 
 
 def test_batch_document_upload_validates_entire_payload_before_writing(
