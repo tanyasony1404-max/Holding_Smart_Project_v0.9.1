@@ -19,7 +19,8 @@ from typing import Any, Literal
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .audit import write_audit
@@ -33,6 +34,7 @@ router = APIRouter(prefix="/api/imports", tags=["controlled-imports"])
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_IMPORT_ROWS = 500
 ROW_MAGIC = b"HSIMP1"
+SOURCE_MAGIC = b"HSIMF1"
 ENTITY_TYPE = "supplier"
 
 _FIELD_LIMITS = {
@@ -132,6 +134,32 @@ def _row_aad(company_id: str, batch_id: str, row_number: int) -> bytes:
     )
 
 
+def _source_aad(company_id: str, batch_id: str) -> bytes:
+    return f"holding-smart-import-source-v1:{company_id}:{batch_id}".encode("utf-8")
+
+
+def _encrypt_source(*, company_id: str, batch_id: str, content: bytes) -> bytes:
+    nonce = secrets.token_bytes(12)
+    encrypted = AESGCM(_document_key()).encrypt(
+        nonce, content, _source_aad(company_id, batch_id)
+    )
+    return SOURCE_MAGIC + nonce + encrypted
+
+
+def _decrypt_source(*, company_id: str, batch_id: str, ciphertext: bytes) -> bytes:
+    if not ciphertext or not ciphertext.startswith(SOURCE_MAGIC):
+        raise HTTPException(500, "ساختار فایل منبع رمزگذاری‌شده معتبر نیست")
+    offset = len(SOURCE_MAGIC)
+    nonce = ciphertext[offset : offset + 12]
+    encrypted = ciphertext[offset + 12 :]
+    try:
+        return AESGCM(_document_key()).decrypt(
+            nonce, encrypted, _source_aad(company_id, batch_id)
+        )
+    except Exception as exc:
+        raise HTTPException(500, "اعتبارسنجی فایل منبع واردسازی ناموفق بود") from exc
+
+
 def _encrypt_row(
     *, company_id: str, batch_id: str, row_number: int, payload: dict[str, Any]
 ) -> bytes:
@@ -178,6 +206,7 @@ def initialize_imports() -> None:
                 entity_type TEXT NOT NULL CHECK(entity_type='supplier'),
                 source_filename TEXT NOT NULL,
                 source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+                source_ciphertext BLOB NOT NULL,
                 source_size_bytes INTEGER NOT NULL
                     CHECK(source_size_bytes BETWEEN 1 AND 2097152),
                 row_count INTEGER NOT NULL CHECK(row_count BETWEEN 1 AND 500),
@@ -664,8 +693,8 @@ async def preview_supplier_csv(
             """
             INSERT INTO import_batches(
                 batch_id,company_id,entity_type,source_filename,source_sha256,
-                source_size_bytes,row_count,actor_id
-            ) VALUES(?,?,?,?,?,?,?,?)
+                source_ciphertext,source_size_bytes,row_count,actor_id
+            ) VALUES(?,?,?,?,?,?,?,?,?)
             """,
             (
                 batch_id,
@@ -673,6 +702,7 @@ async def preview_supplier_csv(
                 ENTITY_TYPE,
                 filename,
                 source_sha256,
+                _encrypt_source(company_id=company_id, batch_id=batch_id, content=content),
                 len(content),
                 len(parsed),
                 _actor_id(actor),
@@ -734,6 +764,32 @@ def get_import_batch(
         authorize_company(db, actor, company_id, "specialist")
         batch = _get_batch_or_404(db, batch_id, company_id)
         return _batch_response(db, dict(batch))
+
+
+@router.get("/batches/{batch_id}/source.csv")
+def download_import_source(
+    batch_id: str,
+    company_id: str = Query(min_length=1, max_length=80),
+    actor: dict[str, Any] | None = Depends(current_actor_optional),
+):
+    with connect() as db:
+        authorize_company(db, actor, company_id, "specialist")
+        batch = _get_batch_or_404(db, batch_id, company_id)
+        source = _decrypt_source(
+            company_id=company_id,
+            batch_id=batch_id,
+            ciphertext=bytes(batch["source_ciphertext"]),
+        )
+        filename = quote(str(batch["source_filename"]), safe="")
+        return Response(
+            content=source,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
 
 @router.post("/batches/{batch_id}/decisions")
