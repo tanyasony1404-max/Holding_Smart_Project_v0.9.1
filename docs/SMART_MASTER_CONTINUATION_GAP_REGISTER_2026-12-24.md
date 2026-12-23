@@ -14,7 +14,7 @@ Technology currently evidenced: Python 3.11+ / FastAPI, static Persian RTL JavaS
 
 ## 2. Domain-boundary reconciliation
 
-The new SMART MASTER message requests data for insured parties, properties, projects, policies, endorsements, claims, finance and marketing. The current 15-item master-requirements register and active codebase do not define or implement those entities as an insurance product. The current product baseline remains contracts and commercial affairs for a holding.
+The new SMART MASTER message requests data for insured parties, properties, projects, policies, endorsements, claims, finance and marketing. The current 18-item master-requirements register and active codebase do not define or implement those entities as an insurance product. The current product baseline remains contracts and commercial affairs for a holding.
 
 Implementation policy for the continuation:
 
@@ -37,7 +37,6 @@ Implemented in the current source:
 - Durable write intents, lease-fenced reconciliation and append-only retention review evidence.
 - Candidate140 adds a read-only exact SHA-256 duplicate preflight scoped to the current company, backed by migration 043 / a matching SQLite index. It never merges or deletes records and does not change upload idempotency responses.
 - Candidate141 adds bounded multi-file contract attachment upload (1–20 files, 10 MiB each, 50 MiB aggregate), read-only batch preflight, one durable write intent per file, per-file idempotency derived from a batch key and index, and separate created/replayed/failed results. HTTP 207 can mean some items are already committed; retries must use the same key, order and bytes. No automatic merge/delete occurs.
-- Candidate142 adds a safe in-memory ZIP preview and explicit-confirmation import for contract attachments only. Compressed ZIP ≤50 MiB, ≤100 entries, ≤20 document files, ≤10 MiB per file, ≤50 MiB total expanded and ratio ≤200:1. Encrypted archives, unsupported compression, path traversal, symlink/special files, duplicate paths and invalid file signatures are rejected. Preview creates no document/write-intent records; confirmation uses the existing AES-GCM and per-file idempotency/write-intent state machine. Per-file commits are non-atomic and must be retried with identical ZIP bytes and idempotency key.
 - Candidate142 adds a read-only in-memory ZIP preflight and explicit-confirmation import for contract attachments only. It enforces compressed-size, entry-count, per-file/aggregate uncompressed-size, compression-ratio, compression-method, path traversal, symlink/special-file, duplicate-path and signature/extension checks. On confirmation each file is committed with the existing encrypted store and its own write-intent/idempotency key. Preview performs no document writes; invalid entries block confirmation; partial commits are not atomic and require same-ZIP/same-key retry.
 
 Not implemented or not evidenced by the current source:
@@ -47,7 +46,6 @@ Not implemented or not evidenced by the current source:
 - Perceptual/near-duplicate detection; Candidate140 only identifies byte-identical files by SHA-256.
 - General ZIP package ingestion and bulk migration wizard with source mapping/reconciliation outside contract attachments. Candidate142 only handles a bounded ZIP containing contract attachment files; it is not a data migration wizard and it does not implement source mapping/reconciliation.
 - Malware scanning/quarantine remains absent; magic-byte and extension validation is not malware detection.
-- Malware scanning/quarantine integration.
 - Automated document type classification, entity extraction, tags and human-reviewed OCR correction provenance.
 - General archive entities linking the same document to multiple authorized business objects outside contract attachments.
 
@@ -63,7 +61,7 @@ Persian/English search requires a normalized search representation (for example 
 
 ## 5. Security, operations and standards gaps
 
-The source contains tenant authorization and PostgreSQL RLS, role-controlled workflows, append-only audit/approval ledgers, authenticated encrypted documents, session controls, security headers and archive gates. Candidate139 CI #1451, Candidate140 CI #1475 and Candidate141 CI #1528 passed all four jobs on their recorded exact tested heads. This is limited engineering evidence, not an independent security assessment or production approval.
+The source contains tenant authorization and PostgreSQL RLS, role-controlled workflows, append-only audit/approval ledgers, authenticated encrypted documents, session controls, security headers and archive gates. Candidate139 CI #1451, Candidate140 CI #1475 and Candidate141 CI #1528 passed all four jobs on their recorded exact tested heads. Candidate142 ZIP import code is not yet CI-verified. This is limited engineering evidence, not an independent security assessment or production approval.
 
 Still open for a production deployment:
 
@@ -100,7 +98,7 @@ The UAT registry contains 14 scenarios: 5 CI_VERIFIED_LIMITED, 5 PARTIAL, 1 TARG
 
 ## 7. Priority continuation plan
 
-1. Preserve Candidate140 exact duplicate preflight CI #1475 evidence; its PR remains unmerged pending review.
+1. Complete manual UAT and review for Candidate141 batch contract-document upload; PR #156 remains Draft/Open/Unmerged.
 2. Close Candidate142 safe ZIP preview/import with exact-head CI across SQLite, PostgreSQL16, Chromium, and Windows Portable/installer, then complete manual UAT and security review. Candidate142 is limited to contract attachments; no generic archive/Excel data migration is implied.
 3. Build a separate import-batch ledger and Excel/CSV/ZIP data migration workflow with immutable source hashes, versioned mappings, dry-run, row-level errors, tenant scope, reconciliation, approved conflict resolution and rollback evidence—without automatic record merging.
 4. Build OCR as an asynchronous, optional worker. First supported pipeline should preserve original bytes and record engine/version/language/confidence; Persian and English extraction must be separately tested; low-confidence output must require human review. Isolate the OCR process from the API and network by default.
