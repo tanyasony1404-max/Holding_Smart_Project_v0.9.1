@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+from pathlib import Path
+
+from scripts.validate_requirement_traceability import validate_registry
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY = ROOT / "docs" / "requirement_prompt_traceability.json"
+
+
+def load_registry():
+    return json.loads(REGISTRY.read_text(encoding="utf-8"))
+
+
+def test_traceability_registry_validates_and_all_repo_paths_exist():
+    assert validate_registry(load_registry(), root=ROOT) == []
+
+
+def test_duplicate_framework_or_requirement_identifier_is_rejected():
+    data = load_registry()
+    data["master_requirements"].append(deepcopy(data["master_requirements"][0]))
+    assert any("duplicate traceability id" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_unknown_source_document_reference_is_rejected():
+    data = load_registry()
+    data["master_requirements"][0]["source_ids"].append("MISSING-SOURCE")
+    assert any("unknown source id" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_repository_path_traversal_is_rejected():
+    data = load_registry()
+    data["framework_sections"][0]["source_paths"] = ["../../outside.py"]
+    assert any("unsafe repository path" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_missing_source_file_is_rejected():
+    data = load_registry()
+    data["framework_sections"][0]["source_paths"] = ["app/definitely_missing_module.py"]
+    assert any("repository file does not exist" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_ci_verified_limited_requires_test_evidence():
+    data = load_registry()
+    data["master_requirements"][0]["test_paths"] = []
+    assert any("CI_VERIFIED_LIMITED requires test_paths" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_history_cannot_be_marked_complete_by_default():
+    data = load_registry()
+    data["governance"]["history_audit_complete"] = True
+    assert any("history_audit_complete must remain false" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_overall_progress_cannot_be_fabricated_without_weighted_wbs():
+    data = load_registry()
+    data["governance"]["overall_progress_percentage"] = 92
+    assert any("overall_progress_percentage must remain null" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_ci_evidence_must_be_successful_and_have_github_url():
+    data = load_registry()
+    data["ci_evidence"][0]["url"] = "https://example.com/fake-ci"
+    assert any("invalid CI evidence URL" in e for e in validate_registry(data, root=ROOT))
