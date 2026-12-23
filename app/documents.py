@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import re
 import stat
@@ -23,6 +24,7 @@ from .auth import (
     current_actor_optional,
 )
 from .database import connect, is_postgres
+from .schemas import ContractMetadata
 from .document_generation import (
     TemplateRenderError,
     inspect_template_placeholders,
@@ -44,6 +46,41 @@ from .document_write_intents import (
 router = APIRouter(prefix="/api", tags=["contract-documents"])
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+def _contract_context_from_version_snapshot(contract: dict[str, Any]) -> dict[str, Any]:
+    """Build document values from the immutable metadata pinned to this version.
+
+    The live contracts row still supplies stable identity fields such as company,
+    contract number and creation timestamp. Mutable business metadata comes only
+    from this version's validated snapshot; title is pinned separately in
+    title_snapshot. Unknown/legacy snapshots are never reconstructed from live data.
+    """
+    raw_snapshot = contract.get("metadata_snapshot_json")
+    try:
+        snapshot = json.loads(raw_snapshot) if isinstance(raw_snapshot, str) else None
+    except (TypeError, ValueError):
+        snapshot = None
+
+    expected_fields = set(ContractMetadata.model_fields)
+    if not isinstance(snapshot, dict) or set(snapshot) != expected_fields:
+        raise HTTPException(
+            409,
+            "Snapshot فراداده این نسخه وجود ندارد یا کامل نیست؛ برای تولید سند، پس از بازبینی اطلاعات یک نسخه جدید از پیش‌نویس ایجاد کنید",
+        )
+
+    try:
+        metadata = ContractMetadata.model_validate(snapshot)
+    except ValueError as exc:
+        raise HTTPException(
+            409,
+            "Snapshot فراداده این نسخه معتبر نیست؛ پیش از تولید سند، اطلاعات را بازبینی و در یک نسخه جدید ثبت کنید",
+        ) from exc
+
+    context = dict(contract)
+    context.update(metadata.model_dump(mode="python"))
+    context["title"] = contract["title_snapshot"]
+    return context
+
+
 MAGIC = b"HSDOC1"
 MIME_BY_EXTENSION = {
     ".pdf": ("application/pdf", b"%PDF-"),
@@ -1521,7 +1558,7 @@ def inspect_contract_template_preflight(
     with connect() as db:
         authorize_company(db, actor, company_id, "specialist")
         contract = db.execute(
-            """SELECT c.*,cv.title_snapshot,cv.body_snapshot
+            """SELECT c.*,cv.title_snapshot,cv.body_snapshot,cv.metadata_snapshot_json
                FROM contracts c
                JOIN contract_versions cv
                  ON cv.contract_id=c.id AND cv.version_number=c.current_version
@@ -1570,8 +1607,7 @@ def inspect_contract_template_preflight(
             "category_snapshot": source["category_snapshot"],
             "version_number": source["version_number"],
         }
-        contract_data = dict(contract)
-        contract_data["title"] = contract["title_snapshot"]
+        contract_data = _contract_context_from_version_snapshot(dict(contract))
         context = template_context(contract_data, template_data)
         inspection = inspect_template_placeholders(contract["body_snapshot"], context)
 
@@ -1625,7 +1661,7 @@ def generate_contract_docx(
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
         contract = db.execute(
-            """SELECT c.*,cv.title_snapshot,cv.body_snapshot,cv.created_by AS version_created_by
+            """SELECT c.*,cv.title_snapshot,cv.body_snapshot,cv.metadata_snapshot_json,cv.created_by AS version_created_by
                FROM contracts c
                JOIN contract_versions cv
                  ON cv.contract_id=c.id AND cv.version_number=c.current_version
@@ -1678,8 +1714,7 @@ def generate_contract_docx(
             "category_snapshot": source["category_snapshot"],
             "version_number": source["version_number"],
         }
-        contract_data = dict(contract)
-        contract_data["title"] = contract["title_snapshot"]
+        contract_data = _contract_context_from_version_snapshot(dict(contract))
         empty_placeholder_fields = _require_empty_placeholder_acknowledgement(
             contract_data=contract_data,
             template_data=template_data,
@@ -1751,7 +1786,7 @@ def generate_contract_pdf(
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
         contract = db.execute(
-            """SELECT c.*,cv.title_snapshot,cv.body_snapshot,cv.created_by AS version_created_by
+            """SELECT c.*,cv.title_snapshot,cv.body_snapshot,cv.metadata_snapshot_json,cv.created_by AS version_created_by
                FROM contracts c
                JOIN contract_versions cv
                  ON cv.contract_id=c.id AND cv.version_number=c.current_version
@@ -1804,8 +1839,7 @@ def generate_contract_pdf(
             "category_snapshot": source["category_snapshot"],
             "version_number": source["version_number"],
         }
-        contract_data = dict(contract)
-        contract_data["title"] = contract["title_snapshot"]
+        contract_data = _contract_context_from_version_snapshot(dict(contract))
         empty_placeholder_fields = _require_empty_placeholder_acknowledgement(
             contract_data=contract_data,
             template_data=template_data,
