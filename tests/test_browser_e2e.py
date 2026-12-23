@@ -957,6 +957,33 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-one.pdf")
             expect(page.locator("#contract-documents-table")).to_contain_text("batch-attachment-two.pdf")
 
+            rejected_batch_requests: list[str] = []
+
+            def record_rejected_batch_request(request) -> None:
+                if request.method == "POST" and "/documents/batch" in request.url:
+                    rejected_batch_requests.append(request.url)
+
+            page.on("request", record_rejected_batch_request)
+            too_many_browser_files = [
+                {
+                    "name": f"too-many-{index}.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": b"%PDF-1.7",
+                }
+                for index in range(21)
+            ]
+            child_document_form.locator('[name="file"]').set_input_files(
+                too_many_browser_files
+            )
+            child_document_form.locator("button.primary").click()
+            expect(page.locator("#contract-document-result")).to_contain_text(
+                "حداکثر ۲۰ فایل"
+            )
+            assert not rejected_batch_requests, (
+                "The UI must reject more than 20 files before issuing a batch API request"
+            )
+            page.remove_listener("request", record_rejected_batch_request)
+
             child_signature_document = page.locator(
                 '#contract-documents-table [data-signature-filename="signed-amendment-e2e.png"]'
             )
