@@ -3133,7 +3133,19 @@ async function downloadContractDocument(documentId,filename){
   window.setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
 }
 async function uploadContractDocumentBatch(form,files,company,contractId,result){
-  const descriptors=files.map(file=>({name:file.name,size:file.size,last_modified:file.lastModified,type:file.type||""}));
+  const descriptors=[];
+  for(const file of files){
+    const bytes=await file.arrayBuffer();
+    const digest=await crypto.subtle.digest("SHA-256",bytes);
+    const sha256=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+    descriptors.push({
+      name:file.name,
+      size:file.size,
+      last_modified:file.lastModified,
+      type:file.type||"",
+      sha256
+    });
+  }
   const scope="contract-documents-batch:"+company+":"+contractId;
   const idempotencyKey=await contractWorkflowIdempotencyKey(scope,{
     action:"batch-contract-document-upload",
@@ -3160,8 +3172,8 @@ async function uploadContractDocumentBatch(form,files,company,contractId,result)
     const details=duplicateRows.map(item=>{
       const existing=Number(item.duplicate_check?.match_count||0);
       return item.filename+": "+(existing?existing.toLocaleString("fa-IR")+" نسخه مشابه در شرکت":"تکرار دقیق در همین بسته");
-    }).join("\\n");
-    if(!window.confirm("پیش‌بررسی، محتوای کاملاً یکسان را برای این فایل‌ها یافت: "+names+". هیچ فایلی هنوز ذخیره نشده است.\\n\\n"+details+"\\n\\nآیا با وجود تکرار، هر فایل به‌صورت رکورد مستقل بارگذاری شود؟")){
+    }).join("\n");
+    if(!window.confirm("پیش‌بررسی، محتوای کاملاً یکسان را برای این فایل‌ها یافت: "+names+". هیچ فایلی هنوز ذخیره نشده است.\n\n"+details+"\n\nآیا با وجود تکرار، هر فایل به‌صورت رکورد مستقل بارگذاری شود؟")){
       result.textContent="بارگذاری لغو شد؛ پیش‌بررسی فقط‌خواندنی بود و فایلی ذخیره نشد.";
       clearContractWorkflowIdempotencyKey(scope);
       return;
