@@ -6,7 +6,7 @@ Repository: tanyasony1404-max/Holding_Smart_Project_v0.9.1
 
 Candidate139 accepted test head: f30669f9f908c58350ae04a9904d2c59b08acf4a. Candidate140 exact tested base: 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711.
 
-Candidate139 PR #154 and Candidate140 PR #155 are Draft/Open/Unmerged; main remains unchanged. Candidate141 is a separate stacked branch based on the exact Candidate140 test head.
+Candidate139 PR #154, Candidate140 PR #155 and Candidate141 PR #156 are Draft/Open/Unmerged; main remains unchanged. Candidate142 is a separate stacked branch based on Candidate141's current documentation head.
 
 The current product source and requirements register describe a modular-monolith web application for holding-company contracts and commercial affairs. The current source includes contract templates/creation/version snapshots, approval and signature evidence, archive gates, amendments, obligations/assignments/requests, encrypted contract documents, suppliers, RFQs, quotations, purchase orders, receiving/quality checks, returns, inventory and reports.
 
@@ -37,13 +37,14 @@ Implemented in the current source:
 - Durable write intents, lease-fenced reconciliation and append-only retention review evidence.
 - Candidate140 adds a read-only exact SHA-256 duplicate preflight scoped to the current company, backed by migration 043 / a matching SQLite index. It never merges or deletes records and does not change upload idempotency responses.
 - Candidate141 adds bounded multi-file contract attachment upload (1–20 files, 10 MiB each, 50 MiB aggregate), read-only batch preflight, one durable write intent per file, per-file idempotency derived from a batch key and index, and separate created/replayed/failed results. HTTP 207 can mean some items are already committed; retries must use the same key, order and bytes. No automatic merge/delete occurs.
+- Candidate142 adds a read-only in-memory ZIP preflight and explicit-confirmation import for contract attachments only. It enforces compressed-size, entry-count, per-file/aggregate uncompressed-size, compression-ratio, compression-method, path traversal, symlink/special-file, duplicate-path and signature/extension checks. On confirmation each file is committed with the existing encrypted store and its own write-intent/idempotency key. Preview performs no document writes; invalid entries block confirmation; partial commits are not atomic and require same-ZIP/same-key retry.
 
 Not implemented or not evidenced by the current source:
 
 - OCR engine or OCR job queue for Persian/English.
 - Full-text search over file contents, FTS/GIN search index or semantic/vector search.
 - Perceptual/near-duplicate detection; Candidate140 only identifies byte-identical files by SHA-256.
-- ZIP/package ingestion and bulk migration wizard with source mapping/reconciliation.
+- General ZIP package ingestion and bulk migration wizard with source mapping/reconciliation outside contract attachments. Candidate142 only handles a bounded ZIP containing contract attachment files; it is not a data migration wizard and it does not implement source mapping/reconciliation.
 - Malware scanning/quarantine integration.
 - Automated document type classification, entity extraction, tags and human-reviewed OCR correction provenance.
 - General archive entities linking the same document to multiple authorized business objects outside contract attachments.
@@ -93,17 +94,18 @@ These are status proportions by requirement count, not a weighted project-comple
 
 The indexed source list contains 13 entries: 10 are marked full-text reviewed (76.9% of the indexed list); 1 stored conversation ZIP is not fully content-retrieved and 2 standalone master prompt/command files were not found in the prior search. Therefore a complete audit of every historical conversation/reference prompt is not claimed.
 
-The UAT registry contains 13 scenarios: 5 CI_VERIFIED_LIMITED, 4 PARTIAL, 1 TARGET_ONLY, 2 NOT_IMPLEMENTED (OCR/ML and insurance bounded context), and 1 OWNER_DECISION_REQUIRED (production release gate). Candidate141 batch upload has SQLite and PostgreSQL integration coverage and passed exact-head CI #1528 on code/test head 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72 (four jobs). Linux/SQLite: 336 passed, 60 skipped, 1 warning; PostgreSQL 16, authenticated Chromium E2E and Windows Portable/installer also passed. Windows also verified the default Candidate141 install path and 1,512 SHA-256 entries. Manual UAT and independent review remain pending.
+The UAT registry contains 14 scenarios: 5 CI_VERIFIED_LIMITED, 5 PARTIAL, 1 TARGET_ONLY, 2 NOT_IMPLEMENTED (OCR/ML and insurance bounded context), and 1 OWNER_DECISION_REQUIRED (production release gate). Candidate141 batch upload passed exact-head CI #1528 on code/test head 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72; Candidate142 ZIP preview/import is newly implemented and its exact-head CI is pending. Candidate142 must pass SQLite, PostgreSQL 16, authenticated Chromium cancel/confirm E2E, and Windows Portable/installer smoke before its test status is upgraded. Manual UAT and independent review remain pending.
 
 ## 7. Priority continuation plan
 
 1. Preserve Candidate140 exact duplicate preflight CI #1475 evidence; its PR remains unmerged pending review.
-2. Preserve Candidate141 exact-head CI #1528 evidence and complete manual UAT/review. Then build ZIP/data migration preview with immutable import batches, tenant isolation, row-level failures, dry-run reconciliation and explicit duplicate resolution—without automatic record merging.
-3. Build OCR as an asynchronous, optional worker. First supported pipeline should preserve original bytes and record engine/version/language/confidence; Persian and English extraction must be separately tested; low-confidence output must require human review. Isolate the OCR process from the API and network by default.
-4. Add tenant-scoped full-text search over approved extracted content, starting with normalized Persian/English text. Verify SQLite and PostgreSQL behavior, query limits and no cross-tenant leakage.
-5. Formalize the insurance/asset/claims bounded context in a separate domain model and acceptance matrix before migration or workflow implementation.
-6. Close production gates: SSO/MFA, TLS, secrets, SBOM, independent security review, monitoring, restore/DR, performance, accessibility and UAT.
-7. Reconcile all reference prompts when the conversation ZIP and standalone master prompt/command sources can actually be retrieved.
+2. Close Candidate142 safe ZIP preview/import with exact-head CI across SQLite, PostgreSQL16, Chromium, and Windows Portable/installer, then complete manual UAT and security review. Candidate142 is limited to contract attachments; no generic archive/Excel data migration is implied.
+3. Build a separate import-batch ledger and Excel/CSV/ZIP data migration workflow with immutable source hashes, versioned mappings, dry-run, row-level errors, tenant scope, reconciliation, approved conflict resolution and rollback evidence—without automatic record merging.
+4. Build OCR as an asynchronous, optional worker. First supported pipeline should preserve original bytes and record engine/version/language/confidence; Persian and English extraction must be separately tested; low-confidence output must require human review. Isolate the OCR process from the API and network by default.
+5. Add tenant-scoped full-text search over approved extracted content, starting with normalized Persian/English text. Verify SQLite and PostgreSQL behavior, query limits and no cross-tenant leakage.
+6. Formalize the insurance/asset/claims bounded context in a separate domain model and acceptance matrix before migration or workflow implementation.
+7. Close production gates: SSO/MFA, TLS, secrets, SBOM, independent security review, monitoring, restore/DR, performance, accessibility and UAT.
+8. Reconcile all reference prompts when the conversation ZIP and standalone master prompt/command sources can actually be retrieved.
 
 ## 8. Evidence discipline
 
