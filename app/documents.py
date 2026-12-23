@@ -10,6 +10,7 @@ import stat
 import tempfile
 import uuid
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -46,6 +47,8 @@ from .document_write_intents import (
 router = APIRouter(prefix="/api", tags=["contract-documents"])
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+
+
 def _contract_context_from_version_snapshot(contract: dict[str, Any]) -> dict[str, Any]:
     """Build document values from the immutable metadata pinned to this version.
 
