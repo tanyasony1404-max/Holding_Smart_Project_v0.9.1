@@ -296,6 +296,7 @@ def test_archive_readiness_reports_blockers_and_recomputes_after_independent_rev
         assert {item["code"] for item in draft_readiness.json()["blockers"]} == {
             "contract_not_approved",
             "approved_version_not_current",
+            "approval_stages_incomplete",
             "signature_evidence_missing",
         }
 
