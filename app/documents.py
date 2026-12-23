@@ -1694,12 +1694,24 @@ async def upload_contract_documents_batch(
                     "batch_size": len(prepared),
                 },
             )
-            duplicate_evidence = _exact_duplicate_document_evidence(
-                company_id=company_id,
-                sha256=metadata["sha256"],
-                exclude_document_id=metadata["id"],
-                actor=actor,
-            )
+            try:
+                duplicate_evidence = _exact_duplicate_document_evidence(
+                    company_id=company_id,
+                    sha256=metadata["sha256"],
+                    exclude_document_id=metadata["id"],
+                    actor=actor,
+                )
+            except HTTPException:
+                # Persistence is already committed. A secondary evidence lookup
+                # must never misreport a saved file as failed or encourage a new key.
+                duplicate_evidence = {
+                    "status": "not_checked",
+                    "match_type": "sha256",
+                    "match_count": None,
+                    "matches": [],
+                    "truncated": False,
+                    "automatic_merge": False,
+                }
             status = "replayed" if replayed else "created"
             if replayed:
                 replayed_count += 1
