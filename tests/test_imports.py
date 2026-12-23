@@ -226,6 +226,15 @@ def test_supplier_csv_preview_is_read_only_encrypts_rows_and_requires_explicit_d
                     "DELETE FROM import_batch_events WHERE batch_id=?",
                     (preview["batch_id"],),
                 )
+            with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+                db.execute(
+                    """
+                    INSERT INTO import_batch_events(
+                        batch_id,company_id,event_type,actor_id,details_json
+                    ) VALUES(?,?,'cancelled','test-actor','{}')
+                    """,
+                    (preview["batch_id"], company),
+                )
     finally:
         _close_client(client)
 
