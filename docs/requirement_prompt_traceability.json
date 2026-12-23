@@ -1420,13 +1420,20 @@
       ],
       "source_paths": [
         "app/documents.py",
-        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md"
+        "app/static/index.html",
+        "app/static/app.js",
+        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md",
+        "docs/CANDIDATE_141_BATCH_UPLOAD_TEST_RUNBOOK_FA.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
-        "tests/test_postgres_integration.py"
+        "tests/test_postgres_integration.py",
+        "tests/test_dashboard.py",
+        "tests/test_browser_e2e.py"
       ],
-      "ci_runs": [],
+      "ci_runs": [
+        1521
+      ],
       "manual_uat_required": true,
       "open_questions": [
         "Approved batch concurrency and per-company quotas",
@@ -1609,12 +1616,13 @@
       "status": "DRAFT_OPEN_UNMERGED",
       "title": "Bounded batch contract document upload, read-only preflight and per-file idempotent retry",
       "branch": "feature/candidate-141-batch-contract-document-upload-2026-12-24",
-      "head_commit": "b4b1bb076fc1a4260d8a1083dfd9c586ff11f96b",
+      "head_commit": "afd175d11b21c0fb8e4f66ac4f8a0f26ee7502e9",
       "base_commit": "287a8d5f22b1ea50ede53d8392fd9bb6e1a85711",
       "source_paths": [
         "app/documents.py",
         "app/static/index.html",
         "app/static/app.js",
+        "scripts/windows/Install-HoldingSmart-TestKit.ps1",
         "tests/test_documents.py",
         "tests/test_postgres_integration.py",
         "tests/test_dashboard.py",
@@ -1628,7 +1636,7 @@
         "tests/test_dashboard.py",
         "tests/test_browser_e2e.py"
       ],
-      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test base 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Current branch head b4b1bb076fc1a4260d8a1083dfd9c586ff11f96b. Adds bounded 1–20 file/50 MiB upload, no-write duplicate preflight, per-file durable write-intents and idempotency, 201/200/207 outcomes, Persian multi-file/duplicate-confirmation UI, pre-network count/size/empty-file rejection, dashboard and real-browser E2E. Local document/dashboard/traceability suites pass separately (15/17/14); compileall and JS syntax checks pass. CI #1504 passed all four jobs on earlier head 70f29ea4d11a8ad0881bfdccd3fdf7e5fc1b88f1; current exact head awaits Run #1518. Do not apply prior-run PASS to this head."
+      "note": "PR #156 remains Draft/Open/Unmerged and is stacked on Candidate140 exact test base 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Code/test head afd175d11b21c0fb8e4f66ac4f8a0f26ee7502e9 passed exact-head CI #1521: all four jobs test, PostgreSQL 16 integration, authenticated Chromium browser E2E and Windows smoke. Linux/SQLite suite: 335 passed, 60 skipped, 1 warning. Windows confirmed SQLite tests, loopback launcher/health, portable EXE outside source, installer default Candidate141 archive path and SHA-256 verification of 1,512 files. Adds 1–20 file / 50 MiB aggregate batch upload, read-only duplicate preflight, durable per-file write-intents and idempotency, 201/200/207 outcomes, retry after partial persistence, Persian multi-file UI with confirmation and browser test. Manual UAT, OCR/FTS, ZIP/Excel migration, malware scan, production security and scale gates remain open."
     }
   ],
   "ci_evidence": [
@@ -1742,6 +1750,20 @@
         "PostgreSQL 16: migration 043 index creation, exact duplicate evidence and tenant boundary, backup/restore and all listed integration suites",
         "Authenticated Chromium browser end-to-end",
         "Windows SQLite tests, automatic free-port launcher, API/health, Portable build, out-of-checkout EXE and installer SHA-256 integrity verification"
+      ]
+    },
+    {
+      "id": "CI-1521",
+      "run": 1521,
+      "commit": "afd175d11b21c0fb8e4f66ac4f8a0f26ee7502e9",
+      "scope": "Candidate141 exact duplicate preflight, bounded multi-file contract document upload, Persian dashboard confirmation/idempotent retry, PostgreSQL 16, Chromium E2E, Windows Portable and default installer",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51454694753",
+      "jobs": [
+        "test: Linux/SQLite pytest 335 passed, 60 skipped, 1 warning; 27 framework sections, 18 master requirements, 13 UAT scenarios and 12 candidate/PR entries validated; Docker builds, PostgreSQL runtime smoke and source manifest/archive",
+        "postgres-integration: PostgreSQL 16 migrations and integration suites, document duplicate preflight, batch preflight/upload/idempotent replay and backup/restore",
+        "browser-e2e: authenticated Chromium contract lifecycle; Candidate141 multi-file selection, no-write preflight, duplicate confirmation, same idempotency key, upload, UI result/list refresh and pre-network count guard",
+        "windows-smoke: SQLite tests, local launcher/health, automatic port, Portable build, EXE outside source and installer default Candidate141 archive extraction; SHA-256 verification passed for 1,512 files"
       ]
     }
   ],
