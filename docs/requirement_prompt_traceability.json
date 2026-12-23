@@ -102,6 +102,13 @@
       "location": "Dropbox/Library search",
       "review_status": "NOT_FOUND_IN_SEARCH",
       "notes": "سند مستقل قابل تأیید پیدا نشده؛ ادعای مرور متن مستقل وجود ندارد."
+    },
+    {
+      "id": "R105-SECURITY-METAPROMPT-V9",
+      "title": "R105 — Security Master Meta-Prompt v9.0 Audit and Unified Security Engineering Baseline v1.1",
+      "location": "Dropbox:/Holding_Smart_Project_v0.9.1/04_Reports/R105 — Security Master Meta-Prompt v9.0 Audit and Unified Architecture Baseline v1.1 — 2026-11-07.paper",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "Full Dropbox Paper text retrieved and reviewed in this continuation: 39,580 characters, 535 lines, 22 top-level sections. Historical security meta-prompt audit/proposed engineering baseline only; explicitly NOT_APPROVED, NOT_IMPLEMENTED and NOT_A_CERTIFICATION. This is a separate R105 source and is not the missing standalone MASTER PROMPT 2.0."
     }
   ],
   "framework_sections": [
@@ -1346,6 +1353,22 @@
         "migrations/versions/040_contract_version_metadata_snapshot.sql"
       ],
       "note": "Exact-head CI #1386 passed all four jobs; historical versions without evidence remain unknown."
+    },
+    {
+      "id": "CAND-133-PR148",
+      "candidate": "133",
+      "pr": 148,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Server-side acknowledgement gate for empty contract-template placeholders on DOCX/PDF generation",
+      "branch": "feature/candidate-133-server-enforced-template-acknowledgement-2026-12-23",
+      "head_commit": "c13fb3d9e2e32bf13d60e0b71cd90d106e89a23f",
+      "source_paths": [
+        "app/documents.py",
+        "app/static/app.js",
+        "tests/test_document_generation.py",
+        "docs/CANDIDATE_133_EMPTY_PLACEHOLDER_ACKNOWLEDGEMENT_2026-12-23.md"
+      ],
+      "note": "Exact-head CI #1399 passed all four jobs. Known empty placeholders require explicit API acknowledgement; no legal required/optional rule was inferred; generated documents remain drafts. PR remains Draft/Open/unmerged."
     }
   ],
   "ci_evidence": [
@@ -1375,6 +1398,20 @@
         "PostgreSQL 16 including metadata snapshot test",
         "Authenticated Chromium E2E",
         "Windows SQLite + launcher + portable build + out-of-checkout EXE smoke"
+      ]
+    },
+    {
+      "id": "CI-1399",
+      "run": 1399,
+      "commit": "c13fb3d9e2e32bf13d60e0b71cd90d106e89a23f",
+      "scope": "Candidate133 exact-head server-side empty-placeholder acknowledgement; Linux 323 passed/58 skipped/1 warning, PostgreSQL16, authenticated Chromium, Windows launcher/auto-port/API health/portable build/out-of-checkout EXE smoke",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51373889824",
+      "jobs": [
+        "Linux/SQLite full pytest + Docker Compose PostgreSQL runtime smoke + source manifest/archive",
+        "PostgreSQL 16 integration",
+        "Authenticated Chromium browser E2E",
+        "Windows SQLite + auto-selected free port + API health + Portable EXE build + out-of-checkout smoke"
       ]
     }
   ],
