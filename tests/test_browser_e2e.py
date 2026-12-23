@@ -988,7 +988,7 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
 
             # Candidate142: ZIP archive preview must be read-only, require explicit confirmation,
             # and preserve the same idempotency key between preview and committed import.
-            zip_pdf_bytes = b"%PDF-1.7\\nCandidate142 browser ZIP attachment\\n"
+            zip_pdf_bytes = b"%PDF-1.7\\nCandidate141 browser batch one\\n"
             zip_buffer = io.BytesIO()
             with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr("attachments/zip-first.pdf", zip_pdf_bytes)
