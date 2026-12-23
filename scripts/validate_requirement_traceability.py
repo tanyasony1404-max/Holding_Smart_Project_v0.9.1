@@ -121,10 +121,14 @@ def validate_registry(data: dict[str, Any], root: Path = ROOT) -> list[str]:
             for uat_id in item.get("linked_uat_ids", []):
                 if uat_id not in uat_reference_ids:
                     errors.append(f"{item_id}: unknown UAT reference id {uat_id!r}")
-            unresolved_sources = item.get("unresolved_sources", [])
-            for source_id in unresolved_sources:
-                if source_id not in source_ids:
-                    errors.append(f"{item_id}: unknown unresolved source id {source_id!r}")
+            open_references = item.get("open_reference_ids", [])
+            valid_reference_ids = source_ids | requirement_ids | uat_reference_ids | {
+                x.get("id") for x in collections.get("owner_decisions", [])
+                if isinstance(x, dict) and isinstance(x.get("id"), str)
+            }
+            for reference_id in open_references:
+                if reference_id not in valid_reference_ids:
+                    errors.append(f"{item_id}: unknown open reference id {reference_id!r}")
             if item.get("source_id") and item["source_id"] not in source_ids:
                 errors.append(f"{item_id}: unknown source_id {item['source_id']!r}")
 

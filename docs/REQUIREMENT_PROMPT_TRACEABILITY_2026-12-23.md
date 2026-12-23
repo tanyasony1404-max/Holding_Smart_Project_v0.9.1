@@ -23,6 +23,7 @@ CI نیز این اعتبارسنجی را اجرا می‌کند.
 - `source_ids`: فقط سند مرجع، مانند FRAMEWORK-26، UAT-116، R218 و EXEC-DIR.
 - `linked_requirement_ids`: الزام‌های Master Requirements، مانند MR-001 تا MR-015.
 - `linked_uat_ids`: سناریوهای دقیق ثبت‌شده در Candidate116، مانند UAT-SEC-001 و UAT-PERF-001.
+- `open_reference_ids`: هر مرجع باز از هر namespace (سند، الزام، UAT یا تصمیم مالک)؛ نوع هر شناسه در رجیستر مرجع قابل تشخیص است.
 - `framework_ids`: پیوند از Master Requirement به بخش چارچوب صفر تا ۲۶.
 - `source_paths` و `test_paths`: مسیرهای واقعی کد/آزمون در مخزن که اعتبارسنج فایل‌بودن آن‌ها را کنترل می‌کند.
 

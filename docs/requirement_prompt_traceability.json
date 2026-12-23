@@ -120,13 +120,13 @@
         "tests/test_commercial.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [],
       "linked_requirement_ids": [
         "MR-001",
         "MR-002",
         "MR-003",
         "MR-004"
-      ]
+      ],
+      "open_reference_ids": []
     },
     {
       "id": "F26-01",
@@ -142,11 +142,11 @@
         "tests/test_postgres_integration.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [],
       "linked_requirement_ids": [
         "MR-006",
         "MR-014"
-      ]
+      ],
+      "open_reference_ids": []
     },
     {
       "id": "F26-02",
@@ -162,14 +162,14 @@
       "source_ids": [
         "UAT-116"
       ],
-      "unresolved_sources": [
-        "HISTORY-ZIP",
-        "MASTER-PROMPT-2.0",
-        "MASTER-COMMAND"
-      ],
       "linked_requirement_ids": [
         "MR-001",
         "MR-005"
+      ],
+      "open_reference_ids": [
+        "HISTORY-ZIP",
+        "MASTER-PROMPT-2.0",
+        "MASTER-COMMAND"
       ]
     },
     {
@@ -187,13 +187,13 @@
         "tests/test_postgres_integration.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "ARCH-2026-12-16"
-      ],
       "linked_requirement_ids": [
         "MR-001",
         "MR-003",
         "MR-004"
+      ],
+      "open_reference_ids": [
+        "ARCH-2026-12-16"
       ]
     },
     {
@@ -213,7 +213,7 @@
         "R220",
         "R219-IR"
       ],
-      "unresolved_sources": [
+      "open_reference_ids": [
         "MR-014"
       ]
     },
@@ -232,14 +232,14 @@
       "source_ids": [
         "UAT-116"
       ],
-      "unresolved_sources": [
-        "HISTORY-ZIP",
-        "MASTER-PROMPT-2.0",
-        "MASTER-COMMAND"
-      ],
       "linked_requirement_ids": [
         "MR-001",
         "MR-015"
+      ],
+      "open_reference_ids": [
+        "HISTORY-ZIP",
+        "MASTER-PROMPT-2.0",
+        "MASTER-COMMAND"
       ]
     },
     {
@@ -257,11 +257,11 @@
         "tests/test_postgres_integration.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [],
       "linked_requirement_ids": [
         "MR-003",
         "MR-014"
-      ]
+      ],
+      "open_reference_ids": []
     },
     {
       "id": "F26-07",
@@ -277,12 +277,12 @@
         "tests/test_template_contract_creation_idempotency.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-01"
-      ],
       "linked_requirement_ids": [
         "MR-008",
         "MR-009"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-01"
       ]
     },
     {
@@ -303,12 +303,12 @@
         "tests/test_contract_amendments.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [],
       "linked_requirement_ids": [
         "MR-001",
         "MR-011",
         "MR-015"
-      ]
+      ],
+      "open_reference_ids": []
     },
     {
       "id": "F26-09",
@@ -325,11 +325,11 @@
         "tests/test_windows_portable_entry.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-08"
-      ],
       "linked_requirement_ids": [
         "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08"
       ]
     },
     {
@@ -348,12 +348,12 @@
         "tests/test_document_retention.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-04"
-      ],
       "linked_requirement_ids": [
         "MR-010",
         "MR-014"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-04"
       ]
     },
     {
@@ -374,7 +374,7 @@
       "source_ids": [
         "UAT-116"
       ],
-      "unresolved_sources": [
+      "open_reference_ids": [
         "UAT-UX-001"
       ]
     },
@@ -392,13 +392,13 @@
         "tests/test_pdf_generation.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [],
       "linked_requirement_ids": [
         "MR-012"
       ],
       "linked_uat_ids": [
         "UAT-COM-008"
-      ]
+      ],
+      "open_reference_ids": []
     },
     {
       "id": "F26-13",
@@ -414,12 +414,12 @@
         "tests/test_contract_signatures.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-08",
-        "R220-DEC-02"
-      ],
       "linked_requirement_ids": [
         "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08",
+        "R220-DEC-02"
       ]
     },
     {
@@ -438,11 +438,11 @@
       "source_ids": [
         "UAT-116"
       ],
-      "unresolved_sources": [
-        "R220-DEC-08"
-      ],
       "linked_requirement_ids": [
         "MR-004"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08"
       ]
     },
     {
@@ -463,17 +463,17 @@
         "tests/test_documents.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-02",
-        "R220-DEC-03",
-        "R220-DEC-04"
-      ],
       "linked_requirement_ids": [
         "MR-014"
       ],
       "linked_uat_ids": [
         "UAT-SEC-001",
         "UAT-SEC-003"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-02",
+        "R220-DEC-03",
+        "R220-DEC-04"
       ]
     },
     {
@@ -488,14 +488,14 @@
         "tests/test_postgres_integration.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-09"
-      ],
       "linked_requirement_ids": [
         "MR-003"
       ],
       "linked_uat_ids": [
         "UAT-PERF-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-09"
       ]
     },
     {
@@ -515,12 +515,12 @@
         "tests/test_dashboard_view_structure.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-05"
-      ],
       "linked_uat_ids": [
         "UAT-UX-001",
         "UAT-UX-002"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-05"
       ]
     },
     {
@@ -537,11 +537,11 @@
         "tests/test_workflow.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-07"
-      ],
       "linked_uat_ids": [
         "UAT-AI-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-07"
       ]
     },
     {
@@ -560,11 +560,11 @@
         "tests/test_requirement_traceability.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-10"
-      ],
       "linked_requirement_ids": [
         "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-10"
       ]
     },
     {
@@ -583,10 +583,10 @@
         "tests/test_browser_e2e.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [],
       "linked_requirement_ids": [
         "MR-015"
-      ]
+      ],
+      "open_reference_ids": []
     },
     {
       "id": "F26-21",
@@ -606,11 +606,11 @@
       "source_ids": [
         "UAT-116"
       ],
-      "unresolved_sources": [
-        "R220-DEC-10"
-      ],
       "linked_requirement_ids": [
         "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-10"
       ]
     },
     {
@@ -628,12 +628,12 @@
         "tests/test_db_maintenance.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-08",
-        "R220-DEC-09"
-      ],
       "linked_uat_ids": [
         "UAT-RELEASE-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-08",
+        "R220-DEC-09"
       ]
     },
     {
@@ -651,7 +651,7 @@
         "EXEC-DIR",
         "HISTORY-ZIP"
       ],
-      "unresolved_sources": [
+      "open_reference_ids": [
         "MASTER-PROMPT-2.0",
         "MASTER-COMMAND"
       ]
@@ -669,11 +669,11 @@
         "tests/test_postgres_integration.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-10"
-      ],
       "linked_uat_ids": [
         "UAT-RELEASE-001"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-10"
       ]
     },
     {
@@ -690,12 +690,12 @@
         "tests/test_windows_portable_entry.py"
       ],
       "source_ids": [],
-      "unresolved_sources": [
-        "R220-DEC-05",
-        "R220-DEC-09"
-      ],
       "linked_requirement_ids": [
         "MR-015"
+      ],
+      "open_reference_ids": [
+        "R220-DEC-05",
+        "R220-DEC-09"
       ]
     },
     {
@@ -713,12 +713,12 @@
       "source_ids": [
         "EXEC-DIR"
       ],
-      "unresolved_sources": [
-        "MASTER-PROMPT-2.0",
-        "MASTER-COMMAND"
-      ],
       "linked_requirement_ids": [
         "MR-015"
+      ],
+      "open_reference_ids": [
+        "MASTER-PROMPT-2.0",
+        "MASTER-COMMAND"
       ]
     }
   ],
@@ -1226,7 +1226,7 @@
       ]
     },
     {
-      "id": "UAT-AI-001",
+      "id": "SCENARIO-AI-SCOPE",
       "title": "هوشمندی مبتنی بر AI/OCR/ML",
       "status": "NOT_IMPLEMENTED",
       "requirements": [
@@ -1250,7 +1250,7 @@
       ]
     },
     {
-      "id": "UAT-RELEASE-001",
+      "id": "SCENARIO-RELEASE-GATE",
       "title": "نصب production، عملیات، بازیابی، امنیت مستقل و UAT نهایی",
       "status": "OWNER_DECISION_REQUIRED",
       "requirements": [

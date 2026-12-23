@@ -72,6 +72,15 @@ def test_overall_progress_cannot_be_fabricated_without_weighted_wbs():
     assert any("overall_progress_percentage must remain null" in e for e in validate_registry(data, root=ROOT))
 
 
+
+
+
+def test_unknown_open_reference_is_rejected():
+    data = load_registry()
+    data["framework_sections"][0]["open_reference_ids"] = ["UNRESOLVED-REF-999"]
+    assert any("unknown open reference id" in e for e in validate_registry(data, root=ROOT))
+
+
 def test_ci_evidence_must_be_successful_and_have_github_url():
     data = load_registry()
     data["ci_evidence"][0]["url"] = "https://example.com/fake-ci"
