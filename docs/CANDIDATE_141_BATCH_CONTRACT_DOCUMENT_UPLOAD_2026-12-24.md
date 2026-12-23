@@ -36,6 +36,8 @@ The default mode:
 - Returns each item separately as created, replayed or failed.
 - Returns HTTP 201 if all items are newly created, HTTP 200 if every item was a replay, and HTTP 207 if one or more item writes failed after processing began.
 - On HTTP 207, successful items remain safely committed; retry with the same batch key and exact input to replay successes and retry failed items.
+- If the secondary duplicate-evidence lookup fails after a successful commit, the item remains created/replayed and duplicate_check.status is not_checked; it is not misreported as a failed write.
+- An unexpected database/storage exception can still return HTTP 500 after earlier items have committed. HTTP 500 is not proof of a batch rollback; retry with the same key, file order and exact bytes.
 - Reports exact SHA-256 matches after each persisted item for review; no item is automatically merged, replaced or deleted.
 
 The batch is not a single atomic transaction across the filesystem and database. This is deliberate and is stated in the response as atomic=false. Each file continues to use the established intent/reconciliation state machine. A caller must not assume that a 207 response means nothing was saved.
@@ -50,6 +52,7 @@ SQLite:
 - Reusing the batch key with changed bytes returns per-file conflict and HTTP 207 while preserving already committed records.
 - Invalid second file rejects the complete payload before any write.
 - More than 20 files is rejected before storage.
+- Aggregate size above 50 MiB is rejected before storage.
 
 PostgreSQL 16:
 - Batch preflight returns no storage writes and detects in-batch duplicates.
