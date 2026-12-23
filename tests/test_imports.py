@@ -132,6 +132,13 @@ def test_supplier_csv_preview_is_read_only_encrypts_rows_and_requires_explicit_d
         )
         assert len(after_preview.json()) == 1, "Preview must not create supplier rows"
 
+        source_download = client.get(
+            f"/api/imports/batches/{preview['batch_id']}/source.csv?company_id={company}",
+            headers=headers,
+        )
+        assert source_download.status_code == 200, source_download.text
+        assert source_download.content == content
+
         with connect() as db:
             stored = db.execute(
                 """
@@ -140,7 +147,12 @@ def test_supplier_csv_preview_is_read_only_encrypts_rows_and_requires_explicit_d
                 """,
                 (preview["batch_id"],),
             ).fetchone()
+            encrypted_source = db.execute(
+                "SELECT source_ciphertext FROM import_batches WHERE batch_id=?",
+                (preview["batch_id"],),
+            ).fetchone()["source_ciphertext"]
             assert b"کد تکراری" not in bytes(stored["payload_ciphertext"])
+            assert content not in bytes(encrypted_source)
             assert db.execute(
                 "SELECT COUNT(*) AS count FROM import_batch_decisions WHERE batch_id=?",
                 (preview["batch_id"],),
