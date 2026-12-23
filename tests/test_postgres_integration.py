@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import io
+import zipfile
 import hashlib
 import hmac
 import io
@@ -675,6 +677,59 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert len(all_documents.json()) == 3
         assert {item["id"] for item in all_documents.json()} == {
             document["id"], *batch_document_ids
+        }
+
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("attachments/pg-zip-first.pdf", document_bytes)
+            archive.writestr("attachments/pg-zip-second.pdf", document_bytes)
+        zip_archive_bytes = zip_buffer.getvalue()
+        zip_key = "postgres-candidate142-zip-import-key"
+
+        zip_preview = client.post(
+            f"/api/contracts/{contract_id}/documents/archive-import?company_id={company}",
+            headers={**headers, "Idempotency-Key": zip_key},
+            files={"archive": ("postgres-documents.zip", zip_archive_bytes, "application/zip")},
+        )
+        assert zip_preview.status_code == 200, zip_preview.text
+        zip_preview_body = zip_preview.json()
+        assert zip_preview_body["preflight_only"] is True
+        assert zip_preview_body["stored"] == 0
+        assert zip_preview_body["ready_files"] == 2
+        assert zip_preview_body["results"][0]["duplicate_check"]["match_count"] == 1
+        assert zip_preview_body["results"][1]["batch_duplicate_of"] == 0
+
+        zip_confirmed = client.post(
+            f"/api/contracts/{contract_id}/documents/archive-import?company_id={company}&confirm=true",
+            headers={**headers, "Idempotency-Key": zip_key},
+            files={"archive": ("postgres-documents.zip", zip_archive_bytes, "application/zip")},
+        )
+        assert zip_confirmed.status_code == 201, zip_confirmed.text
+        zip_import_body = zip_confirmed.json()
+        assert zip_import_body["created"] == 2
+        assert zip_import_body["failed"] == 0
+        zip_document_ids = [item["document"]["id"] for item in zip_import_body["results"]]
+        assert len(set(zip_document_ids)) == 2
+
+        zip_replay = client.post(
+            f"/api/contracts/{contract_id}/documents/archive-import?company_id={company}&confirm=true",
+            headers={**headers, "Idempotency-Key": zip_key},
+            files={"archive": ("postgres-documents.zip", zip_archive_bytes, "application/zip")},
+        )
+        assert zip_replay.status_code == 200, zip_replay.text
+        assert zip_replay.json()["replayed"] == 2
+        assert [
+            item["document"]["id"] for item in zip_replay.json()["results"]
+        ] == zip_document_ids
+
+        all_documents_after_zip = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=headers,
+        )
+        assert all_documents_after_zip.status_code == 200
+        assert len(all_documents_after_zip.json()) == 5
+        assert {item["id"] for item in all_documents_after_zip.json()} == {
+            document["id"], *batch_document_ids, *zip_document_ids
         }
 
         encrypted_path = Path(os.environ["HOLDING_SMART_DOCUMENT_ROOT"]) / (
