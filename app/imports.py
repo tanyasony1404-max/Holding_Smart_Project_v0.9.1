@@ -281,10 +281,11 @@ def initialize_imports() -> None:
                 actor_id TEXT NOT NULL,
                 details_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(batch_id),
                 FOREIGN KEY(batch_id,company_id)
                     REFERENCES import_batches(batch_id,company_id) ON DELETE RESTRICT
             );
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_import_batch_single_terminal_event
+                ON import_batch_events(batch_id);
 
             CREATE TRIGGER IF NOT EXISTS prevent_import_batches_update
             BEFORE UPDATE ON import_batches
