@@ -78,9 +78,19 @@ Candidate141 به‌صورت شاخهٔ مستقل روی Candidate140 ایجا�
 
 Candidate140 / PR #155 قابلیت پیش‌بررسی فقط‌خواندنی محتوای تکراری بر اساس SHA-256 و index شرکت/هش را اضافه می‌کند؛ merge/delete خودکار ندارد. وضعیت CI باید فقط بر اساس head دقیق Candidate140 ثبت شود.
 
+## به‌روزرسانی Candidate142 — پیش‌بررسی ZIP پیوست قرارداد — 2026-12-24
+
+Candidate142 به‌صورت شاخهٔ مستقل روی head مستندات/PR Candidate141 ایجاد شده است. API `POST /api/contracts/{contract_id}/documents/archive-import?company_id=...` یک ZIP را به‌صورت in-memory بررسی می‌کند و تا پیش از `confirm=true` هیچ document record، encrypted object، write-intent یا mutation audit ایجاد نمی‌کند. پیش‌بررسی، SHA-256، مسیر archive، نوع فایل، تکرار دقیق در شرکت/بسته و موارد rejected را گزارش می‌کند.
+
+کنترل‌های ZIP شامل سقف ۵۰ MiB فایل فشرده، ۱۰۰ ورودی central directory، ۲۰ فایل سند، ۱۰ MiB هر فایل، ۵۰ MiB مجموع محتوای بازشده، expansion ratio حداکثر ۲۰۰، روش‌های فشرده‌سازی allow-list، رد ZIP رمزگذاری‌شده، مسیر traversal/absolute/drive/colon/backslash، duplicate path، symlink و فایل ویژه است. فقط PDF/DOCX/XLSX/PNG/JPEG با signature معتبر آماده ثبت می‌شوند. پس از تأیید انسان، هر فایل از store رمزگذاری‌شده و write-intent/idempotency مستقل استفاده می‌کند؛ partial result غیراتمی است و retry باید همان ZIP و همان Idempotency-Key را حفظ کند.
+
+رابط فارسی انتخاب ZIP، preview، لغو بدون write و تأیید برای import را دارد. آزمون‌های SQLite، PostgreSQL16 و Chromium برای preview/no-write، duplicate، confirm، replay، partial retry، path traversal، symlink، archive size/ratio و invalid entries افزوده شده‌اند. این ویژگی فقط ZIP پیوست‌های قرارداد است؛ ZIP عمومی برای مهاجرت داده، Excel/CSV mapping، antivirus/malware scanning، OCR و FTS هنوز پیاده نشده‌اند. وضعیت exact-head CI Candidate142 تا اجرای چهار job موفق باز است و در شمار شواهد CI موفق قرار نمی‌گیرد.
+
+**ردیابی:** MR-016 / UAT-ZIP-DOC-IMPORT / CAND-142-PR157.
+
 ## شمار ردیف‌های ردیابی
 
-دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۳ سناریوی UAT گروه‌بندی‌شده، ۱۲ رکورد Candidate/PR و ۱۰ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
+دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۴ سناریوی UAT گروه‌بندی‌شده، ۱۳ رکورد Candidate/PR و ۱۰ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
 
 ## وضعیت انتشار
 
