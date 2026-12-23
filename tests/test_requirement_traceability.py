@@ -106,6 +106,8 @@ def test_smart_master_new_requests_are_traced_without_claiming_implementation():
     assert uat["UAT-INSURANCE-BOUNDED-CONTEXT"]["requirements"] == ["MR-018"]
     assert uat["UAT-BATCH-DOCUMENT-INGESTION"]["requirements"] == ["MR-016"]
     assert uat["UAT-BATCH-DOCUMENT-INGESTION"]["status"] == "PARTIAL"
+    assert uat["UAT-ZIP-DOC-IMPORT"]["requirements"] == ["MR-016"]
+    assert uat["UAT-ZIP-DOC-IMPORT"]["status"] == "PARTIAL"
 
 
 def test_ci_evidence_must_be_successful_and_have_github_url():
