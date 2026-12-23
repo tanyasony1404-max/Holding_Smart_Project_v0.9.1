@@ -1530,6 +1530,39 @@ def reconcile_company_document_write_intents(
     }
 
 
+@router.post("/companies/{company_id}/documents/exact-duplicate-check")
+async def exact_duplicate_document_check(
+    company_id: str,
+    file: UploadFile = File(...),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Check for byte-identical same-company documents without storing the upload.
+
+    This is a read-only preflight. It never merges, replaces, deletes, or mutates
+    existing document metadata and it does not change upload idempotency results.
+    """
+    _safe_original_name(file.filename)
+    data = await file.read(MAX_DOCUMENT_BYTES + 1)
+    if not data:
+        raise HTTPException(422, "فایل خالی قابل بررسی نیست")
+    if len(data) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(413, "حداکثر حجم مجاز هر سند ۱۰ مگابایت است")
+    media_type = _detect_media_type(file.filename, file.content_type, data)
+    evidence = _exact_duplicate_document_evidence(
+        company_id=company_id,
+        sha256=hashlib.sha256(data).hexdigest(),
+        exclude_document_id="",
+        actor=actor,
+    )
+    return {
+        "company_id": company_id,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size_bytes": len(data),
+        "media_type": media_type,
+        "duplicate_check": evidence,
+    }
+
+
 @router.post("/contracts/{contract_id}/documents", status_code=201)
 async def upload_contract_document(
     contract_id: int,
@@ -1564,12 +1597,6 @@ async def upload_contract_document(
         actor=actor,
         audit_action="contract.document_uploaded",
         audit_details={},
-    )
-    metadata["duplicate_check"] = _exact_duplicate_document_evidence(
-        company_id=company_id,
-        sha256=metadata["sha256"],
-        exclude_document_id=metadata["id"],
-        actor=actor,
     )
     if response is not None:
         response.headers["X-Document-Write-Intent"] = intent_id
