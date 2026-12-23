@@ -1479,6 +1479,33 @@ async def upload_contract_document(
     return metadata
 
 
+def _require_empty_placeholder_acknowledgement(
+    *,
+    contract_data: dict,
+    template_data: dict,
+    body_snapshot: str,
+    acknowledged: bool,
+) -> list[str]:
+    """Require an explicit per-generation acknowledgement for known blank fields.
+
+    This does not infer legal requiredness. It only makes the existing preflight
+    warning enforceable for direct API callers as well as the browser UI.
+    """
+    context = template_context(contract_data, template_data)
+    inspection = inspect_template_placeholders(body_snapshot, context)
+    empty_fields = inspection["empty_fields"]
+    if empty_fields and not acknowledged:
+        names = "، ".join(empty_fields)
+        raise HTTPException(
+            409,
+            "پیش‌بررسی نشان می‌دهد مقدار این جای‌نگهدارهای شناخته‌شده خالی است: "
+            + names
+            + "؛ پس از بازبینی آگاهانه، درخواست را با "
+            "acknowledge_empty_fields=true تکرار کنید",
+        )
+    return empty_fields
+
+
 @router.get("/contracts/{contract_id}/documents/template-preflight")
 def inspect_contract_template_preflight(
     contract_id: int,
@@ -1551,7 +1578,7 @@ def inspect_contract_template_preflight(
     warnings = []
     if inspection["empty_fields"]:
         warnings.append(
-            "مقدار بعضی جای‌نگهدارهای شناخته‌شده خالی است؛ در خروجی فعلی به‌صورت متن خالی درج می‌شوند."
+            "مقدار بعضی جای‌نگهدارهای شناخته‌شده خالی است؛ تولید فقط پس از تأیید آگاهانه ادامه می‌یابد و مقدارها در خروجی خالی می‌مانند."
         )
     if not inspection["can_generate"]:
         warnings.append(
@@ -1575,6 +1602,7 @@ def inspect_contract_template_preflight(
         "requiredness_assessed": False,
         "requiredness_policy": "not_configured",
         "empty_fields_are_blocking": False,
+        "acknowledgement_required": bool(inspection["empty_fields"]),
         "warnings": warnings,
         **inspection,
     }
@@ -1586,6 +1614,7 @@ def generate_contract_docx(
     response: Response,
     company_id: str = Query(min_length=1, max_length=80),
     expected_current_version: int | None = Query(default=None, ge=1),
+    acknowledge_empty_fields: bool = Query(default=False),
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
     ),
@@ -1651,6 +1680,12 @@ def generate_contract_docx(
         }
         contract_data = dict(contract)
         contract_data["title"] = contract["title_snapshot"]
+        empty_placeholder_fields = _require_empty_placeholder_acknowledgement(
+            contract_data=contract_data,
+            template_data=template_data,
+            body_snapshot=contract["body_snapshot"],
+            acknowledged=acknowledge_empty_fields,
+        )
         try:
             generated = render_contract_docx(
                 contract=contract_data,
@@ -1689,6 +1724,8 @@ def generate_contract_docx(
             "template_version": template_version_number,
             "format": "docx",
             "draft_only": True,
+            "empty_placeholder_count": len(empty_placeholder_fields),
+            "empty_placeholder_acknowledged": bool(empty_placeholder_fields and acknowledge_empty_fields),
         },
     )
     response.headers["X-Document-Write-Intent"] = intent_id
@@ -1703,6 +1740,7 @@ def generate_contract_pdf(
     response: Response,
     company_id: str = Query(min_length=1, max_length=80),
     expected_current_version: int | None = Query(default=None, ge=1),
+    acknowledge_empty_fields: bool = Query(default=False),
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=16, max_length=128
     ),
@@ -1768,6 +1806,12 @@ def generate_contract_pdf(
         }
         contract_data = dict(contract)
         contract_data["title"] = contract["title_snapshot"]
+        empty_placeholder_fields = _require_empty_placeholder_acknowledgement(
+            contract_data=contract_data,
+            template_data=template_data,
+            body_snapshot=contract["body_snapshot"],
+            acknowledged=acknowledge_empty_fields,
+        )
         try:
             generated = render_contract_pdf(
                 contract=contract_data,
@@ -1808,6 +1852,8 @@ def generate_contract_pdf(
             "template_version": template_version_number,
             "format": "pdf",
             "draft_only": True,
+            "empty_placeholder_count": len(empty_placeholder_fields),
+            "empty_placeholder_acknowledged": bool(empty_placeholder_fields and acknowledge_empty_fields),
         },
     )
     response.headers["X-Document-Write-Intent"] = intent_id
