@@ -21,6 +21,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _login(client, email: str, password: str) -> dict[str, str]:
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
 
 def test_postgres_archive_requires_all_three_approval_ledger_rows_even_when_status_is_spoofed(
     monkeypatch, tmp_path
