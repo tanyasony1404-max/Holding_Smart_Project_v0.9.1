@@ -72,7 +72,7 @@ Candidate141 به‌صورت شاخهٔ مستقل روی Candidate140 ایجا�
 
 پرامپت جدید کاربر به‌عنوان منبع SMART-MASTER-2026-12-24 ثبت شد. سه ردیف جدید به دفتر افزوده شد:
 
-- MR-016: بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار — PARTIAL؛ بارگذاری رمزگذاری‌شده و پیش‌بررسی SHA-256 دقیق وجود دارد، OCR/FTS/semantic/batch هنوز پیاده نشده است.
+- MR-016: بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار — PARTIAL؛ بارگذاری رمزگذاری‌شده، پیش‌بررسی SHA-256 دقیق، بارگذاری دسته‌ای محدود و رابط چندفایلی فارسی اضافه شده‌اند؛ OCR/FTS/semantic، ZIP/bulk migration و malware scanning هنوز پیاده نشده‌اند.
 - MR-017: مهاجرت دسته‌ای Excel/CSV و تطبیق رکوردها — PARTIAL؛ خروجی/گزارش وجود دارد، واردسازی با mapping/dry-run/reconciliation کامل نیست.
 - MR-018: دامنه مستقل بیمه‌گذاران، املاک، پروژه‌ها، بیمه‌نامه‌ها، الحاقیه‌ها و خسارت‌ها — NOT_IMPLEMENTED؛ درخواست ثبت شده اما هیچ schema یا گردش‌کار بیمه‌ای ادعای پیاده‌سازی ندارد. این دامنه باید از قرارداد و امور بازرگانی مستقل بماند.
 
@@ -86,6 +86,6 @@ Candidate140 / PR #155 قابلیت پیش‌بررسی فقط‌خواندنی 
 
 Candidate130 (CI #1381)، Candidate131 (CI #1386)، Candidate133 (CI #1399)، Candidate134 (CI #1405)، Candidate135 (CI #1411)، Candidate136 (CI #1417) و Candidate137 (CI #1431) روی commitهای دقیق در چهار job موفق شده‌اند. Candidate133: Linux/SQLite ۳۲۳ passed، ۵۸ skipped و ۱ warning؛ Candidate135: ۳۲۶ passed، ۵۸ skipped و ۱ warning؛ Candidate137: ۳۲۷ passed، ۵۹ skipped و ۱ warning. PostgreSQL16، Chromium احراز هویت‌شده و Windows Portable/out-of-checkout smoke نیز PASS. این موفقیت‌ها شواهد محدود مهندسی هستند. پذیرش UAT دستی، امنیت مستقل، آزمون بار بیش از ۲۰ شرکت/۵۰۰ کاربر، تصمیم‌های حقوقی/تدارکات، SSO/MFA، WORM و DR هنوز بازند. `GO-LIVE=NO-GO`.
 
-Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است (۳۲۹ passed، ۶۰ skipped، ۱ warning و چهار job موفق). Candidate141 / PR #156 به‌صورت شاخهٔ مستقل، آزمون batch document upload را اضافه می‌کند؛ exact-head CI آن هنوز pending است و در شمار ۸ شاهد موفق CI وارد نشده است.
+Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است (۳۲۹ passed، ۶۰ skipped، ۱ warning و چهار job موفق). Candidate141 / PR #156 در CI #1504 روی head قبلی `70f29ea4d11a8ad0881bfdccd3f7e5fc1b88f1` چهار job موفق داشت (۳۳۴ passed، ۶۰ skipped، ۱ warning؛ PostgreSQL16، Browser E2E و Windows Portable). سرآیند فعلی PR #156 به `b4b1bb076fc1a4260d8a1083dfd9c586ff11f96b` ارتقا یافته و برای همین head اجرای CI #1518 در صف است؛ بنابراین CI #1504 فقط شاهد نسخهٔ قبلی است و هنوز به‌عنوان شاهد exact-head فعلی محسوب نمی‌شود.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.
