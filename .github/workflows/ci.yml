@@ -331,6 +331,19 @@ jobs:
           Write-Host "Windows portable package SHA-256:"
           Get-FileHash -Algorithm SHA256 "holding-smart-windows-portable.zip"
 
+      - name: Test guided Windows installer extraction and integrity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installRoot = Join-Path $env:RUNNER_TEMP "holding-smart-guided-installer"
+          & ".\scripts\windows\Install-HoldingSmart-TestKit.ps1" -PortableArchivePath "$PWD\holding-smart-windows-portable.zip" -DestinationPath $installRoot -ExtractOnly
+          foreach ($required in @("HoldingSmart.exe","Provision-First-User.ps1","Set-HoldingSmartEnvironment.ps1","Start-HoldingSmart.ps1")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $installRoot $required) -PathType Leaf)) {
+              throw "Guided installer failed to deploy required file: $required"
+            }
+          }
+          Write-Host "Guided installer extracted the portable package and verified its SHA-256 manifest."
+      
       - uses: actions/upload-artifact@v4
         with:
           name: holding-smart-windows-portable
@@ -401,8 +414,13 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: python -m migrations.bootstrap_roles
       - run: python -c "import base64,secrets,os; open(os.environ['GITHUB_ENV'],'a').write('HOLDING_SMART_DOCUMENT_KEY='+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()+'\\nHOLDING_SMART_DOCUMENT_ROOT=/tmp/holding-smart-ci-documents\\n')"
+      - name: Clear stale Python bytecode and verify current migration assertions
+        run: |
+          find app migrations scripts tests -type d -name __pycache__ -prune -exec rm -rf {} +
+          find app migrations scripts tests -type f -name '*.pyc' -delete
+          python -c "from pathlib import Path; s=Path('tests/test_postgres_integration.py').read_text(); assert 'expected_restored_migration_suffix' in s and '042_contract_approval_insert_identity_guard.sql' in s and '031_restrict_obligation_lookup_privileges.sql' not in s; print('PostgreSQL integration source preflight: both restore assertions target migration 042')"
       - run: python -m compileall -q app migrations tests
-      - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py tests/test_postgres_contract_version_idempotency.py tests/test_postgres_contract_metadata_snapshots.py tests/test_postgres_purchase_order_item_idempotency.py tests/test_postgres_supplier_idempotency.py tests/test_postgres_commercial_inventory_idempotency.py tests/test_stock_unit_idempotency.py tests/test_postgres_signature_review_idempotency.py tests/test_postgres_document_retention_idempotency.py tests/test_postgres_document_reconciliation.py tests/test_pg_maintenance_postgres.py
+      - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py tests/test_postgres_contract_version_idempotency.py tests/test_postgres_contract_metadata_snapshots.py tests/test_postgres_purchase_order_item_idempotency.py tests/test_postgres_supplier_idempotency.py tests/test_postgres_commercial_inventory_idempotency.py tests/test_stock_unit_idempotency.py tests/test_postgres_signature_review_idempotency.py tests/test_postgres_document_retention_idempotency.py tests/test_postgres_document_reconciliation.py tests/test_postgres_contract_approval_insert_identity_guard.py tests/test_pg_maintenance_postgres.py
 
   browser-e2e:
     runs-on: ubuntu-latest

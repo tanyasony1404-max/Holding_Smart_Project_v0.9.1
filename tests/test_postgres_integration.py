@@ -88,20 +88,20 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 41
+            assert len(migration_names) == 42
             assert migration_names[-11:] == [
-                            "031_restrict_obligation_lookup_privileges.sql",
-                            "032_contract_archive_approval_gate.sql",
-                            "033_api_idempotency_records.sql",
-                            "034_self_service_password_change.sql",
-                            "035_contract_approval_history_append_only.sql",
-                            "036_durable_document_write_intents.sql",
-                            "037_document_reconciler_service_identity.sql",
-                            "038_document_retention_review_controls.sql",
-                            "039_rfq_award_decision_ledger.sql",
-                            "040_contract_version_metadata_snapshot.sql",
-                            "041_contract_archive_all_approval_stages.sql",
-                        ]
+                "032_contract_archive_approval_gate.sql",
+                "033_api_idempotency_records.sql",
+                "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
+                "038_document_retention_review_controls.sql",
+                "039_rfq_award_decision_ledger.sql",
+                "040_contract_version_metadata_snapshot.sql",
+                "041_contract_archive_all_approval_stages.sql",
+                "042_contract_approval_insert_identity_guard.sql",
+            ]
             contract_columns = {
                 row["column_name"] for row in db.execute(
                     """SELECT column_name FROM information_schema.columns
@@ -1366,20 +1366,21 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 41
-            assert restored_migration_names[-11:] == [
-                            "031_restrict_obligation_lookup_privileges.sql",
-                            "032_contract_archive_approval_gate.sql",
-                            "033_api_idempotency_records.sql",
-                            "034_self_service_password_change.sql",
-                            "035_contract_approval_history_append_only.sql",
-                            "036_durable_document_write_intents.sql",
-                            "037_document_reconciler_service_identity.sql",
-                            "038_document_retention_review_controls.sql",
-                            "039_rfq_award_decision_ledger.sql",
-                            "040_contract_version_metadata_snapshot.sql",
-                            "041_contract_archive_all_approval_stages.sql",
-                        ]
+            assert len(restored_migration_names) == 42
+            expected_restored_migration_suffix = [
+                "032_contract_archive_approval_gate.sql",
+                "033_api_idempotency_records.sql",
+                "034_self_service_password_change.sql",
+                "035_contract_approval_history_append_only.sql",
+                "036_durable_document_write_intents.sql",
+                "037_document_reconciler_service_identity.sql",
+                "038_document_retention_review_controls.sql",
+                "039_rfq_award_decision_ledger.sql",
+                "040_contract_version_metadata_snapshot.sql",
+                "041_contract_archive_all_approval_stages.sql",
+                "042_contract_approval_insert_identity_guard.sql",
+            ]
+            assert restored_migration_names[-len(expected_restored_migration_suffix):] == expected_restored_migration_suffix
             assert restored_migration_names[:22][-8:] == [
                 "015_contract_requests.sql",
                 "016_contract_request_contract_link.sql",
@@ -1516,159 +1517,6 @@ def test_postgres_account_can_revoke_own_sessions_only(monkeypatch):
         assert client.get("/api/auth/me", headers=owner_headers).status_code == 401
         assert client.get("/api/auth/me", headers=owner_second_headers).status_code == 401
         assert client.get("/api/auth/me", headers=other_headers).status_code == 200
-
-
-def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch, tmp_path):
-    admin_url = os.environ["DATABASE_ADMIN_URL"]
-    target_database = "holding_restore_" + uuid.uuid4().hex[:12]
-    parsed = urlsplit(admin_url)
-    target_url = urlunsplit((
-        parsed.scheme,
-        parsed.netloc,
-        "/" + target_database,
-        parsed.query,
-        parsed.fragment,
-    ))
-    monkeypatch.setenv(
-        "HOLDING_BACKUP_ENCRYPTION_KEY",
-        base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"),
-    )
-    source_backup = tmp_path / "source-database.pgdump.enc"
-    safety_backup = tmp_path / "target-before-restore.pgdump.enc"
-
-    with psycopg.connect(admin_url, autocommit=True) as db:
-        db.execute(
-            psycopg.sql.SQL("CREATE DATABASE {}").format(
-                psycopg.sql.Identifier(target_database)
-            )
-        )
-
-    try:
-        create_encrypted_backup(admin_url, source_backup)
-        assert source_backup.is_file()
-        assert source_backup.stat().st_mode & 0o777 == 0o600
-        assert source_backup.read_bytes()[:5] != b"PGDMP"
-
-        with pytest.raises(ValueError, match="confirm-overwrite"):
-            restore_encrypted_backup(
-                source_backup,
-                target_url,
-                safety_backup,
-                confirm_overwrite=False,
-            )
-
-        _, created_safety_backup = restore_encrypted_backup(
-            source_backup,
-            target_url,
-            safety_backup,
-            confirm_overwrite=True,
-        )
-        assert created_safety_backup == safety_backup
-        assert safety_backup.is_file()
-
-        with psycopg.connect(target_url, row_factory=psycopg.rows.dict_row) as restored:
-            versions = restored.execute(
-                "SELECT version FROM schema_migrations ORDER BY version"
-            ).fetchall()
-            restored_migration_names = [row["version"] for row in versions]
-            assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 41
-            assert restored_migration_names[-11:] == [
-                            "031_restrict_obligation_lookup_privileges.sql",
-                            "032_contract_archive_approval_gate.sql",
-                            "033_api_idempotency_records.sql",
-                            "034_self_service_password_change.sql",
-                            "035_contract_approval_history_append_only.sql",
-                            "036_durable_document_write_intents.sql",
-                            "037_document_reconciler_service_identity.sql",
-                            "038_document_retention_review_controls.sql",
-                            "039_rfq_award_decision_ledger.sql",
-                            "040_contract_version_metadata_snapshot.sql",
-                            "041_contract_archive_all_approval_stages.sql",
-                        ]
-            assert restored_migration_names[:22][-8:] == [
-                "015_contract_requests.sql",
-                "016_contract_request_contract_link.sql",
-                "017_template_publication_governance.sql",
-                "018_contract_obligations.sql",
-                "019_contract_archive_state.sql",
-                "020_contract_signature_evidence.sql",
-                "021_contract_signature_review_gate.sql",
-                "022_contract_amendments.sql",
-            ]
-
-            function_owner = restored.execute(
-                """SELECT pg_get_userbyid(p.proowner) AS owner
-                   FROM pg_proc p
-                   JOIN pg_namespace n ON n.oid=p.pronamespace
-                   WHERE n.nspname='holding_private'
-                     AND p.proname='revoke_user_sessions'"""
-            ).fetchone()
-            assert function_owner["owner"] == "holding_auth_lookup"
-
-            password_function_owners = restored.execute(
-                """SELECT p.proname,pg_get_userbyid(p.proowner) AS owner
-                   FROM pg_proc p
-                   JOIN pg_namespace n ON n.oid=p.pronamespace
-                   WHERE n.nspname='holding_private'
-                     AND p.proname IN (
-                       'lock_user_for_session_issue',
-                       'change_own_password_and_revoke_sessions'
-                     )
-                   ORDER BY p.proname"""
-            ).fetchall()
-            assert {
-                row["proname"]: row["owner"] for row in password_function_owners
-            } == {
-                "change_own_password_and_revoke_sessions": "holding_auth_lookup",
-                "lock_user_for_session_issue": "holding_auth_lookup",
-            }
-            restored_password_privileges = restored.execute(
-                """SELECT
-                     has_function_privilege(
-                       'holding_app',
-                       'holding_private.lock_user_for_session_issue(bigint,text)',
-                       'EXECUTE'
-                     ) AS can_lock_account,
-                     has_function_privilege(
-                       'holding_app',
-                       'holding_private.change_own_password_and_revoke_sessions(bigint,text,text,text,bigint,bigint)',
-                       'EXECUTE'
-                     ) AS can_change_password,
-                     has_column_privilege(
-                       'holding_app','public.auth_users','password_hash','UPDATE'
-                     ) AS app_can_update_hash,
-                     has_column_privilege(
-                       'holding_auth_lookup','public.auth_users','password_hash','UPDATE'
-                     ) AS lookup_can_update_hash"""
-            ).fetchone()
-            assert restored_password_privileges["can_lock_account"] is True
-            assert restored_password_privileges["can_change_password"] is True
-            assert restored_password_privileges["app_can_update_hash"] is False
-            assert restored_password_privileges["lookup_can_update_hash"] is True
-
-            session_rls = restored.execute(
-                """SELECT relrowsecurity,relforcerowsecurity
-                   FROM pg_class WHERE oid='public.auth_sessions'::regclass"""
-            ).fetchone()
-            assert session_rls["relrowsecurity"] is True
-            assert session_rls["relforcerowsecurity"] is True
-
-            can_revoke = restored.execute(
-                """SELECT has_function_privilege(
-                       'holding_app',
-                       'holding_private.revoke_user_sessions(bigint,bigint)',
-                       'EXECUTE'
-                   ) AS allowed"""
-            ).fetchone()
-            assert can_revoke["allowed"] is True
-    finally:
-        with psycopg.connect(admin_url, autocommit=True) as db:
-            db.execute(
-                psycopg.sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
-                    psycopg.sql.Identifier(target_database)
-                )
-            )
 
 
 def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch):
