@@ -1631,6 +1631,9 @@ def _inspect_contract_document_archive(
                 not info.is_dir() and parts[-1] in ("", ".", "..")
             ):
                 raise HTTPException(422, "مسیر یکی از ورودی‌های ZIP ناامن است")
+            # Keep the archive path for preview only, and strip control/format
+            # characters before it reaches logs, reports or the browser UI.
+            display_path = "/".join(_safe_original_name(part) for part in parts)
 
             mode = (info.external_attr >> 16) & 0xFFFF
             file_type = stat.S_IFMT(mode)
@@ -1667,7 +1670,7 @@ def _inspect_contract_document_archive(
             if info.file_size <= 0:
                 results.append({
                     "index": file_index,
-                    "archive_path": normalized_path,
+                    "archive_path": display_path,
                     "filename": _safe_original_name(parts[-1]),
                     "status": "rejected",
                     "error_code": "empty_file",
