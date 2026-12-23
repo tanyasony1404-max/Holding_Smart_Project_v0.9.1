@@ -150,16 +150,6 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 def dashboard():
     dashboard_path = Path(__file__).parent / "static" / "index.html"
     content = dashboard_path.read_text(encoding="utf-8")
-    content = content.replace(
-        "</head>",
-        '<link rel="stylesheet" href="/static/supplier-lifecycle.css">\\n</head>',
-        1,
-    )
-    content = content.replace(
-        "</body>",
-        '<script src="/static/supplier-lifecycle.js" defer></script>\\n</body>',
-        1,
-    )
     return HTMLResponse(content)
 
 
