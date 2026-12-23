@@ -1018,15 +1018,18 @@
       "id": "MR-016",
       "title": "بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار",
       "status": "PARTIAL",
-      "summary": "بارگذاری رمزگذاری‌شده، پیوست نسخه‌ای، preflight تکرار دقیق و بارگذاری دسته‌ای محدود با write-intent مستقل برای هر فایل پیاده شده‌اند؛ OCR، FTS محتوایی، جست‌وجوی معنایی، ZIP/bulk migration و malware scanning هنوز پیاده نشده‌اند.",
+      "summary": "بارگذاری رمزگذاری‌شده و نسخه‌ای، تشخیص تکرار دقیق، ورود چندسندی محدود و پیش‌بررسی/واردسازی تأییدشده ZIP برای پیوست قرارداد پیاده شده‌اند؛ OCR، FTS محتوایی، جست‌وجوی معنایی، ZIP عمومی مهاجرت داده، Excel/CSV bulk import و malware scanning هنوز پیاده نشده‌اند.",
       "source_paths": [
         "app/documents.py",
-        "app/document_retention.py"
+        "app/document_retention.py",
+        "app/static/app.js"
       ],
       "test_paths": [
         "tests/test_documents.py",
         "tests/test_document_retention.py",
-        "tests/test_postgres_integration.py"
+        "tests/test_postgres_integration.py",
+        "tests/test_browser_e2e.py",
+        "tests/test_commercial_ui_async_forms.py"
       ]
     },
     {
@@ -1440,6 +1443,36 @@
         "ZIP/package ingestion, bulk migration mapping and row-level reconciliation",
         "Malware scanning/quarantine and OCR review policy"
       ]
+    },
+    {
+      "id": "UAT-ZIP-DOC-IMPORT",
+      "title": "پیش‌بررسی امن و واردسازی تأییدشده ZIP برای پیوست‌های قرارداد",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-016"
+      ],
+      "source_ids": [
+        "SMART-MASTER-2026-12-24"
+      ],
+      "source_paths": [
+        "app/documents.py",
+        "app/static/app.js",
+        "docs/CANDIDATE_142_SAFE_ZIP_DOCUMENT_PREVIEW_IMPORT_2026-12-24.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_browser_e2e.py",
+        "tests/test_dashboard.py",
+        "tests/test_commercial_ui_async_forms.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Malware scanning/quarantine integration before enterprise use",
+        "General ZIP package import with mapping/reconciliation outside contract attachments",
+        "Manual UAT of archive path, duplicate resolution and partial retry"
+      ]
     }
   ],
   "candidate_history": [
@@ -1637,6 +1670,36 @@
         "tests/test_browser_e2e.py"
       ],
       "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test base 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Exact-head CI #1528 on 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72 passed all four jobs: Linux/SQLite 336 passed, 60 skipped, 1 warning; PostgreSQL16 integration; authenticated Chromium batch-upload E2E; Windows SQLite/launcher/auto-port/Portable EXE out-of-source and Candidate141 default installer SHA-256 verification (1,512 files). Includes bounded batch/preflight, per-file write intents/idempotency, post-commit duplicate-evidence fallback and UI double-submit guard. Manual UAT, OCR/FTS, ZIP/Excel migration, malware scan, production security and scale gates remain open."
+    },
+    {
+      "id": "CAND-142-PR157",
+      "candidate": "142",
+      "pr": 157,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Safe ZIP contract attachment preflight and confirmed import",
+      "branch": "feature/candidate-142-zip-document-preflight-2026-12-24",
+      "head_commit": "c62ca5800f7572bf1120a4746fd1607f7a2fef13",
+      "base_commit": "2a880bb4f21e2e05815c038734e5f7ac9fdfbd38",
+      "source_paths": [
+        "app/documents.py",
+        "app/static/app.js",
+        "app/static/index.html",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_browser_e2e.py",
+        "tests/test_commercial_ui_async_forms.py",
+        "tests/test_dashboard.py",
+        "docs/CANDIDATE_142_SAFE_ZIP_DOCUMENT_PREVIEW_IMPORT_2026-12-24.md",
+        "docs/CANDIDATE_142_ZIP_IMPORT_TEST_RUNBOOK_FA.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_browser_e2e.py",
+        "tests/test_commercial_ui_async_forms.py",
+        "tests/test_dashboard.py"
+      ],
+      "note": "Adds a read-only in-memory ZIP preflight and explicit-confirmation import for contract attachments. Validates path traversal, symlinks/special entries, encryption, compression methods, count/size/ratio and per-file signatures. Uses existing AES-GCM storage and independent per-file write intents/idempotency on confirmation. SQLite tests, PostgreSQL16 integration, Chromium cancel/confirm E2E, UI static tests and exact-head CI are pending."
     }
   ],
   "ci_evidence": [
@@ -1907,6 +1970,10 @@
     {
       "id": "UAT-BATCH-DOC-INGESTION-001",
       "description": "Bounded multi-file contract attachment upload, read-only duplicate preflight and per-file idempotent retry"
+    },
+    {
+      "id": "UAT-ZIP-DOC-IMPORT-001",
+      "description": "Read-only safe ZIP preview, path/compression validation, human confirmation and idempotent per-file contract attachment import"
     }
   ],
   "r220_decisions": [
