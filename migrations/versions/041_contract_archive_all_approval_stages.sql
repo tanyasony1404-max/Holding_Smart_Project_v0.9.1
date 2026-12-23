@@ -8,7 +8,10 @@ SET search_path = pg_catalog, public, holding_private
 AS $archive_stage_guard$
 BEGIN
     IF NEW.archive_status='archived'
-       AND OLD.archive_status IS DISTINCT FROM 'archived' THEN
+       AND OLD.archive_status IS DISTINCT FROM 'archived'
+       AND NEW.status='approved'
+       AND NEW.approved_version IS NOT NULL
+       AND NEW.approved_version=NEW.current_version THEN
         IF EXISTS (
             SELECT required.stage
             FROM (VALUES ('legal'), ('finance'), ('executive')) AS required(stage)
