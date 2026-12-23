@@ -1609,26 +1609,23 @@
       "status": "DRAFT_OPEN_UNMERGED",
       "title": "Bounded batch contract document upload, read-only preflight and per-file idempotent retry",
       "branch": "feature/candidate-141-batch-contract-document-upload-2026-12-24",
-      "head_commit": "5ff885d0c3fde81a69a2f6dbdac59fcb963fd2c5",
+      "head_commit": "d3bf0509a8332ceeded857964d4dbb5e18a393f3",
       "base_commit": "287a8d5f22b1ea50ede53d8392fd9bb6e1a85711",
       "source_paths": [
         "app/documents.py",
-        "app/static/index.html",
         "app/static/app.js",
+        "app/static/index.html",
         "tests/test_documents.py",
         "tests/test_postgres_integration.py",
-        "tests/test_dashboard.py",
         "tests/test_browser_e2e.py",
-        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md",
-        "docs/CANDIDATE_141_BATCH_UPLOAD_TEST_RUNBOOK_FA.md"
+        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
         "tests/test_postgres_integration.py",
-        "tests/test_dashboard.py",
         "tests/test_browser_e2e.py"
       ],
-      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test head 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Includes bounded batch upload, read-only batch/company duplicate preflight, per-file durable write intent/idempotency, 201/200/207 semantics, post-commit duplicate-evidence fallback, Persian multi-file picker and confirmation/result UI, dashboard/browser E2E tests. Current head: 5ff885d0c3fde81a69a2f6dbdac59fcb963fd2c5. Exact-head CI pending; no CI_VERIFIED_LIMITED status is claimed."
+      "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test head 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Implements bounded 1–20 file / 50 MiB aggregate contract attachment upload; read-only batch preflight; one durable write intent per file; per-index idempotency; full payload validation; HTTP 201/200/207 recovery semantics; and per-item results. Persian UI hashes exact file bytes for the retry fingerprint, displays a human duplicate confirmation, and rejects count/size limits before reading or uploading. Chromium E2E covers in-batch duplicate confirmation, shared idempotency key for preflight/upload, UI limit rejection, and persisted records. Candidate141 exact-head CI is still pending; no CI_VERIFIED_LIMITED status is claimed."
     }
   ],
   "ci_evidence": [
