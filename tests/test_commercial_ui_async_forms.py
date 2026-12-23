@@ -67,6 +67,39 @@ def test_contract_document_submit_disables_button_and_restores_after_request():
 
 
 
+
+def test_contract_document_archive_import_preflights_then_requires_explicit_confirmation():
+    source = APP_JS.read_text(encoding="utf-8")
+    archive = _handler(
+        source,
+        "async function uploadContractDocumentArchive",
+        "async function uploadContractDocumentBatch",
+    )
+    assert "preflight_only" not in archive or "archivePath" in archive
+    assert archive.index("const preview=await requestWithMetadata(archivePath") < archive.index("window.confirm(prompt)")
+    assert archive.index("window.confirm(prompt)") < archive.index('archivePath+"&confirm=true"')
+    assert archive.index('archivePath+"&confirm=true"') < archive.index("await requestWithMetadata")
+    assert archive.count('headers:{"Idempotency-Key":idempotencyKey}') == 2
+    assert "clearContractWorkflowIdempotencyKey(scope)" in archive
+    assert "rejected_files" in archive
+    assert "stored" not in archive or "preflight" in archive
+
+
+def test_contract_document_submit_routes_single_zip_separately_from_multi_file_batch():
+    source = APP_JS.read_text(encoding="utf-8")
+    handler = _handler(
+        source,
+        '$("#contract-document-form").addEventListener',
+        "const templatePlaceholderLabels=",
+    )
+    assert 'const zipFiles=files.filter(file=>/\\.zip$/i.test(file.name)' in handler
+    assert "if(zipFiles.length&&!isArchive)" in handler
+    assert "if(isArchive)" in handler
+    assert handler.index("await uploadContractDocumentArchive") < handler.index("await uploadContractDocumentBatch")
+    assert 'accept=\".pdf,.docx,.xlsx,.png,.jpg,.jpeg,.zip\"' not in handler
+
+
+
 def test_contract_create_submit_captures_form_before_await():
     source = APP_JS.read_text(encoding="utf-8")
     handler = _handler(
