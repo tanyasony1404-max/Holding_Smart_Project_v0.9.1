@@ -881,6 +881,87 @@ def test_zip_archive_rejects_invalid_container_duplicate_paths_and_unknown_compr
         assert listed.json() == []
 
 
+def test_zip_archive_duplicate_evidence_never_crosses_company_boundaries(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    contents = b"%PDF-1.7\nsame document bytes\n"
+    archive_bytes = _build_document_zip([("same.pdf", contents)])
+
+    with TestClient(app) as client:
+        first_contract = create_contract(client, "zip-tenant-a", "ZIP-A-001")
+        first_upload = client.post(
+            f"/api/contracts/{first_contract['id']}/documents?company_id=zip-tenant-a",
+            files={"file": ("existing.pdf", contents, "application/pdf")},
+        )
+        assert first_upload.status_code == 201, first_upload.text
+
+        second_contract = create_contract(client, "zip-tenant-b", "ZIP-B-001")
+        second_preview = client.post(
+            f"/api/contracts/{second_contract['id']}/documents/archive-import?company_id=zip-tenant-b",
+            headers={"Idempotency-Key": "candidate142-zip-tenant-b-key"},
+            files={"archive": ("tenant-b.zip", archive_bytes, "application/zip")},
+        )
+        assert second_preview.status_code == 200, second_preview.text
+        item = second_preview.json()["results"][0]
+        assert item["duplicate_check"]["status"] == "no_exact_match_found"
+        assert item["duplicate_check"]["match_count"] == 0
+        assert item["duplicate_check"]["matches"] == []
+        assert second_preview.json()["stored"] == 0
+
+
+def test_zip_archive_sanitizes_preview_path_and_rejects_corrupt_compressed_data(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    safe_content = b"%PDF-1.7\nvalid document\n"
+    odd_name_zip = _build_document_zip([
+        ("attachments/report\u202e.pdf", safe_content),
+    ])
+
+    corrupt = bytearray(_build_document_zip([
+        ("corrupt.pdf", safe_content),
+    ]))
+    with zipfile.ZipFile(io.BytesIO(corrupt), mode="r") as archive:
+        info = archive.infolist()[0]
+        data_offset = (
+            info.header_offset
+            + 30
+            + len(info.filename.encode("utf-8"))
+            + len(info.extra)
+        )
+    corrupt[data_offset + 1] ^= 0x7F
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-sanitization-company")
+        url = (
+            f"/api/contracts/{contract['id']}/documents/archive-import"
+            "?company_id=zip-sanitization-company"
+        )
+        safe_preview = client.post(
+            url,
+            headers={"Idempotency-Key": "candidate142-zip-sanitize-key"},
+            files={"archive": ("odd-name.zip", odd_name_zip, "application/zip")},
+        )
+        assert safe_preview.status_code == 200, safe_preview.text
+        path_value = safe_preview.json()["results"][0]["archive_path"]
+        assert "\u202e" not in path_value
+        assert "\n" not in path_value
+        assert safe_preview.json()["stored"] == 0
+
+        corrupt_preview = client.post(
+            url,
+            headers={"Idempotency-Key": "candidate142-zip-corrupt-key"},
+            files={"archive": ("corrupt.zip", bytes(corrupt), "application/zip")},
+        )
+        assert corrupt_preview.status_code == 422, corrupt_preview.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-sanitization-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
 def test_document_upload_rejects_unsupported_type_and_oversize(monkeypatch, tmp_path):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
 
