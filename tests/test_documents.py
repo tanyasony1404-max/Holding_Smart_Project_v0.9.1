@@ -128,6 +128,11 @@ def test_exact_duplicate_document_preflight_is_tenant_scoped_and_read_only(
         assert first_upload.status_code == 201, first_upload.text
         first_document_id = first_upload.json()["id"]
         assert "duplicate_check" not in first_upload.json()
+        with connect() as db:
+            index_names = {
+                row["name"] for row in db.execute("PRAGMA index_list(contract_documents)")
+            }
+        assert "ix_contract_documents_company_sha_created" in index_names
 
         second_contract = create_contract(
             client, "duplicate-company", contract_number="DUP-002"
