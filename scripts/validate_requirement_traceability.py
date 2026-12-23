@@ -18,7 +18,7 @@ STATUSES = {
 REQUIRED_COLLECTIONS = (
     "source_documents", "framework_sections", "master_requirements",
     "uat_scenarios", "uat_reference_ids", "candidate_history", "ci_evidence",
-    "unresolved_history", "owner_decisions",
+    "unresolved_history", "owner_decisions", "r220_decisions",
 )
 
 
@@ -88,7 +88,7 @@ def validate_registry(data: dict[str, Any], root: Path = ROOT) -> list[str]:
     for collection_name in (
         "framework_sections", "master_requirements", "uat_scenarios",
         "uat_reference_ids", "candidate_history", "ci_evidence",
-        "unresolved_history", "owner_decisions"
+        "unresolved_history", "owner_decisions", "r220_decisions"
     ):
         for item in collections.get(collection_name, []):
             if not isinstance(item, dict):
@@ -123,7 +123,8 @@ def validate_registry(data: dict[str, Any], root: Path = ROOT) -> list[str]:
                     errors.append(f"{item_id}: unknown UAT reference id {uat_id!r}")
             open_references = item.get("open_reference_ids", [])
             valid_reference_ids = source_ids | requirement_ids | uat_reference_ids | {
-                x.get("id") for x in collections.get("owner_decisions", [])
+                x.get("id") for group in ("owner_decisions", "r220_decisions")
+                for x in collections.get(group, [])
                 if isinstance(x, dict) and isinstance(x.get("id"), str)
             }
             for reference_id in open_references:

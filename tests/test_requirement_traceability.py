@@ -81,6 +81,19 @@ def test_unknown_open_reference_is_rejected():
     assert any("unknown open reference id" in e for e in validate_registry(data, root=ROOT))
 
 
+
+
+
+def test_all_ten_r220_owner_decisions_are_kept_separate_from_project_decisions():
+    data = load_registry()
+    assert len(data["r220_decisions"]) == 10
+    assert {row["id"] for row in data["r220_decisions"]} == {
+        f"R220-DEC-{number:02d}" for number in range(1, 11)
+    }
+    assert len(data["owner_decisions"]) == 7
+    assert all(row["id"].startswith("DEC-PROJ-") for row in data["owner_decisions"])
+
+
 def test_ci_evidence_must_be_successful_and_have_github_url():
     data = load_registry()
     data["ci_evidence"][0]["url"] = "https://example.com/fake-ci"

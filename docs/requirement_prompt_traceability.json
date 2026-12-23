@@ -1400,49 +1400,49 @@
   ],
   "owner_decisions": [
     {
-      "id": "DEC-001",
+      "id": "DEC-PROJ-001",
       "topic": "contract_number editing during draft metadata changes",
       "status": "OPEN",
       "owner": "Legal / Product Owner",
       "impact": "Candidate117 sibling and active Candidate118 behavior differ; Candidate131 retains active behavior."
     },
     {
-      "id": "DEC-002",
+      "id": "DEC-PROJ-002",
       "topic": "approved contract templates and required/optional placeholders by contract family",
       "status": "OPEN",
       "owner": "Legal / Contract Process Owner",
       "impact": "Do not invent legal clauses or required fields; preflight must use approved family schema."
     },
     {
-      "id": "DEC-003",
+      "id": "DEC-PROJ-003",
       "topic": "official procurement routing between the stored alternative handoff chains",
       "status": "OPEN",
       "owner": "Procurement / Legal / Product Owner",
       "impact": "Do not select R280→R229→R394→R231 or R227/R280→R231 without owner decision."
     },
     {
-      "id": "DEC-004",
+      "id": "DEC-PROJ-004",
       "topic": "signature authority, e-sign provider and legal evidence",
       "status": "OPEN",
       "owner": "Legal / Authorized Signatory Owner",
       "impact": "Document hash and review record do not prove legal authority or qualified signature validity."
     },
     {
-      "id": "DEC-005",
+      "id": "DEC-PROJ-005",
       "topic": "holding/unit template inheritance and SHARED_GROUP semantics",
       "status": "OPEN",
       "owner": "Product / IAM Owner",
       "impact": "Do not expose cross-company shared scope without approved group membership model."
     },
     {
-      "id": "DEC-006",
+      "id": "DEC-PROJ-006",
       "topic": "SSO/MFA, cloud region/provider, privacy controller/processor, retention and legal hold",
       "status": "OPEN",
       "owner": "Security / Privacy / Legal / Platform",
       "impact": "Production security/compliance gates cannot close without explicit owner evidence."
     },
     {
-      "id": "DEC-007",
+      "id": "DEC-PROJ-007",
       "topic": "RTO/RPO, load targets, 500+ user profile and independent security assessment",
       "status": "OPEN",
       "owner": "Operations / Business / Security Owner",
@@ -1481,6 +1481,78 @@
     {
       "id": "UAT-RELEASE-001",
       "description": "Security, operations and Go/No-Go gates"
+    }
+  ],
+  "r220_decisions": [
+    {
+      "id": "R220-DEC-01",
+      "question": "Which legal entities, sites and services are inside each management-system/certification scope?",
+      "owner": "Management / Product Owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-02",
+      "question": "Which jurisdiction and legal regime apply to contracts, signatures, privacy, retention, procurement and competition?",
+      "owner": "Legal / Compliance",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-03",
+      "question": "Who is controller/processor, data owner and privacy owner for each processing flow?",
+      "owner": "Privacy / DPO / Data Owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-04",
+      "question": "What classification, residency, retention, legal-hold, deletion and transfer rules apply?",
+      "owner": "Records / Legal / Security",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-05",
+      "question": "Is an organization-level QMS/CMS/ISMS/PIMS/AIMS/BCMS/MSR certification goal approved, and for which scope?",
+      "owner": "Management / relevant system owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-06",
+      "question": "Which procurement categories need anti-bribery, sustainable procurement or environmental criteria?",
+      "owner": "Procurement / Compliance / Legal",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-07",
+      "question": "Are whistleblowing, complaints, IT service management and enterprise knowledge management in scope?",
+      "owner": "Compliance / Service / Knowledge owners",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-08",
+      "question": "Which cloud provider, regions, subprocessors and shared-responsibility conditions apply?",
+      "owner": "Cloud / Platform / Security / Procurement",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-09",
+      "question": "What service criticalities, BIA, RTO/RPO and recovery acceptance criteria are approved?",
+      "owner": "Business Continuity / Service Owner",
+      "status": "OPEN",
+      "source_id": "R220"
+    },
+    {
+      "id": "R220-DEC-10",
+      "question": "Who appoints the independent internal auditor and selects an external certification body?",
+      "owner": "Audit Committee / Management",
+      "status": "OPEN",
+      "source_id": "R220"
     }
   ]
 }
