@@ -628,6 +628,55 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert document_list.status_code == 200
         assert [row["id"] for row in document_list.json()] == [document["id"]]
 
+        batch_bytes = b"%PDF-1.7\\nPostgreSQL batch attachment\\n"
+        batch_key = "postgres-candidate141-batch-key"
+        batch_files = [
+            ("files", ("batch-first.pdf", batch_bytes, "application/pdf")),
+            ("files", ("batch-second.pdf", batch_bytes, "application/pdf")),
+        ]
+        batch_preflight = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id={company}&preflight_only=true",
+            headers={**headers, "Idempotency-Key": batch_key},
+            files=batch_files,
+        )
+        assert batch_preflight.status_code == 200, batch_preflight.text
+        assert batch_preflight.json()["stored"] == 0
+        assert batch_preflight.json()["results"][1]["batch_duplicate_of"] == 0
+
+        batch_upload = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id={company}",
+            headers={**headers, "Idempotency-Key": batch_key},
+            files=batch_files,
+        )
+        assert batch_upload.status_code == 201, batch_upload.text
+        batch_result = batch_upload.json()
+        assert batch_result["created"] == 2
+        assert batch_result["failed"] == 0
+        batch_document_ids = [item["document"]["id"] for item in batch_result["results"]]
+        assert len(set(batch_document_ids)) == 2
+        assert batch_result["results"][1]["duplicate_check"]["match_count"] == 1
+
+        batch_replay = client.post(
+            f"/api/contracts/{contract_id}/documents/batch?company_id={company}",
+            headers={**headers, "Idempotency-Key": batch_key},
+            files=batch_files,
+        )
+        assert batch_replay.status_code == 200, batch_replay.text
+        assert batch_replay.json()["replayed"] == 2
+        assert [
+            item["document"]["id"] for item in batch_replay.json()["results"]
+        ] == batch_document_ids
+
+        all_documents = client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={company}",
+            headers=headers,
+        )
+        assert all_documents.status_code == 200
+        assert len(all_documents.json()) == 3
+        assert {item["id"] for item in all_documents.json()} == {
+            document["id"], *batch_document_ids
+        }
+
         encrypted_path = Path(os.environ["HOLDING_SMART_DOCUMENT_ROOT"]) / (
             document["id"][:2] + "/" + document["id"] + ".enc"
         )
