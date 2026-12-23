@@ -1,9 +1,10 @@
 """Shared API schemas for contract master data and versioned workflows."""
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -59,6 +60,23 @@ class ContractMetadata(BaseModel):
             self.end_date.isoformat() if self.end_date else None,
             self.notes,
         )
+
+
+def serialize_contract_metadata(value: Any) -> str:
+    """Serialize only the validated business metadata pinned to one contract version.
+
+    Extra fields such as company_id, contract_number and the current version are
+    intentionally excluded; title remains in title_snapshot.
+    """
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="python")
+    metadata = ContractMetadata.model_validate(value)
+    return json.dumps(
+        metadata.model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
 
 
 class ContractCreate(ContractMetadata):
