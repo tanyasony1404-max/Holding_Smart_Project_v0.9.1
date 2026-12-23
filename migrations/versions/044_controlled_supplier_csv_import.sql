@@ -92,7 +92,7 @@ CREATE TABLE public.import_batch_events (
     actor_id TEXT NOT NULL,
     details_json TEXT NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_import_batch_terminal_event UNIQUE(batch_id,event_type),
+    CONSTRAINT uq_import_batch_single_terminal_event UNIQUE(batch_id),
     CONSTRAINT fk_import_batch_events_batch
         FOREIGN KEY(batch_id,company_id)
         REFERENCES public.import_batches(batch_id,company_id)
