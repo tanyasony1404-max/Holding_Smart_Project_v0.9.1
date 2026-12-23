@@ -1,0 +1,142 @@
+"""PostgreSQL application-role tests for the approval-ledger insert boundary."""
+from __future__ import annotations
+
+import os
+import uuid
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from app.auth import (
+    _bind_signed_company_context,
+    create_user_membership,
+    set_authenticated_user_context,
+)
+from app.database import connect, is_postgres
+from app.main import app
+
+
+pytestmark = pytest.mark.skipif(
+    not is_postgres(), reason="PostgreSQL integration tests require DATABASE_URL."
+)
+
+
+def _login(client: TestClient, email: str, password: str) -> dict[str, str]:
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
+def _set_application_tenant_context(db, user_id: int, company_id: str) -> None:
+    set_authenticated_user_context(db, user_id)
+    _bind_signed_company_context(db, {"user_id": user_id}, company_id)
+
+
+def test_postgres_application_role_cannot_spoof_or_escalate_contract_approval_insert(
+    monkeypatch, tmp_path
+):
+    """The holding_app role must not impersonate an approver or skip stage-role checks."""
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_ROOT", str(tmp_path / "approval-insert-guard"))
+    suffix = uuid.uuid4().hex[:12]
+    company = "pg-approval-insert-guard-" + suffix
+    password = "Postgres-Approval-Insert-Guard-2026!"
+    members = {
+        "author": (f"approval-author-{suffix}@example.com", "manager"),
+        "legal": (f"approval-legal-{suffix}@example.com", "manager"),
+        "finance": (f"approval-finance-{suffix}@example.com", "manager"),
+        "manager_escalation": (f"approval-manager-{suffix}@example.com", "manager"),
+        "executive": (f"approval-executive-{suffix}@example.com", "senior_manager"),
+    }
+    user_ids = {
+        key: create_user_membership(
+            email, f"Approval Guard {key}", password, company, role
+        )
+        for key, (email, role) in members.items()
+    }
+
+    with TestClient(app) as client:
+        headers = {key: _login(client, email, password)
+                   for key, (email, _) in members.items()}
+        created = client.post("/api/contracts", headers=headers["author"], json={
+            "company_id": company,
+            "contract_number": "PG-APPROVAL-INSERT-" + suffix,
+            "title": "PostgreSQL approval insert identity guard",
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}",
+            headers=headers["author"],
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        # The app-role connection has a valid signed tenant/user context, but
+        # the caller cannot put a different person's email in the ledger.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="approver_id"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["legal"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'legal',?,'approved','forged actor')""",
+                    (contract_id, "someone-else@example.com"),
+                )
+
+        # A manager cannot write a finance row before the legal approval exists.
+        with pytest.raises(psycopg.errors.CheckViolation, match="prior legal approval"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["finance"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'finance',?,'approved','out of order')""",
+                    (contract_id, members["finance"][0]),
+                )
+
+        legal = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=headers["legal"],
+            json={"stage": "legal", "approver_id": members["legal"][0], "decision": "approved"},
+        )
+        assert legal.status_code == 200, legal.text
+        finance = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=headers["finance"],
+            json={"stage": "finance", "approver_id": members["finance"][0], "decision": "approved"},
+        )
+        assert finance.status_code == 200, finance.text
+
+        # A manager cannot write the executive stage even after prior stages pass.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="role is not permitted"):
+            with connect() as db:
+                db.execute("BEGIN")
+                _set_application_tenant_context(db, user_ids["manager_escalation"], company)
+                db.execute(
+                    """INSERT INTO public.contract_approvals(
+                           contract_id,version_number,stage,approver_id,decision,comment
+                       ) VALUES(?,1,'executive',?,'approved','role escalation')""",
+                    (contract_id, members["manager_escalation"][0]),
+                )
+
+        executive = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers=headers["executive"],
+            json={"stage": "executive", "approver_id": members["executive"][0], "decision": "approved"},
+        )
+        assert executive.status_code == 200, executive.text
+        assert executive.json()["status"] == "approved"
+        with connect() as db:
+            _set_application_tenant_context(db, user_ids["author"], company)
+            rows = db.execute(
+                """SELECT stage,decision,approver_id FROM public.contract_approvals
+                   WHERE contract_id=? ORDER BY id""",
+                (contract_id,),
+            ).fetchall()
+        assert [(row["stage"], row["decision"]) for row in rows] == [
+            ("legal", "approved"), ("finance", "approved"), ("executive", "approved")
+        ]
+        assert len({row["approver_id"].lower() for row in rows}) == 3
