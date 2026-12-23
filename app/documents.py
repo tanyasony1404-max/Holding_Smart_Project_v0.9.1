@@ -1656,6 +1656,13 @@ def _inspect_contract_document_archive(
 
             if info.flag_bits & 0x1:
                 raise HTTPException(422, "ZIP رمزگذاری‌شده پشتیبانی نمی‌شود")
+            if info.compress_type not in (
+                zipfile.ZIP_STORED,
+                zipfile.ZIP_DEFLATED,
+                zipfile.ZIP_BZIP2,
+                zipfile.ZIP_LZMA,
+            ):
+                raise HTTPException(422, "روش فشرده‌سازی یکی از ورودی‌های ZIP پشتیبانی نمی‌شود")
 
             if info.file_size <= 0:
                 results.append({
