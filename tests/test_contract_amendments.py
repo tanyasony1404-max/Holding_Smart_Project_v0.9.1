@@ -61,16 +61,26 @@ def create_approved_parent(client, company_id, number="PARENT-001", body_text=PA
     )
     assert version.status_code == 201, version.text
     version_number = int(version.json()["version_number"])
-    with connect() as db:
-        db.execute(
-            "UPDATE contracts SET status='approved',approved_version=current_version WHERE id=?",
-            (parent["id"],),
+    submitted = client.post(
+        f"/api/contracts/{parent['id']}/transition?target=review&company_id={company_id}"
+    )
+    assert submitted.status_code == 200, submitted.text
+    for stage in ("legal", "finance", "executive"):
+        decision = client.post(
+            f"/api/contracts/{parent['id']}/approvals?company_id={company_id}",
+            json={
+                "stage": stage,
+                "approver_id": f"{stage}-amendment-parent-reviewer",
+                "decision": "approved",
+            },
         )
-    parent.update({
-        "status": "approved",
-        "current_version": version_number,
-        "approved_version": version_number,
-    })
+        assert decision.status_code == 200, decision.text
+    current = client.get(f"/api/contracts?company_id={company_id}")
+    assert current.status_code == 200, current.text
+    parent = next(item for item in current.json() if item["id"] == parent["id"])
+    assert parent["status"] == "approved"
+    assert parent["current_version"] == version_number
+    assert parent["approved_version"] == version_number
     return parent
 
 
