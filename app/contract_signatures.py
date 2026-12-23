@@ -259,6 +259,9 @@ def initialize_contract_signatures() -> None:
         CREATE TRIGGER IF NOT EXISTS trg_contracts_archive_approval_stage_gate
         BEFORE UPDATE OF archive_status ON contracts
         WHEN NEW.archive_status='archived' AND OLD.archive_status<>'archived'
+         AND NEW.status='approved'
+         AND NEW.approved_version IS NOT NULL
+         AND NEW.approved_version=NEW.current_version
          AND (
             SELECT COUNT(*) FROM contract_approvals a
             WHERE a.contract_id=NEW.id
