@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
@@ -269,4 +272,12 @@ def test_sqlite_legacy_upgrade_only_backfills_current_metadata_snapshot():
                 (contract_id,),
             ).fetchone()
         assert "metadata_snapshot_json" in columns
-        assert json.loads(row["metadata_snapshot_json"])["counterparty_name"] == "طرف فعلی"
+        # Legacy rows cannot be reconstructed without altering the immutable ledger.
+        assert json.loads(row["metadata_snapshot_json"]) == {}
+        with connect() as db:
+            with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+                db.execute(
+                    "UPDATE contract_versions SET metadata_snapshot_json=? "
+                    "WHERE contract_id=? AND version_number=?",
+                    ('{"counterparty_name":"guessed"}', contract_id, 1),
+                )

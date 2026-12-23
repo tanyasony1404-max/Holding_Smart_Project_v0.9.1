@@ -147,25 +147,8 @@ def initialize_workflow() -> None:
                 "ALTER TABLE contract_versions ADD COLUMN metadata_snapshot_json "
                 "TEXT NOT NULL DEFAULT '{}'"
             )
-        # Reconstruct only the current legacy version from the current contract
-        # master row. Previous historical metadata is unknown and remains '{}'.
-        current_rows = db.execute(
-            """SELECT c.*, v.version_number
-               FROM contracts c JOIN contract_versions v
-                 ON v.contract_id=c.id AND v.version_number=c.current_version
-               WHERE v.metadata_snapshot_json='{}'"""
-        ).fetchall()
-        for current in current_rows:
-            db.execute(
-                """UPDATE contract_versions SET metadata_snapshot_json=?
-                   WHERE contract_id=? AND version_number=?
-                     AND metadata_snapshot_json='{}'""",
-                (
-                    serialize_contract_metadata(dict(current)),
-                    current["id"],
-                    current["version_number"],
-                ),
-            )
+        # Contract version rows are append-only. Legacy snapshots remain '{}';
+        # never reconstruct or mutate a historical version during startup.
 
         existing_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(contract_templates)")

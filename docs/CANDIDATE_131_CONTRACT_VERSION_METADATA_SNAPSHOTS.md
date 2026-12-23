@@ -10,7 +10,7 @@ This candidate does not merge the sibling PR. It reconciles the shared invariant
 
 - Add one canonical serializer for validated `ContractMetadata`; it emits deterministic UTF-8 JSON with stable key ordering and excludes company IDs, contract number and other non-metadata fields.
 - Persist a metadata snapshot on all version-creating paths: direct registration, published-template contract creation, ordinary version revision, draft metadata update, approved contract-request conversion, and amendment-child creation.
-- SQLite startup migration adds the column to existing databases and backfills only the current version from the current contract master row. Earlier historical versions remain explicitly unknown (`{}`) instead of being inferred.
+- SQLite startup migration adds the column to existing databases without modifying the append-only version ledger. Existing versions remain explicitly unknown (`{}`); only versions created after this upgrade receive a complete metadata snapshot. PostgreSQL migration 040 follows the same no-backfill rule.
 - PostgreSQL migration 040 adds the column with a safe default and performs no tenant-less backfill because the contract tables enforce FORCE ROW LEVEL SECURITY.
 - Every new version captures the metadata available to that workflow; the previous body/title snapshots and append-only approval/audit records remain unchanged.
 - The active `/metadata` API contract and its idempotency/version-lock behavior remain in place. The sibling `/draft-metadata` endpoint is not copied.
