@@ -286,7 +286,7 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             # Candidate142: preview an exact supplier-code duplicate and a new row.
             csv_content = (
                 "supplier_code,name,national_id,email,phone\n"
-                "BROWSER-COM-SUP-001,Duplicate from CSV,,,,\n"
+                "BROWSER-COM-SUP-001,Duplicate from CSV,,,\n"
                 "BROWSER-COM-SUP-002,Preview only from CSV,70000000002,preview@example.com,02100000002\n"
             ).encode("utf-8-sig")
             import_form = page.locator("#supplier-csv-import-form")
