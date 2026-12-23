@@ -111,7 +111,7 @@ def test_encrypted_document_upload_list_download_and_tenant_scope(monkeypatch, t
         assert wrong_document.status_code == 404
 
 
-def test_document_upload_reports_exact_duplicates_only_within_the_same_company(
+def test_exact_duplicate_document_preflight_is_tenant_scoped_and_read_only(
     monkeypatch, tmp_path
 ):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
@@ -127,16 +127,18 @@ def test_document_upload_reports_exact_duplicates_only_within_the_same_company(
         )
         assert first_upload.status_code == 201, first_upload.text
         first_document_id = first_upload.json()["id"]
+        assert "duplicate_check" not in first_upload.json()
 
         second_contract = create_contract(
             client, "duplicate-company", contract_number="DUP-002"
         )
-        second_upload = client.post(
-            f"/api/contracts/{second_contract['id']}/documents?company_id=duplicate-company",
+        preflight = client.post(
+            "/api/companies/duplicate-company/documents/exact-duplicate-check",
             files={"file": ("second-copy.pdf", document_bytes, "application/pdf")},
         )
-        assert second_upload.status_code == 201, second_upload.text
-        evidence = second_upload.json()["duplicate_check"]
+        assert preflight.status_code == 200, preflight.text
+        assert preflight.json()["sha256"] == hashlib.sha256(document_bytes).hexdigest()
+        evidence = preflight.json()["duplicate_check"]
         assert evidence["status"] == "exact_match_found"
         assert evidence["match_type"] == "sha256"
         assert evidence["match_count"] == 1
@@ -150,16 +152,23 @@ def test_document_upload_reports_exact_duplicates_only_within_the_same_company(
         assert evidence["automatic_merge"] is False
         assert "object_key" not in evidence["matches"][0]
 
+        # Preflight does not create metadata or encrypted objects for the second contract.
+        second_list = client.get(
+            f"/api/contracts/{second_contract['id']}/documents?company_id=duplicate-company"
+        )
+        assert second_list.status_code == 200
+        assert second_list.json() == []
+
         # Identical bytes in a separate tenant must not reveal the first tenant's records.
         other_contract = create_contract(
             client, "other-duplicate-company", contract_number="DUP-OTHER-001"
         )
-        other_upload = client.post(
-            f"/api/contracts/{other_contract['id']}/documents?company_id=other-duplicate-company",
+        other_preflight = client.post(
+            "/api/companies/other-duplicate-company/documents/exact-duplicate-check",
             files={"file": ("other-copy.pdf", document_bytes, "application/pdf")},
         )
-        assert other_upload.status_code == 201, other_upload.text
-        other_evidence = other_upload.json()["duplicate_check"]
+        assert other_preflight.status_code == 200, other_preflight.text
+        other_evidence = other_preflight.json()["duplicate_check"]
         assert other_evidence["status"] == "no_exact_match_found"
         assert other_evidence["match_count"] == 0
         assert other_evidence["matches"] == []
