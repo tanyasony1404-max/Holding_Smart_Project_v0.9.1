@@ -40,7 +40,18 @@ The default mode:
 - An unexpected database/storage exception can still return HTTP 500 after earlier items have committed. HTTP 500 is not proof of a batch rollback; retry with the same key, file order and exact bytes.
 - Reports exact SHA-256 matches after each persisted item for review; no item is automatically merged, replaced or deleted.
 
-The batch is not a single atomic transaction across the filesystem and database. This is deliberate and is stated in the response as atomic=false. Each file continues to use the established intent/reconciliation state machine. A caller must not assume that a 207 response means nothing was saved.
+The batch is not a single atomic transaction across the filesystem and database. This is deliberate and is stated in the response as atomic=false. Each file continues to use the established intent/reconciliation state machine. A caller must not assume that a 207 response means nothing was saved. An unexpected 500 can also occur after an earlier item committed; retry the same batch key, file order and bytes rather than generating a new key. A post-commit duplicate-evidence lookup failure is reported as not_checked and does not turn a committed item into a failed item.
+
+## Persian UI behavior
+
+The contract document form accepts multiple selected files. When more than one file is selected, the UI:
+- hashes the exact bytes of each selected file with SHA-256 and includes those hashes in the pending-operation fingerprint;
+- creates one stable browser-side Idempotency-Key and sends the same key for preflight and final upload;
+- displays a human confirmation if exact matches exist in the tenant or inside the selected batch;
+- does not upload after the user dismisses the confirmation;
+- displays per-item success/failure counts and preserves the key after partial failure so an exact retry can replay committed items.
+
+Single-file selection retains the existing single-upload path. A browser reload can require the user to reselect the files; the persisted pending key is only reusable when the same file descriptors and exact content are selected again.
 
 ## Tests added
 
