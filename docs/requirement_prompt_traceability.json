@@ -1018,14 +1018,15 @@
       "id": "MR-016",
       "title": "بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار",
       "status": "PARTIAL",
-      "summary": "بارگذاری رمزگذاری‌شده و اتصال نسخه‌ای سند و پیش‌بررسی SHA-256 دقیق در حال توسعه است؛ OCR، FTS محتوایی، جست‌وجوی معنایی، batch ingestion و malware scanning هنوز پیاده نشده‌اند.",
+      "summary": "بارگذاری رمزگذاری‌شده، پیوست نسخه‌ای، preflight تکرار دقیق و بارگذاری دسته‌ای محدود با write-intent مستقل برای هر فایل پیاده شده‌اند؛ OCR، FTS محتوایی، جست‌وجوی معنایی، ZIP/bulk migration و malware scanning هنوز پیاده نشده‌اند.",
       "source_paths": [
         "app/documents.py",
         "app/document_retention.py"
       ],
       "test_paths": [
         "tests/test_documents.py",
-        "tests/test_document_retention.py"
+        "tests/test_document_retention.py",
+        "tests/test_postgres_integration.py"
       ]
     },
     {
@@ -1406,6 +1407,32 @@
         "Policy, endorsement, claim and property lifecycle states",
         "Financial/accounting relationships, legal authority and retention rules"
       ]
+    },
+    {
+      "id": "UAT-BATCH-DOCUMENT-INGESTION",
+      "title": "بارگذاری و پیش‌بررسی چندسندی، idempotency و نتیجه جزئی",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-016"
+      ],
+      "source_ids": [
+        "SMART-MASTER-2026-12-24"
+      ],
+      "source_paths": [
+        "app/documents.py",
+        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Approved batch concurrency and per-company quotas",
+        "ZIP/package ingestion, bulk migration mapping and row-level reconciliation",
+        "Malware scanning/quarantine and OCR review policy"
+      ]
     }
   ],
   "candidate_history": [
@@ -1574,6 +1601,27 @@
         "tests/test_postgres_integration.py"
       ],
       "note": "Exact implementation/test head e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6 passed all four Candidate140 CI #1470 jobs. This included migration 043 and its restore-count repair, PostgreSQL 16, 329 passed/60 skipped/1 warning in Linux suite, browser E2E and Windows Portable/installer. A documentation count correction followed on the branch at a5ff749d75f0a3312fc4a3b8d13f3b7015a4f605 and is being rechecked by the next exact-head run. PR remains Draft/Open/Unmerged."
+    },
+    {
+      "id": "CAND-141-PR156",
+      "candidate": "141",
+      "pr": 156,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Bounded batch contract document upload, read-only preflight and per-file idempotent retry",
+      "branch": "feature/candidate-141-batch-contract-document-upload-2026-12-24",
+      "head_commit": "e48e7e45b29cf6ebb3eb735294c630e7ffcef7d2",
+      "base_commit": "287a8d5f22b1ea50ede53d8392fd9bb6e1a85711",
+      "source_paths": [
+        "app/documents.py",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "docs/CANDIDATE_141_BATCH_CONTRACT_DOCUMENT_UPLOAD_2026-12-24.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "note": "Adds a 1–20 file / 50 MiB bounded batch route using the existing per-file encrypted write-intent ledger, preflight_only mode, per-file deterministic idempotency and 201/200/207 result semantics. Local focused SQLite document tests are pending final rerun; exact-head CI has not yet been recorded."
     }
   ],
   "ci_evidence": [
@@ -1812,6 +1860,10 @@
     {
       "id": "UAT-INSURANCE-001",
       "description": "Separate insurance and asset bounded context"
+    },
+    {
+      "id": "UAT-BATCH-DOC-INGESTION-001",
+      "description": "Bounded multi-file contract attachment upload, read-only duplicate preflight and per-file idempotent retry"
     }
   ],
   "r220_decisions": [
