@@ -26,7 +26,7 @@ def _prepare_client(monkeypatch, tmp_path, company_id="import-company"):
     )
     monkeypatch.setattr(database_module, "DB_PATH", tmp_path / "imports.sqlite3")
     password = "Import-Test-Password-2026!"
-    email = "supplier-import@example.test"
+    email = "supplier-import@example.com"
     client = TestClient(app)
     client.__enter__()
     create_user_membership(email, "Supplier Import Specialist", password, company_id, "specialist")
