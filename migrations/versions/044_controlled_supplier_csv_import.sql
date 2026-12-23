@@ -204,3 +204,9 @@ REVOKE UPDATE,DELETE ON
     public.import_batch_results,
     public.import_batch_events
 FROM holding_app;
+
+GRANT USAGE,SELECT ON SEQUENCE
+    public.import_batch_decisions_id_seq,
+    public.import_batch_results_id_seq,
+    public.import_batch_events_id_seq
+TO holding_app;
