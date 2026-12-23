@@ -27,9 +27,9 @@ def _prepare_client(monkeypatch, tmp_path, company_id="import-company"):
     monkeypatch.setattr(database_module, "DB_PATH", tmp_path / "imports.sqlite3")
     password = "Import-Test-Password-2026!"
     email = "supplier-import@example.test"
-    create_user_membership(email, "Supplier Import Specialist", password, company_id, "specialist")
     client = TestClient(app)
     client.__enter__()
+    create_user_membership(email, "Supplier Import Specialist", password, company_id, "specialist")
     login = client.post("/api/auth/login", json={"email": email, "password": password})
     assert login.status_code == 200, login.text
     return client, {"Authorization": "Bearer " + login.json()["access_token"]}, company_id
@@ -250,7 +250,7 @@ def test_supplier_csv_row_validation_duplicate_within_batch_and_append_only_deci
             headers=headers,
             json={
                 "decisions": [
-                    {"row_number": 3, "decision": "skip"},
+                    {"row_number": 3, "decision": "create"},
                     {"row_number": 4, "decision": "create"},
                 ]
             },
@@ -270,7 +270,7 @@ def test_supplier_csv_row_validation_duplicate_within_batch_and_append_only_deci
         revise = client.post(
             f"/api/imports/batches/{batch['batch_id']}/decisions?company_id={company}",
             headers=headers,
-            json={"decisions": [{"row_number": 4, "decision": "create"}]},
+            json={"decisions": [{"row_number": 3, "decision": "create"}]},
         )
         assert revise.status_code == 422, "Exact duplicate supplier code can never be force-created"
 
