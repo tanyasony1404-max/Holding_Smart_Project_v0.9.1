@@ -418,7 +418,7 @@ jobs:
         run: |
           find app migrations scripts tests -type d -name __pycache__ -prune -exec rm -rf {} +
           find app migrations scripts tests -type f -name '*.pyc' -delete
-          python -c "from pathlib import Path; s=Path('tests/test_postgres_integration.py').read_text(); assert 'expected_restored_migration_suffix' in s and '042_contract_approval_insert_identity_guard.sql' in s and '031_restrict_obligation_lookup_privileges.sql' not in s; print('PostgreSQL integration source preflight: both restore assertions target migration 042')"
+          python -c "from pathlib import Path; s=Path('tests/test_postgres_integration.py').read_text(); assert 'expected_restored_migration_suffix' in s and '043_contract_document_hash_lookup.sql' in s and '031_restrict_obligation_lookup_privileges.sql' not in s; print('PostgreSQL integration source preflight: both restore assertions target migration 043')"
       - run: python -m compileall -q app migrations tests
       - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py tests/test_postgres_contract_version_idempotency.py tests/test_postgres_contract_metadata_snapshots.py tests/test_postgres_purchase_order_item_idempotency.py tests/test_postgres_supplier_idempotency.py tests/test_postgres_commercial_inventory_idempotency.py tests/test_stock_unit_idempotency.py tests/test_postgres_signature_review_idempotency.py tests/test_postgres_document_retention_idempotency.py tests/test_postgres_document_reconciliation.py tests/test_postgres_contract_approval_insert_identity_guard.py tests/test_pg_maintenance_postgres.py
 
