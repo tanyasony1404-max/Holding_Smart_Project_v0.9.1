@@ -582,6 +582,10 @@ def test_zip_archive_preflight_and_confirmed_import_are_idempotent(
         )
         assert existing.status_code == 201, existing.text
         existing_id = existing.json()["id"]
+        with connect() as db:
+            intents_before_preview = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents"
+            ).fetchone()["total"]
 
         preview = client.post(
             f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-archive-company",
@@ -599,6 +603,11 @@ def test_zip_archive_preflight_and_confirmed_import_are_idempotent(
         assert preview_body["results"][0]["duplicate_check"]["matches"][0]["document_id"] == existing_id
         assert preview_body["results"][1]["batch_duplicate_of"] == 0
         assert preview_body["automatic_merge"] is False
+        with connect() as db:
+            intents_after_preview = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents"
+            ).fetchone()["total"]
+        assert intents_after_preview == intents_before_preview
 
         before = client.get(
             f"/api/contracts/{contract['id']}/documents?company_id=zip-archive-company"
@@ -744,6 +753,53 @@ def test_zip_archive_enforces_entry_count_and_expansion_ratio(
         assert ratio_rejected.status_code == 413, ratio_rejected.text
         listed = client.get(
             f"/api/contracts/{contract['id']}/documents?company_id=zip-limits-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_zip_archive_rejects_invalid_container_duplicate_paths_and_unknown_compression(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    duplicate_path = _build_document_zip([
+        ("same.pdf", b"%PDF-1.7\nfirst\n"),
+        ("same.pdf", b"%PDF-1.7\nsecond\n"),
+    ])
+    unsupported_compression = bytearray(_build_document_zip([
+        ("unsupported.pdf", b"%PDF-1.7\nunsupported method\n"),
+    ]))
+    local_header = unsupported_compression.find(b"PK\x03\x04")
+    central_header = unsupported_compression.find(b"PK\x01\x02")
+    assert local_header >= 0 and central_header >= 0
+    unsupported_compression[local_header + 8:local_header + 10] = (99).to_bytes(2, "little")
+    unsupported_compression[central_header + 10:central_header + 12] = (99).to_bytes(2, "little")
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-container-validation-company")
+        url = f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-container-validation-company"
+        requests = [
+            (b"not a zip archive", "invalid.zip", 422),
+            (duplicate_path, "duplicate-path.zip", 422),
+            (bytes(unsupported_compression), "unsupported-compression.zip", 422),
+        ]
+        for index, (archive_bytes, filename, status_code) in enumerate(requests):
+            response = client.post(
+                url,
+                headers={"Idempotency-Key": f"candidate142-zip-invalid-key-{index:02d}"},
+                files={"archive": (filename, archive_bytes, "application/zip")},
+            )
+            assert response.status_code == status_code, response.text
+
+        wrong_extension = client.post(
+            url,
+            headers={"Idempotency-Key": "candidate142-zip-wrong-ext-001"},
+            files={"archive": ("not-an-archive.pdf", b"%PDF-1.7\nnot zip\n", "application/pdf")},
+        )
+        assert wrong_extension.status_code == 415, wrong_extension.text
+
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-container-validation-company"
         )
         assert listed.status_code == 200
         assert listed.json() == []
