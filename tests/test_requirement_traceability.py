@@ -27,7 +27,19 @@ def test_duplicate_framework_or_requirement_identifier_is_rejected():
 def test_unknown_source_document_reference_is_rejected():
     data = load_registry()
     data["master_requirements"][0]["source_ids"] = ["MISSING-SOURCE"]
-    assert any("unknown source id" in e for e in validate_registry(data, root=ROOT))
+    assert any("unknown source document id" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_unknown_requirement_link_is_rejected():
+    data = load_registry()
+    data["framework_sections"][0]["linked_requirement_ids"] = ["MR-DOES-NOT-EXIST"]
+    assert any("unknown master requirement id" in e for e in validate_registry(data, root=ROOT))
+
+
+def test_unknown_uat_reference_is_rejected():
+    data = load_registry()
+    data["framework_sections"][0]["linked_uat_ids"] = ["UAT-NOT-FOUND"]
+    assert any("unknown UAT reference id" in e for e in validate_registry(data, root=ROOT))
 
 
 def test_repository_path_traversal_is_rejected():

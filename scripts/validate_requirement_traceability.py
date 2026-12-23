@@ -17,8 +17,8 @@ STATUSES = {
 }
 REQUIRED_COLLECTIONS = (
     "source_documents", "framework_sections", "master_requirements",
-    "uat_scenarios", "candidate_history", "ci_evidence", "unresolved_history",
-    "owner_decisions",
+    "uat_scenarios", "uat_reference_ids", "candidate_history", "ci_evidence",
+    "unresolved_history", "owner_decisions",
 )
 
 
@@ -71,10 +71,24 @@ def validate_registry(data: dict[str, Any], root: Path = ROOT) -> list[str]:
         }:
             errors.append(f"{sid}: invalid review_status")
 
+    framework_ids = {
+        x.get("id") for x in collections.get("framework_sections", [])
+        if isinstance(x, dict) and isinstance(x.get("id"), str)
+    }
+    requirement_ids = {
+        x.get("id") for x in collections.get("master_requirements", [])
+        if isinstance(x, dict) and isinstance(x.get("id"), str)
+    }
+    uat_reference_ids = {
+        x.get("id") for x in collections.get("uat_reference_ids", [])
+        if isinstance(x, dict) and isinstance(x.get("id"), str)
+    }
+
     seen_ids: set[str] = set()
     for collection_name in (
         "framework_sections", "master_requirements", "uat_scenarios",
-        "candidate_history", "ci_evidence", "unresolved_history", "owner_decisions"
+        "uat_reference_ids", "candidate_history", "ci_evidence",
+        "unresolved_history", "owner_decisions"
     ):
         for item in collections.get(collection_name, []):
             if not isinstance(item, dict):
@@ -97,7 +111,23 @@ def validate_registry(data: dict[str, Any], root: Path = ROOT) -> list[str]:
 
             for source_id in item.get("source_ids", []):
                 if source_id not in source_ids:
-                    errors.append(f"{item_id}: unknown source id {source_id!r}")
+                    errors.append(f"{item_id}: unknown source document id {source_id!r}")
+            for requirement_id in item.get("linked_requirement_ids", item.get("requirements", [])):
+                if requirement_id not in requirement_ids:
+                    errors.append(f"{item_id}: unknown master requirement id {requirement_id!r}")
+            for framework_id in item.get("framework_ids", []):
+                if framework_id not in framework_ids:
+                    errors.append(f"{item_id}: unknown framework section id {framework_id!r}")
+            for uat_id in item.get("linked_uat_ids", []):
+                if uat_id not in uat_reference_ids:
+                    errors.append(f"{item_id}: unknown UAT reference id {uat_id!r}")
+            unresolved_sources = item.get("unresolved_sources", [])
+            for source_id in unresolved_sources:
+                if source_id not in source_ids:
+                    errors.append(f"{item_id}: unknown unresolved source id {source_id!r}")
+            if item.get("source_id") and item["source_id"] not in source_ids:
+                errors.append(f"{item_id}: unknown source_id {item['source_id']!r}")
+
             for source_path in item.get("source_paths", []):
                 _safe_repo_file(root, source_path, errors, item_id)
             for test_path in item.get("test_paths", []):
@@ -147,7 +177,7 @@ def main() -> int:
         f"{len(data['uat_scenarios'])} UAT scenarios, "
         f"{len(data['candidate_history'])} candidate/PR records, "
         f"{len(data['ci_evidence'])} exact CI evidences; "
-        "history limitations and owner decisions explicit"
+        "source, requirement and UAT identifiers are separately validated"
     )
     return 0
 

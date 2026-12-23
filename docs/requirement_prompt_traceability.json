@@ -119,13 +119,14 @@
         "tests/test_contracts.py",
         "tests/test_commercial.py"
       ],
-      "source_ids": [
+      "source_ids": [],
+      "unresolved_sources": [],
+      "linked_requirement_ids": [
         "MR-001",
         "MR-002",
         "MR-003",
         "MR-004"
-      ],
-      "unresolved_sources": []
+      ]
     },
     {
       "id": "F26-01",
@@ -140,11 +141,12 @@
         "tests/test_auth.py",
         "tests/test_postgres_integration.py"
       ],
-      "source_ids": [
+      "source_ids": [],
+      "unresolved_sources": [],
+      "linked_requirement_ids": [
         "MR-006",
         "MR-014"
-      ],
-      "unresolved_sources": []
+      ]
     },
     {
       "id": "F26-02",
@@ -158,14 +160,16 @@
         "tests/test_dashboard_view_structure.py"
       ],
       "source_ids": [
-        "MR-001",
-        "MR-005",
         "UAT-116"
       ],
       "unresolved_sources": [
         "HISTORY-ZIP",
         "MASTER-PROMPT-2.0",
         "MASTER-COMMAND"
+      ],
+      "linked_requirement_ids": [
+        "MR-001",
+        "MR-005"
       ]
     },
     {
@@ -182,13 +186,14 @@
         "tests/test_database.py",
         "tests/test_postgres_integration.py"
       ],
-      "source_ids": [
+      "source_ids": [],
+      "unresolved_sources": [
+        "ARCH-2026-12-16"
+      ],
+      "linked_requirement_ids": [
         "MR-001",
         "MR-003",
         "MR-004"
-      ],
-      "unresolved_sources": [
-        "ARCH-2026-12-16"
       ]
     },
     {
@@ -225,14 +230,16 @@
         "tests/test_requirement_traceability.py"
       ],
       "source_ids": [
-        "MR-001",
-        "MR-015",
         "UAT-116"
       ],
       "unresolved_sources": [
         "HISTORY-ZIP",
         "MASTER-PROMPT-2.0",
         "MASTER-COMMAND"
+      ],
+      "linked_requirement_ids": [
+        "MR-001",
+        "MR-015"
       ]
     },
     {
@@ -249,11 +256,12 @@
         "tests/test_auth.py",
         "tests/test_postgres_integration.py"
       ],
-      "source_ids": [
+      "source_ids": [],
+      "unresolved_sources": [],
+      "linked_requirement_ids": [
         "MR-003",
         "MR-014"
-      ],
-      "unresolved_sources": []
+      ]
     },
     {
       "id": "F26-07",
@@ -268,12 +276,13 @@
         "tests/test_workflow.py",
         "tests/test_template_contract_creation_idempotency.py"
       ],
-      "source_ids": [
-        "MR-008",
-        "MR-009"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-01"
+      ],
+      "linked_requirement_ids": [
+        "MR-008",
+        "MR-009"
       ]
     },
     {
@@ -293,12 +302,13 @@
         "tests/test_commercial.py",
         "tests/test_contract_amendments.py"
       ],
-      "source_ids": [
+      "source_ids": [],
+      "unresolved_sources": [],
+      "linked_requirement_ids": [
         "MR-001",
         "MR-011",
         "MR-015"
-      ],
-      "unresolved_sources": []
+      ]
     },
     {
       "id": "F26-09",
@@ -314,11 +324,12 @@
         "tests/test_release_manifest.py",
         "tests/test_windows_portable_entry.py"
       ],
-      "source_ids": [
-        "MR-015"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-08"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
       ]
     },
     {
@@ -336,12 +347,13 @@
         "tests/test_database.py",
         "tests/test_document_retention.py"
       ],
-      "source_ids": [
-        "MR-010",
-        "MR-014"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-04"
+      ],
+      "linked_requirement_ids": [
+        "MR-010",
+        "MR-014"
       ]
     },
     {
@@ -379,11 +391,14 @@
         "tests/test_reports.py",
         "tests/test_pdf_generation.py"
       ],
-      "source_ids": [
-        "MR-012",
-        "UAT-COM-008"
+      "source_ids": [],
+      "unresolved_sources": [],
+      "linked_requirement_ids": [
+        "MR-012"
       ],
-      "unresolved_sources": []
+      "linked_uat_ids": [
+        "UAT-COM-008"
+      ]
     },
     {
       "id": "F26-13",
@@ -398,12 +413,13 @@
         "tests/test_commercial.py",
         "tests/test_contract_signatures.py"
       ],
-      "source_ids": [
-        "MR-015"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-08",
         "R220-DEC-02"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
       ]
     },
     {
@@ -420,11 +436,13 @@
         "tests/test_windows_portable_entry.py"
       ],
       "source_ids": [
-        "MR-004",
         "UAT-116"
       ],
       "unresolved_sources": [
         "R220-DEC-08"
+      ],
+      "linked_requirement_ids": [
+        "MR-004"
       ]
     },
     {
@@ -444,15 +462,18 @@
         "tests/test_postgres_integration.py",
         "tests/test_documents.py"
       ],
-      "source_ids": [
-        "MR-014",
-        "UAT-SEC-001",
-        "UAT-SEC-003"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-02",
         "R220-DEC-03",
         "R220-DEC-04"
+      ],
+      "linked_requirement_ids": [
+        "MR-014"
+      ],
+      "linked_uat_ids": [
+        "UAT-SEC-001",
+        "UAT-SEC-003"
       ]
     },
     {
@@ -466,12 +487,15 @@
       "test_paths": [
         "tests/test_postgres_integration.py"
       ],
-      "source_ids": [
-        "MR-003",
-        "UAT-PERF-001"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-09"
+      ],
+      "linked_requirement_ids": [
+        "MR-003"
+      ],
+      "linked_uat_ids": [
+        "UAT-PERF-001"
       ]
     },
     {
@@ -490,12 +514,13 @@
         "tests/test_browser_e2e.py",
         "tests/test_dashboard_view_structure.py"
       ],
-      "source_ids": [
-        "UAT-UX-001",
-        "UAT-UX-002"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-05"
+      ],
+      "linked_uat_ids": [
+        "UAT-UX-001",
+        "UAT-UX-002"
       ]
     },
     {
@@ -511,11 +536,12 @@
       "test_paths": [
         "tests/test_workflow.py"
       ],
-      "source_ids": [
-        "UAT-AI-001"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-07"
+      ],
+      "linked_uat_ids": [
+        "UAT-AI-001"
       ]
     },
     {
@@ -533,11 +559,12 @@
         "tests/test_standards_register.py",
         "tests/test_requirement_traceability.py"
       ],
-      "source_ids": [
-        "MR-015"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-10"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
       ]
     },
     {
@@ -555,10 +582,11 @@
         "tests/test_commercial.py",
         "tests/test_browser_e2e.py"
       ],
-      "source_ids": [
+      "source_ids": [],
+      "unresolved_sources": [],
+      "linked_requirement_ids": [
         "MR-015"
-      ],
-      "unresolved_sources": []
+      ]
     },
     {
       "id": "F26-21",
@@ -576,11 +604,13 @@
         "tests/test_browser_e2e.py"
       ],
       "source_ids": [
-        "UAT-116",
-        "MR-015"
+        "UAT-116"
       ],
       "unresolved_sources": [
         "R220-DEC-10"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
       ]
     },
     {
@@ -597,12 +627,13 @@
         "tests/test_windows_portable_entry.py",
         "tests/test_db_maintenance.py"
       ],
-      "source_ids": [
-        "UAT-RELEASE-001"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-08",
         "R220-DEC-09"
+      ],
+      "linked_uat_ids": [
+        "UAT-RELEASE-001"
       ]
     },
     {
@@ -637,11 +668,12 @@
       "test_paths": [
         "tests/test_postgres_integration.py"
       ],
-      "source_ids": [
-        "UAT-RELEASE-001"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-10"
+      ],
+      "linked_uat_ids": [
+        "UAT-RELEASE-001"
       ]
     },
     {
@@ -657,12 +689,13 @@
         "tests/test_release_manifest.py",
         "tests/test_windows_portable_entry.py"
       ],
-      "source_ids": [
-        "MR-015"
-      ],
+      "source_ids": [],
       "unresolved_sources": [
         "R220-DEC-05",
         "R220-DEC-09"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
       ]
     },
     {
@@ -678,12 +711,14 @@
         "tests/test_requirement_traceability.py"
       ],
       "source_ids": [
-        "EXEC-DIR",
-        "MR-015"
+        "EXEC-DIR"
       ],
       "unresolved_sources": [
         "MASTER-PROMPT-2.0",
         "MASTER-COMMAND"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
       ]
     }
   ],
@@ -1412,6 +1447,40 @@
       "status": "OPEN",
       "owner": "Operations / Business / Security Owner",
       "impact": "No production readiness claim is inferred from CI smoke."
+    }
+  ],
+  "uat_reference_ids": [
+    {
+      "id": "UAT-COM-008",
+      "description": "Commercial reporting and CSV export"
+    },
+    {
+      "id": "UAT-SEC-001",
+      "description": "Role and tenant access checks"
+    },
+    {
+      "id": "UAT-SEC-003",
+      "description": "Audit/event trail checks"
+    },
+    {
+      "id": "UAT-PERF-001",
+      "description": "20+ companies and 500+ users scale target"
+    },
+    {
+      "id": "UAT-UX-001",
+      "description": "Persian RTL dashboard"
+    },
+    {
+      "id": "UAT-UX-002",
+      "description": "Contrast, keyboard and accessibility"
+    },
+    {
+      "id": "UAT-AI-001",
+      "description": "AI/OCR/ML decision-support scope"
+    },
+    {
+      "id": "UAT-RELEASE-001",
+      "description": "Security, operations and Go/No-Go gates"
     }
   ]
 }
