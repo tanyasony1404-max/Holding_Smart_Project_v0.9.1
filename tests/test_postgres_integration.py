@@ -685,6 +685,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         zip_archive_bytes = zip_buffer.getvalue()
         zip_key = "postgres-candidate142-zip-import-key"
 
+        with connect() as db:
+            zip_intents_before = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents WHERE company_id=?",
+                (company,),
+            ).fetchone()["total"]
+
         zip_preview = client.post(
             f"/api/contracts/{contract_id}/documents/archive-import?company_id={company}",
             headers={**headers, "Idempotency-Key": zip_key},
@@ -697,6 +703,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert zip_preview_body["ready_files"] == 2
         assert zip_preview_body["results"][0]["duplicate_check"]["match_count"] == 1
         assert zip_preview_body["results"][1]["batch_duplicate_of"] == 0
+        with connect() as db:
+            zip_intents_after = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents WHERE company_id=?",
+                (company,),
+            ).fetchone()["total"]
+        assert zip_intents_after == zip_intents_before
 
         zip_confirmed = client.post(
             f"/api/contracts/{contract_id}/documents/archive-import?company_id={company}&confirm=true",
@@ -755,6 +767,18 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "title": "Other tenant contract",
         })
         assert other_contract.status_code == 201
+
+        cross_tenant_zip_preflight = client.post(
+            f"/api/contracts/{other_contract.json()['id']}/documents/archive-import?company_id={other_company}",
+            headers={**headers, "Idempotency-Key": "postgres-candidate142-tenant-b-zip-key"},
+            files={"archive": ("other-tenant.zip", zip_archive_bytes, "application/zip")},
+        )
+        assert cross_tenant_zip_preflight.status_code == 200, cross_tenant_zip_preflight.text
+        tenant_b_zip_item = cross_tenant_zip_preflight.json()["results"][0]
+        assert tenant_b_zip_item["duplicate_check"]["status"] == "no_exact_match_found"
+        assert tenant_b_zip_item["duplicate_check"]["match_count"] == 0
+        assert tenant_b_zip_item["duplicate_check"]["matches"] == []
+        assert cross_tenant_zip_preflight.json()["stored"] == 0
 
         cross_tenant_duplicate_preflight = client.post(
             f"/api/companies/{other_company}/documents/exact-duplicate-check",
