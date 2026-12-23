@@ -3217,6 +3217,28 @@ $("#contract-document-form").addEventListener("submit",async e=>{
     result.textContent="شرکت، شناسه قرارداد و حداقل یک فایل را انتخاب کنید.";
     return;
   }
+  const maxDocumentBytes=10*1024*1024;
+  const maxBatchBytes=50*1024*1024;
+  if(files.length>20){
+    result.textContent="در هر بسته حداکثر ۲۰ فایل قابل انتخاب است.";
+    toast(result.textContent);
+    return;
+  }
+  if(files.some(file=>file.size===0)){
+    result.textContent="فایل خالی قابل بارگذاری نیست.";
+    toast(result.textContent);
+    return;
+  }
+  if(files.some(file=>file.size>maxDocumentBytes)){
+    result.textContent="حجم هر فایل نباید از ۱۰ مگابایت بیشتر باشد.";
+    toast(result.textContent);
+    return;
+  }
+  if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes){
+    result.textContent="حجم مجموع فایل‌های بسته نباید از ۵۰ مگابایت بیشتر باشد.";
+    toast(result.textContent);
+    return;
+  }
   try{
     if(files.length>1){
       await uploadContractDocumentBatch(form,files,company,contractId,result);
