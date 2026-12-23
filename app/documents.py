@@ -1576,6 +1576,7 @@ async def upload_contract_documents_batch(
     idempotency_key: str = Header(
         alias="Idempotency-Key", min_length=16, max_length=128
     ),
+    preflight_only: bool = Query(default=False),
     actor: dict | None = Depends(current_actor_optional),
 ):
     """Upload a bounded batch using one durable, independently idempotent intent per file.
@@ -1626,8 +1627,44 @@ async def upload_contract_documents_batch(
         for upload in files:
             await upload.close()
 
-    store = EncryptedDocumentStore()
     batch_id = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    if preflight_only:
+        seen_hashes: dict[str, int] = {}
+        preflight_results: list[dict[str, Any]] = []
+        for item in prepared:
+            digest = hashlib.sha256(item["plaintext"]).hexdigest()
+            duplicate_evidence = _exact_duplicate_document_evidence(
+                company_id=company_id,
+                sha256=digest,
+                exclude_document_id="",
+                actor=actor,
+            )
+            first_batch_index = seen_hashes.get(digest)
+            if first_batch_index is None:
+                seen_hashes[digest] = int(item["index"])
+            preflight_results.append({
+                "index": int(item["index"]),
+                "filename": item["filename"],
+                "size_bytes": len(item["plaintext"]),
+                "sha256": digest,
+                "duplicate_check": duplicate_evidence,
+                "batch_duplicate_of": first_batch_index,
+            })
+        response.status_code = 200
+        response.headers["X-Document-Batch-Id"] = batch_id
+        return {
+            "batch_id": batch_id,
+            "company_id": company_id,
+            "contract_id": contract_id,
+            "version_number": version_number,
+            "preflight_only": True,
+            "stored": 0,
+            "atomic": True,
+            "automatic_merge": False,
+            "results": preflight_results,
+        }
+
+    store = EncryptedDocumentStore()
     results: list[dict[str, Any]] = []
     created_count = 0
     replayed_count = 0
