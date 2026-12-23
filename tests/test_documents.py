@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
+import stat
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -547,6 +550,200 @@ def test_batch_document_upload_rejects_more_than_twenty_files(monkeypatch, tmp_p
         assert rejected.status_code == 413, rejected.text
         listed = client.get(
             f"/api/contracts/{contract['id']}/documents?company_id=batch-limit-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def _build_document_zip(entries):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries:
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_zip_archive_preflight_and_confirmed_import_are_idempotent(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    pdf_bytes = b"%PDF-1.7\nsame signed attachment\n"
+    archive_bytes = _build_document_zip([
+        ("contracts/first-copy.pdf", pdf_bytes),
+        ("contracts/second-copy.pdf", pdf_bytes),
+    ])
+    key = "candidate142-zip-batch-key-001"
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-archive-company")
+        existing = client.post(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-archive-company",
+            files={"file": ("existing.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert existing.status_code == 201, existing.text
+        existing_id = existing.json()["id"]
+
+        preview = client.post(
+            f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-archive-company",
+            headers={"Idempotency-Key": key},
+            files={"archive": ("attachments.zip", archive_bytes, "application/zip")},
+        )
+        assert preview.status_code == 200, preview.text
+        preview_body = preview.json()
+        assert preview_body["preflight_only"] is True
+        assert preview_body["confirm_required"] is True
+        assert preview_body["stored"] == 0
+        assert preview_body["ready_files"] == 2
+        assert preview_body["rejected_files"] == 0
+        assert preview_body["results"][0]["duplicate_check"]["match_count"] == 1
+        assert preview_body["results"][0]["duplicate_check"]["matches"][0]["document_id"] == existing_id
+        assert preview_body["results"][1]["batch_duplicate_of"] == 0
+        assert preview_body["automatic_merge"] is False
+
+        before = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-archive-company"
+        )
+        assert before.status_code == 200
+        assert [row["id"] for row in before.json()] == [existing_id]
+
+        confirmed = client.post(
+            f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-archive-company&confirm=true",
+            headers={"Idempotency-Key": key},
+            files={"archive": ("attachments.zip", archive_bytes, "application/zip")},
+        )
+        assert confirmed.status_code == 201, confirmed.text
+        body = confirmed.json()
+        assert body["created"] == 2
+        assert body["replayed"] == 0
+        assert body["failed"] == 0
+        assert body["atomic"] is False
+        imported_ids = [item["document"]["id"] for item in body["results"]]
+        assert len(set(imported_ids)) == 2
+        assert body["results"][1]["duplicate_check"]["match_count"] == 2
+        assert body["results"][1]["batch_duplicate_of"] == 0
+
+        replay = client.post(
+            f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-archive-company&confirm=true",
+            headers={"Idempotency-Key": key},
+            files={"archive": ("attachments.zip", archive_bytes, "application/zip")},
+        )
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["replayed"] == 2
+        assert [
+            item["document"]["id"] for item in replay.json()["results"]
+        ] == imported_ids
+
+        after = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-archive-company"
+        )
+        assert after.status_code == 200
+        assert {row["id"] for row in after.json()} == {existing_id, *imported_ids}
+        assert len(after.json()) == 3
+
+
+def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_written(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    archive_bytes = _build_document_zip([
+        ("valid.pdf", b"%PDF-1.7\nvalid\n"),
+        ("malware.exe", b"MZ\x00\x01not-an-accepted-document"),
+    ])
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-invalid-company")
+        headers = {"Idempotency-Key": "candidate142-zip-batch-key-002"}
+        preview = client.post(
+            f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-invalid-company",
+            headers=headers,
+            files={"archive": ("mixed.zip", archive_bytes, "application/zip")},
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["ready_files"] == 1
+        assert preview.json()["rejected_files"] == 1
+        assert preview.json()["stored"] == 0
+        assert preview.json()["results"][1]["status"] == "rejected"
+
+        confirmed = client.post(
+            f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-invalid-company&confirm=true",
+            headers=headers,
+            files={"archive": ("mixed.zip", archive_bytes, "application/zip")},
+        )
+        assert confirmed.status_code == 422, confirmed.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-invalid-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_zip_archive_rejects_path_traversal_and_symlink_entries(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+
+    traversal = _build_document_zip([
+        ("../outside.pdf", b"%PDF-1.7\noutside\n"),
+    ])
+    symlink_buffer = io.BytesIO()
+    with zipfile.ZipFile(symlink_buffer, mode="w") as archive:
+        info = zipfile.ZipInfo("link.pdf")
+        info.create_system = 3
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(info, "target.pdf")
+    symlink_zip = symlink_buffer.getvalue()
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-unsafe-company")
+        url = f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-unsafe-company"
+        headers = {"Idempotency-Key": "candidate142-zip-batch-key-003"}
+        for archive_bytes, filename in (
+            (traversal, "traversal.zip"),
+            (symlink_zip, "symlink.zip"),
+        ):
+            response = client.post(
+                url,
+                headers=headers,
+                files={"archive": (filename, archive_bytes, "application/zip")},
+            )
+            assert response.status_code == 422, response.text
+
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-unsafe-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_zip_archive_enforces_entry_count_and_expansion_ratio(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    too_many = _build_document_zip([
+        (f"entry-{index}.pdf", b"%PDF-1.7\nx\n") for index in range(21)
+    ])
+    high_ratio = _build_document_zip([
+        ("compressed.pdf", b"%PDF-1.7\n" + (b"0" * (1024 * 1024)))
+    ])
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-limits-company")
+        url = f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-limits-company"
+        headers = {"Idempotency-Key": "candidate142-zip-batch-key-004"}
+        count_rejected = client.post(
+            url,
+            headers=headers,
+            files={"archive": ("many.zip", too_many, "application/zip")},
+        )
+        assert count_rejected.status_code == 413, count_rejected.text
+        ratio_rejected = client.post(
+            url,
+            headers=headers,
+            files={"archive": ("ratio.zip", high_ratio, "application/zip")},
+        )
+        assert ratio_rejected.status_code == 413, ratio_rejected.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-limits-company"
         )
         assert listed.status_code == 200
         assert listed.json() == []
