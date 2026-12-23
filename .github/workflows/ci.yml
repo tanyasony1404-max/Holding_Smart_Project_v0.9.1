@@ -331,18 +331,26 @@ jobs:
           Write-Host "Windows portable package SHA-256:"
           Get-FileHash -Algorithm SHA256 "holding-smart-windows-portable.zip"
 
-      - name: Test guided Windows installer extraction and integrity
+      - name: Test guided Windows installer default Candidate140 package path
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $installRoot = Join-Path $env:RUNNER_TEMP "holding-smart-guided-installer"
-          & ".\scripts\windows\Install-HoldingSmart-TestKit.ps1" -PortableArchivePath "$PWD\holding-smart-windows-portable.zip" -DestinationPath $installRoot -ExtractOnly
-          foreach ($required in @("HoldingSmart.exe","Provision-First-User.ps1","Set-HoldingSmartEnvironment.ps1","Start-HoldingSmart.ps1")) {
-            if (-not (Test-Path -LiteralPath (Join-Path $installRoot $required) -PathType Leaf)) {
-              throw "Guided installer failed to deploy required file: $required"
+          $installerDirectory = Join-Path $PWD "scripts\windows"
+          $expectedArchive = Join-Path $installerDirectory "HoldingSmart_Candidate140_Windows_Portable_ReadyToExtract.zip"
+          Copy-Item -LiteralPath "$PWD\holding-smart-windows-portable.zip" -Destination $expectedArchive
+          try {
+            # Exercise the installer's actual default PortableArchivePath, not an override.
+            & (Join-Path $installerDirectory "Install-HoldingSmart-TestKit.ps1") -DestinationPath $installRoot -ExtractOnly
+            foreach ($required in @("HoldingSmart.exe","Provision-First-User.ps1","Set-HoldingSmartEnvironment.ps1","Start-HoldingSmart.ps1")) {
+              if (-not (Test-Path -LiteralPath (Join-Path $installRoot $required) -PathType Leaf)) {
+                throw "Guided installer failed to deploy required file: $required"
+              }
             }
+            Write-Host "Candidate140 installer default archive path extracted the Portable package and verified its SHA-256 manifest."
+          } finally {
+            Remove-Item -LiteralPath $expectedArchive -Force -ErrorAction SilentlyContinue
           }
-          Write-Host "Guided installer extracted the portable package and verified its SHA-256 manifest."
       
       - uses: actions/upload-artifact@v4
         with:
