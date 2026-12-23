@@ -1561,7 +1561,7 @@
       "status": "DRAFT_OPEN_UNMERGED",
       "title": "Tenant-scoped read-only exact SHA-256 document duplicate preflight and indexed lookup",
       "branch": "feature/candidate-140-document-exact-duplicate-evidence-2026-12-24",
-      "head_commit": "68bb00d58e044f712560b68ec842ec76b9e16b99",
+      "head_commit": "e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6",
       "base_commit": "f30669f9f908c58350ae04a9904d2c59b08acf4a",
       "source_paths": [
         "app/documents.py",
@@ -1573,7 +1573,7 @@
         "tests/test_documents.py",
         "tests/test_postgres_integration.py"
       ],
-      "note": "Adds read-only exact content preflight, tenant-scoped SHA-256 lookup index, and preserves upload idempotency; exact-head Candidate140 CI is pending."
+      "note": "Exact implementation/test head e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6 passed all four Candidate140 CI #1470 jobs. This included migration 043 and its restore-count repair, PostgreSQL 16, 329 passed/60 skipped/1 warning in Linux suite, browser E2E and Windows Portable/installer. A documentation count correction followed on the branch at a5ff749d75f0a3312fc4a3b8d13f3b7015a4f605 and is being rechecked by the next exact-head run. PR remains Draft/Open/Unmerged."
     }
   ],
   "ci_evidence": [
@@ -1673,6 +1673,20 @@
         "PostgreSQL16 integration including migration 041 and direct-SQL archive bypass regression",
         "Authenticated Chromium browser E2E",
         "Windows SQLite + launcher + free-port selection + API health + Portable EXE build + out-of-checkout smoke"
+      ]
+    },
+    {
+      "id": "CI-1470",
+      "run": 1470,
+      "commit": "e09bdb0f6c0bb94d155e7591b7455e6d12fb6aa6",
+      "scope": "Candidate140 exact duplicate document preflight, PostgreSQL migration 043 and company/hash index, traceability validation, SQLite/Windows Portable, guided installer and authenticated Chromium browser lifecycle",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51437281094",
+      "jobs": [
+        "Linux/SQLite: 329 passed, 60 skipped, 1 warning; Docker builds and PostgreSQL runtime smoke; standards and requirement traceability validators",
+        "PostgreSQL 16: migration 043 index creation, exact duplicate evidence and tenant boundary, backup/restore and all listed integration suites",
+        "Authenticated Chromium browser end-to-end",
+        "Windows SQLite tests, automatic free-port launcher, API/health, Portable build, out-of-checkout EXE and installer SHA-256 integrity verification"
       ]
     }
   ],
