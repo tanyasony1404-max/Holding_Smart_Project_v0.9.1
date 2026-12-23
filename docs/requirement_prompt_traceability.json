@@ -352,7 +352,7 @@
       "source_paths": [
         "app/static/app.js",
         "app/static/index.html",
-        "app/static/accessibility.css"
+        "app/static/styles.css"
       ],
       "test_paths": [
         "tests/test_dashboard.py",
@@ -482,7 +482,7 @@
       "source_paths": [
         "app/static/index.html",
         "app/static/app.js",
-        "app/static/accessibility.css",
+        "app/static/styles.css",
         "docs/STANDARDS_CONTROL_REGISTER_2026-12-23.md"
       ],
       "test_paths": [
@@ -1147,7 +1147,7 @@
       "source_paths": [
         "app/static/index.html",
         "app/static/app.js",
-        "app/static/accessibility.css"
+        "app/static/styles.css"
       ],
       "test_paths": [
         "tests/test_dashboard.py",
