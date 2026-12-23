@@ -1397,7 +1397,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 42
+            assert len(restored_migration_names) == 43
             expected_restored_migration_suffix = [
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
