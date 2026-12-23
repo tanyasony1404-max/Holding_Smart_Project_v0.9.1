@@ -3209,6 +3209,8 @@ async function uploadContractDocumentBatch(form,files,company,contractId,result)
 $("#contract-document-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
   const company=(form.elements.company_id.value||activeCompanyId||"").trim();
   const contractId=Number(form.elements.contract_id.value||0);
   const files=Array.from(form.elements.file.files||[]);
@@ -3239,6 +3241,7 @@ $("#contract-document-form").addEventListener("submit",async e=>{
     toast(result.textContent);
     return;
   }
+  if(submit)submit.disabled=true;
   try{
     if(files.length>1){
       await uploadContractDocumentBatch(form,files,company,contractId,result);
@@ -3255,6 +3258,8 @@ $("#contract-document-form").addEventListener("submit",async e=>{
   }catch(err){
     result.textContent=err.message;
     toast(err.message);
+  }finally{
+    if(submit)submit.disabled=false;
   }
 });
 
