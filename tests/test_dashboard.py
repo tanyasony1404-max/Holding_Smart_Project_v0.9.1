@@ -81,6 +81,15 @@ def test_dashboard_and_static_assets_are_served():
         assert "این فیلترها فقط بر خروجی CSV اعمال می‌شوند" in page.text
         assert '<link rel="stylesheet" href="/static/supplier-lifecycle.css">' in page.text
         assert '<script src="/static/supplier-lifecycle.js" defer></script>' in page.text
+        assert page.text.count('<link rel="stylesheet" href="/static/supplier-lifecycle.css">') == 1
+        assert page.text.count('<script src="/static/supplier-lifecycle.js" defer></script>') == 1
+        assert 'id="supplier-import-panel"' in supplier_js.text
+        assert 'id="supplier-csv-import-form"' in supplier_js.text
+        assert '/api/imports/supplier-csv?company_id=' in supplier_js.text
+        assert '/api/imports/batches/' in supplier_js.text
+        assert 'supplier-import-save-decisions' in supplier_js.text
+        assert 'supplier-import-commit' in supplier_js.text
+        assert 'supplier-import-cancel' in supplier_js.text
         css = client.get("/static/styles.css")
         supplier_css = client.get("/static/supplier-lifecycle.css")
         js = client.get("/static/app.js")
