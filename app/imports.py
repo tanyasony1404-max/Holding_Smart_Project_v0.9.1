@@ -281,7 +281,7 @@ def initialize_imports() -> None:
                 actor_id TEXT NOT NULL,
                 details_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(batch_id,event_type),
+                UNIQUE(batch_id),
                 FOREIGN KEY(batch_id,company_id)
                     REFERENCES import_batches(batch_id,company_id) ON DELETE RESTRICT
             );
