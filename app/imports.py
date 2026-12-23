@@ -16,6 +16,7 @@ import sqlite3
 import unicodedata
 import uuid
 from typing import Any, Literal
+from datetime import date, datetime
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -120,6 +121,14 @@ def _safe_filename(value: str | None) -> str:
         if character.isprintable() and character not in "\r\n\t"
     ).strip(" .")
     return (filename or "supplier-import.csv")[:160]
+
+
+def _json_timestamp(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return str(value)
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -576,7 +585,14 @@ def _batch_response(db, batch: dict[str, Any]) -> dict[str, Any]:
     for row in rows:
         decision = decisions.get(row["row_number"])
         row["latest_decision"] = (
-            {key: decision[key] for key in ("decision", "revision", "actor_id", "created_at")}
+            {
+                key: (
+                    _json_timestamp(decision[key])
+                    if key == "created_at"
+                    else decision[key]
+                )
+                for key in ("decision", "revision", "actor_id", "created_at")
+            }
             if decision
             else None
         )
@@ -606,17 +622,17 @@ def _batch_response(db, batch: dict[str, Any]) -> dict[str, Any]:
         "source_sha256": batch["source_sha256"],
         "source_size_bytes": batch["source_size_bytes"],
         "row_count": batch["row_count"],
-        "created_at": batch["created_at"],
+        "created_at": _json_timestamp(batch["created_at"]),
         "status": str(event["event_type"]) if event else "previewed",
         "summary": summary,
         "rows": rows,
-        "results": [dict(row) for row in results],
+        "results": [\n            {**dict(row), "created_at": _json_timestamp(row["created_at"])}\n            for row in results\n        ],
         "terminal_event": (
             {
                 "event_type": event["event_type"],
                 "actor_id": event["actor_id"],
                 "details": json.loads(event["details_json"]),
-                "created_at": event["created_at"],
+                "created_at": _json_timestamp(event["created_at"]),
             }
             if event
             else None
