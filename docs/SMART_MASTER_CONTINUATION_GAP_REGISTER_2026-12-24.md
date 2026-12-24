@@ -141,3 +141,11 @@ Next execution order:
 3. Add OCR quality fixtures for Persian and English; confidence thresholds and human-review tests; prove original encrypted documents are unchanged.
 4. Add tenant-scoped full-text search only over approved reviewed text, with versioned Persian/Arabic character normalization and query limits.
 5. Keep malware scanning/quarantine, independent security review, load/soak, DR and manual UAT as separate production release gates.
+
+## 10. Candidate144 exact-head CI and artifact verification — 2026-12-24
+
+Candidate144 implementation/test head `cd3070f16766cd2224f493a11924b47c58ab1aea` passed CI #1662 on all four jobs. PostgreSQL 16 integration, Linux/SQLite full test plus Docker PostgreSQL smoke, authenticated Chromium E2E, and Windows SQLite/launcher/port auto-selection/Portable EXE outside source checkout/archive/installer all passed. PR #159 is Draft/Open/Unmerged and stacked on Candidate143; no merge to main occurred.
+
+The source manifest has 231 entries and all 231 SHA-256 entries matched. Candidate144 Test Kit was built locally from the exact-head source bundle and Windows Portable artifact. Its SHA-256 is `7d58b0b224510e3c60fd4a5e04db59458fab822f409a36dab8c8934b6e960448`.
+
+Candidate144 closes the queue, lease, result provenance, encrypted-at-rest derived text and human-review foundation. It still does not run Tesseract, render PDF/image pages, install Persian/English language packs, or implement FTS/semantic search. Malware scanning/quarantine is also absent. Production GO-LIVE remains NO-GO pending the wider release gates.
