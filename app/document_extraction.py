@@ -160,10 +160,27 @@ def initialize_document_extraction() -> None:
             OR OLD.idempotency_key IS NOT NEW.idempotency_key
             OR OLD.requested_by IS NOT NEW.requested_by
             OR OLD.created_at IS NOT NEW.created_at
+            OR NEW.attempt_count < OLD.attempt_count
             OR (OLD.extracted_text_ciphertext IS NOT NULL
                 AND OLD.extracted_text_ciphertext IS NOT NEW.extracted_text_ciphertext)
             OR (OLD.extracted_text_sha256 IS NOT NULL
                 AND OLD.extracted_text_sha256 IS NOT NEW.extracted_text_sha256)
+            OR (
+                (OLD.engine_version IS NOT NEW.engine_version
+                 OR OLD.average_confidence IS NOT NEW.average_confidence
+                 OR OLD.pages_processed IS NOT NEW.pages_processed
+                 OR OLD.error_code IS NOT NEW.error_code
+                 OR OLD.completed_at IS NOT NEW.completed_at)
+                AND NOT (OLD.state='RUNNING' AND NEW.state IN ('REVIEW_REQUIRED','FAILED'))
+            )
+            OR (
+                (OLD.lease_owner IS NOT NEW.lease_owner
+                 OR OLD.lease_expires_at IS NOT NEW.lease_expires_at)
+                AND NOT (
+                    NEW.state='RUNNING'
+                    OR (OLD.state='RUNNING' AND NEW.state IN ('REVIEW_REQUIRED','FAILED'))
+                )
+            )
             OR (OLD.review_status<>'PENDING' AND (
                 OLD.review_status IS NOT NEW.review_status
                 OR OLD.reviewed_text_ciphertext IS NOT NEW.reviewed_text_ciphertext
