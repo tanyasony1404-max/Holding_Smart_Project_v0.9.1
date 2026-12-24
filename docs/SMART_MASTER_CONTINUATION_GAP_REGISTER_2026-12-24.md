@@ -115,3 +115,37 @@ The UAT registry contains 14 scenarios: 5 CI_VERIFIED_LIMITED, 5 PARTIAL, 1 TARG
 - Verified, Independently Assessed and Certified require separate evidence and must not be inferred from CI.
 - No overall weighted completion percentage is asserted until a scope-approved WBS and weights exist.
 - GO-LIVE remains NO-GO for the intended multi-company, 500+ user production deployment.
+
+## 9. Verified continuation addendum — Candidate143 accepted / Candidate144 in development — 2026-12-24
+
+Candidate143 ZIP preview-to-confirmation hardening passed exact-head CI run #1635 on commit `c0f1d0300c8fdb89be31b6666f716001cf9b5c25`. All four jobs succeeded: Linux/SQLite plus Docker PostgreSQL smoke, PostgreSQL 16 integration, Chromium E2E and Windows Portable/installer smoke. PR #158 remains Draft/Open/Unmerged and targets the separate Candidate142 ZIP branch; no merge to main is claimed.
+
+Candidate143 requires a signed 15-minute HMAC preview token bound to company, contract/version, exact ZIP filename/bytes/hash, Idempotency-Key and authenticated actor. Confirmation without the preview proof is rejected. Token parsing is bounded and strict. This closes the preview-to-confirmation substitution gap; it is not malware scanning.
+
+Candidate144 adds a durable tenant-scoped extraction provenance queue and manager review boundary:
+- Jobs are pinned to the exact contract document and source SHA-256.
+- Queue requests use an idempotency key and Persian/English language selection.
+- Worker claims have leases and attempt counts; stale workers cannot commit after lease reassignment.
+- Results preserve engine version, confidence, page count, plaintext SHA-256, requester/reviewer and review outcome.
+- Raw and reviewed text are AES-256-GCM encrypted at rest with job-specific associated data. Original encrypted files remain unchanged.
+- Only explicitly approved reviewed text is made available to a later search/index workflow.
+- SQLite triggers and PostgreSQL migration 045 enforce state, identity, review and tenant boundaries.
+
+Candidate144 is a queue/provenance/review foundation only. It does not yet execute Tesseract, render PDFs, OCR image/PDF content, index extracted text or implement full-text/semantic search. A queued job must not be represented as a completed OCR operation. Exact-head CI for Candidate144 is pending until the final source commit is fixed.
+
+Branch hygiene: Candidate142 has two independent candidate lines. PR #157 is supplier CSV import based on Candidate141 and introduces migration 044. Candidate143 is stacked on the separate ZIP-document-preflight branch and uses no CSV schema. Candidate144 adds migration 045 after the existing document hash migration 043; it has no schema dependency on the independent supplier CSV migration 044. Both chains require explicit review and ordered reconciliation before any merge.
+
+Next execution order:
+1. Run Candidate144 exact-head CI across Linux/SQLite, PostgreSQL 16, Chromium and Windows Portable/installer; fix failures at root cause and retest final HEAD.
+2. Add the isolated OCR worker runner, external engine discovery, PDF/image page handling, process timeout/output limits and language-pack preflight. Preserve fail-closed behavior when Tesseract or the Persian/English language packs are absent.
+3. Add OCR quality fixtures for Persian and English; confidence thresholds and human-review tests; prove original encrypted documents are unchanged.
+4. Add tenant-scoped full-text search only over approved reviewed text, with versioned Persian/Arabic character normalization and query limits.
+5. Keep malware scanning/quarantine, independent security review, load/soak, DR and manual UAT as separate production release gates.
+
+## 10. Candidate144 exact-head CI and artifact verification — 2026-12-24
+
+Candidate144 implementation/test head `cd3070f16766cd2224f493a11924b47c58ab1aea` passed CI #1662 on all four jobs. PostgreSQL 16 integration, Linux/SQLite full test plus Docker PostgreSQL smoke, authenticated Chromium E2E, and Windows SQLite/launcher/port auto-selection/Portable EXE outside source checkout/archive/installer all passed. PR #159 is Draft/Open/Unmerged and stacked on Candidate143; no merge to main occurred.
+
+The source manifest has 231 entries and all 231 SHA-256 entries matched. Candidate144 Test Kit was built locally from the exact-head source bundle and Windows Portable artifact. Its SHA-256 is `7d58b0b224510e3c60fd4a5e04db59458fab822f409a36dab8c8934b6e960448`.
+
+Candidate144 closes the queue, lease, result provenance, encrypted-at-rest derived text and human-review foundation. It still does not run Tesseract, render PDF/image pages, install Persian/English language packs, or implement FTS/semantic search. Malware scanning/quarantine is also absent. Production GO-LIVE remains NO-GO pending the wider release gates.
