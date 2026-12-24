@@ -595,6 +595,8 @@ def test_zip_archive_preflight_and_confirmed_import_are_idempotent(
         assert preview.status_code == 200, preview.text
         preview_body = preview.json()
         assert preview_body["preflight_only"] is True
+        preview_token = preview_body["preview_token"]
+        assert isinstance(preview_token, str) and preview_token
         assert preview_body["confirm_required"] is True
         assert preview_body["stored"] == 0
         assert preview_body["ready_files"] == 2
@@ -617,7 +619,10 @@ def test_zip_archive_preflight_and_confirmed_import_are_idempotent(
 
         confirmed = client.post(
             f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-archive-company&confirm=true",
-            headers={"Idempotency-Key": key},
+            headers={
+                "Idempotency-Key": key,
+                "X-Document-Archive-Preview": preview_token,
+            },
             files={"archive": ("attachments.zip", archive_bytes, "application/zip")},
         )
         assert confirmed.status_code == 201, confirmed.text
@@ -633,7 +638,10 @@ def test_zip_archive_preflight_and_confirmed_import_are_idempotent(
 
         replay = client.post(
             f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-archive-company&confirm=true",
-            headers={"Idempotency-Key": key},
+            headers={
+                "Idempotency-Key": key,
+                "X-Document-Archive-Preview": preview_token,
+            },
             files={"archive": ("attachments.zip", archive_bytes, "application/zip")},
         )
         assert replay.status_code == 200, replay.text
@@ -650,6 +658,66 @@ def test_zip_archive_preflight_and_confirmed_import_are_idempotent(
         assert len(after.json()) == 3
 
 
+def test_zip_archive_confirmation_requires_signed_preview_bound_to_exact_request(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    archive_a = _build_document_zip([
+        ("first.pdf", b"%PDF-1.7\\nfirst approved bytes\\n"),
+    ])
+    archive_b = _build_document_zip([
+        ("first.pdf", b"%PDF-1.7\\nchanged bytes after preview\\n"),
+    ])
+    key = "candidate143-preview-binding-key"
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-preview-binding-company")
+        url = (
+            f"/api/contracts/{contract['id']}/documents/archive-import"
+            "?company_id=zip-preview-binding-company"
+        )
+        without_preview = client.post(
+            url + "&confirm=true",
+            headers={"Idempotency-Key": key},
+            files={"archive": ("approved.zip", archive_a, "application/zip")},
+        )
+        assert without_preview.status_code == 428, without_preview.text
+
+        preview = client.post(
+            url,
+            headers={"Idempotency-Key": key},
+            files={"archive": ("approved.zip", archive_a, "application/zip")},
+        )
+        assert preview.status_code == 200, preview.text
+        preview_token = preview.json()["preview_token"]
+
+        changed_bytes = client.post(
+            url + "&confirm=true",
+            headers={
+                "Idempotency-Key": key,
+                "X-Document-Archive-Preview": preview_token,
+            },
+            files={"archive": ("approved.zip", archive_b, "application/zip")},
+        )
+        assert changed_bytes.status_code == 409, changed_bytes.text
+
+        changed_key = client.post(
+            url + "&confirm=true",
+            headers={
+                "Idempotency-Key": "candidate143-different-idempotency-key",
+                "X-Document-Archive-Preview": preview_token,
+            },
+            files={"archive": ("approved.zip", archive_a, "application/zip")},
+        )
+        assert changed_key.status_code == 409, changed_key.text
+
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-preview-binding-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
 def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_written(
     monkeypatch, tmp_path
 ):
@@ -664,7 +732,7 @@ def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_writte
         headers = {"Idempotency-Key": "candidate142-zip-batch-key-002"}
         preview = client.post(
             f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-invalid-company",
-            headers=headers,
+            headers={**headers, "X-Document-Archive-Preview": preview_token},
             files={"archive": ("mixed.zip", archive_bytes, "application/zip")},
         )
         assert preview.status_code == 200, preview.text
@@ -672,6 +740,7 @@ def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_writte
         assert preview.json()["rejected_files"] == 1
         assert preview.json()["stored"] == 0
         assert preview.json()["results"][1]["status"] == "rejected"
+        preview_token = preview.json()["preview_token"]
 
         confirmed = client.post(
             f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-invalid-company&confirm=true",
@@ -792,10 +861,15 @@ def test_zip_archive_partial_commit_recovers_with_same_key_and_same_bytes(
         preview = client.post(url, headers={"Idempotency-Key": key}, files=payload)
         assert preview.status_code == 200, preview.text
         assert preview.json()["stored"] == 0
+        preview_token = preview.json()["preview_token"]
+        confirm_headers = {
+            "Idempotency-Key": key,
+            "X-Document-Archive-Preview": preview_token,
+        }
 
         partial = client.post(
             url + "&confirm=true",
-            headers={"Idempotency-Key": key},
+            headers=confirm_headers,
             files=payload,
         )
         assert partial.status_code == 207, partial.text
@@ -815,7 +889,7 @@ def test_zip_archive_partial_commit_recovers_with_same_key_and_same_bytes(
 
         retry = client.post(
             url + "&confirm=true",
-            headers={"Idempotency-Key": key},
+            headers=confirm_headers,
             files=payload,
         )
         assert retry.status_code == 201, retry.text
