@@ -43,6 +43,12 @@ _FAILURE_CODES = {
     "SOURCE_HASH_MISMATCH",
     "OUTPUT_LIMIT",
     "WORKER_INTERRUPTED",
+    "LANGUAGE_PACK_MISSING",
+    "PDF_RENDERER_UNAVAILABLE",
+    "IMAGE_PROCESSOR_UNAVAILABLE",
+    "PAGE_LIMIT_EXCEEDED",
+    "PAGE_GEOMETRY_LIMIT",
+    "RENDER_FAILED",
 }
 
 
@@ -434,6 +440,36 @@ def claim_document_extraction_job(
             (row["id"], company_id),
         ).fetchone()
         return dict(claimed)
+
+
+def renew_document_extraction_lease(
+    *,
+    company_id: str,
+    job_id: str,
+    worker_id: str,
+    actor: dict[str, Any] | None = None,
+    lease_seconds: int = MAX_LEASE_SECONDS,
+) -> bool:
+    """Extend a live worker lease without changing its job identity or state."""
+    if not _WORKER_ID_RE.fullmatch(worker_id or ""):
+        raise ValueError("Invalid worker identifier")
+    if not 30 <= int(lease_seconds) <= MAX_LEASE_SECONDS:
+        raise ValueError("lease_seconds is outside the permitted range")
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat(timespec="seconds")
+    expires = (now + timedelta(seconds=int(lease_seconds))).isoformat(timespec="seconds")
+    with connect() as db:
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای تمدید اجاره استخراج الزامی است")
+        authorize_company(db, actor, company_id, "specialist")
+        updated = db.execute(
+            """UPDATE document_extraction_jobs
+               SET lease_expires_at=?,updated_at=?
+               WHERE id=? AND company_id=? AND state='RUNNING'
+                 AND lease_owner=? AND lease_expires_at>?""",
+            (expires, now_text, job_id, company_id, worker_id, now_text),
+        )
+        return updated.rowcount == 1
 
 
 def complete_document_extraction_job(
