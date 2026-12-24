@@ -162,7 +162,7 @@ def test_extraction_lease_result_provenance_and_human_approval(monkeypatch, tmp_
                    WHERE id=? AND company_id=?""",
                 (job_id, company),
             ).fetchone()
-            assert (text_value + "\\nReviewed.").encode("utf-8") not in stored_review["reviewed_text_ciphertext"]
+            assert (text_value + "\nReviewed.").encode("utf-8") not in stored_review["reviewed_text_ciphertext"]
 
         searchable = get_approved_document_extraction_text(
             company_id=company, document_id=document["id"]
