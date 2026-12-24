@@ -20,8 +20,8 @@ CREATE TABLE public.document_extraction_jobs (
     lease_expires_at TIMESTAMPTZ,
     attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     engine_version TEXT,
-    extracted_text TEXT CHECK (
-        extracted_text IS NULL OR char_length(extracted_text) <= 250000
+    extracted_text_ciphertext BYTEA CHECK (
+        extracted_text_ciphertext IS NULL OR octet_length(extracted_text_ciphertext) <= 1000028
     ),
     extracted_text_sha256 CHAR(64)
         CHECK (extracted_text_sha256 IS NULL OR extracted_text_sha256 ~ '^[0-9a-f]{64}$'),
@@ -34,8 +34,8 @@ CREATE TABLE public.document_extraction_jobs (
     error_code TEXT,
     review_status TEXT NOT NULL DEFAULT 'PENDING'
         CHECK (review_status IN ('PENDING','APPROVED','REJECTED')),
-    reviewed_text TEXT CHECK (
-        reviewed_text IS NULL OR char_length(reviewed_text) <= 250000
+    reviewed_text_ciphertext BYTEA CHECK (
+        reviewed_text_ciphertext IS NULL OR octet_length(reviewed_text_ciphertext) <= 1000028
     ),
     reviewed_text_sha256 CHAR(64)
         CHECK (reviewed_text_sha256 IS NULL OR reviewed_text_sha256 ~ '^[0-9a-f]{64}$'),
@@ -53,15 +53,15 @@ CREATE TABLE public.document_extraction_jobs (
         REFERENCES public.contract_versions(contract_id,version_number)
         ON DELETE RESTRICT,
     CONSTRAINT ck_document_extraction_result_state CHECK (
-        (state='REVIEW_REQUIRED' AND extracted_text IS NOT NULL
+        (state='REVIEW_REQUIRED' AND extracted_text_ciphertext IS NOT NULL
             AND extracted_text_sha256 IS NOT NULL AND completed_at IS NOT NULL)
         OR state<>'REVIEW_REQUIRED'
     ),
     CONSTRAINT ck_document_extraction_review_state CHECK (
-        (review_status='PENDING' AND reviewed_text IS NULL
+        (review_status='PENDING' AND reviewed_text_ciphertext IS NULL
             AND reviewed_text_sha256 IS NULL AND reviewed_by IS NULL AND reviewed_at IS NULL)
         OR (review_status='APPROVED' AND state='REVIEW_REQUIRED'
-            AND reviewed_text IS NOT NULL AND reviewed_text_sha256 IS NOT NULL
+            AND reviewed_text_ciphertext IS NOT NULL AND reviewed_text_sha256 IS NOT NULL
             AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
         OR (review_status='REJECTED' AND state='REVIEW_REQUIRED'
             AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
@@ -121,10 +121,10 @@ BEGIN
     END IF;
 
     IF ROW(
-        NEW.engine_version,NEW.extracted_text,NEW.extracted_text_sha256,
+        NEW.engine_version,NEW.extracted_text_ciphertext,NEW.extracted_text_sha256,
         NEW.average_confidence,NEW.pages_processed,NEW.error_code,NEW.completed_at
     ) IS DISTINCT FROM ROW(
-        OLD.engine_version,OLD.extracted_text,OLD.extracted_text_sha256,
+        OLD.engine_version,OLD.extracted_text_ciphertext,OLD.extracted_text_sha256,
         OLD.average_confidence,OLD.pages_processed,OLD.error_code,OLD.completed_at
     ) AND NOT (
         OLD.state='RUNNING' AND NEW.state IN ('REVIEW_REQUIRED','FAILED')
@@ -133,9 +133,9 @@ BEGIN
             USING ERRCODE='integrity_constraint_violation';
     END IF;
 
-    IF OLD.extracted_text IS NOT NULL
-       AND ROW(NEW.extracted_text,NEW.extracted_text_sha256)
-           IS DISTINCT FROM ROW(OLD.extracted_text,OLD.extracted_text_sha256) THEN
+    IF OLD.extracted_text_ciphertext IS NOT NULL
+       AND ROW(NEW.extracted_text_ciphertext,NEW.extracted_text_sha256)
+           IS DISTINCT FROM ROW(OLD.extracted_text_ciphertext,OLD.extracted_text_sha256) THEN
         RAISE EXCEPTION 'raw extraction output is immutable'
             USING ERRCODE='integrity_constraint_violation';
     END IF;
@@ -159,10 +159,10 @@ BEGIN
     END IF;
 
     IF ROW(
-        NEW.reviewed_text,NEW.reviewed_text_sha256,NEW.reviewed_by,
+        NEW.reviewed_text_ciphertext,NEW.reviewed_text_sha256,NEW.reviewed_by,
         NEW.reviewed_at,NEW.review_note
     ) IS DISTINCT FROM ROW(
-        OLD.reviewed_text,OLD.reviewed_text_sha256,OLD.reviewed_by,
+        OLD.reviewed_text_ciphertext,OLD.reviewed_text_sha256,OLD.reviewed_by,
         OLD.reviewed_at,OLD.review_note
     ) AND NOT (
         OLD.state='REVIEW_REQUIRED' AND OLD.review_status='PENDING'
