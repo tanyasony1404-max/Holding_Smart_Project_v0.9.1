@@ -447,7 +447,13 @@ def _document_root() -> Path:
 
 def _safe_original_name(value: str | None) -> str:
     name = (value or "document").replace("\\", "/").split("/")[-1]
-    name = "".join(ch for ch in name if ch.isprintable() and ch not in "\r\n\t")
+    name = "".join(
+        ch
+        for ch in name
+        if ch.isprintable()
+        and ch not in "\r\n\t"
+        and unicodedata.category(ch) not in {"Cc", "Cf", "Cs"}
+    )
     name = name.strip(" .")
     return (name or "document")[:200]
 
@@ -1816,7 +1822,7 @@ def _inspect_contract_document_archive(
             if info.file_size > MAX_DOCUMENT_BYTES:
                 results.append({
                     "index": file_index,
-                    "archive_path": normalized_path,
+                    "archive_path": display_path,
                     "filename": _safe_original_name(parts[-1]),
                     "status": "rejected",
                     "error_code": "file_too_large",
