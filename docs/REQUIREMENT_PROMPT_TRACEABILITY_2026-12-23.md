@@ -86,7 +86,7 @@ Candidate142 به‌صورت شاخهٔ مستقل روی head مستندات/PR
 
 رابط فارسی انتخاب ZIP، preview، لغو بدون write و تأیید برای import را دارد. آزمون‌های SQLite، PostgreSQL16 و Chromium برای preview/no-write، duplicate، confirm، replay، partial retry، path traversal، symlink، archive size/ratio و invalid entries افزوده شده‌اند. این ویژگی فقط ZIP پیوست‌های قرارداد است؛ ZIP عمومی برای مهاجرت داده، Excel/CSV mapping، antivirus/malware scanning، OCR و FTS هنوز پیاده نشده‌اند. وضعیت exact-head CI Candidate142 تا اجرای چهار job موفق باز است و در شمار شواهد CI موفق قرار نمی‌گیرد.
 
-**ردیابی:** MR-016 / UAT-ZIP-DOC-IMPORT / CAND-142-PR157.
+**ردیابی:** MR-016 / UAT-ZIP-DOC-IMPORT / CAND-142-ZIP-BRANCH / CAND-143-PR158.
 
 ## شمار ردیف‌های ردیابی
 
@@ -101,3 +101,11 @@ Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است
 Candidate142 / PR #157 در شاخهٔ جداگانه قرار دارد؛ کد و تست ZIP preflight/import پیاده‌سازی شده، اما CI exact-head چهارمسیره هنوز اجرا نشده و هیچ ادعای PASS برای آن ثبت نمی‌شود. PR پس از تکمیل آزمون‌ها Draft/Open/Unmerged خواهد ماند.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.
+
+## اصلاح ردیابی شاخه‌ها و Candidate143 / Candidate144 — 2026-12-24
+
+تطبیق زنده GitHub نشان داد PR #157 مسیر جداگانهٔ Candidate142 برای واردسازی CSV تأمین‌کنندگان است (migration 044) و شاخه ZIP پیوست قرارداد PR #157 نیست. شاخه ZIP مستقل با نام `feature/candidate-142-zip-document-preflight-2026-12-24` باقی مانده و PR #158 Candidate143 روی آن ساخته شده است. هیچ‌یک از این شاخه‌ها به main ادغام نشده‌اند.
+
+Candidate143 با Commit دقیق `c0f1d0300c8fdb89be31b6666f716001cf9b5c25` در CI #1635 هر چهار job را با موفقیت گذرانده است: Linux/SQLite و Docker PostgreSQL smoke، PostgreSQL 16 integration، Chromium E2E و Windows Portable/installer. PR #158 همچنان Draft/Open/Unmerged است.
+
+Candidate144 به‌عنوان ادامهٔ زنجیره اسناد روی Candidate143 ایجاد شده است. این slice صف tenant-scoped استخراج، اتصال نتیجه به SHA-256 سند اصل، اجاره worker، ذخیره رمزگذاری‌شده متن خام/بازبینی‌شده، بازبینی یک‌باره مدیر و migration 045 را فراهم می‌کند. Candidate144 هنوز CI-verified نیست و هنوز موتور واقعی Tesseract، تبدیل صفحه PDF/تصویر، FTS و جست‌وجوی معنایی را اجرا نمی‌کند؛ وضعیت MR-016 همچنان PARTIAL باقی می‌ماند.
