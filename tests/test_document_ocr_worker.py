@@ -339,3 +339,37 @@ def _create_document_for_timeout(client, company):
     return _create_contract_document(
         client, company, filename="timeout.png", content=_make_png(), mime="image/png"
     )
+
+def test_pdf_worker_rejects_encrypted_pdf_before_rendering(monkeypatch, tmp_path):
+    source = tmp_path / "encrypted.pdf"
+    source.write_bytes(b"%PDF-1.7\\nfixture\\n")
+    calls = []
+
+    def fake_run(command, **kwargs):
+        command = list(command)
+        calls.append(command)
+        assert command[0] == "/fake/bin/pdfinfo", "encrypted PDF must be rejected before rendering"
+        return _completed(
+            command,
+            stdout=(
+                "Pages: 1\\n"
+                "Encrypted: yes\\n"
+                "Page 1 size: 612 x 792 pts (letter)\\n"
+            ),
+        )
+
+    monkeypatch.setattr(worker, "_run_command", fake_run)
+    with pytest.raises(worker.WorkerFailure) as raised:
+        worker._extract_pdf(
+            source,
+            tesseract="/fake/bin/tesseract",
+            pdfinfo="/fake/bin/pdfinfo",
+            pdftoppm="/fake/bin/pdftoppm",
+            languages="fas+eng",
+            config=OCRWorkerConfig(),
+            temp_dir=tmp_path,
+            renew_lease=lambda: True,
+        )
+
+    assert raised.value.error_code == "UNSUPPORTED_FORMAT"
+    assert len(calls) == 1
