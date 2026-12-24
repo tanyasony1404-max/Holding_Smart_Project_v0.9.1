@@ -41,7 +41,8 @@ def validate_migration_catalog(
         )
 
     available = {path.name for path in paths}
-    missing = sorted(set(applied_versions) - available)
+    applied = set(applied_versions)
+    missing = sorted(applied - available)
     if missing:
         raise RuntimeError(
             "Applied migration file(s) are missing from this source tree: "
@@ -55,7 +56,7 @@ def validate_migration_catalog(
     # arrive late with a backfilled sequence (for example 044 after 045).
     applied_sequences = [
         int(_MIGRATION_NAME_RE.fullmatch(name).group("sequence"))
-        for name in set(applied_versions)
+        for name in applied
     ]
     if applied_sequences:
         highest_applied = max(applied_sequences)
@@ -63,7 +64,7 @@ def validate_migration_catalog(
             path.name
             for path in paths
             if int(_MIGRATION_NAME_RE.fullmatch(path.name).group("sequence")) <= highest_applied
-            and path.name not in set(applied_versions)
+            and path.name not in applied
         ]
         if late_pending:
             raise RuntimeError(
