@@ -699,6 +699,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert zip_preview.status_code == 200, zip_preview.text
         zip_preview_body = zip_preview.json()
         assert zip_preview_body["preflight_only"] is True
+        zip_preview_token = zip_preview_body["preview_token"]
+        assert isinstance(zip_preview_token, str) and zip_preview_token
         assert zip_preview_body["stored"] == 0
         assert zip_preview_body["ready_files"] == 2
         assert zip_preview_body["results"][0]["duplicate_check"]["match_count"] == 1
@@ -712,7 +714,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
 
         zip_confirmed = client.post(
             f"/api/contracts/{contract_id}/documents/archive-import?company_id={company}&confirm=true",
-            headers={**headers, "Idempotency-Key": zip_key},
+            headers={
+                **headers,
+                "Idempotency-Key": zip_key,
+                "X-Document-Archive-Preview": zip_preview_token,
+            },
             files={"archive": ("postgres-documents.zip", zip_archive_bytes, "application/zip")},
         )
         assert zip_confirmed.status_code == 201, zip_confirmed.text
@@ -724,7 +730,11 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
 
         zip_replay = client.post(
             f"/api/contracts/{contract_id}/documents/archive-import?company_id={company}&confirm=true",
-            headers={**headers, "Idempotency-Key": zip_key},
+            headers={
+                **headers,
+                "Idempotency-Key": zip_key,
+                "X-Document-Archive-Preview": zip_preview_token,
+            },
             files={"archive": ("postgres-documents.zip", zip_archive_bytes, "application/zip")},
         )
         assert zip_replay.status_code == 200, zip_replay.text
