@@ -8,10 +8,10 @@ Close the gap between the contract-document ZIP preview and the explicit confirm
 
 - The preview endpoint remains read-only and returns a short-lived signed `preview_token`.
 - The token is HMAC-SHA-256 authenticated with a purpose-specific signing key derived from the configured 32-byte document key.
-- The signed payload is bound to company ID, contract ID, current contract version, sanitized archive filename, archive byte length, SHA-256 of the exact ZIP bytes and SHA-256 of the Idempotency-Key.
+- The signed payload is bound to the authenticated user ID when authentication is enabled, company ID, contract ID, current contract version, sanitized archive filename, archive byte length, SHA-256 of the exact ZIP bytes and SHA-256 of the Idempotency-Key.
 - Token lifetime is 15 minutes. The token contains no document contents and no extracted file payloads.
 - The confirmation request must send the token in `X-Document-Archive-Preview`.
-- Missing token returns HTTP 428. Tampered, expired, stale, cross-company, cross-contract, changed-file or different-idempotency-key tokens return HTTP 409.
+- Missing token returns HTTP 428. Tampered, expired, stale, cross-user, cross-company, cross-contract, changed-file or different-idempotency-key tokens return HTTP 409. Non-canonical base64url encodings and tokens larger than 4 KiB are rejected.
 - Confirmation still re-inspects the ZIP and persists each file only through the existing encrypted document/write-intent path. Existing per-file idempotency preserves safe retries after partial outcomes.
 - The Persian browser UI obtains the token from preview and sends it only after explicit user confirmation.
 
@@ -26,7 +26,9 @@ Close the gap between the contract-document ZIP preview and the explicit confirm
 
 - Confirmation without a signed preview token is rejected before any document is stored.
 - A token cannot authorize changed ZIP bytes.
-- A token cannot be reused with a different Idempotency-Key.
+- A token cannot be reused with a different Idempotency-Key or authenticated user.
+- Tampered and expired tokens are rejected.
+- ZIP preview path output strips Unicode format controls, including bidirectional override marks.
 - Normal confirmation, replay and partial-retry tests pass the token from the corresponding preview.
 - PostgreSQL integration follows the same preview/confirmation contract.
 
