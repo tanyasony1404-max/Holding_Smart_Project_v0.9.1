@@ -109,3 +109,9 @@ Candidate142 / PR #157 در شاخهٔ جداگانه قرار دارد؛ کد �
 Candidate143 با Commit دقیق `c0f1d0300c8fdb89be31b6666f716001cf9b5c25` در CI #1635 هر چهار job را با موفقیت گذرانده است: Linux/SQLite و Docker PostgreSQL smoke، PostgreSQL 16 integration، Chromium E2E و Windows Portable/installer. PR #158 همچنان Draft/Open/Unmerged است.
 
 Candidate144 به‌عنوان ادامهٔ زنجیره اسناد روی Candidate143 ایجاد شده است. این slice صف tenant-scoped استخراج، اتصال نتیجه به SHA-256 سند اصل، اجاره worker، ذخیره رمزگذاری‌شده متن خام/بازبینی‌شده، بازبینی یک‌باره مدیر و migration 045 را فراهم می‌کند. Candidate144 هنوز CI-verified نیست و هنوز موتور واقعی Tesseract، تبدیل صفحه PDF/تصویر، FTS و جست‌وجوی معنایی را اجرا نمی‌کند؛ وضعیت MR-016 همچنان PARTIAL باقی می‌ماند.
+
+## Candidate144 exact-head validation update — 2026-12-24
+
+Candidate144 queue/provenance/review implementation passed exact-head CI #1662 on `cd3070f16766cd2224f493a11924b47c58ab1aea`. All four jobs passed: Linux/SQLite full pytest and Docker PostgreSQL runtime smoke, PostgreSQL 16 integration, authenticated Chromium E2E, and Windows SQLite/launcher/occupied-port auto-selection/Portable EXE outside checkout/archive/guided installer. PR #159 remains Draft/Open/Unmerged.
+
+Candidate144 remains PARTIAL for MR-016: encrypted extraction provenance queue, leases and manager review are implemented and tested; actual Tesseract process execution, PDF/image OCR, language packs, full-text/semantic search and malware scanning remain separate requirements. This candidate must not be represented as completed OCR or search.
