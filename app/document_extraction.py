@@ -9,12 +9,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
+
+from .documents import _document_key
 
 from .audit import write_audit
 from .auth import authorize_company, current_actor_optional
@@ -76,7 +81,9 @@ def initialize_document_extraction() -> None:
             lease_expires_at TEXT,
             attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
             engine_version TEXT,
-            extracted_text TEXT CHECK(extracted_text IS NULL OR length(extracted_text) <= 250000),
+            extracted_text_ciphertext BLOB CHECK(
+                extracted_text_ciphertext IS NULL OR length(extracted_text_ciphertext) <= 1000028
+            ),
             extracted_text_sha256 TEXT CHECK(
                 extracted_text_sha256 IS NULL OR length(extracted_text_sha256)=64
             ),
@@ -89,7 +96,9 @@ def initialize_document_extraction() -> None:
             error_code TEXT,
             review_status TEXT NOT NULL DEFAULT 'PENDING'
                 CHECK(review_status IN ('PENDING','APPROVED','REJECTED')),
-            reviewed_text TEXT CHECK(reviewed_text IS NULL OR length(reviewed_text) <= 250000),
+            reviewed_text_ciphertext BLOB CHECK(
+                reviewed_text_ciphertext IS NULL OR length(reviewed_text_ciphertext) <= 1000028
+            ),
             reviewed_text_sha256 TEXT CHECK(
                 reviewed_text_sha256 IS NULL OR length(reviewed_text_sha256)=64
             ),
@@ -104,15 +113,15 @@ def initialize_document_extraction() -> None:
             FOREIGN KEY(contract_id,version_number)
                 REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT,
             CHECK(
-                (state='REVIEW_REQUIRED' AND extracted_text IS NOT NULL
+                (state='REVIEW_REQUIRED' AND extracted_text_ciphertext IS NOT NULL
                     AND extracted_text_sha256 IS NOT NULL AND completed_at IS NOT NULL)
                 OR state<>'REVIEW_REQUIRED'
             ),
             CHECK(
-                (review_status='PENDING' AND reviewed_text IS NULL
+                (review_status='PENDING' AND reviewed_text_ciphertext IS NULL
                     AND reviewed_text_sha256 IS NULL AND reviewed_by IS NULL AND reviewed_at IS NULL)
                 OR (review_status='APPROVED' AND state='REVIEW_REQUIRED'
-                    AND reviewed_text IS NOT NULL AND reviewed_text_sha256 IS NOT NULL
+                    AND reviewed_text_ciphertext IS NOT NULL AND reviewed_text_sha256 IS NOT NULL
                     AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
                 OR (review_status='REJECTED' AND state='REVIEW_REQUIRED'
                     AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
@@ -151,12 +160,13 @@ def initialize_document_extraction() -> None:
             OR OLD.idempotency_key IS NOT NEW.idempotency_key
             OR OLD.requested_by IS NOT NEW.requested_by
             OR OLD.created_at IS NOT NEW.created_at
-            OR (OLD.extracted_text IS NOT NULL AND OLD.extracted_text IS NOT NEW.extracted_text)
+            OR (OLD.extracted_text_ciphertext IS NOT NULL
+                AND OLD.extracted_text_ciphertext IS NOT NEW.extracted_text_ciphertext)
             OR (OLD.extracted_text_sha256 IS NOT NULL
                 AND OLD.extracted_text_sha256 IS NOT NEW.extracted_text_sha256)
             OR (OLD.review_status<>'PENDING' AND (
                 OLD.review_status IS NOT NEW.review_status
-                OR OLD.reviewed_text IS NOT NEW.reviewed_text
+                OR OLD.reviewed_text_ciphertext IS NOT NEW.reviewed_text_ciphertext
                 OR OLD.reviewed_text_sha256 IS NOT NEW.reviewed_text_sha256
                 OR OLD.reviewed_by IS NOT NEW.reviewed_by
                 OR OLD.reviewed_at IS NOT NEW.reviewed_at
@@ -186,6 +196,34 @@ def _requester(actor: dict[str, Any] | None) -> str:
     return str(actor.get("email") or actor.get("user_id")) if actor else "anonymous-development"
 
 
+def _text_aad(row: dict[str, Any], kind: str) -> bytes:
+    return (
+        "holding-smart/document-extraction/v1:"
+        f"{kind}:{row['company_id']}:{row['contract_id']}:{row['version_number']}:"
+        f"{row['document_id']}:{row['id']}:{row['source_sha256']}"
+    ).encode("utf-8")
+
+
+def _encrypt_job_text(row: dict[str, Any], kind: str, value: str) -> bytes:
+    nonce = secrets.token_bytes(12)
+    encrypted = AESGCM(_document_key()).encrypt(
+        nonce, value.encode("utf-8"), _text_aad(row, kind)
+    )
+    return nonce + encrypted
+
+
+def _decrypt_job_text(row: dict[str, Any], kind: str, value: bytes | None) -> str:
+    if value is None or len(value) < 28:
+        raise HTTPException(500, "متن استخراج‌شده رمزگذاری‌شده معتبر نیست")
+    try:
+        plaintext = AESGCM(_document_key()).decrypt(
+            value[:12], value[12:], _text_aad(row, kind)
+        )
+        return plaintext.decode("utf-8")
+    except (InvalidTag, UnicodeDecodeError) as exc:
+        raise HTTPException(500, "صحت متن استخراج‌شده قابل تأیید نیست") from exc
+
+
 def _job_view(row, *, include_text: bool = False) -> dict[str, Any]:
     value = dict(row)
     allowed = {
@@ -198,9 +236,14 @@ def _job_view(row, *, include_text: bool = False) -> dict[str, Any]:
     }
     result = {key: value.get(key) for key in allowed if key in value}
     if include_text and value.get("state") == "REVIEW_REQUIRED":
-        result["extracted_text"] = value.get("extracted_text")
         if value.get("review_status") == "APPROVED":
-            result["reviewed_text"] = value.get("reviewed_text")
+            result["reviewed_text"] = _decrypt_job_text(
+                value, "reviewed", value.get("reviewed_text_ciphertext")
+            )
+        elif value.get("review_status") == "PENDING":
+            result["extracted_text"] = _decrypt_job_text(
+                value, "raw", value.get("extracted_text_ciphertext")
+            )
     return result
 
 
@@ -350,21 +393,22 @@ def complete_document_extraction_job(
     now_text = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as db:
         row = db.execute(
-            """SELECT version_number FROM document_extraction_jobs
+            """SELECT * FROM document_extraction_jobs
                WHERE id=? AND company_id=? AND state='RUNNING'
                  AND lease_owner=? AND lease_expires_at>?""",
             (job_id, company_id, worker_id, now_text),
         ).fetchone()
         if row is None:
             raise HTTPException(409, "اجاره پردازش منقضی شده یا این کار به worker دیگری واگذار شده است")
+        encrypted_text = _encrypt_job_text(dict(row), "raw", extracted_text)
         updated = db.execute(
             """UPDATE document_extraction_jobs
-               SET state='REVIEW_REQUIRED',engine_version=?,extracted_text=?,
+               SET state='REVIEW_REQUIRED',engine_version=?,extracted_text_ciphertext=?,
                    extracted_text_sha256=?,pages_processed=?,average_confidence=?,
                    completed_at=?,updated_at=?,lease_owner=NULL,lease_expires_at=NULL
                WHERE id=? AND company_id=? AND state='RUNNING' AND lease_owner=?""",
             (
-                engine_version, extracted_text, digest, int(pages_processed),
+                engine_version, encrypted_text, digest, int(pages_processed),
                 average_confidence, now_text, now_text, job_id, company_id, worker_id,
             ),
         )
@@ -504,25 +548,29 @@ def review_document_extraction_job(
             raise HTTPException(409, "این نتیجه آماده بازبینی نیست یا قبلاً تعیین تکلیف شده است")
         reviewed_text = None
         reviewed_hash = None
+        reviewed_ciphertext = None
         if payload.decision == "approved":
             reviewed_text = payload.corrected_text
             if reviewed_text is None:
-                reviewed_text = row["extracted_text"]
+                reviewed_text = _decrypt_job_text(dict(row), "raw", row["extracted_text_ciphertext"])
             if not reviewed_text.strip():
                 raise HTTPException(422, "متن تأییدشده نمی‌تواند خالی باشد")
             reviewed_hash = hashlib.sha256(reviewed_text.encode("utf-8")).hexdigest()
-        db.execute(
+            reviewed_ciphertext = _encrypt_job_text(dict(row), "reviewed", reviewed_text)
+        updated = db.execute(
             """UPDATE document_extraction_jobs
-               SET review_status=?,reviewed_text=?,reviewed_text_sha256=?,
+               SET review_status=?,reviewed_text_ciphertext=?,reviewed_text_sha256=?,
                    reviewed_by=?,reviewed_at=?,review_note=?,updated_at=?
                WHERE id=? AND company_id=? AND state='REVIEW_REQUIRED'
                  AND review_status='PENDING'""",
             (
-                payload.decision.upper(), reviewed_text, reviewed_hash,
+                payload.decision.upper(), reviewed_ciphertext, reviewed_hash,
                 requester, now_text, payload.note.strip() or None, now_text,
                 job_id, company_id,
             ),
         )
+        if updated.rowcount != 1:
+            raise HTTPException(409, "نتیجه استخراج قبلاً توسط کاربر دیگری بازبینی شده است")
         write_audit(
             db, company_id=company_id, actor=actor, entity_type="document_extraction",
             entity_id=job_id, action=f"extraction_{payload.decision}",
@@ -547,8 +595,8 @@ def get_approved_document_extraction_text(
     """Return only explicitly reviewed text for a later search/index workflow."""
     with connect() as db:
         row = db.execute(
-            """SELECT id,contract_id,version_number,document_id,source_sha256,
-                      languages,engine_id,engine_version,reviewed_text,
+            """SELECT id,company_id,contract_id,version_number,document_id,source_sha256,
+                      languages,engine_id,engine_version,reviewed_text_ciphertext,
                       reviewed_text_sha256,reviewed_by,reviewed_at
                FROM document_extraction_jobs
                WHERE company_id=? AND document_id=? AND state='REVIEW_REQUIRED'
@@ -556,4 +604,9 @@ def get_approved_document_extraction_text(
                ORDER BY reviewed_at DESC,id DESC LIMIT 1""",
             (company_id, document_id),
         ).fetchone()
-        return dict(row) if row is not None else None
+        if row is None:
+            return None
+        result = dict(row)
+        encrypted = result.pop("reviewed_text_ciphertext")
+        result["reviewed_text"] = _decrypt_job_text(result, "reviewed", encrypted)
+        return result
