@@ -69,3 +69,18 @@ Candidate143 commit `c0f1d0300c8fdb89be31b6666f716001cf9b5c25` passed CI run #16
 ## Acceptance gate for Candidate144
 
 Do not mark Candidate144 accepted until its exact final HEAD passes Linux/SQLite, PostgreSQL 16 integration, Chromium E2E and Windows Portable/installer CI. Then verify the PR head equals the exact tested commit and record CI evidence. Manual worker UAT and production OCR isolation remain separate gates.
+
+## Exact-head CI and local Test Kit — 2026-12-24
+
+Candidate144 implementation/test head `cd3070f16766cd2224f493a11924b47c58ab1aea` passed CI run #1662. All four jobs passed: Linux/SQLite full pytest plus Docker PostgreSQL runtime smoke, PostgreSQL 16 integration, authenticated Chromium browser E2E, and Windows SQLite/launcher/automatic free-port/Portable EXE outside the checkout/archive/guided-installer smoke.
+
+PR #159 remains Draft/Open/Unmerged, head `cd3070f16766cd2224f493a11924b47c58ab1aea`, based on Candidate143. No merge to main is claimed. Main was `8253e844975cab34b90dc2a7732295f882aa87ce` at final check.
+
+Artifacts from run #1662:
+- Source bundle artifact: 788,747 bytes, GitHub artifact SHA-256 `74d2eaffc9ae256741888063b5749c165e424b001554bbd4aee24ff600f88f01`.
+- Windows Portable artifact: 44,524,860 bytes, GitHub artifact SHA-256 `5fbce761b869f1a16358c05ce06be1c11ce913fbaf3a02eed1e10a97f82e4526`.
+- Source manifest artifact: 11,995 bytes, GitHub artifact SHA-256 `8acf91ac3537667d87752b8a16513ce9d7f0c641c249b59a77fc91aea859e787`.
+- Internal source manifest: 231 entries; 231/231 SHA-256 entries verified, zero missing and zero mismatch. All outer and nested ZIP CRC tests passed.
+- Local Test Kit: `HoldingSmart_Candidate144_Test_Kit.zip`, 45,341,297 bytes, SHA-256 `7d58b0b224510e3c60fd4a5e04db59458fab822f409a36dab8c8934b6e960448`.
+
+The Test Kit is a local Windows/SQLite evaluation package. Candidate144 creates and audits a QUEUED extraction job only; it does not execute Tesseract, OCR PDF/image pages, or provide full-text search. This distinction is intentional and remains an explicit next-phase scope.
