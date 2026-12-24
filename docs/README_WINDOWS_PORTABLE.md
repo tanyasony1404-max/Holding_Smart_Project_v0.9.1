@@ -1,10 +1,10 @@
 # Holding Smart — Windows portable package
 
-This Candidate141 package is a self-contained **local Windows development/demo build**. It uses SQLite and binds only to loopback (127.0.0.1). It is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
+This Candidate142 package is a self-contained **local Windows development/demo build**. It uses SQLite and binds only to loopback (127.0.0.1). It is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
 
 ## Start
 
-1. Download the Candidate141 CI artifact named holding-smart-windows-portable from a successful GitHub Actions run, or use HoldingSmart_Candidate141_Windows_Portable_ReadyToExtract.zip from the Candidate141 test kit.
+1. Download the Candidate142 CI artifact named holding-smart-windows-portable from a successful GitHub Actions run, or use HoldingSmart_Candidate142_Windows_Portable_ReadyToExtract.zip from the Candidate142 test kit.
 2. Extract the complete ZIP to a folder where the current Windows user has read/execute permission.
 3. Open PowerShell in the extracted folder.
 4. Create the first local administrator account by running:

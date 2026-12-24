@@ -331,13 +331,13 @@ jobs:
           Write-Host "Windows portable package SHA-256:"
           Get-FileHash -Algorithm SHA256 "holding-smart-windows-portable.zip"
 
-      - name: Test guided Windows installer default Candidate141 package path
+      - name: Test guided Windows installer default Candidate142 package path
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $installRoot = Join-Path $env:RUNNER_TEMP "holding-smart-guided-installer"
           $installerDirectory = Join-Path $PWD "scripts\windows"
-          $expectedArchive = Join-Path $installerDirectory "HoldingSmart_Candidate141_Windows_Portable_ReadyToExtract.zip"
+          $expectedArchive = Join-Path $installerDirectory "HoldingSmart_Candidate142_Windows_Portable_ReadyToExtract.zip"
           Copy-Item -LiteralPath "$PWD\holding-smart-windows-portable.zip" -Destination $expectedArchive
           try {
             # Exercise the installer's actual default PortableArchivePath, not an override.
@@ -347,7 +347,7 @@ jobs:
                 throw "Guided installer failed to deploy required file: $required"
               }
             }
-            Write-Host "Candidate141 installer default archive path extracted the Portable package and verified its SHA-256 manifest."
+            Write-Host "Candidate142 installer default archive path extracted the Portable package and verified its SHA-256 manifest."
           } finally {
             Remove-Item -LiteralPath $expectedArchive -Force -ErrorAction SilentlyContinue
           }
@@ -426,9 +426,9 @@ jobs:
         run: |
           find app migrations scripts tests -type d -name __pycache__ -prune -exec rm -rf {} +
           find app migrations scripts tests -type f -name '*.pyc' -delete
-          python -c "from pathlib import Path; s=Path('tests/test_postgres_integration.py').read_text(); assert 'expected_restored_migration_suffix' in s and '043_contract_document_hash_lookup.sql' in s and '031_restrict_obligation_lookup_privileges.sql' not in s; print('PostgreSQL integration source preflight: both restore assertions target migration 043')"
+          python -c "from pathlib import Path; s=Path('tests/test_postgres_integration.py').read_text(); assert 'expected_restored_migration_suffix' in s and '044_controlled_supplier_csv_import.sql' in s and '031_restrict_obligation_lookup_privileges.sql' not in s and Path('migrations/versions/044_controlled_supplier_csv_import.sql').is_file(); print('PostgreSQL integration source preflight: both restore assertions target migration 044')"
       - run: python -m compileall -q app migrations tests
-      - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py tests/test_postgres_contract_version_idempotency.py tests/test_postgres_contract_metadata_snapshots.py tests/test_postgres_purchase_order_item_idempotency.py tests/test_postgres_supplier_idempotency.py tests/test_postgres_commercial_inventory_idempotency.py tests/test_stock_unit_idempotency.py tests/test_postgres_signature_review_idempotency.py tests/test_postgres_document_retention_idempotency.py tests/test_postgres_document_reconciliation.py tests/test_postgres_contract_approval_insert_identity_guard.py tests/test_pg_maintenance_postgres.py
+      - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py tests/test_postgres_contract_version_idempotency.py tests/test_postgres_contract_metadata_snapshots.py tests/test_postgres_purchase_order_item_idempotency.py tests/test_postgres_supplier_idempotency.py tests/test_postgres_commercial_inventory_idempotency.py tests/test_stock_unit_idempotency.py tests/test_postgres_signature_review_idempotency.py tests/test_postgres_document_retention_idempotency.py tests/test_postgres_document_reconciliation.py tests/test_postgres_contract_approval_insert_identity_guard.py tests/test_postgres_imports.py tests/test_pg_maintenance_postgres.py
 
   browser-e2e:
     runs-on: ubuntu-latest

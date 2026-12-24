@@ -283,6 +283,76 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             page.locator("#supplier-form button.primary").click()
             expect(page.locator("#suppliers-list")).to_contain_text(supplier_name)
 
+            # Candidate142: preview an exact supplier-code duplicate and a new row.
+            csv_content = (
+                "supplier_code,name,national_id,email,phone\n"
+                "BROWSER-COM-SUP-001,Duplicate from CSV,,,\n"
+                "BROWSER-COM-SUP-002,Preview only from CSV,70000000002,preview@example.com,02100000002\n"
+            ).encode("utf-8-sig")
+            import_form = page.locator("#supplier-csv-import-form")
+            import_form.locator('[name="file"]').set_input_files(
+                {
+                    "name": "supplier-preview.csv",
+                    "mimeType": "text/csv",
+                    "buffer": csv_content,
+                }
+            )
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/api/imports/supplier-csv" in response.url
+            ) as import_preview_info:
+                import_form.locator('button[type="submit"]').click()
+            import_preview = import_preview_info.value
+            assert import_preview.status == 201, import_preview.text()
+            preview_payload = import_preview.json()
+            expect(page.locator("#supplier-import-preview")).to_contain_text(
+                "کد تأمین‌کننده تکراری"
+            )
+            expect(page.locator("#supplier-import-preview")).to_contain_text(
+                "BROWSER-COM-SUP-002"
+            )
+            assert preview_payload["summary"]["total_rows"] == 2
+            assert preview_payload["summary"]["duplicate_rows"] == 1
+            assert preview_payload["summary"]["ready_without_decision"] == 1
+
+            page.locator(
+                '#supplier-import-preview select[data-import-decision][data-row-number="2"]'
+            ).select_option("skip")
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/decisions" in response.url
+            ) as decision_info:
+                page.locator("#supplier-import-save-decisions").click()
+            decisions_saved = decision_info.value
+            assert decisions_saved.status == 200, decisions_saved.text()
+            expect(
+                page.locator(
+                    '#supplier-import-preview select[data-import-decision][data-row-number="2"]'
+                )
+            ).to_have_value("skip")
+
+            with page.expect_download() as source_download_info:
+                page.locator("#supplier-import-download-source").click()
+            source_download = source_download_info.value
+            assert source_download.suggested_filename == "supplier-import-source.csv"
+
+            page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/cancel" in response.url
+            ) as cancel_info:
+                page.locator("#supplier-import-cancel").click()
+            cancelled_import = cancel_info.value
+            assert cancelled_import.status == 200, cancelled_import.text()
+            expect(page.locator("#supplier-import-preview")).to_contain_text(
+                "وضعیت بسته: لغوشده"
+            )
+            page.locator("#refresh-suppliers").click()
+            expect(page.locator("#suppliers-list .supplier-card")).to_have_count(1)
+            expect(page.locator("#suppliers-list")).not_to_contain_text(
+                "Preview only from CSV"
+            )
+
             # 2. Specialist creates an RFQ, links the same-company contract and invites the supplier.
             open_view("rfqs")
             page.locator("#rfq-form [name=company_id]").fill(company_id)

@@ -1,0 +1,407 @@
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import io
+import json
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.database as database_module
+from app.auth import create_user_membership
+from app.database import connect
+from app.main import app
+
+
+def _prepare_client(monkeypatch, tmp_path, company_id="import-company"):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("HOLDING_SMART_ENV", raising=False)
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    monkeypatch.setenv(
+        "HOLDING_SMART_DOCUMENT_KEY",
+        base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii"),
+    )
+    monkeypatch.setattr(database_module, "DB_PATH", tmp_path / "imports.sqlite3")
+    password = "Import-Test-Password-2026!"
+    email = "supplier-import@example.com"
+    client = TestClient(app)
+    client.__enter__()
+    create_user_membership(email, "Supplier Import Specialist", password, company_id, "specialist")
+    login = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200, login.text
+    return client, {"Authorization": "Bearer " + login.json()["access_token"]}, company_id
+
+
+def _close_client(client):
+    client.__exit__(None, None, None)
+
+
+def _csv_bytes(rows, headers=None):
+    columns = headers or [
+        "supplier_code", "name", "national_id", "contact_name", "email", "phone"
+    ]
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=columns)
+    writer.writeheader()
+    writer.writerows(rows)
+    return buffer.getvalue().encode("utf-8-sig")
+
+
+def _preview(client, headers, company_id, content):
+    return client.post(
+        f"/api/imports/supplier-csv?company_id={company_id}",
+        headers=headers,
+        files={"file": ("suppliers.csv", content, "text/csv")},
+    )
+
+
+def _commit(client, headers, company_id, preview):
+    return client.post(
+        f"/api/imports/batches/{preview['batch_id']}/commit?company_id={company_id}",
+        headers=headers,
+        json={
+            "expected_source_sha256": preview["source_sha256"],
+            "expected_row_count": preview["row_count"],
+        },
+    )
+
+
+def test_supplier_csv_preview_is_read_only_encrypts_rows_and_requires_explicit_duplicate_decisions(
+    monkeypatch, tmp_path
+):
+    client, headers, company = _prepare_client(monkeypatch, tmp_path)
+    try:
+        existing = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={
+                "company_id": company,
+                "supplier_code": "EXIST-001",
+                "name": "تأمین‌کننده موجود",
+                "national_id": "14000000001",
+            },
+        )
+        assert existing.status_code == 201, existing.text
+
+        content = _csv_bytes(
+            [
+                {
+                    "supplier_code": "EXIST-001",
+                    "name": "کد تکراری",
+                    "national_id": "14000000001",
+                },
+                {
+                    "supplier_code": "POSSIBLE-002",
+                    "name": "شناسه ملی مشابه",
+                    "national_id": "14000000001",
+                },
+                {
+                    "supplier_code": "NEW-003",
+                    "name": "تأمین‌کننده جدید",
+                    "national_id": "14000000003",
+                },
+            ]
+        )
+        before = client.get(
+            f"/api/commercial/suppliers?company_id={company}", headers=headers
+        )
+        assert before.status_code == 200
+        assert len(before.json()) == 1
+
+        preview_response = _preview(client, headers, company, content)
+        assert preview_response.status_code == 201, preview_response.text
+        preview = preview_response.json()
+        assert preview["source_sha256"] == hashlib.sha256(content).hexdigest()
+        assert preview["status"] == "previewed"
+        assert preview["summary"] == {
+            "total_rows": 3,
+            "valid_rows": 3,
+            "invalid_rows": 0,
+            "duplicate_rows": 2,
+            "ready_without_decision": 1,
+        }
+        assert preview["rows"][0]["duplicate_kind"] == "supplier_code"
+        assert preview["rows"][1]["duplicate_kind"] == "national_id"
+        assert preview["rows"][2]["duplicate_kind"] is None
+
+        after_preview = client.get(
+            f"/api/commercial/suppliers?company_id={company}", headers=headers
+        )
+        assert len(after_preview.json()) == 1, "Preview must not create supplier rows"
+
+        source_download = client.get(
+            f"/api/imports/batches/{preview['batch_id']}/source.csv?company_id={company}",
+            headers=headers,
+        )
+        assert source_download.status_code == 200, source_download.text
+        assert source_download.content == content
+
+        with connect() as db:
+            stored = db.execute(
+                """
+                SELECT payload_ciphertext FROM import_batch_rows
+                WHERE batch_id=? AND row_number=2
+                """,
+                (preview["batch_id"],),
+            ).fetchone()
+            encrypted_source = db.execute(
+                "SELECT source_ciphertext FROM import_batches WHERE batch_id=?",
+                (preview["batch_id"],),
+            ).fetchone()["source_ciphertext"]
+            assert "کد تکراری".encode("utf-8") not in bytes(stored["payload_ciphertext"])
+            assert content not in bytes(encrypted_source)
+            assert db.execute(
+                "SELECT COUNT(*) AS count FROM import_batch_decisions WHERE batch_id=?",
+                (preview["batch_id"],),
+            ).fetchone()["count"] == 0
+            with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+                db.execute(
+                    "UPDATE import_batch_rows SET row_sha256=? WHERE batch_id=? AND row_number=2",
+                    ("0" * 64, preview["batch_id"]),
+                )
+
+        missing_decisions = _commit(client, headers, company, preview)
+        assert missing_decisions.status_code == 409, missing_decisions.text
+
+        invalid_exact_decision = client.post(
+            f"/api/imports/batches/{preview['batch_id']}/decisions?company_id={company}",
+            headers=headers,
+            json={"decisions": [{"row_number": 2, "decision": "create"}]},
+        )
+        assert invalid_exact_decision.status_code == 422, invalid_exact_decision.text
+
+        decisions = client.post(
+            f"/api/imports/batches/{preview['batch_id']}/decisions?company_id={company}",
+            headers=headers,
+            json={
+                "decisions": [
+                    {"row_number": 2, "decision": "skip"},
+                    {"row_number": 3, "decision": "create"},
+                ]
+            },
+        )
+        assert decisions.status_code == 200, decisions.text
+        assert decisions.json()["rows"][0]["latest_decision"]["revision"] == 1
+
+        committed = _commit(client, headers, company, preview)
+        assert committed.status_code == 201, committed.text
+        result = committed.json()
+        assert result["status"] == "committed"
+        assert result["terminal_event"]["details"] == {
+            "created": 2,
+            "failed": 0,
+            "invalid": 0,
+            "row_count": 3,
+            "skipped": 1,
+        }
+        assert [row["outcome"] for row in result["results"]] == [
+            "skipped", "created", "created"
+        ]
+
+        replay = _commit(client, headers, company, preview)
+        assert replay.status_code == 200
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert len(
+            client.get(
+                f"/api/commercial/suppliers?company_id={company}", headers=headers
+            ).json()
+        ) == 3
+
+        with connect() as db:
+            decisions_count = db.execute(
+                "SELECT COUNT(*) AS count FROM import_batch_decisions WHERE batch_id=?",
+                (preview["batch_id"],),
+            ).fetchone()["count"]
+            results_count = db.execute(
+                "SELECT COUNT(*) AS count FROM import_batch_results WHERE batch_id=?",
+                (preview["batch_id"],),
+            ).fetchone()["count"]
+            assert decisions_count == 2
+            assert results_count == 3
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                db.execute(
+                    "DELETE FROM import_batch_events WHERE batch_id=?",
+                    (preview["batch_id"],),
+                )
+            with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+                db.execute(
+                    """
+                    INSERT INTO import_batch_events(
+                        batch_id,company_id,event_type,actor_id,details_json
+                    ) VALUES(?,?,'cancelled','test-actor','{}')
+                    """,
+                    (preview["batch_id"], company),
+                )
+    finally:
+        _close_client(client)
+
+
+def test_supplier_csv_row_validation_duplicate_within_batch_and_append_only_decisions(
+    monkeypatch, tmp_path
+):
+    client, headers, company = _prepare_client(monkeypatch, tmp_path, "import-validation")
+    try:
+        content = _csv_bytes(
+            [
+                {"supplier_code": "DUP-1", "name": "اول", "national_id": "20000000001"},
+                {"supplier_code": "DUP-1", "name": "کد تکراری داخل بسته", "national_id": "20000000002"},
+                {"supplier_code": "NAT-2", "name": "شناسه مشابه داخل بسته", "national_id": "20000000001"},
+                {"supplier_code": "BAD-4", "name": "=IMPORT()", "national_id": "20000000004"},
+                {"supplier_code": "", "name": "بدون کد", "national_id": "20000000005"},
+            ]
+        )
+        response = _preview(client, headers, company, content)
+        assert response.status_code == 201, response.text
+        batch = response.json()
+        assert batch["summary"]["total_rows"] == 5
+        assert batch["summary"]["invalid_rows"] == 2
+        assert batch["summary"]["duplicate_rows"] == 2
+        assert batch["rows"][1]["duplicate_kind"] == "supplier_code"
+        assert batch["rows"][1]["duplicate_source_row"] == 2
+        assert batch["rows"][2]["duplicate_kind"] == "national_id"
+        assert batch["rows"][2]["duplicate_source_row"] == 2
+        assert batch["rows"][3]["validation_errors"]
+        assert batch["rows"][4]["validation_errors"]
+
+        skip_national_then_create = client.post(
+            f"/api/imports/batches/{batch['batch_id']}/decisions?company_id={company}",
+            headers=headers,
+            json={
+                "decisions": [
+                    {"row_number": 3, "decision": "create"},
+                    {"row_number": 4, "decision": "create"},
+                ]
+            },
+        )
+        assert skip_national_then_create.status_code == 422
+        decisions = client.post(
+            f"/api/imports/batches/{batch['batch_id']}/decisions?company_id={company}",
+            headers=headers,
+            json={
+                "decisions": [
+                    {"row_number": 3, "decision": "skip"},
+                    {"row_number": 4, "decision": "skip"},
+                ]
+            },
+        )
+        assert decisions.status_code == 200, decisions.text
+        revise = client.post(
+            f"/api/imports/batches/{batch['batch_id']}/decisions?company_id={company}",
+            headers=headers,
+            json={"decisions": [{"row_number": 3, "decision": "create"}]},
+        )
+        assert revise.status_code == 422, "Exact duplicate supplier code can never be force-created"
+
+        commit = _commit(client, headers, company, batch)
+        assert commit.status_code == 201, commit.text
+        assert commit.json()["terminal_event"]["details"] == {
+            "created": 1,
+            "failed": 0,
+            "invalid": 2,
+            "row_count": 5,
+            "skipped": 2,
+        }
+        assert [r["outcome"] for r in commit.json()["results"]] == [
+            "created", "skipped", "skipped", "invalid", "invalid"
+        ]
+    finally:
+        _close_client(client)
+
+
+def test_supplier_csv_race_on_unique_code_is_a_row_failure_not_a_partial_rollback(
+    monkeypatch, tmp_path
+):
+    client, headers, company = _prepare_client(monkeypatch, tmp_path, "import-race")
+    try:
+        content = _csv_bytes(
+            [{"supplier_code": "RACE-1", "name": "رکورد جدید", "national_id": "30000000001"}]
+        )
+        preview_response = _preview(client, headers, company, content)
+        assert preview_response.status_code == 201, preview_response.text
+        batch = preview_response.json()
+
+        raced = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={
+                "company_id": company,
+                "supplier_code": "RACE-1",
+                "name": "ثبت هم‌زمان",
+                "national_id": "30000000099",
+            },
+        )
+        assert raced.status_code == 201, raced.text
+
+        commit = _commit(client, headers, company, batch)
+        assert commit.status_code == 207, commit.text
+        assert commit.json()["terminal_event"]["details"]["failed"] == 1
+        assert commit.json()["results"][0]["error_code"] == "supplier_code_conflict"
+        suppliers = client.get(
+            f"/api/commercial/suppliers?company_id={company}", headers=headers
+        )
+        assert len(suppliers.json()) == 1
+    finally:
+        _close_client(client)
+
+
+def test_supplier_csv_import_enforces_tenant_scope_cancel_and_source_type_limits(
+    monkeypatch, tmp_path
+):
+    client, headers, company = _prepare_client(monkeypatch, tmp_path, "import-tenant-a")
+    try:
+        content = _csv_bytes(
+            [{"supplier_code": "TENANT-A-1", "name": "محرمانه", "national_id": "40000000001"}]
+        )
+        preview_response = _preview(client, headers, company, content)
+        assert preview_response.status_code == 201, preview_response.text
+        batch = preview_response.json()
+
+        foreign = client.get(
+            f"/api/imports/batches/{batch['batch_id']}?company_id=import-tenant-b",
+            headers=headers,
+        )
+        assert foreign.status_code == 403
+
+        xlsx = client.post(
+            f"/api/imports/supplier-csv?company_id={company}",
+            headers=headers,
+            files={"file": ("suppliers.xlsx", b"PK\\x03\\x04", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert xlsx.status_code == 415
+
+        cancelled = client.post(
+            f"/api/imports/batches/{batch['batch_id']}/cancel?company_id={company}",
+            headers=headers,
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancelled"
+        after_cancel = _commit(client, headers, company, batch)
+        assert after_cancel.status_code == 409
+        replay_cancel = client.post(
+            f"/api/imports/batches/{batch['batch_id']}/cancel?company_id={company}",
+            headers=headers,
+        )
+        assert replay_cancel.status_code == 200
+        assert replay_cancel.headers.get("idempotency-replayed") == "true"
+    finally:
+        _close_client(client)
+
+
+def test_supplier_csv_import_requires_authentication_and_rejects_bad_headers(
+    monkeypatch, tmp_path
+):
+    client, headers, company = _prepare_client(monkeypatch, tmp_path, "import-auth")
+    try:
+        content = b"wrong,columns\\n1,2\\n"
+        no_auth = client.post(
+            f"/api/imports/supplier-csv?company_id={company}",
+            files={"file": ("bad.csv", content, "text/csv")},
+        )
+        assert no_auth.status_code == 401
+        bad_headers = _preview(client, headers, company, content)
+        assert bad_headers.status_code == 422
+    finally:
+        _close_client(client)

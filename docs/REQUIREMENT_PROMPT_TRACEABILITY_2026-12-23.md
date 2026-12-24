@@ -68,6 +68,18 @@ Candidate141 به‌صورت شاخهٔ مستقل روی Candidate140 ایجا�
 
 **رکورد ردیابی:** MR-016 / UAT-BATCH-DOCUMENT-INGESTION / CAND-141-PR156. OCR، full-text search، ZIP/data migration، malware scanning و مدل مستقل بیمه همچنان پیاده نشده‌اند.
 
+## به‌روزرسانی Candidate142 — مهاجرت کنترل‌شدهٔ CSV تأمین‌کنندگان — 2026-12-24
+
+Candidate142 / PR #157 یک برش محدود از MR-017 را پیاده می‌کند: preview بدون ثبت، نگهداری رمزگذاری‌شدهٔ فایل اصلی و payload ردیف‌ها، batch/row/decision/result/event append-only، تشخیص تکرار کد تأمین‌کننده و شناسه ملی، تصمیم انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL. فقط CSV تأمین‌کنندگان پشتیبانی می‌شود؛ XLSX، ZIP، mapping عمومی، واردسازی قراردادها و reconciliation چنددامنه‌ای هنوز باز هستند.
+
+CI #1614 روی head دقیق `0dabb6727c33968912f8978f272db97f041f8eab` چهار job را با موفقیت گذراند:
+- Linux/SQLite: 341 passed، 61 skipped، 1 warning؛ validator شامل 27 بخش چارچوب، 18 الزام، 13 سناریوی UAT، 12 Candidate/PR و 10 شاهد CI قبلی.
+- PostgreSQL 16: migration 044، FORCE RLS، مجوزهای حداقلی، رمزگذاری منبع و ردیف، تصمیم/ثبت/لغو و backup/restore.
+- Chromium احراز هویت‌شده: preview، تصمیم تکرار، دریافت منبع، لغو و عدم ایجاد رکورد ناخواسته.
+- Windows: 341 passed، 61 skipped، 1 warning؛ launcher/پورت آزاد، EXE خارج از checkout و نصب‌گر Candidate142 با تأیید 1,512 هش SHA-256.
+
+**رکورد ردیابی:** MR-017 و UAT-DATA-IMPORT-RECONCILIATION همچنان PARTIAL هستند؛ Candidate142 محدود و supplier-only است و UAT دستی هنوز لازم است. Candidate141 و Candidate142 هر دو Draft/Open/Unmerged هستند و main تغییر نکرده است.
+
 ## به‌روزرسانی SMART MASTER و Candidate140 — 2026-12-24
 
 پرامپت جدید کاربر به‌عنوان منبع SMART-MASTER-2026-12-24 ثبت شد. سه ردیف جدید به دفتر افزوده شد:
@@ -80,12 +92,14 @@ Candidate140 / PR #155 قابلیت پیش‌بررسی فقط‌خواندنی 
 
 ## شمار ردیف‌های ردیابی
 
-دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۳ سناریوی UAT گروه‌بندی‌شده، ۱۲ رکورد Candidate/PR و ۱۰ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
+دفتر به‌صورت خودکار تعداد ۱۳ سند منبع ثبت‌شده، ۲۷ بخش چارچوب، ۱۸ الزام Master Requirements، ۱۳ سناریوی UAT گروه‌بندی‌شده، ۱۳ رکورد Candidate/PR و ۱۱ شاهد CI دقیق را کنترل می‌کند. ۸ تصمیم مالک باز و ۳ محدودیت تاریخچه جدا ثبت شده‌اند.
 
 ## وضعیت انتشار
 
 Candidate130 (CI #1381)، Candidate131 (CI #1386)، Candidate133 (CI #1399)، Candidate134 (CI #1405)، Candidate135 (CI #1411)، Candidate136 (CI #1417) و Candidate137 (CI #1431) روی commitهای دقیق در چهار job موفق شده‌اند. Candidate133: Linux/SQLite ۳۲۳ passed، ۵۸ skipped و ۱ warning؛ Candidate135: ۳۲۶ passed، ۵۸ skipped و ۱ warning؛ Candidate137: ۳۲۷ passed، ۵۹ skipped و ۱ warning. PostgreSQL16، Chromium احراز هویت‌شده و Windows Portable/out-of-checkout smoke نیز PASS. این موفقیت‌ها شواهد محدود مهندسی هستند. پذیرش UAT دستی، امنیت مستقل، آزمون بار بیش از ۲۰ شرکت/۵۰۰ کاربر، تصمیم‌های حقوقی/تدارکات، SSO/MFA، WORM و DR هنوز بازند. `GO-LIVE=NO-GO`.
 
 Candidate140 / PR #155 در CI #1475 روی head دقیق موفق شده است (۳۲۹ passed، ۶۰ skipped، ۱ warning و چهار job موفق). Candidate141 / PR #156 در CI #1528 روی head کد/تست دقیق `3df9655f2cf07aaaf2acbbad1b7b94308a9bed72` چهار job را با موفقیت گذراند: Linux/SQLite با ۳۳۶ passed، ۶۰ skipped و ۱ warning؛ PostgreSQL 16؛ Chromium E2E شامل بارگذاری چندفایلی؛ Windows SQLite/launcher/auto-port/Portable EXE خارج از سورس و نصب‌گر پیش‌فرض Candidate141 با تطبیق ۱٬۵۱۲ هش SHA-256. لینک: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51456317950. قفل دوبارارسال فرم و fallback امن lookup تکرار پس از commit نیز در همین head آزموده شدند. PR همچنان Draft/Open/Unmerged است و main تغییر نکرده است.
+
+Candidate142 / PR #157 در CI #1614 روی head دقیق `0dabb6727c33968912f8978f272db97f041f8eab` هر چهار job را موفق گذراند: Linux/SQLite و Windows هر کدام ۳۴۱ passed، ۶۱ skipped و ۱ warning؛ PostgreSQL16؛ Chromium E2E واردسازی CSV تأمین‌کنندگان؛ Windows Portable/installer Candidate142 با کنترل ۱٬۵۱۲ SHA-256. این فقط پذیرش محدود Supplier CSV است؛ Excel/XLSX، ZIP، واردسازی قرارداد، OCR، جست‌وجوی متن و دامنه بیمه باز هستند. PR #157 همچنان Draft/Open/Unmerged است. لینک: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51467600334.
 
 درصد کل پروژه محاسبه نشده است؛ WBS وزن‌دار و معیار رسمی baseline/denominator تصویب نشده است.
