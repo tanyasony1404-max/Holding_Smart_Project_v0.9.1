@@ -1696,20 +1696,20 @@
       "branch": "feature/candidate-142-controlled-supplier-csv-import-2026-12-24",
       "head_commit": "b20a449bdda747447da3b2cc5e403afa0bbcd9bd",
       "base_commit": "2a880bb4f21e2e05815c038734e5f7ac9fdfbd38",
-      "source_paths": [
+      "source_paths": [],
+      "test_paths": [],
+      "note": "PR #157 is the separate supplier CSV import branch, not the ZIP attachment branch. It is based on Candidate141 and introduces migration 044. Exact-head run #1618 passed on b20a449bdda747447da3b2cc5e403afa0bbcd9bd; PR remains Draft/Open/Unmerged. Its source/test paths are stored as external_branch_paths because PR #157 is a sibling branch based on Candidate141 and is not merged into this Candidate144 ZIP/document chain; the local validator must not treat sibling files as checked-in files here.",
+      "external_branch_paths": [
         "app/imports.py",
         "app/main.py",
         "migrations/versions/044_controlled_supplier_csv_import.sql",
         "tests/test_imports.py",
         "tests/test_postgres_imports.py",
-        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md"
-      ],
-      "test_paths": [
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md",
         "tests/test_imports.py",
         "tests/test_postgres_imports.py",
         "tests/test_postgres_integration.py"
-      ],
-      "note": "PR #157 is the separate supplier CSV import branch, not the ZIP attachment branch. It is based on Candidate141 and introduces migration 044. Exact-head run #1618 passed on b20a449bdda747447da3b2cc5e403afa0bbcd9bd; PR remains Draft/Open/Unmerged."
+      ]
     },
     {
       "id": "CAND-142-ZIP-BRANCH",
