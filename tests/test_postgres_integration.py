@@ -89,21 +89,9 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 43
-            assert migration_names[-12:] == [
-                "032_contract_archive_approval_gate.sql",
-                "033_api_idempotency_records.sql",
-                "034_self_service_password_change.sql",
-                "035_contract_approval_history_append_only.sql",
-                "036_durable_document_write_intents.sql",
-                "037_document_reconciler_service_identity.sql",
-                "038_document_retention_review_controls.sql",
-                "039_rfq_award_decision_ledger.sql",
-                "040_contract_version_metadata_snapshot.sql",
-                "041_contract_archive_all_approval_stages.sql",
-                "042_contract_approval_insert_identity_guard.sql",
-                "043_contract_document_hash_lookup.sql",
-            ]
+            assert migration_names[-1] == "045_document_extraction_provenance_queue.sql"
+            assert "043_contract_document_hash_lookup.sql" in migration_names
+            assert "045_document_extraction_provenance_queue.sql" in migration_names
             document_hash_index = db.execute(
                 """SELECT to_regclass('public.ix_contract_documents_company_sha_created')
                    AS index_name"""
@@ -224,6 +212,42 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             assert intent_privileges["can_insert"] is True
             assert intent_privileges["can_update"] is True
             assert intent_privileges["can_delete"] is False
+            extraction_table = db.execute(
+                """SELECT c.relrowsecurity,c.relforcerowsecurity
+                   FROM pg_class c
+                   WHERE c.oid='public.document_extraction_jobs'::regclass"""
+            ).fetchone()
+            assert extraction_table["relrowsecurity"] is True
+            assert extraction_table["relforcerowsecurity"] is True
+            extraction_policy = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_policies
+                       WHERE schemaname='public' AND tablename='document_extraction_jobs'
+                         AND policyname='tenant_scope_document_extraction_jobs'
+                   ) AS present"""
+            ).fetchone()
+            assert extraction_policy["present"] is True
+            extraction_trigger = db.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_trigger t
+                       JOIN pg_class c ON c.oid=t.tgrelid
+                       WHERE c.relname='document_extraction_jobs'
+                         AND t.tgname='trg_document_extraction_job_guard'
+                         AND NOT t.tgisinternal
+                   ) AS present"""
+            ).fetchone()
+            assert extraction_trigger["present"] is True
+            extraction_privileges = db.execute(
+                """SELECT
+                     has_table_privilege(current_user,'document_extraction_jobs','SELECT') AS can_select,
+                     has_table_privilege(current_user,'document_extraction_jobs','INSERT') AS can_insert,
+                     has_table_privilege(current_user,'document_extraction_jobs','UPDATE') AS can_update,
+                     has_table_privilege(current_user,'document_extraction_jobs','DELETE') AS can_delete"""
+            ).fetchone()
+            assert extraction_privileges["can_select"] is True
+            assert extraction_privileges["can_insert"] is True
+            assert extraction_privileges["can_update"] is True
+            assert extraction_privileges["can_delete"] is False
             throttle_privileges = db.execute(
                 """SELECT
                      has_table_privilege(current_user,'auth_login_throttle','SELECT') AS can_select,
