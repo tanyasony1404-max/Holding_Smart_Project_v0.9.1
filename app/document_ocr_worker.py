@@ -267,7 +267,7 @@ def _pdf_page_geometry(pdfinfo_output: str, page_count: int) -> list[tuple[float
     for width, height in sizes:
         if not (0 < width <= 20_000 and 0 < height <= 20_000):
             raise WorkerFailure("PAGE_GEOMETRY_LIMIT")
-        scale = min(1.0, PDF_RENDER_LONG_EDGE / max(width, height))
+        scale = PDF_RENDER_LONG_EDGE / max(width, height)
         pixels = math.ceil(width * scale) * math.ceil(height * scale)
         if pixels > MAX_PAGE_PIXELS:
             raise WorkerFailure("PAGE_GEOMETRY_LIMIT")
@@ -295,6 +295,8 @@ def _extract_pdf(
         raise WorkerFailure("UNSUPPORTED_FORMAT")
     match = re.search(r"^Pages:\s*(\d+)\s*$", info.stdout or "", re.MULTILINE)
     if not match:
+        raise WorkerFailure("UNSUPPORTED_FORMAT")
+    if re.search(r"^Encrypted:\\s+yes\\b", info.stdout or "", re.IGNORECASE | re.MULTILINE):
         raise WorkerFailure("UNSUPPORTED_FORMAT")
     page_count = int(match.group(1))
     if page_count < 1 or page_count > config.max_pdf_pages:
