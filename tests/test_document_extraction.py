@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
@@ -131,6 +132,13 @@ def test_extraction_lease_result_provenance_and_human_approval(monkeypatch, tmp_
         ).hexdigest()
         assert completed["source_sha256"] == document["sha256"]
         assert completed["engine_version"] == "tesseract-test-5.3"
+        with connect() as db:
+            stored = db.execute(
+                """SELECT extracted_text_ciphertext FROM document_extraction_jobs
+                   WHERE id=? AND company_id=?""",
+                (job_id, company),
+            ).fetchone()
+            assert text_value.encode("utf-8") not in stored["extracted_text_ciphertext"]
 
         detail = client.get(
             f"/api/contracts/{contract['id']}/documents/{document['id']}/extraction-jobs/{job_id}?company_id={company}"
@@ -147,6 +155,14 @@ def test_extraction_lease_result_provenance_and_human_approval(monkeypatch, tmp_
         assert approved.json()["reviewed_text_sha256"] == hashlib.sha256(
             (text_value + "\nReviewed.").encode("utf-8")
         ).hexdigest()
+
+        with connect() as db:
+            stored_review = db.execute(
+                """SELECT reviewed_text_ciphertext FROM document_extraction_jobs
+                   WHERE id=? AND company_id=?""",
+                (job_id, company),
+            ).fetchone()
+            assert (text_value + "\\nReviewed.").encode("utf-8") not in stored_review["reviewed_text_ciphertext"]
 
         searchable = get_approved_document_extraction_text(
             company_id=company, document_id=document["id"]
@@ -197,7 +213,7 @@ def test_extraction_worker_lease_reassignment_rejects_stale_worker(monkeypatch, 
         assert second["attempt_count"] == 2
         assert second["lease_owner"] == "worker-new"
 
-        with pytest.raises(Exception):
+        with pytest.raises(HTTPException) as stale_worker:
             complete_document_extraction_job(
                 company_id=company,
                 job_id=job_id,
@@ -207,6 +223,7 @@ def test_extraction_worker_lease_reassignment_rejects_stale_worker(monkeypatch, 
                 pages_processed=1,
                 average_confidence=90,
             )
+        assert stale_worker.value.status_code == 409
 
         fail_document_extraction_job(
             company_id=company,
