@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "registry_id": "HS-REQ-TRACE-001",
   "project": "Holding_Smart_Project_v0.9.1",
-  "generated_on": "2026-12-23",
+  "generated_on": "2026-12-24",
   "governance": {
     "rule": "Trace every reviewed requirement to source document, module, code, tests, exact CI evidence and open owner decision. Implementation, testing, independent verification, legal approval and certification are separate states.",
     "no_restart": true,
@@ -1033,14 +1033,21 @@
       "id": "MR-017",
       "title": "مهاجرت دسته‌ای داده، Excel/CSV و تطبیق رکوردها",
       "status": "PARTIAL",
-      "summary": "گزارش/خروجی CSV و Excel وجود دارد؛ واردسازی دسته‌ای با mapping، dry-run، گزارش ردیفی، reconciliation و حل تعارض تأییدشده اثبات نشده است.",
+      "summary": "PARTIAL؛ Candidate142 واردسازی محدود CSV تأمین‌کنندگان را با preview بدون ثبت، نگهداری رمزگذاری‌شده منبع/ردیف، دفتر append-only، تصمیم تکرار انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL پیاده و CI کرده است؛ XLSX، ZIP، mapping عمومی، مهاجرت قراردادها و reconciliation چنددامنه‌ای هنوز کامل نیستند.",
       "source_paths": [
-        "app/reports.py",
-        "app/commercial.py"
+        "app/imports.py",
+        "app/commercial.py",
+        "app/static/supplier-lifecycle.js",
+        "app/static/supplier-lifecycle.css",
+        "migrations/versions/044_controlled_supplier_csv_import.sql",
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md"
       ],
       "test_paths": [
-        "tests/test_reports.py",
-        "tests/test_commercial.py"
+        "tests/test_imports.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_commercial_browser_e2e.py",
+        "tests/test_dashboard.py"
       ]
     },
     {
@@ -1371,19 +1378,30 @@
         "SMART-MASTER-2026-12-24"
       ],
       "source_paths": [
-        "app/reports.py",
-        "app/commercial.py"
+        "app/imports.py",
+        "app/commercial.py",
+        "app/static/supplier-lifecycle.js",
+        "app/static/supplier-lifecycle.css",
+        "migrations/versions/044_controlled_supplier_csv_import.sql",
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md"
       ],
       "test_paths": [
-        "tests/test_reports.py",
-        "tests/test_commercial.py"
+        "tests/test_imports.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_commercial_browser_e2e.py",
+        "tests/test_dashboard.py"
       ],
-      "ci_runs": [],
+      "ci_runs": [
+        1614
+      ],
       "manual_uat_required": true,
       "open_questions": [
-        "Authoritative source systems and field mappings",
-        "Conflict resolution and duplicate-record approval policy",
-        "Rollback, import batch ownership and row-level rejection evidence"
+        "Authoritative CSV source systems and approved field mappings remain unconfirmed.",
+        "Duplicate national_id policy requires human review; no automatic entity merge.",
+        "Excel/XLSX, ZIP and contract/insurance migrations are not implemented in Candidate142.",
+        "Reconciliation, dry-run mapping UI and row-level remediation workflow across arbitrary entities remain open.",
+        "Manual UAT and business-owner sign-off are still required."
       ]
     },
     {
@@ -1637,6 +1655,48 @@
         "tests/test_browser_e2e.py"
       ],
       "note": "PR #156 Draft/Open/Unmerged, stacked on Candidate140 exact test base 287a8d5f22b1ea50ede53d8392fd9bb6e1a85711. Exact-head CI #1528 on 3df9655f2cf07aaaf2acbbad1b7b94308a9bed72 passed all four jobs: Linux/SQLite 336 passed, 60 skipped, 1 warning; PostgreSQL16 integration; authenticated Chromium batch-upload E2E; Windows SQLite/launcher/auto-port/Portable EXE out-of-source and Candidate141 default installer SHA-256 verification (1,512 files). Includes bounded batch/preflight, per-file write intents/idempotency, post-commit duplicate-evidence fallback and UI double-submit guard. Manual UAT, OCR/FTS, ZIP/Excel migration, malware scan, production security and scale gates remain open."
+    },
+    {
+      "id": "CAND-142-PR157",
+      "candidate": "142",
+      "pr": 157,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Controlled, encrypted supplier CSV import with immutable batch preview, row-level decisions and Persian UI",
+      "branch": "feature/candidate-142-controlled-supplier-csv-import-2026-12-24",
+      "head_commit": "0dabb6727c33968912f8978f272db97f041f8eab",
+      "base_commit": "2a880bb4f21e2e05815c038734e5f7ac9fdfbd38",
+      "source_paths": [
+        "app/imports.py",
+        "app/main.py",
+        "app/commercial.py",
+        "app/static/supplier-lifecycle.js",
+        "app/static/supplier-lifecycle.css",
+        "migrations/versions/044_controlled_supplier_csv_import.sql",
+        ".github/workflows/ci.yml",
+        "scripts/windows/Install-HoldingSmart-TestKit.ps1",
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md",
+        "docs/CANDIDATE_142_SUPPLIER_CSV_RUNBOOK_FA.md",
+        "docs/CANDIDATE_142_WINDOWS_INSTALL_FA.md",
+        "docs/CANDIDATE_142_USER_GUIDE_FA.md",
+        "docs/CANDIDATE_142_BACKUP_RESTORE_FA.md"
+      ],
+      "test_paths": [
+        "tests/test_imports.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_commercial_browser_e2e.py",
+        "tests/test_dashboard.py"
+      ],
+      "ci_runs": [
+        1614
+      ],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Confirm authoritative supplier master CSV fields and company-specific mapping policy.",
+        "XLSX/XLS and ZIP import are separate future candidates.",
+        "Cross-domain data reconciliation and import rollback policy need business-owner acceptance."
+      ],
+      "note": "PR #157 Draft/Open/Unmerged, stacked on Candidate141 branch head 2a880bb4f21e2e05815c038734e5f7ac9fdfbd38; main remains unchanged. Exact-head CI #1614 on 0dabb6727c33968912f8978f272db97f041f8eab passed all four jobs. Linux/SQLite: 341 passed, 61 skipped, 1 warning; PostgreSQL16 migration 044/RLS/encrypted source-row ledger/row-level commit and backup-restore integration passed; authenticated Chromium verified CSV preview, explicit duplicate skip, source download and cancel without supplier creation; Windows SQLite: 341 passed, 61 skipped, 1 warning, automatic free-port loopback launcher, Portable EXE outside source checkout and Candidate142 installer default archive SHA-256 verification for 1,512 files passed. Candidate scope is CSV supplier-only; XLSX, ZIP, generic mapping/reconciliation, OCR, document FTS/semantic search, malware scan, insurance bounded context, independent review, DR/load and manual UAT remain open. No production go-live claim."
     }
   ],
   "ci_evidence": [
@@ -1778,6 +1838,20 @@
         "PostgreSQL 16 integration: migrations and contract/commercial suites including batch preflight/upload/idempotent replay and database backup/restore passed",
         "Authenticated Chromium: contract lifecycle E2E including Candidate141 multi-file preflight, duplicate confirmation, upload and UI result/list refresh passed",
         "Windows: SQLite test suite, launcher and authenticated API, automatic free port with port 8000 occupied, Portable EXE outside source, installer default Candidate141 archive path and SHA-256 verification of 1,512 files passed"
+      ]
+    },
+    {
+      "id": "CI-1614",
+      "run": 1614,
+      "commit": "0dabb6727c33968912f8978f272db97f041f8eab",
+      "scope": "Candidate142 controlled supplier CSV preview/import, encrypted immutable source and row ledgers, row-level duplicate decisions, Persian UI, PostgreSQL migration 044 and Candidate142 Windows installer/Portable",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51467600334",
+      "jobs": [
+        "Linux/SQLite: 341 passed, 61 skipped, 1 warning; requirement traceability validator (27 framework sections, 18 master requirements, 13 UAT scenarios, 12 candidate/PR entries and 10 prior exact CI evidence rows); Docker build, PostgreSQL runtime smoke and source archive/manifest",
+        "PostgreSQL 16: migration 044; company FORCE RLS; SELECT/INSERT-only app privileges; encrypted source/row payloads; batch decisions/commit/cancel, advisory serialization, one terminal event and backup/restore integration",
+        "Authenticated Chromium: Candidate142 supplier CSV preview, exact supplier-code duplicate recognition, human skip decision, original source download, cancellation and verification that preview/cancel did not create an extra supplier",
+        "Windows: 341 passed, 61 skipped, 1 warning; loopback launcher, automatic free port with port 8000 occupied, Portable EXE outside checkout, Candidate142 default installer archive extraction and SHA-256 verification of 1,512 files"
       ]
     }
   ],
