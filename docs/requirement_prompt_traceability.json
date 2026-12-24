@@ -1766,7 +1766,7 @@
     {
       "id": "CAND-144-BRANCH",
       "candidate": "144",
-      "status": "CI_VERIFIED_DRAFT_OPEN_UNMERGED",
+      "status": "DRAFT_OPEN_UNMERGED",
       "title": "Document extraction provenance queue and human review ledger",
       "branch": "feature/candidate-144-document-extraction-provenance-queue-2026-12-24",
       "head_commit": "cd3070f16766cd2224f493a11924b47c58ab1aea",
@@ -1783,7 +1783,7 @@
         "tests/test_document_extraction.py",
         "tests/test_postgres_integration.py"
       ],
-      "note": "Candidate144 implementation/test head cd3070f16766cd2224f493a11924b47c58ab1aea passed exact-head CI #1662 on all four jobs: Linux/SQLite full pytest and Docker PostgreSQL smoke, PostgreSQL 16 integration, authenticated Chromium E2E, Windows SQLite/launcher on auto-selected port with 8000 occupied, Portable EXE outside source checkout, archive and guided installer. PR #159 Draft/Open/Unmerged; stacked on Candidate143; no merge to main. Source and Windows Portable artifact sizes/SHA-256 are recorded in the Candidate144 Dropbox checkpoint; a Test Kit was generated for local evaluation. Scope is queue/provenance/review only, not running Tesseract or search.",
+      "note": "Candidate144 implementation/test head cd3070f16766cd2224f493a11924b47c58ab1aea passed exact-head CI #1662 on all four jobs: Linux/SQLite full pytest and Docker PostgreSQL smoke, PostgreSQL 16 integration, authenticated Chromium E2E, Windows SQLite/launcher on auto-selected port with 8000 occupied, Portable EXE outside source checkout, archive and guided installer. PR #159 Draft/Open/Unmerged; stacked on Candidate143; no merge to main. Source and Windows Portable artifact sizes/SHA-256 are recorded in the Candidate144 Dropbox checkpoint; a Test Kit was generated for local evaluation. Scope is queue/provenance/review only, not running Tesseract or search. Exact implementation/test head cd3070f16766cd2224f493a11924b47c58ab1aea passed CI #1662 all four jobs. Later commits are documentation/traceability-only; the current Draft PR head requires its own validator/CI pass. ",
       "pr": 159
     }
   ],
