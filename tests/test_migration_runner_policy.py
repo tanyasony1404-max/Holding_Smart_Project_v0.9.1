@@ -77,6 +77,7 @@ def test_catalog_rejects_malformed_migration_filename(tmp_path):
 def test_catalog_rejects_late_lower_sequence_migration_after_higher_applied(tmp_path):
     paths = migration_paths(
         tmp_path,
+        "043_contract_document_hash_lookup.sql",
         "044_controlled_supplier_csv_import.sql",
         "045_document_extraction_provenance_queue.sql",
         "046_future_feature.sql",
