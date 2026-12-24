@@ -1857,7 +1857,7 @@ def _inspect_contract_document_archive(
             except HTTPException as exc:
                 results.append({
                     "index": file_index,
-                    "archive_path": normalized_path,
+                    "archive_path": display_path,
                     "filename": filename,
                     "size_bytes": len(data),
                     "status": "rejected",
@@ -1883,7 +1883,7 @@ def _inspect_contract_document_archive(
 
             prepared.append({
                 "index": file_index,
-                "archive_path": normalized_path,
+                "archive_path": display_path,
                 "filename": filename,
                 "plaintext": data,
                 "media_type": media_type,
@@ -1893,7 +1893,7 @@ def _inspect_contract_document_archive(
             })
             results.append({
                 "index": file_index,
-                "archive_path": normalized_path,
+                "archive_path": display_path,
                 "filename": filename,
                 "size_bytes": len(data),
                 "sha256": digest,
