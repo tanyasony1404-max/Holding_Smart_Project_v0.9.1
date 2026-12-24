@@ -327,6 +327,7 @@ def _create_archive_preview_token(
     archive_sha256: str,
     archive_size_bytes: int,
     idempotency_key: str,
+    actor_user_id: int | None,
 ) -> str:
     issued_at = int(time.time())
     payload = {
@@ -340,6 +341,7 @@ def _create_archive_preview_token(
         "idempotency_key_sha256": hashlib.sha256(
             idempotency_key.encode("utf-8")
         ).hexdigest(),
+        "actor_user_id": int(actor_user_id) if actor_user_id is not None else None,
         "issued_at": issued_at,
         "expires_at": issued_at + _ARCHIVE_PREVIEW_TTL_SECONDS,
     }
@@ -365,6 +367,7 @@ def _verify_archive_preview_token(
     archive_sha256: str,
     archive_size_bytes: int,
     idempotency_key: str,
+    actor_user_id: int | None,
 ) -> None:
     """Require a valid, recent preview bound to this exact tenant/file/request."""
     if not token:
@@ -411,6 +414,7 @@ def _verify_archive_preview_token(
             "idempotency_key_sha256": hashlib.sha256(
                 idempotency_key.encode("utf-8")
             ).hexdigest(),
+            "actor_user_id": int(actor_user_id) if actor_user_id is not None else None,
         }
         if any(payload.get(key) != value for key, value in expected.items()):
             raise ValueError("Preview does not match the confirmed archive")
@@ -1947,6 +1951,7 @@ async def import_contract_document_archive(
             archive_sha256=archive_sha256,
             archive_size_bytes=len(archive_bytes),
             idempotency_key=idempotency_key,
+            actor_user_id=int(actor["user_id"]) if actor is not None else None,
         )
     prepared, preview_results = _inspect_contract_document_archive(
         archive_bytes=archive_bytes,
@@ -1967,6 +1972,7 @@ async def import_contract_document_archive(
             archive_sha256=archive_sha256,
             archive_size_bytes=len(archive_bytes),
             idempotency_key=idempotency_key,
+            actor_user_id=int(actor["user_id"]) if actor is not None else None,
         )
         response.status_code = 200
         response.headers["X-Document-Archive-Id"] = archive_id
