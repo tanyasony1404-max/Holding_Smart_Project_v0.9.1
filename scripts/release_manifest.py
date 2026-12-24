@@ -15,6 +15,12 @@ EXCLUDED_FILES = {
     ".env", DEFAULT_MANIFEST,
 }
 ALLOWED_ENV_EXAMPLES = {".env.example"}
+DATABASE_SUFFIXES = {".sqlite", ".sqlite3", ".db"}
+SQLITE_SIDECAR_SUFFIXES = tuple(
+    f"{database_suffix}-{sidecar}"
+    for database_suffix in DATABASE_SUFFIXES
+    for sidecar in ("journal", "wal", "shm")
+)
 
 
 def _eligible(path: Path, root: Path) -> bool:
@@ -28,7 +34,10 @@ def _eligible(path: Path, root: Path) -> bool:
         return False
     if path.name.startswith(".env.") and path.name not in ALLOWED_ENV_EXAMPLES:
         return False
-    if path.suffix.lower() in {".pyc", ".pyo", ".pem", ".key", ".p12", ".pfx", ".sqlite", ".sqlite3", ".db"}:
+    lower_name = path.name.lower()
+    if path.suffix.lower() in {".pyc", ".pyo", ".pem", ".key", ".p12", ".pfx", *DATABASE_SUFFIXES}:
+        return False
+    if lower_name.endswith(SQLITE_SIDECAR_SUFFIXES):
         return False
     return True
 

@@ -57,3 +57,32 @@ def test_manifest_output_path_cannot_escape_release_root(tmp_path):
 
     with pytest.raises(ValueError, match="inside the release root"):
         verify_manifest(tmp_path, "../MANIFEST.sha256")
+
+
+
+def test_manifest_excludes_sqlite_databases_and_journal_wal_shm_sidecars(tmp_path):
+    (tmp_path / "README.md").write_text("safe source\\n", encoding="utf-8")
+    for name in (
+        "holding.sqlite",
+        "holding.sqlite3",
+        "holding.db",
+        "holding.sqlite3-journal",
+        "holding.sqlite3-wal",
+        "holding.sqlite3-shm",
+        "cache.db-journal",
+        "cache.db-wal",
+        "cache.db-shm",
+    ):
+        (tmp_path / name).write_bytes(b"database sidecar data must not enter a source archive")
+
+    create_manifest(tmp_path)
+    count, errors = verify_manifest(tmp_path)
+
+    assert count == 1
+    assert errors == []
+    manifest_text = (tmp_path / "MANIFEST.sha256").read_text(encoding="utf-8")
+    assert "README.md" in manifest_text
+    assert "sqlite" not in manifest_text.lower()
+    assert "-journal" not in manifest_text.lower()
+    assert "-wal" not in manifest_text.lower()
+    assert "-shm" not in manifest_text.lower()

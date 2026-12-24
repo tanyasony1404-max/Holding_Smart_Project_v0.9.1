@@ -357,6 +357,25 @@ def _create_archive_preview_token(
     return payload_part + "." + signature_part
 
 
+def _decode_canonical_base64url(value: str) -> bytes:
+    """Decode an unpadded Base64URL token component without accepting aliases.
+
+    RFC 4648 permits unused low bits in the final encoded character only when
+    they are zero. Re-encoding the decoded bytes enforces that canonical form;
+    otherwise distinct token strings could authenticate as the same signature.
+    """
+    if not value or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError("Malformed preview token encoding")
+    padded = value + ("=" * (-len(value) % 4))
+    decoded = base64.b64decode(
+        padded.encode("ascii"), altchars=b"-_", validate=True
+    )
+    canonical = base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii")
+    if not hmac.compare_digest(canonical, value):
+        raise ValueError("Non-canonical preview token encoding")
+    return decoded
+
+
 def _verify_archive_preview_token(
     token: str | None,
     *,
@@ -384,16 +403,8 @@ def _verify_archive_preview_token(
             or not re.fullmatch(r"[A-Za-z0-9_-]+", signature_part)
         ):
             raise ValueError("Malformed preview token encoding")
-        payload_bytes = base64.b64decode(
-            (payload_part + ("=" * (-len(payload_part) % 4))).encode("ascii"),
-            altchars=b"-_",
-            validate=True,
-        )
-        supplied_signature = base64.b64decode(
-            (signature_part + ("=" * (-len(signature_part) % 4))).encode("ascii"),
-            altchars=b"-_",
-            validate=True,
-        )
+        payload_bytes = _decode_canonical_base64url(payload_part)
+        supplied_signature = _decode_canonical_base64url(signature_part)
         signed_message = b"holding-smart/archive-preview/token/v1." + payload_part.encode("ascii")
         expected_signature = hmac.new(
             _archive_preview_signing_key(), signed_message, hashlib.sha256
