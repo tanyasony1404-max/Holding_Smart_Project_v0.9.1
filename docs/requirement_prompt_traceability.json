@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "registry_id": "HS-REQ-TRACE-001",
   "project": "Holding_Smart_Project_v0.9.1",
-  "generated_on": "2026-12-23",
+  "generated_on": "2026-12-24",
   "governance": {
     "rule": "Trace every reviewed requirement to source document, module, code, tests, exact CI evidence and open owner decision. Implementation, testing, independent verification, legal approval and certification are separate states.",
     "no_restart": true,
@@ -1018,11 +1018,13 @@
       "id": "MR-016",
       "title": "بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار",
       "status": "PARTIAL",
-      "summary": "بارگذاری رمزگذاری‌شده و نسخه‌ای، تشخیص تکرار دقیق، ورود چندسندی محدود و پیش‌بررسی/واردسازی تأییدشده ZIP برای پیوست قرارداد پیاده شده‌اند؛ OCR، FTS محتوایی، جست‌وجوی معنایی، ZIP عمومی مهاجرت داده، Excel/CSV bulk import و malware scanning هنوز پیاده نشده‌اند.",
+      "summary": "بارگذاری رمزگذاری‌شده و نسخه‌ای، SHA-256 تکرار دقیق، بارگذاری دسته‌ای محدود، پیش‌بررسی ZIP قرارداد و تأیید مبتنی بر HMAC، و زیرساخت صف/پرووننس استخراج با متن رمزگذاری‌شده و بازبینی انسانی پیاده شده‌اند؛ اجرای واقعی موتور OCR، OCR PDF/تصویر، FTS محتوایی، جست‌وجوی معنایی، ZIP عمومی مهاجرت داده و malware scanning هنوز تکمیل نشده‌اند.",
       "source_paths": [
         "app/documents.py",
         "app/document_retention.py",
-        "app/static/app.js"
+        "app/static/app.js",
+        "app/document_extraction.py",
+        "migrations/versions/045_document_extraction_provenance_queue.sql"
       ],
       "test_paths": [
         "tests/test_documents.py",
@@ -1030,7 +1032,8 @@
         "tests/test_postgres_integration.py",
         "tests/test_browser_e2e.py",
         "tests/test_commercial_ui_async_forms.py",
-        "tests/test_dashboard.py"
+        "tests/test_dashboard.py",
+        "tests/test_document_extraction.py"
       ]
     },
     {
@@ -1350,18 +1353,25 @@
       ],
       "source_paths": [
         "app/documents.py",
-        "app/document_retention.py"
+        "app/document_retention.py",
+        "app/document_extraction.py",
+        "migrations/versions/045_document_extraction_provenance_queue.sql"
       ],
       "test_paths": [
         "tests/test_documents.py",
-        "tests/test_document_retention.py"
+        "tests/test_document_retention.py",
+        "tests/test_document_extraction.py",
+        "tests/test_postgres_integration.py"
       ],
       "ci_runs": [],
       "manual_uat_required": true,
       "open_questions": [
-        "Persian/English OCR engine, isolation and confidence thresholds",
-        "Approved file types and malware scanning policy",
-        "Batch upload size, retention, indexing and human-review rules"
+        "External Tesseract worker execution, process isolation and executable discovery",
+        "PDF page rendering and image OCR input limits",
+        "Persian/English language-pack availability and confidence thresholds",
+        "Malware scanning/quarantine policy before OCR",
+        "Approved text indexing, normalization versioning and tenant-scoped search",
+        "Manual UAT for extraction retry, lease expiry, review and correction"
       ]
     },
     {
@@ -1458,7 +1468,8 @@
       "source_paths": [
         "app/documents.py",
         "app/static/app.js",
-        "docs/CANDIDATE_142_SAFE_ZIP_DOCUMENT_PREVIEW_IMPORT_2026-12-24.md"
+        "docs/CANDIDATE_142_SAFE_ZIP_DOCUMENT_PREVIEW_IMPORT_2026-12-24.md",
+        "docs/CANDIDATE_143_SIGNED_ZIP_PREFLIGHT_2026-12-24.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
@@ -1467,12 +1478,16 @@
         "tests/test_dashboard.py",
         "tests/test_commercial_ui_async_forms.py"
       ],
-      "ci_runs": [],
+      "ci_runs": [
+        1635
+      ],
       "manual_uat_required": true,
       "open_questions": [
         "Malware scanning/quarantine integration before enterprise use",
         "General ZIP package import with mapping/reconciliation outside contract attachments",
-        "Manual UAT of archive path, duplicate resolution and partial retry"
+        "Manual UAT of archive path, duplicate resolution and partial retry",
+        "Manual UAT of preview cancellation, signed token, actor binding, replay, partial retry and tenant isolation",
+        "Malware scanning/quarantine integration before enterprise use"
       ]
     }
   ],
@@ -1677,7 +1692,30 @@
       "candidate": "142",
       "pr": 157,
       "status": "DRAFT_OPEN_UNMERGED",
-      "title": "Safe ZIP contract attachment preflight and confirmed import",
+      "title": "Candidate142 controlled supplier CSV import with row-level decisions",
+      "branch": "feature/candidate-142-controlled-supplier-csv-import-2026-12-24",
+      "head_commit": "b20a449bdda747447da3b2cc5e403afa0bbcd9bd",
+      "base_commit": "2a880bb4f21e2e05815c038734e5f7ac9fdfbd38",
+      "source_paths": [
+        "app/imports.py",
+        "app/main.py",
+        "migrations/versions/044_controlled_supplier_csv_import.sql",
+        "tests/test_imports.py",
+        "tests/test_postgres_imports.py",
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md"
+      ],
+      "test_paths": [
+        "tests/test_imports.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "note": "PR #157 is the separate supplier CSV import branch, not the ZIP attachment branch. It is based on Candidate141 and introduces migration 044. Exact-head run #1618 passed on b20a449bdda747447da3b2cc5e403afa0bbcd9bd; PR remains Draft/Open/Unmerged."
+    },
+    {
+      "id": "CAND-142-ZIP-BRANCH",
+      "candidate": "142",
+      "status": "ACTIVE_CHAIN_BASELINE",
+      "title": "Safe ZIP contract attachment preflight and confirmed import (separate branch)",
       "branch": "feature/candidate-142-zip-document-preflight-2026-12-24",
       "head_commit": "c62ca5800f7572bf1120a4746fd1607f7a2fef13",
       "base_commit": "2a880bb4f21e2e05815c038734e5f7ac9fdfbd38",
@@ -1690,8 +1728,7 @@
         "tests/test_browser_e2e.py",
         "tests/test_commercial_ui_async_forms.py",
         "tests/test_dashboard.py",
-        "docs/CANDIDATE_142_SAFE_ZIP_DOCUMENT_PREVIEW_IMPORT_2026-12-24.md",
-        "docs/CANDIDATE_142_ZIP_IMPORT_TEST_RUNBOOK_FA.md"
+        "docs/CANDIDATE_142_SAFE_ZIP_DOCUMENT_PREVIEW_IMPORT_2026-12-24.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
@@ -1700,7 +1737,53 @@
         "tests/test_commercial_ui_async_forms.py",
         "tests/test_dashboard.py"
       ],
-      "note": "Adds a read-only in-memory ZIP preflight and explicit-confirmation import for contract attachments. Validates path traversal, symlinks/special entries, encryption, compression methods, count/size/ratio and per-file signatures. Uses existing AES-GCM storage and independent per-file write intents/idempotency on confirmation. SQLite tests, PostgreSQL16 integration, Chromium cancel/confirm E2E, UI static tests and exact-head CI are pending."
+      "note": "This ZIP branch is distinct from PR #157 supplier CSV. Candidate143 PR #158 is stacked on this branch. Candidate143 signed preview-to-confirmation hardening passed CI #1635; this base branch itself has not been separately merged."
+    },
+    {
+      "id": "CAND-143-PR158",
+      "candidate": "143",
+      "pr": 158,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Signed exact ZIP preflight authorization before contract attachment import",
+      "branch": "feature/candidate-143-signed-document-archive-preflight-2026-12-24",
+      "head_commit": "c0f1d0300c8fdb89be31b6666f716001cf9b5c25",
+      "base_commit": "0a3dffca0ad8e78064b5616083cc81a20e748aff",
+      "source_paths": [
+        "app/documents.py",
+        "app/static/app.js",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_commercial_ui_async_forms.py",
+        "docs/CANDIDATE_143_SIGNED_ZIP_PREFLIGHT_2026-12-24.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_commercial_ui_async_forms.py"
+      ],
+      "note": "PR #158 remains Draft/Open/Unmerged. Exact-head CI #1635 on c0f1d0300c8fdb89be31b6666f716001cf9b5c25 passed all four jobs (Linux/SQLite + PostgreSQL smoke, PostgreSQL16, Chromium E2E, Windows Portable/installer). No merge to main."
+    },
+    {
+      "id": "CAND-144-BRANCH",
+      "candidate": "144",
+      "status": "ACTIVE_CHAIN_BASELINE",
+      "title": "Document extraction provenance queue and human review ledger",
+      "branch": "feature/candidate-144-document-extraction-provenance-queue-2026-12-24",
+      "head_commit": "b99437f2fd0d8b5e83425a0fb7a5cc62e8b412ee",
+      "base_commit": "c0f1d0300c8fdb89be31b6666f716001cf9b5c25",
+      "source_paths": [
+        "app/document_extraction.py",
+        "app/main.py",
+        "migrations/versions/045_document_extraction_provenance_queue.sql",
+        "tests/test_document_extraction.py",
+        "tests/test_postgres_integration.py",
+        "docs/CANDIDATE_144_DOCUMENT_EXTRACTION_PROVENANCE_QUEUE_2026-12-24.md"
+      ],
+      "test_paths": [
+        "tests/test_document_extraction.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "note": "In development; exact-head CI pending. Adds encrypted extraction result provenance, leases and one-way manager review. It does not yet execute Tesseract or provide full-text search."
     }
   ],
   "ci_evidence": [
@@ -1842,6 +1925,20 @@
         "PostgreSQL 16 integration: migrations and contract/commercial suites including batch preflight/upload/idempotent replay and database backup/restore passed",
         "Authenticated Chromium: contract lifecycle E2E including Candidate141 multi-file preflight, duplicate confirmation, upload and UI result/list refresh passed",
         "Windows: SQLite test suite, launcher and authenticated API, automatic free port with port 8000 occupied, Portable EXE outside source, installer default Candidate141 archive path and SHA-256 verification of 1,512 files passed"
+      ]
+    },
+    {
+      "id": "CI-1635",
+      "run": 1635,
+      "commit": "c0f1d0300c8fdb89be31b6666f716001cf9b5c25",
+      "scope": "Candidate143 signed exact ZIP preview token, exact-file and actor binding, ZIP path Unicode sanitation, PostgreSQL16, authenticated Chromium and Windows Portable/installer",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51543265476",
+      "jobs": [
+        "test: Linux/SQLite full pytest, standards and requirement traceability validators, Docker builds and PostgreSQL runtime smoke; source manifest and source archive passed",
+        "postgres-integration: PostgreSQL 16 migration and contract/document integration passed",
+        "browser-e2e: authenticated Chromium browser E2E passed",
+        "windows-smoke: SQLite tests, launcher/API, Portable EXE outside checkout, Windows archive and guided installer default path passed"
       ]
     }
   ],
