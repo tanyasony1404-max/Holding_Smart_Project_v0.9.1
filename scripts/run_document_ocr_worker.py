@@ -9,8 +9,10 @@ import argparse
 import logging
 import os
 import platform
+import re
 import time
 
+from app.auth import auth_required
 from app.document_ocr_worker import OCRWorkerConfig, run_one_document_extraction_job
 
 
@@ -35,6 +37,10 @@ def _worker_context():
             "user_id": user_id,
             "email": os.getenv("HOLDING_SMART_DOCUMENT_WORKER_EMAIL", "document-ocr-worker"),
         }
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", worker_id):
+        raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_ID contains unsupported characters.")
+    if auth_required() and actor is None:
+        raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_USER_ID is required when authentication is enabled.")
     return company_id, worker_id, actor
 
 
