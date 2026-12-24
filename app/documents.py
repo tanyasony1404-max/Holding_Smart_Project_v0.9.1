@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -11,6 +12,7 @@ import os
 import re
 import stat
 import tempfile
+import time
 import unicodedata
 import uuid
 import zipfile
@@ -304,6 +306,136 @@ def _document_key() -> bytes:
     return key
 
 
+_ARCHIVE_PREVIEW_TTL_SECONDS = 15 * 60
+
+
+def _archive_preview_signing_key() -> bytes:
+    """Derive a purpose-specific key for short-lived ZIP preflight attestations."""
+    return hmac.new(
+        _document_key(),
+        b"holding-smart/archive-preview/signing-key/v1",
+        hashlib.sha256,
+    ).digest()
+
+
+def _create_archive_preview_token(
+    *,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    filename: str,
+    archive_sha256: str,
+    archive_size_bytes: int,
+    idempotency_key: str,
+    actor_user_id: int | None,
+) -> str:
+    issued_at = int(time.time())
+    payload = {
+        "v": 1,
+        "company_id": company_id,
+        "contract_id": int(contract_id),
+        "version_number": int(version_number),
+        "filename": filename,
+        "archive_sha256": archive_sha256,
+        "archive_size_bytes": int(archive_size_bytes),
+        "idempotency_key_sha256": hashlib.sha256(
+            idempotency_key.encode("utf-8")
+        ).hexdigest(),
+        "actor_user_id": int(actor_user_id) if actor_user_id is not None else None,
+        "issued_at": issued_at,
+        "expires_at": issued_at + _ARCHIVE_PREVIEW_TTL_SECONDS,
+    }
+    payload_bytes = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    payload_part = base64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii")
+    signed_message = b"holding-smart/archive-preview/token/v1." + payload_part.encode("ascii")
+    signature = hmac.new(
+        _archive_preview_signing_key(), signed_message, hashlib.sha256
+    ).digest()
+    signature_part = base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii")
+    return payload_part + "." + signature_part
+
+
+def _verify_archive_preview_token(
+    token: str | None,
+    *,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    filename: str,
+    archive_sha256: str,
+    archive_size_bytes: int,
+    idempotency_key: str,
+    actor_user_id: int | None,
+) -> None:
+    """Require a valid, recent preview bound to this exact tenant/file/request."""
+    if not token:
+        raise HTTPException(
+            428,
+            "ابتدا پیش‌بررسی بسته ZIP را انجام دهید و توکن همان پیش‌بررسی را برای تأیید ارسال کنید",
+        )
+    try:
+        if len(token) > 4096 or token.count(".") != 1:
+            raise ValueError("Malformed preview token")
+        payload_part, signature_part = token.split(".", 1)
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]+", payload_part)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", signature_part)
+        ):
+            raise ValueError("Malformed preview token encoding")
+        payload_bytes = base64.b64decode(
+            (payload_part + ("=" * (-len(payload_part) % 4))).encode("ascii"),
+            altchars=b"-_",
+            validate=True,
+        )
+        supplied_signature = base64.b64decode(
+            (signature_part + ("=" * (-len(signature_part) % 4))).encode("ascii"),
+            altchars=b"-_",
+            validate=True,
+        )
+        signed_message = b"holding-smart/archive-preview/token/v1." + payload_part.encode("ascii")
+        expected_signature = hmac.new(
+            _archive_preview_signing_key(), signed_message, hashlib.sha256
+        ).digest()
+        if not hmac.compare_digest(supplied_signature, expected_signature):
+            raise ValueError("Invalid preview signature")
+        payload = json.loads(payload_bytes.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid preview payload")
+        issued_at = int(payload.get("issued_at", 0))
+        expires_at = int(payload.get("expires_at", 0))
+        now = int(time.time())
+        if (
+            payload.get("v") != 1
+            or expires_at - issued_at != _ARCHIVE_PREVIEW_TTL_SECONDS
+            or issued_at > now + 60
+            or expires_at <= now
+        ):
+            raise ValueError("Expired or invalid preview token")
+        expected = {
+            "company_id": company_id,
+            "contract_id": int(contract_id),
+            "version_number": int(version_number),
+            "filename": filename,
+            "archive_sha256": archive_sha256,
+            "archive_size_bytes": int(archive_size_bytes),
+            "idempotency_key_sha256": hashlib.sha256(
+                idempotency_key.encode("utf-8")
+            ).hexdigest(),
+            "actor_user_id": int(actor_user_id) if actor_user_id is not None else None,
+        }
+        if any(payload.get(key) != value for key, value in expected.items()):
+            raise ValueError("Preview does not match the confirmed archive")
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            409,
+            "پیش‌بررسی ZIP نامعتبر، منقضی یا متعلق به فایل/قرارداد/درخواست دیگری است؛ پیش‌بررسی را دوباره اجرا کنید",
+        ) from exc
+
+
 def _document_root() -> Path:
     configured = os.getenv("HOLDING_SMART_DOCUMENT_ROOT", "").strip()
     root = Path(configured or ".local_documents").expanduser()
@@ -315,7 +447,13 @@ def _document_root() -> Path:
 
 def _safe_original_name(value: str | None) -> str:
     name = (value or "document").replace("\\", "/").split("/")[-1]
-    name = "".join(ch for ch in name if ch.isprintable() and ch not in "\r\n\t")
+    name = "".join(
+        ch
+        for ch in name
+        if ch.isprintable()
+        and ch not in "\r\n\t"
+        and unicodedata.category(ch) not in {"Cc", "Cf", "Cs"}
+    )
     name = name.strip(" .")
     return (name or "document")[:200]
 
@@ -1684,7 +1822,7 @@ def _inspect_contract_document_archive(
             if info.file_size > MAX_DOCUMENT_BYTES:
                 results.append({
                     "index": file_index,
-                    "archive_path": normalized_path,
+                    "archive_path": display_path,
                     "filename": _safe_original_name(parts[-1]),
                     "status": "rejected",
                     "error_code": "file_too_large",
@@ -1719,7 +1857,7 @@ def _inspect_contract_document_archive(
             except HTTPException as exc:
                 results.append({
                     "index": file_index,
-                    "archive_path": normalized_path,
+                    "archive_path": display_path,
                     "filename": filename,
                     "size_bytes": len(data),
                     "status": "rejected",
@@ -1745,7 +1883,7 @@ def _inspect_contract_document_archive(
 
             prepared.append({
                 "index": file_index,
-                "archive_path": normalized_path,
+                "archive_path": display_path,
                 "filename": filename,
                 "plaintext": data,
                 "media_type": media_type,
@@ -1755,7 +1893,7 @@ def _inspect_contract_document_archive(
             })
             results.append({
                 "index": file_index,
-                "archive_path": normalized_path,
+                "archive_path": display_path,
                 "filename": filename,
                 "size_bytes": len(data),
                 "sha256": digest,
@@ -1780,6 +1918,9 @@ async def import_contract_document_archive(
     confirm: bool = Query(default=False),
     idempotency_key: str = Header(
         alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+    archive_preview_token: str | None = Header(
+        default=None, alias="X-Document-Archive-Preview"
     ),
     actor: dict | None = Depends(current_actor_optional),
 ):
@@ -1815,6 +1956,18 @@ async def import_contract_document_archive(
     if not archive_bytes or len(archive_bytes) > MAX_DOCUMENT_ARCHIVE_BYTES:
         raise HTTPException(413, "حجم بسته ZIP باید کمتر از ۵۰ مگابایت باشد")
     archive_sha256 = hashlib.sha256(archive_bytes).hexdigest()
+    if confirm:
+        _verify_archive_preview_token(
+            archive_preview_token,
+            company_id=company_id,
+            contract_id=contract_id,
+            version_number=version_number,
+            filename=filename,
+            archive_sha256=archive_sha256,
+            archive_size_bytes=len(archive_bytes),
+            idempotency_key=idempotency_key,
+            actor_user_id=int(actor["user_id"]) if actor is not None else None,
+        )
     prepared, preview_results = _inspect_contract_document_archive(
         archive_bytes=archive_bytes,
         company_id=company_id,
@@ -1826,10 +1979,22 @@ async def import_contract_document_archive(
     archive_id = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
 
     if not confirm:
+        preview_token = _create_archive_preview_token(
+            company_id=company_id,
+            contract_id=contract_id,
+            version_number=version_number,
+            filename=filename,
+            archive_sha256=archive_sha256,
+            archive_size_bytes=len(archive_bytes),
+            idempotency_key=idempotency_key,
+            actor_user_id=int(actor["user_id"]) if actor is not None else None,
+        )
         response.status_code = 200
         response.headers["X-Document-Archive-Id"] = archive_id
         return {
             "archive_id": archive_id,
+            "preview_token": preview_token,
+            "preview_expires_in_seconds": _ARCHIVE_PREVIEW_TTL_SECONDS,
             "archive_sha256": archive_sha256,
             "archive_size_bytes": len(archive_bytes),
             "company_id": company_id,
