@@ -19,11 +19,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from .documents import _document_key
-
 from .audit import write_audit
 from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
+from .documents import _document_key
 
 router = APIRouter(prefix="/api", tags=["document-extraction"])
 
