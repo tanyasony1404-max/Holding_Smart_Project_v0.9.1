@@ -3231,6 +3231,10 @@ async function uploadContractDocumentArchive(form,file,company,contractId,result
     body:buildPayload()
   });
   const body=preview.body;
+  const previewToken=String(body.preview_token||"");
+  if(!previewToken){
+    throw new Error("توکن معتبر پیش‌بررسی از سرور دریافت نشد؛ هیچ فایلی ذخیره نشد.");
+  }
   const rejected=Number(body.rejected_files)||0;
   const ready=Number(body.ready_files)||0;
   if(rejected){
@@ -3267,7 +3271,10 @@ async function uploadContractDocumentArchive(form,file,company,contractId,result
   try{
     imported=await requestWithMetadata(archivePath+"&confirm=true",{
       method:"POST",
-      headers:{"Idempotency-Key":idempotencyKey},
+      headers:{
+        "Idempotency-Key":idempotencyKey,
+        "X-Document-Archive-Preview":previewToken
+      },
       body:buildPayload()
     });
   }catch(err){
