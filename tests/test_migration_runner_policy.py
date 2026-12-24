@@ -108,3 +108,23 @@ def test_catalog_allows_new_migration_after_highest_applied_sequence(tmp_path):
         "045_document_extraction_provenance_queue.sql",
         "046_future_feature.sql",
     ]
+
+
+def test_catalog_detects_late_migration_when_applied_versions_are_a_generator(tmp_path):
+    paths = migration_paths(
+        tmp_path,
+        "043_contract_document_hash_lookup.sql",
+        "044_controlled_supplier_csv_import.sql",
+        "045_document_extraction_provenance_queue.sql",
+    )
+
+    applied = (
+        name
+        for name in (
+            "043_contract_document_hash_lookup.sql",
+            "045_document_extraction_provenance_queue.sql",
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="would run behind already-applied sequence 045"):
+        validate_migration_catalog(paths, applied)
