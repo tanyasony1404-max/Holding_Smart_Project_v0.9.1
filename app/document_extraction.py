@@ -288,14 +288,28 @@ def enqueue_document_extraction(
         ).fetchone()
         if document is None:
             raise HTTPException(404, "سند قرارداد یافت نشد")
-        existing = db.execute(
-            """SELECT * FROM document_extraction_jobs
-               WHERE company_id=? AND document_id=? AND idempotency_key=?""",
-            (company_id, document_id, idempotency_key),
-        ).fetchone()
-        if existing is not None:
+        job_id = uuid.uuid4().hex
+        inserted = db.execute(
+            """INSERT INTO document_extraction_jobs(
+                   id,company_id,contract_id,version_number,document_id,source_sha256,
+                   engine_id,languages,idempotency_key,requested_by,state
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,'QUEUED')
+               ON CONFLICT(company_id,document_id,idempotency_key) DO NOTHING""",
+            (
+                job_id, company_id, contract_id, document["version_number"],
+                document_id, document["sha256"], _ENGINE_ID, languages,
+                idempotency_key, requester,
+            ),
+        )
+        if inserted.rowcount != 1:
+            existing = db.execute(
+                """SELECT * FROM document_extraction_jobs
+                   WHERE company_id=? AND document_id=? AND idempotency_key=?""",
+                (company_id, document_id, idempotency_key),
+            ).fetchone()
             same_request = (
-                existing["source_sha256"] == document["sha256"]
+                existing is not None
+                and existing["source_sha256"] == document["sha256"]
                 and existing["languages"] == languages
                 and existing["engine_id"] == _ENGINE_ID
                 and existing["requested_by"] == requester
@@ -304,18 +318,6 @@ def enqueue_document_extraction(
                 raise HTTPException(409, "کلید Idempotency قبلاً برای درخواست استخراج دیگری استفاده شده است")
             return _job_view(existing), True
 
-        job_id = uuid.uuid4().hex
-        db.execute(
-            """INSERT INTO document_extraction_jobs(
-                   id,company_id,contract_id,version_number,document_id,source_sha256,
-                   engine_id,languages,idempotency_key,requested_by,state
-               ) VALUES(?,?,?,?,?,?,?,?,?,?,'QUEUED')""",
-            (
-                job_id, company_id, contract_id, document["version_number"],
-                document_id, document["sha256"], _ENGINE_ID, languages,
-                idempotency_key, requester,
-            ),
-        )
         write_audit(
             db,
             company_id=company_id,
