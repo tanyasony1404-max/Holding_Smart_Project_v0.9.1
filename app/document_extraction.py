@@ -163,13 +163,16 @@ def initialize_document_extraction() -> None:
             OR NEW.attempt_count < OLD.attempt_count
             OR (OLD.extracted_text_ciphertext IS NOT NULL
                 AND OLD.extracted_text_ciphertext IS NOT NEW.extracted_text_ciphertext)
-            OR (OLD.extracted_text_sha256 IS NOT NULL
-                AND OLD.extracted_text_sha256 IS NOT NEW.extracted_text_sha256)
             OR (
-                (OLD.engine_version IS NOT NEW.engine_version
+                (OLD.extracted_text_ciphertext IS NOT NEW.extracted_text_ciphertext
+                 OR OLD.extracted_text_sha256 IS NOT NEW.extracted_text_sha256
+                 OR OLD.engine_version IS NOT NEW.engine_version
                  OR OLD.average_confidence IS NOT NEW.average_confidence
-                 OR OLD.pages_processed IS NOT NEW.pages_processed
-                 OR OLD.error_code IS NOT NEW.error_code
+                 OR OLD.pages_processed IS NOT NEW.pages_processed)
+                AND NOT (OLD.state='RUNNING' AND NEW.state='REVIEW_REQUIRED')
+            )
+            OR (
+                (OLD.error_code IS NOT NEW.error_code
                  OR OLD.completed_at IS NOT NEW.completed_at)
                 AND NOT (OLD.state='RUNNING' AND NEW.state IN ('REVIEW_REQUIRED','FAILED'))
             )
