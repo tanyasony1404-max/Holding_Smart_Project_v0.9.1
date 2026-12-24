@@ -355,8 +355,11 @@ def claim_document_extraction_job(
     expires = (now + timedelta(seconds=int(lease_seconds))).isoformat(timespec="seconds")
     now_text = now.isoformat(timespec="seconds")
     with connect() as db:
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای پردازش استخراج الزامی است")
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
         statement = (
             "SELECT * FROM document_extraction_jobs "
             "WHERE company_id=? AND (state='QUEUED' OR "
@@ -414,6 +417,9 @@ def complete_document_extraction_job(
     digest = hashlib.sha256(extracted_text.encode("utf-8")).hexdigest()
     now_text = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as db:
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای ثبت نتیجه استخراج الزامی است")
+        authorize_company(db, actor, company_id, "specialist")
         row = db.execute(
             """SELECT * FROM document_extraction_jobs
                WHERE id=? AND company_id=? AND state='RUNNING'
@@ -462,6 +468,9 @@ def fail_document_extraction_job(
         raise ValueError("Unsupported extraction error code")
     now_text = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as db:
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای ثبت خطای استخراج الزامی است")
+        authorize_company(db, actor, company_id, "specialist")
         row = db.execute(
             """SELECT version_number FROM document_extraction_jobs
                WHERE id=? AND company_id=? AND state='RUNNING'
@@ -612,10 +621,12 @@ def review_document_extraction_job(
 
 
 def get_approved_document_extraction_text(
-    *, company_id: str, document_id: str
+    *, company_id: str, document_id: str,
+    actor: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Return only explicitly reviewed text for a later search/index workflow."""
     with connect() as db:
+        authorize_company(db, actor, company_id, "specialist")
         row = db.execute(
             """SELECT id,company_id,contract_id,version_number,document_id,source_sha256,
                       languages,engine_id,engine_version,reviewed_text_ciphertext,
