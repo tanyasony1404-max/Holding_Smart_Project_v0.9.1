@@ -122,14 +122,21 @@ BEGIN
 
     IF ROW(
         NEW.engine_version,NEW.extracted_text_ciphertext,NEW.extracted_text_sha256,
-        NEW.average_confidence,NEW.pages_processed,NEW.error_code,NEW.completed_at
+        NEW.average_confidence,NEW.pages_processed
     ) IS DISTINCT FROM ROW(
         OLD.engine_version,OLD.extracted_text_ciphertext,OLD.extracted_text_sha256,
-        OLD.average_confidence,OLD.pages_processed,OLD.error_code,OLD.completed_at
+        OLD.average_confidence,OLD.pages_processed
     ) AND NOT (
-        OLD.state='RUNNING' AND NEW.state IN ('REVIEW_REQUIRED','FAILED')
+        OLD.state='RUNNING' AND NEW.state='REVIEW_REQUIRED'
     ) THEN
         RAISE EXCEPTION 'extraction result may only be written by a claimed worker'
+            USING ERRCODE='integrity_constraint_violation';
+    END IF;
+
+    IF ROW(NEW.error_code,NEW.completed_at)
+       IS DISTINCT FROM ROW(OLD.error_code,OLD.completed_at)
+       AND NOT (OLD.state='RUNNING' AND NEW.state IN ('REVIEW_REQUIRED','FAILED')) THEN
+        RAISE EXCEPTION 'extraction completion metadata may only be written by a claimed worker'
             USING ERRCODE='integrity_constraint_violation';
     END IF;
 
