@@ -296,7 +296,7 @@ def _extract_pdf(
     match = re.search(r"^Pages:\s*(\d+)\s*$", info.stdout or "", re.MULTILINE)
     if not match:
         raise WorkerFailure("UNSUPPORTED_FORMAT")
-    if re.search(r"^Encrypted:\\s+yes\\b", info.stdout or "", re.IGNORECASE | re.MULTILINE):
+    if re.search(r"^Encrypted:\s+yes\b", info.stdout or "", re.IGNORECASE | re.MULTILINE):
         raise WorkerFailure("UNSUPPORTED_FORMAT")
     page_count = int(match.group(1))
     if page_count < 1 or page_count > config.max_pdf_pages:
