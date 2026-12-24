@@ -49,6 +49,29 @@ def validate_migration_catalog(
             + ". Restore the exact historical files or create a reviewed, forward-only "
               "migration; do not rename or replace an applied migration."
         )
+
+    # Never introduce an unapplied lower-numbered migration after a higher one
+    # has already been recorded. This catches independently developed PRs that
+    # arrive late with a backfilled sequence (for example 044 after 045).
+    applied_sequences = [
+        int(_MIGRATION_NAME_RE.fullmatch(name).group("sequence"))
+        for name in set(applied_versions)
+    ]
+    if applied_sequences:
+        highest_applied = max(applied_sequences)
+        late_pending = [
+            path.name
+            for path in paths
+            if int(_MIGRATION_NAME_RE.fullmatch(path.name).group("sequence")) <= highest_applied
+            and path.name not in set(applied_versions)
+        ]
+        if late_pending:
+            raise RuntimeError(
+                "Unapplied migration(s) would run behind already-applied sequence "
+                f"{highest_applied:03d}: " + ", ".join(late_pending)
+                + ". Reconcile branch order and create a new forward-only migration; "
+                  "do not backfill an earlier sequence after deployment."
+            )
     return paths
 
 
