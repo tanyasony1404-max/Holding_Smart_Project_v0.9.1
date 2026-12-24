@@ -1766,10 +1766,10 @@
     {
       "id": "CAND-144-BRANCH",
       "candidate": "144",
-      "status": "ACTIVE_CHAIN_BASELINE",
+      "status": "CI_VERIFIED_DRAFT_OPEN_UNMERGED",
       "title": "Document extraction provenance queue and human review ledger",
       "branch": "feature/candidate-144-document-extraction-provenance-queue-2026-12-24",
-      "head_commit": "b99437f2fd0d8b5e83425a0fb7a5cc62e8b412ee",
+      "head_commit": "cd3070f16766cd2224f493a11924b47c58ab1aea",
       "base_commit": "c0f1d0300c8fdb89be31b6666f716001cf9b5c25",
       "source_paths": [
         "app/document_extraction.py",
@@ -1783,7 +1783,8 @@
         "tests/test_document_extraction.py",
         "tests/test_postgres_integration.py"
       ],
-      "note": "In development; exact-head CI pending. Adds encrypted extraction result provenance, leases and one-way manager review. It does not yet execute Tesseract or provide full-text search."
+      "note": "Candidate144 implementation/test head cd3070f16766cd2224f493a11924b47c58ab1aea passed exact-head CI #1662 on all four jobs: Linux/SQLite full pytest and Docker PostgreSQL smoke, PostgreSQL 16 integration, authenticated Chromium E2E, Windows SQLite/launcher on auto-selected port with 8000 occupied, Portable EXE outside source checkout, archive and guided installer. PR #159 Draft/Open/Unmerged; stacked on Candidate143; no merge to main. Source and Windows Portable artifact sizes/SHA-256 are recorded in the Candidate144 Dropbox checkpoint; a Test Kit was generated for local evaluation. Scope is queue/provenance/review only, not running Tesseract or search.",
+      "pr": 159
     }
   ],
   "ci_evidence": [
@@ -1939,6 +1940,20 @@
         "postgres-integration: PostgreSQL 16 migration and contract/document integration passed",
         "browser-e2e: authenticated Chromium browser E2E passed",
         "windows-smoke: SQLite tests, launcher/API, Portable EXE outside checkout, Windows archive and guided installer default path passed"
+      ]
+    },
+    {
+      "id": "CI-1662",
+      "run": 1662,
+      "commit": "cd3070f16766cd2224f493a11924b47c58ab1aea",
+      "scope": "Candidate144 tenant-scoped extraction provenance queue, AES-256-GCM text at rest, worker lease/state guards, manager one-way review, migration 045; exact SQLite, PostgreSQL16, Chromium and Windows Portable/installer verification",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51547250580",
+      "jobs": [
+        "test: Linux/SQLite full pytest; standards and requirement traceability validators; Docker builds; Docker Compose PostgreSQL runtime smoke; source manifest and source handover archive",
+        "postgres-integration: PostgreSQL 16 migrations, RLS/FORCE RLS, tenant policy, extraction trigger and privileges, backup/restore migration 045",
+        "browser-e2e: authenticated Chromium contract lifecycle E2E",
+        "windows-smoke: SQLite tests, launcher/health/API, occupied port 8000 auto-port selection, self-contained Portable build, EXE smoke outside checkout, archive and guided installer default path"
       ]
     }
   ],
