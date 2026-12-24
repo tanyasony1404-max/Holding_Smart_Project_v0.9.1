@@ -376,14 +376,23 @@ def _verify_archive_preview_token(
             "ابتدا پیش‌بررسی بسته ZIP را انجام دهید و توکن همان پیش‌بررسی را برای تأیید ارسال کنید",
         )
     try:
-        payload_part, signature_part = token.split(".", 1)
-        if not payload_part or not signature_part:
+        if len(token) > 4096 or token.count(".") != 1:
             raise ValueError("Malformed preview token")
-        payload_bytes = base64.urlsafe_b64decode(
-            payload_part + ("=" * (-len(payload_part) % 4))
+        payload_part, signature_part = token.split(".", 1)
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]+", payload_part)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", signature_part)
+        ):
+            raise ValueError("Malformed preview token encoding")
+        payload_bytes = base64.b64decode(
+            (payload_part + ("=" * (-len(payload_part) % 4))).encode("ascii"),
+            altchars=b"-_",
+            validate=True,
         )
-        supplied_signature = base64.urlsafe_b64decode(
-            signature_part + ("=" * (-len(signature_part) % 4))
+        supplied_signature = base64.b64decode(
+            (signature_part + ("=" * (-len(signature_part) % 4))).encode("ascii"),
+            altchars=b"-_",
+            validate=True,
         )
         signed_message = b"holding-smart/archive-preview/token/v1." + payload_part.encode("ascii")
         expected_signature = hmac.new(
