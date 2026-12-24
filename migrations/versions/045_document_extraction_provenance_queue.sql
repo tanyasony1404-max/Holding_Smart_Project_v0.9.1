@@ -79,6 +79,27 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
+        IF NEW.state <> 'QUEUED'
+           OR NEW.review_status <> 'PENDING'
+           OR NEW.attempt_count <> 0
+           OR NEW.lease_owner IS NOT NULL
+           OR NEW.lease_expires_at IS NOT NULL
+           OR NEW.engine_version IS NOT NULL
+           OR NEW.extracted_text_ciphertext IS NOT NULL
+           OR NEW.extracted_text_sha256 IS NOT NULL
+           OR NEW.average_confidence IS NOT NULL
+           OR NEW.pages_processed IS NOT NULL
+           OR NEW.error_code IS NOT NULL
+           OR NEW.reviewed_text_ciphertext IS NOT NULL
+           OR NEW.reviewed_text_sha256 IS NOT NULL
+           OR NEW.reviewed_by IS NOT NULL
+           OR NEW.reviewed_at IS NOT NULL
+           OR NEW.review_note IS NOT NULL
+           OR NEW.started_at IS NOT NULL
+           OR NEW.completed_at IS NOT NULL THEN
+            RAISE EXCEPTION 'document extraction jobs must begin in the queued, unreviewed state'
+                USING ERRCODE='check_violation';
+        END IF;
         IF NOT EXISTS (
             SELECT 1
             FROM public.contract_documents d
