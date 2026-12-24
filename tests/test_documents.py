@@ -785,7 +785,7 @@ def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_writte
         headers = {"Idempotency-Key": "candidate142-zip-batch-key-002"}
         preview = client.post(
             f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-invalid-company",
-            headers={**headers, "X-Document-Archive-Preview": preview_token},
+            headers=headers,
             files={"archive": ("mixed.zip", archive_bytes, "application/zip")},
         )
         assert preview.status_code == 200, preview.text
@@ -797,7 +797,7 @@ def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_writte
 
         confirmed = client.post(
             f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-invalid-company&confirm=true",
-            headers=headers,
+            headers={**headers, "X-Document-Archive-Preview": preview_token},
             files={"archive": ("mixed.zip", archive_bytes, "application/zip")},
         )
         assert confirmed.status_code == 422, confirmed.text
