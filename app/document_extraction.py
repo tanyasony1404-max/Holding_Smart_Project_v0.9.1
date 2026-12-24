@@ -7,6 +7,7 @@ OCR inside an HTTP request and never changes the encrypted source document.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -246,6 +247,15 @@ def _requester(actor: dict[str, Any] | None) -> str:
     return str(actor.get("email") or actor.get("user_id")) if actor else "anonymous-development"
 
 
+def _extraction_encryption_key() -> bytes:
+    """Derive a document-extraction-only AES key using domain separation."""
+    return hmac.new(
+        _document_key(),
+        b"holding-smart/document-extraction/encryption-key/v1",
+        hashlib.sha256,
+    ).digest()
+
+
 def _text_aad(row: dict[str, Any], kind: str) -> bytes:
     return (
         "holding-smart/document-extraction/v1:"
@@ -256,7 +266,7 @@ def _text_aad(row: dict[str, Any], kind: str) -> bytes:
 
 def _encrypt_job_text(row: dict[str, Any], kind: str, value: str) -> bytes:
     nonce = secrets.token_bytes(12)
-    encrypted = AESGCM(_document_key()).encrypt(
+    encrypted = AESGCM(_extraction_encryption_key()).encrypt(
         nonce, value.encode("utf-8"), _text_aad(row, kind)
     )
     return nonce + encrypted
@@ -266,7 +276,7 @@ def _decrypt_job_text(row: dict[str, Any], kind: str, value: bytes | None) -> st
     if value is None or len(value) < 28:
         raise HTTPException(500, "متن استخراج‌شده رمزگذاری‌شده معتبر نیست")
     try:
-        plaintext = AESGCM(_document_key()).decrypt(
+        plaintext = AESGCM(_extraction_encryption_key()).decrypt(
             value[:12], value[12:], _text_aad(row, kind)
         )
         return plaintext.decode("utf-8")
