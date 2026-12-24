@@ -133,14 +133,33 @@ def initialize_document_extraction() -> None:
 
         CREATE TRIGGER IF NOT EXISTS trg_document_extraction_insert_guard
         BEFORE INSERT ON document_extraction_jobs
-        WHEN NOT EXISTS (
-            SELECT 1 FROM contract_documents d
-            WHERE d.id=NEW.document_id
-              AND d.company_id=NEW.company_id
-              AND d.contract_id=NEW.contract_id
-              AND d.version_number=NEW.version_number
-              AND d.sha256=NEW.source_sha256
-        )
+        WHEN
+            NEW.state<>'QUEUED'
+            OR NEW.review_status<>'PENDING'
+            OR NEW.attempt_count<>0
+            OR NEW.lease_owner IS NOT NULL
+            OR NEW.lease_expires_at IS NOT NULL
+            OR NEW.engine_version IS NOT NULL
+            OR NEW.extracted_text_ciphertext IS NOT NULL
+            OR NEW.extracted_text_sha256 IS NOT NULL
+            OR NEW.average_confidence IS NOT NULL
+            OR NEW.pages_processed IS NOT NULL
+            OR NEW.error_code IS NOT NULL
+            OR NEW.reviewed_text_ciphertext IS NOT NULL
+            OR NEW.reviewed_text_sha256 IS NOT NULL
+            OR NEW.reviewed_by IS NOT NULL
+            OR NEW.reviewed_at IS NOT NULL
+            OR NEW.review_note IS NOT NULL
+            OR NEW.started_at IS NOT NULL
+            OR NEW.completed_at IS NOT NULL
+            OR NOT EXISTS (
+                SELECT 1 FROM contract_documents d
+                WHERE d.id=NEW.document_id
+                  AND d.company_id=NEW.company_id
+                  AND d.contract_id=NEW.contract_id
+                  AND d.version_number=NEW.version_number
+                  AND d.sha256=NEW.source_sha256
+            )
         BEGIN
             SELECT RAISE(ABORT, 'document extraction source identity does not match the immutable document');
         END;
@@ -191,6 +210,18 @@ def initialize_document_extraction() -> None:
                 OR OLD.reviewed_at IS NOT NEW.reviewed_at
                 OR OLD.review_note IS NOT NEW.review_note
             ))
+            OR (
+                (OLD.reviewed_text_ciphertext IS NOT NEW.reviewed_text_ciphertext
+                 OR OLD.reviewed_text_sha256 IS NOT NEW.reviewed_text_sha256
+                 OR OLD.reviewed_by IS NOT NEW.reviewed_by
+                 OR OLD.reviewed_at IS NOT NEW.reviewed_at
+                 OR OLD.review_note IS NOT NEW.review_note)
+                AND NOT (
+                    OLD.state='REVIEW_REQUIRED'
+                    AND OLD.review_status='PENDING'
+                    AND NEW.review_status IN ('APPROVED','REJECTED')
+                )
+            )
             OR (OLD.state IS NOT NEW.state AND NOT (
                 (OLD.state='QUEUED' AND NEW.state IN ('RUNNING','FAILED'))
                 OR (OLD.state='RUNNING' AND NEW.state IN ('RUNNING','REVIEW_REQUIRED','FAILED'))
