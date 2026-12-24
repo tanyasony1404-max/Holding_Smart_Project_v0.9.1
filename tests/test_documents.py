@@ -751,6 +751,25 @@ def test_zip_preview_token_is_bound_to_the_authenticated_actor(monkeypatch, tmp_
         )
     assert denied.value.status_code == 409
 
+    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    with pytest.raises(HTTPException) as invalid_signature:
+        documents_module._verify_archive_preview_token(
+            tampered, **common, actor_user_id=101
+        )
+    assert invalid_signature.value.status_code == 409
+
+    issued_at = int(documents_module.time.time())
+    monkeypatch.setattr(
+        documents_module.time,
+        "time",
+        lambda: issued_at + documents_module._ARCHIVE_PREVIEW_TTL_SECONDS + 1,
+    )
+    with pytest.raises(HTTPException) as expired:
+        documents_module._verify_archive_preview_token(
+            token, **common, actor_user_id=101
+        )
+    assert expired.value.status_code == 409
+
 
 def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_written(
     monkeypatch, tmp_path
