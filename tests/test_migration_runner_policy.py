@@ -72,3 +72,38 @@ def test_catalog_rejects_malformed_migration_filename(tmp_path):
 
     with pytest.raises(RuntimeError, match="Invalid migration filename"):
         validate_migration_catalog(paths, set())
+
+
+def test_catalog_rejects_late_lower_sequence_migration_after_higher_applied(tmp_path):
+    paths = migration_paths(
+        tmp_path,
+        "044_controlled_supplier_csv_import.sql",
+        "045_document_extraction_provenance_queue.sql",
+        "046_future_feature.sql",
+    )
+
+    with pytest.raises(RuntimeError, match="would run behind already-applied sequence 045"):
+        validate_migration_catalog(
+            paths,
+            {"043_contract_document_hash_lookup.sql", "045_document_extraction_provenance_queue.sql"},
+        )
+
+
+def test_catalog_allows_new_migration_after_highest_applied_sequence(tmp_path):
+    paths = migration_paths(
+        tmp_path,
+        "043_contract_document_hash_lookup.sql",
+        "045_document_extraction_provenance_queue.sql",
+        "046_future_feature.sql",
+    )
+
+    result = validate_migration_catalog(
+        paths,
+        {"043_contract_document_hash_lookup.sql", "045_document_extraction_provenance_queue.sql"},
+    )
+
+    assert [path.name for path in result] == [
+        "043_contract_document_hash_lookup.sql",
+        "045_document_extraction_provenance_queue.sql",
+        "046_future_feature.sql",
+    ]
