@@ -257,6 +257,24 @@ def test_extraction_provenance_identity_and_delete_are_protected(monkeypatch, tm
                 )
             with pytest.raises(Exception):
                 db.execute(
+                    "UPDATE document_extraction_jobs SET review_note=? WHERE id=?",
+                    ("forged review", job_id),
+                )
+            with pytest.raises(Exception):
+                db.execute(
+                    """INSERT INTO document_extraction_jobs(
+                           id,company_id,contract_id,version_number,document_id,
+                           source_sha256,engine_id,languages,idempotency_key,
+                           requested_by,state
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,'RUNNING')""",
+                    (
+                        "forged-running-job",company,contract["id"],1,
+                        document["id"],document["sha256"],"tesseract","fas+eng",
+                        "forged-running-key-0001","direct-sql",
+                    ),
+                )
+            with pytest.raises(Exception):
+                db.execute(
                     "DELETE FROM document_extraction_jobs WHERE id=?",
                     (job_id,),
                 )
