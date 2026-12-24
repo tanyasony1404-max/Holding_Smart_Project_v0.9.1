@@ -718,6 +718,40 @@ def test_zip_archive_confirmation_requires_signed_preview_bound_to_exact_request
         assert listed.json() == []
 
 
+def test_zip_preview_token_is_bound_to_the_authenticated_actor(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    token = documents_module._create_archive_preview_token(
+        company_id="zip-preview-actor-company",
+        contract_id=17,
+        version_number=3,
+        filename="approved.zip",
+        archive_sha256="a" * 64,
+        archive_size_bytes=123,
+        idempotency_key="candidate143-actor-binding-key",
+        actor_user_id=101,
+    )
+
+    from fastapi import HTTPException
+
+    common = {
+        "company_id": "zip-preview-actor-company",
+        "contract_id": 17,
+        "version_number": 3,
+        "filename": "approved.zip",
+        "archive_sha256": "a" * 64,
+        "archive_size_bytes": 123,
+        "idempotency_key": "candidate143-actor-binding-key",
+    }
+    documents_module._verify_archive_preview_token(
+        token, **common, actor_user_id=101
+    )
+    with pytest.raises(HTTPException) as denied:
+        documents_module._verify_archive_preview_token(
+            token, **common, actor_user_id=202
+        )
+    assert denied.value.status_code == 409
+
+
 def test_zip_archive_with_rejected_entry_cannot_be_confirmed_or_partially_written(
     monkeypatch, tmp_path
 ):
