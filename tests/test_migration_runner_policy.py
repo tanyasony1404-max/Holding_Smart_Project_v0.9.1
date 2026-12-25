@@ -22,7 +22,7 @@ def test_catalog_orders_migrations_and_accepts_applied_files(tmp_path):
 
 def test_catalog_rejects_an_applied_migration_that_was_renamed_or_deleted(tmp_path):
     paths = migration_paths(tmp_path, "043_contract_document_hash_lookup.sql", "045_document_extraction_ledger.sql")
-    with pytest.raises(RuntimeError, match=r"Applied migration file\\(s\\) are missing") as error:
+    with pytest.raises(RuntimeError, match=r"Applied migration file\(s\) are missing") as error:
         validate_migration_catalog(paths, {"043_contract_document_hash_lookup.sql", "045_document_extraction_provenance_queue.sql"})
     assert "restore the exact historical files" in str(error.value).lower()
 
