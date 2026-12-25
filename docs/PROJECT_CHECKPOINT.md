@@ -678,3 +678,12 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Local checks: 45 focused contract/amendment/signature tests passed; Python compilation and JavaScript syntax checks passed. Chromium could not run locally because the Playwright browser binary is absent. Full-suite collection could not run because `psycopg` is absent; the broader non-PostgreSQL aggregate exceeded the local timeout and is not counted as passed.
 - Acceptance: exact-head GitHub Actions Linux/SQLite, PostgreSQL 16, authenticated Chromium and Windows jobs must all pass; code review is still required. No Go-Live claim.
 - Release gates remain open: SSO/MFA, independent security/penetration review, WORM/off-site audit, backup/restore/DR drill, monitoring/runbooks, 20+ company / 500+ user load/soak, owner decisions and UAT.
+
+## Candidate145.1 — OCR worker CLI exit/backoff hardening — 2026-12-25
+
+- Recovered Candidate145 exact head: `f36be1e41d5206da8c9373b7e75cce7dcd3efc52`; follow-up branch is stacked on PR #161 and must not be merged independently of its extraction queue/schema.
+- Corrected `scripts/run_document_ocr_worker.py`: `--once` now returns nonzero for failed/unknown job status; polling mode backs off after idle/failed results to prevent a hot loop.
+- Added isolated CLI regression tests for failure exit code, completed/idle success, failed polling backoff and unknown status. Focused local worker tests: 11 passed.
+- Candidate145.1 exact-head CI and regenerated source/Windows artifacts are pending. The Candidate145.1 source patch is not a release or production-ready build.
+- Existing blockers remain: intermittent SQLite combined-test behavior requires root-cause evidence; PostgreSQL 16, OCR engine, Chromium and Windows release gates must pass on the new exact head.
+- GO-LIVE remains NO-GO pending independent security assessment, SSO/MFA, KMS/secret lifecycle, SBOM/provenance/signing, immutable audit/DR, 20+ company / 500+ user load/soak and business UAT.
