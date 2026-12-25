@@ -90,10 +90,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             ]
             assert migration_names == sorted(migration_names)
             assert len(migration_names) == 47
-            assert migration_names[-3:] == [
+            assert migration_names[-5:] == [
                 "043_contract_document_hash_lookup.sql",
                 "044_controlled_supplier_csv_import.sql",
                 "045_document_extraction_provenance_queue.sql",
+                "046_document_ocr_worker_service_identity.sql",
+                "047_ocr_worker_identity_resolution.sql",
             ]
             assert "043_contract_document_hash_lookup.sql" in migration_names
             assert "044_controlled_supplier_csv_import.sql" in migration_names
