@@ -21,11 +21,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from .audit import write_audit
-from .auth import (
-    authorize_company,
-    canonical_document_ocr_worker_actor,
-    current_actor_optional,
-)
+from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
 from .documents import _document_key
 
@@ -405,9 +401,11 @@ def claim_document_extraction_job(
     expires = (now + timedelta(seconds=int(lease_seconds))).isoformat(timespec="seconds")
     now_text = now.isoformat(timespec="seconds")
     with connect() as db:
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای پردازش استخراج الزامی است")
         if not is_postgres():
             db.execute("BEGIN IMMEDIATE")
-        actor = canonical_document_ocr_worker_actor(db, actor, company_id)
+        authorize_company(db, actor, company_id, "specialist")
         statement = (
             "SELECT * FROM document_extraction_jobs "
             "WHERE company_id=? AND (state='QUEUED' OR "
@@ -461,7 +459,9 @@ def renew_document_extraction_lease(
     now_text = now.isoformat(timespec="seconds")
     expires = (now + timedelta(seconds=int(lease_seconds))).isoformat(timespec="seconds")
     with connect() as db:
-        actor = canonical_document_ocr_worker_actor(db, actor, company_id)
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای تمدید اجاره استخراج الزامی است")
+        authorize_company(db, actor, company_id, "specialist")
         updated = db.execute(
             """UPDATE document_extraction_jobs
                SET lease_expires_at=?,updated_at=?
@@ -493,7 +493,9 @@ def complete_document_extraction_job(
     digest = hashlib.sha256(extracted_text.encode("utf-8")).hexdigest()
     now_text = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as db:
-        actor = canonical_document_ocr_worker_actor(db, actor, company_id)
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای ثبت نتیجه استخراج الزامی است")
+        authorize_company(db, actor, company_id, "specialist")
         row = db.execute(
             """SELECT * FROM document_extraction_jobs
                WHERE id=? AND company_id=? AND state='RUNNING'
@@ -542,7 +544,9 @@ def fail_document_extraction_job(
         raise ValueError("Unsupported extraction error code")
     now_text = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as db:
-        actor = canonical_document_ocr_worker_actor(db, actor, company_id)
+        if is_postgres() and actor is None:
+            raise HTTPException(401, "هویت worker برای ثبت خطای استخراج الزامی است")
+        authorize_company(db, actor, company_id, "specialist")
         row = db.execute(
             """SELECT version_number FROM document_extraction_jobs
                WHERE id=? AND company_id=? AND state='RUNNING'

@@ -3,7 +3,7 @@
   "registry_id": "HS-STD-REG-001",
   "project": "Holding_Smart_Project_v0.9.1",
   "title": "Version-Pinned Standards Applicability, Control and Evidence Register",
-  "as_of": "2026-12-25",
+  "as_of": "2026-12-23",
   "policy": {
     "purpose": "Translate applicable standards into one reusable set of product/organizational controls, evidence and tests. Do not duplicate workflows for every standard.",
     "evidence_status_values": [
@@ -542,31 +542,6 @@
           "path": "docs/SECURITY_AND_RELEASE_GATES.md",
           "kind": "DOCUMENT",
           "note": "RLS and identity production gates."
-        },
-        {
-          "path": "migrations/versions/046_document_ocr_worker_service_identity.sql",
-          "kind": "MIGRATION",
-          "note": "Exclusive document_ocr_worker role is constrained at company-membership level; SQLite upgrade parity is tested."
-        },
-        {
-          "path": "migrations/versions/047_ocr_worker_identity_resolution.sql",
-          "kind": "MIGRATION",
-          "note": "Canonical active worker email is returned by a narrow SECURITY DEFINER function owned by holding_auth_lookup; PUBLIC execution is revoked."
-        },
-        {
-          "path": "tests/test_document_ocr_worker.py",
-          "kind": "TEST",
-          "note": "Selected SQLite tests reject specialist/mixed roles and inactive accounts and prove environment email is not trusted."
-        },
-        {
-          "path": "tests/test_postgres_integration.py",
-          "kind": "TEST",
-          "note": "PostgreSQL ACL and canonical identity assertions added; Candidate148 exact-head PG CI remains pending."
-        },
-        {
-          "path": "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md",
-          "kind": "DOCUMENT",
-          "note": "Candidate148 release scope, migration sequence and evidence boundary."
         }
       ]
     },

@@ -734,7 +734,7 @@ def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monk
         assert json.loads(event["details_json"]) == {"revoked_sessions": 2}
 
 
-def test_sqlite_auth_upgrade_preserves_memberships_and_adds_document_service_roles(
+def test_sqlite_auth_upgrade_preserves_memberships_and_adds_reconciler_role(
     monkeypatch, tmp_path
 ):
     from app import auth
@@ -779,11 +779,7 @@ def test_sqlite_auth_upgrade_preserves_memberships_and_adds_document_service_rol
         }
         db.execute(
             "INSERT INTO company_memberships(user_id,company_id,role) VALUES(1,?,?)",
-            ("reconciler-company", "document_reconciler"),
-        )
-        db.execute(
-            "INSERT INTO company_memberships(user_id,company_id,role) VALUES(1,?,?)",
-            ("ocr-company", "document_ocr_worker"),
+            ("service-company", "document_reconciler"),
         )
         db.commit()
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []

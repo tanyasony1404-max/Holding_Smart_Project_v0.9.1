@@ -56,20 +56,3 @@ def test_catalog_detects_late_migration_when_applied_versions_are_a_generator(tm
     applied = (name for name in ("043_contract_document_hash_lookup.sql", "045_document_extraction_provenance_queue.sql"))
     with pytest.raises(RuntimeError, match="would run behind already-applied sequence 045"):
         validate_migration_catalog(paths, applied)
-
-
-def test_checked_in_catalog_has_a_single_forward_only_046_047_tail():
-    from migrations.runner import MIGRATIONS_DIR
-
-    result = validate_migration_catalog(
-        MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql"), applied_versions=()
-    )
-    names = [path.name for path in result]
-    assert len(names) == 47
-    assert names[-5:] == [
-        "043_contract_document_hash_lookup.sql",
-        "044_controlled_supplier_csv_import.sql",
-        "045_document_extraction_provenance_queue.sql",
-        "046_document_ocr_worker_service_identity.sql",
-        "047_ocr_worker_identity_resolution.sql",
-    ]

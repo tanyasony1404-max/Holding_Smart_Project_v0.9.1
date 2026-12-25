@@ -13,7 +13,7 @@ The goal is to add an explicitly invoked worker process that consumes a Candidat
 
 The FastAPI process does not launch Tesseract or render PDFs. The optional command is `holding-smart-document-ocr-worker` or `python -m scripts.run_document_ocr_worker`.
 
-The worker is scoped to one company per process. It claims a queue job with a lease, renews the lease between PDF pages, and rejects stale workers. Candidate148 hardens the production worker to require a dedicated `document_ocr_worker` membership (and no other role) when authentication is enabled. The original specialist-based behavior is superseded.
+The worker is scoped to one company per process. It claims a queue job with a lease, renews the lease between PDF pages, and rejects stale workers. It requires a company specialist identity when PostgreSQL authentication is enabled.
 
 ## Runtime dependencies
 
@@ -34,16 +34,8 @@ Optional environment overrides:
 Worker identity/environment:
 - `HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID` (required)
 - `HOLDING_SMART_DOCUMENT_WORKER_ID` (optional; generated if absent)
-- `HOLDING_SMART_DOCUMENT_WORKER_USER_ID` (required for PostgreSQL; account must have only the `document_ocr_worker` role in that company)
-- `HOLDING_SMART_DOCUMENT_WORKER_EMAIL` is no longer read; the active canonical email is resolved from the database and used for audit attribution.
-
-Provision a dedicated service identity (the account-management command prompts for the password):
-
-```powershell
-python -m scripts.manage_users --email ocr-worker@company.example --full-name "OCR Worker" --company-id company-001 --role document_ocr_worker
-```
-
-For PostgreSQL, run this command with the separate `DATABASE_PROVISIONER_URL`; never give the runtime API credentials the account-provisioner connection string.
+- `HOLDING_SMART_DOCUMENT_WORKER_USER_ID` (required for PostgreSQL; member must have specialist role in that company)
+- `HOLDING_SMART_DOCUMENT_WORKER_EMAIL` (audit actor label)
 
 Run a single job:
 
@@ -81,6 +73,6 @@ The worker logs only job ID, state and error code; it does not log extracted tex
 
 ## Security and deployment limitations
 
-This is a separate worker process with input, page, pixel, output and time limits; it is not yet an OS/container sandbox. Poppler and Tesseract parse untrusted files. Production must run the worker under a dedicated non-administrator account, with a private restricted temporary directory, outbound network disabled, CPU/memory/disk quotas, and no access to unrelated tenant storage. The worker identity must be provisioned with the exclusive `document_ocr_worker` role in each authorized company; mixed human/service memberships are rejected. Independent review and manual UAT are still required.
+This is a separate worker process with input, page, pixel, output and time limits; it is not yet an OS/container sandbox. Poppler and Tesseract parse untrusted files. Production must run the worker under a dedicated non-administrator account, with a private restricted temporary directory, outbound network disabled, CPU/memory/disk quotas, and no access to unrelated tenant storage. The worker identity must be provisioned as a specialist in its authorized company. Independent review and manual UAT are still required.
 
 No OCR quality guarantee, digital-signature validation, malware scanning/quarantine, full-text search, semantic search or production readiness is claimed by Candidate145. Malware scanning/quarantine remains a separate control before enterprise use.

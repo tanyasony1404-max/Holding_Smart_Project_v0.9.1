@@ -40,7 +40,6 @@ _DUMMY_PASSWORD_HASH = (
 ROLE_LEVEL = {
     # Service-only role; normal company API authorization treats it as below user.
     "document_reconciler": -1,
-    "document_ocr_worker": -1,
     "user": 0,
     "specialist": 1,
     "manager": 2,
@@ -71,10 +70,7 @@ def initialize_auth() -> None:
         CREATE TABLE IF NOT EXISTS company_memberships (
             user_id INTEGER NOT NULL REFERENCES auth_users(id),
             company_id TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN (
-                'user','specialist','manager','senior_manager',
-                'document_reconciler','document_ocr_worker'
-            )),
+            role TEXT NOT NULL CHECK(role IN ('user','specialist','manager','senior_manager','document_reconciler')),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(user_id, company_id, role)
         );
@@ -103,7 +99,7 @@ def initialize_auth() -> None:
         membership_schema = db.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='company_memberships'"
         ).fetchone()
-        if membership_schema and "document_ocr_worker" not in membership_schema["sql"]:
+        if membership_schema and "document_reconciler" not in membership_schema["sql"]:
             db.execute("PRAGMA foreign_keys=OFF")
             try:
                 db.executescript("""
@@ -112,8 +108,7 @@ def initialize_auth() -> None:
                     user_id INTEGER NOT NULL REFERENCES auth_users(id),
                     company_id TEXT NOT NULL,
                     role TEXT NOT NULL CHECK(role IN (
-                        'user','specialist','manager','senior_manager',
-                        'document_reconciler','document_ocr_worker'
+                        'user','specialist','manager','senior_manager','document_reconciler'
                     )),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY(user_id, company_id, role)
@@ -399,53 +394,6 @@ def authorize_document_reconciliation(
     if "document_reconciler" not in roles and "senior_manager" not in roles:
         raise HTTPException(403, "این هویت مجوز بازیابی اسناد شرکت را ندارد")
     _bind_signed_company_context(db, actor, company_id)
-
-
-def canonical_document_ocr_worker_actor(
-    db, actor: dict[str, Any] | None, company_id: str
-) -> dict[str, Any] | None:
-    """Authorize the exclusive OCR service identity and resolve its canonical email.
-
-    The worker is deliberately not a specialist. It can only claim/maintain OCR
-    leases, read its pinned source document, and write derived OCR provenance.
-    Enqueue/status and human-review routes retain their existing specialist or
-    manager gates.
-    """
-    if actor is None:
-        if is_postgres() or auth_required():
-            raise HTTPException(401, "هویت سرویس OCR برای پردازش الزامی است")
-        return None
-
-    try:
-        user_id = int(actor["user_id"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(401, "شناسه هویت سرویس OCR معتبر نیست") from exc
-    if user_id <= 0:
-        raise HTTPException(401, "شناسه هویت سرویس OCR معتبر نیست")
-
-    service_actor = {"user_id": user_id}
-    roles = _company_roles(db, service_actor, company_id)
-    if roles != {"document_ocr_worker"}:
-        raise HTTPException(403, "هویت سرویس OCR باید فقط نقش اختصاصی پردازش OCR را داشته باشد")
-
-    if is_postgres():
-        row = db.execute(
-            "SELECT holding_private.current_authenticated_user_email() AS email"
-        ).fetchone()
-    else:
-        row = db.execute(
-            "SELECT email FROM auth_users WHERE id=? AND is_active=1",
-            (user_id,),
-        ).fetchone()
-    email = str(row["email"] or "").strip().lower() if row else ""
-    if not email:
-        raise HTTPException(403, "حساب سرویس OCR فعال یا قابل شناسایی نیست")
-
-    _bind_signed_company_context(db, service_actor, company_id)
-    canonical_actor = dict(actor)
-    canonical_actor["user_id"] = user_id
-    canonical_actor["email"] = email
-    return canonical_actor
 
 
 def authorize_document_write_worker(

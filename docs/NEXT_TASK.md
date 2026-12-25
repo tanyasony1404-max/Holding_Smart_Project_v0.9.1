@@ -1,30 +1,22 @@
-# NEXT TASK — Holding Smart v0.9.1 — Candidate148 — 2026-12-25
+# NEXT TASK — Holding Smart v0.9.1
 
-## Current verified working state
+Current source line: Candidate145.1 PR #162, latest verified exact-head build from GitHub Actions run #1698. PR #162 remains Draft/Open/Unmerged and is stacked on PR #161. No merge to main has occurred.
 
-- Base source: Candidate145.3 exact source commit `7d0f39b1adcd6ec6c3aa428dd4d00b4d3d4fd754`, recovered from GitHub Actions artifact for PR #164 / CI #1712.
-- Local-only Candidate148 adds the exclusive `document_ocr_worker` role, active-account canonical email resolution, migrations 046/047, ACL assertions, SQLite and PostgreSQL identity tests, traceability and operating guide.
-- Focused clean-exit local tests passed: 74 total across authentication, OCR worker, document extraction/CLI, reconciler, migration catalog, release manifest, requirements traceability and standards register.
-- Candidate148 is not committed to GitHub, has no exact-head CI and has not been merged. CI #1712 evidence belongs only to Candidate145.3.
-- R242 revision 2 records a historical overall estimate of 43.75% (uncertainty 40–48%); its own governance gates keep PMIS source unknown, WBS/control accounts open and EVM not approved. Do not reuse this as a current certified percentage.
-- Dropbox master checkpoint must be updated after package generation; binary upload status must be separately verified. GO-LIVE remains NO-GO.
+## Immediate engineering queue
 
-## Immediate continuation
+1. Synchronize the tracked `MANIFEST.sha256` with the generated 239-file Candidate145.1 source manifest, commit the exact generated file, then run manifest verification from a clean checkout without regenerating it.
+2. Reconcile integration order before shared PostgreSQL migration application: PR #157 introduces migration 044 for supplier CSV; the PR #159 OCR chain introduces migration 045 without that 044; include the migration-history/sequence guard from PR #160 in the reviewed branch chain. Do not edit or renumber any migration already applied in an environment.
+3. Investigate historical intermittent SQLite startup-lock stalls with connection/transaction ownership evidence and deterministic regression tests; do not hide the issue with longer timeouts.
+4. Continue approved-text-only full-text search (MR-016): tenant-scoped indexing/query, only human-approved OCR text, versioned Persian/Arabic normalization, result limits and audit events. Keep malware scanning/quarantine as a separate security control.
+5. Maintain matching exact-head source, Windows portable and manifest artifacts; verify ZIP CRC and all embedded hashes from clean extraction, then upload the same-run bundle to Dropbox.
 
-1. Completed locally: static checks, strict 258-file source manifest and verified Candidate148 delivery/source ZIP checksums. The package is a local source/test handover, not a Windows binary release.
-2. Transfer the exact Candidate148 source changes to a new review branch based on PR #164, then run exact-head Linux, PostgreSQL 16, authenticated Chromium, Tesseract/Poppler and Windows Portable/installer CI; do not merge to `main` without review.
-3. Review migration 046/047 execution, database ACLs and signed identity context in PostgreSQL 16. Inspect each deployed `schema_migrations`; never backfill 044 after 045 or edit a migration already applied.
-4. Continue deterministic diagnosis of the historical SQLite combined-startup lock; do not claim a fix from a clean selected-test run alone.
-5. Maintain manual UAT/security/tenant-key/malware/DR/load gates and separate implementation, testing, independent review, legal approval and certification states.
-
-## Remaining release blockers
+## Release blockers
 
 - Independent security assessment and penetration test.
-- SSO/MFA, KMS/secret lifecycle, rotation and recovery.
+- SSO/MFA, KMS/secret lifecycle and key rotation/recovery.
 - SBOM, artifact provenance and signed release.
 - WORM/off-host audit retention and DR/restore exercise.
 - Load/soak evidence for 20+ companies and 500+ users.
-- Manual Persian role-based UAT and accessibility assessment.
-- Malware scanning/quarantine and OCR quality/legal-domain acceptance.
+- Manual Persian UAT, accessibility assessment and owner sign-off.
 
-`GO-LIVE=NO-GO`. Overall progress percentage remains null until an approved weighted WBS and baselined scope are available.
+`GO-LIVE=NO-GO` until all applicable gates are closed with evidence. Project completion percentage remains unreported until a weighted WBS is approved.

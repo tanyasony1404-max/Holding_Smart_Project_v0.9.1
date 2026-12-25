@@ -67,17 +67,3 @@ def test_worker_rejects_unexpected_result_status(monkeypatch):
     )
 
     assert runner.main() == 2
-
-
-def test_worker_context_does_not_accept_environment_email_for_audit_identity(monkeypatch):
-    monkeypatch.setenv("HOLDING_SMART_ENV", "development")
-    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
-    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID", "company-ocr-service")
-    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_WORKER_USER_ID", "42")
-    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_WORKER_EMAIL", "attacker@untrusted.invalid")
-    monkeypatch.setenv("HOLDING_SMART_DOCUMENT_WORKER_ID", "ocr-worker-unit-test")
-
-    company_id, worker_id, actor = runner._worker_context()
-    assert company_id == "company-ocr-service"
-    assert worker_id == "ocr-worker-unit-test"
-    assert actor == {"user_id": 42}

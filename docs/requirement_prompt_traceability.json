@@ -116,13 +116,6 @@
       "location": "Conversation/current-turn user prompt — 2026-12-24",
       "review_status": "REVIEWED_FULL_TEXT",
       "notes": "Full user-provided prompt reviewed. New document-OCR/import/insurance-domain requests are separately traced; requested scope is not misrepresented as implemented."
-    },
-    {
-      "id": "USER-REQUEST-2026-12-25-CAND148",
-      "title": "درخواست ادامه، تکمیل، ذخیره‌سازی و گزارش درصد پیشرفت پروژه",
-      "location": "Current conversation user request — 2026-12-25",
-      "review_status": "REVIEWED_FULL_TEXT",
-      "notes": "The request is executed against the latest durable checkpoint; Candidate147.1 local-only identity hardening is recovered and applied to Candidate145.3 source. Percentage remains null without an approved weighted WBS."
     }
   ],
   "framework_sections": [
@@ -741,31 +734,6 @@
         "MASTER-PROMPT-2.0",
         "MASTER-COMMAND"
       ]
-    },
-    {
-      "id": "F28-148",
-      "title": "هویت اختصاصی و انتساب canonical پردازشگر OCR",
-      "status": "IMPLEMENTED_UNVERIFIED",
-      "summary": "Candidate148 در سورس محلی اعمال شده است؛ آزمون‌های SQLite محلی موفق، آزمون ACL/PostgreSQL در CI دقیق Candidate148 هنوز در انتظار است. Role worker باید انحصاری و حساب فعال باشد؛ ایمیل audit از DB canonical می‌شود.",
-      "source_paths": [
-        "app/auth.py",
-        "app/document_extraction.py",
-        "app/document_ocr_worker.py",
-        "migrations/versions/046_document_ocr_worker_service_identity.sql",
-        "migrations/versions/047_ocr_worker_identity_resolution.sql",
-        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md"
-      ],
-      "test_paths": [
-        "tests/test_document_ocr_worker.py",
-        "tests/test_auth.py",
-        "tests/test_postgres_integration.py"
-      ],
-      "source_ids": [
-        "USER-REQUEST-2026-12-25-CAND148"
-      ],
-      "linked_requirement_ids": [
-        "MR-016"
-      ]
     }
   ],
   "master_requirements": [
@@ -1050,17 +1018,13 @@
       "id": "MR-016",
       "title": "بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار",
       "status": "PARTIAL",
-      "summary": "بارگذاری رمزگذاری‌شده و نسخه‌ای، SHA-256 تکرار دقیق، بارگذاری دسته‌ای محدود، پیش‌بررسی ZIP قرارداد و تأیید مبتنی بر HMAC، صف/پرووننس استخراج، متن رمزگذاری‌شده، بازبینی انسانی و مرز هویت اختصاصی worker OCR پیاده شده‌اند؛ OCR واقعی و دقت حقوقی فارسی، FTS محتوایی، جست‌وجوی معنایی، ZIP عمومی مهاجرت داده و malware scanning هنوز تکمیل/مستقل ارزیابی نشده‌اند.",
+      "summary": "بارگذاری رمزگذاری‌شده و نسخه‌ای، SHA-256 تکرار دقیق، بارگذاری دسته‌ای محدود، پیش‌بررسی ZIP قرارداد و تأیید مبتنی بر HMAC، و زیرساخت صف/پرووننس استخراج با متن رمزگذاری‌شده و بازبینی انسانی پیاده شده‌اند؛ اجرای واقعی موتور OCR، OCR PDF/تصویر، FTS محتوایی، جست‌وجوی معنایی، ZIP عمومی مهاجرت داده و malware scanning هنوز تکمیل نشده‌اند.",
       "source_paths": [
         "app/documents.py",
         "app/document_retention.py",
         "app/static/app.js",
         "app/document_extraction.py",
-        "migrations/versions/045_document_extraction_provenance_queue.sql",
-        "app/auth.py",
-        "migrations/versions/046_document_ocr_worker_service_identity.sql",
-        "migrations/versions/047_ocr_worker_identity_resolution.sql",
-        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md"
+        "migrations/versions/045_document_extraction_provenance_queue.sql"
       ],
       "test_paths": [
         "tests/test_documents.py",
@@ -1069,10 +1033,7 @@
         "tests/test_browser_e2e.py",
         "tests/test_commercial_ui_async_forms.py",
         "tests/test_dashboard.py",
-        "tests/test_document_extraction.py",
-        "tests/test_document_ocr_worker.py",
-        "tests/test_auth.py",
-        "tests/test_run_document_ocr_worker.py"
+        "tests/test_document_extraction.py"
       ]
     },
     {
@@ -1401,20 +1362,13 @@
         "app/documents.py",
         "app/document_retention.py",
         "app/document_extraction.py",
-        "migrations/versions/045_document_extraction_provenance_queue.sql",
-        "app/auth.py",
-        "migrations/versions/046_document_ocr_worker_service_identity.sql",
-        "migrations/versions/047_ocr_worker_identity_resolution.sql",
-        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md"
+        "migrations/versions/045_document_extraction_provenance_queue.sql"
       ],
       "test_paths": [
         "tests/test_documents.py",
         "tests/test_document_retention.py",
         "tests/test_document_extraction.py",
-        "tests/test_postgres_integration.py",
-        "tests/test_auth.py",
-        "tests/test_document_ocr_worker.py",
-        "tests/test_run_document_ocr_worker.py"
+        "tests/test_postgres_integration.py"
       ],
       "ci_runs": [],
       "manual_uat_required": true,
@@ -1879,40 +1833,6 @@
       ],
       "manual_uat_required": true,
       "note": "PR #163 remains Draft/Open/Unmerged. Exact-head CI #1709 on a7ef9e07761b002cdfb95ae28303dc10dabed58e passed all five jobs: Linux main pytest 375 passed / 62 skipped / 2 warnings, PostgreSQL16 integration, authenticated Chromium E2E, OCR engine smoke and Windows Portable/installer smoke. Windows occupied-port test selected port 63045 and verified 1513/1513 SHA entries. Limited engineering evidence only; not production approval."
-    },
-    {
-      "id": "CAND-148-LOCAL",
-      "candidate": "148",
-      "pr": null,
-      "status": "IMPLEMENTED_UNVERIFIED",
-      "title": "Dedicated OCR service identity, active canonical email and PostgreSQL ACL hardening",
-      "branch": "local/candidate-148-ocr-service-identity-hardening",
-      "base_commit": "7d0f39b1adcd6ec6c3aa428dd4d00b4d3d4fd754",
-      "source_ids": [
-        "USER-REQUEST-2026-12-25-CAND148"
-      ],
-      "source_paths": [
-        "app/auth.py",
-        "app/document_extraction.py",
-        "app/document_ocr_worker.py",
-        "scripts/run_document_ocr_worker.py",
-        "migrations/versions/046_document_ocr_worker_service_identity.sql",
-        "migrations/versions/047_ocr_worker_identity_resolution.sql",
-        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md"
-      ],
-      "test_paths": [
-        "tests/test_auth.py",
-        "tests/test_document_ocr_worker.py",
-        "tests/test_document_extraction.py",
-        "tests/test_run_document_ocr_worker.py",
-        "tests/test_document_reconciler_worker.py",
-        "tests/test_migration_runner_policy.py",
-        "tests/test_release_manifest.py",
-        "tests/test_postgres_integration.py"
-      ],
-      "ci_runs": [],
-      "manual_uat_required": true,
-      "note": "Local implementation recovered from Candidate146/147/147.1 checkpoint and reapplied onto exact Candidate145.3 source package (base 7d0f39b1adcd6ec6c3aa428dd4d00b4d3d4fd754). Selected clean-exit local test groups passed; PostgreSQL 16 ACL/migration tests and exact-head GitHub Actions for Candidate148 have not yet run. This record is not a CI pass, merge or production approval."
     }
   ],
   "ci_evidence": [
