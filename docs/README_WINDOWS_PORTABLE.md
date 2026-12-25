@@ -1,10 +1,10 @@
-# Holding Smart — Candidate145 Windows portable package
+# Holding Smart — Candidate145.1 Windows portable package
 
-This Candidate145 package is a self-contained **local Windows development/demo build**. It uses SQLite and binds only to loopback (127.0.0.1). It is intended for single-machine evaluation of the contracts and commercial workflows; it is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
+This Candidate145.1 package is a self-contained **local Windows development/demo build**. It uses SQLite and binds only to loopback (127.0.0.1). It is intended for single-machine evaluation of the contracts and commercial workflows; it is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
 
 ## Start
 
-1. Download the `holding-smart-windows-portable` artifact from a successful Candidate145 GitHub Actions run, or use the Candidate145 Windows portable ZIP supplied with the test kit.
+1. Download the `holding-smart-windows-portable` artifact from a successful Candidate145.1 GitHub Actions run, or use the Candidate145.1 Windows portable ZIP supplied with the test kit.
 2. Extract the complete ZIP to a folder where the current Windows user has read/execute permission.
 3. Open PowerShell in the extracted folder.
 4. Create the first local administrator account by running:
@@ -34,7 +34,7 @@ Back up this directory while the application is stopped. Keep both secret files 
 
 ## OCR worker boundary
 
-The Windows portable executable does **not** bundle Tesseract, Poppler (`pdfinfo`/`pdftoppm`), Persian/English traineddata, or the separately invoked OCR worker. Candidate145 worker source is included in the source bundle. To run it from a source checkout, install `pip install -e ".[ocr]"`, install Tesseract with the requested `eng` and/or `fas` language packs, and install Poppler for PDF input. Follow `docs/CANDIDATE_145_ISOLATED_TESSERACT_OCR_WORKER_2026-12-24.md` for worker identity, environment variables and command usage. The portable EXE alone does not provide OCR processing.
+The Windows portable executable does **not** bundle Tesseract, Poppler (`pdfinfo`/`pdftoppm`), Persian/English traineddata, or the separately invoked OCR worker. Candidate145.1 worker source is included in the source bundle. To run it from a source checkout, install `pip install -e ".[ocr]"`, install Tesseract with the requested `eng` and/or `fas` language packs, and install Poppler for PDF input. Follow `docs/CANDIDATE_145_ISOLATED_TESSERACT_OCR_WORKER_2026-12-24.md` for worker identity, environment variables and command usage. The portable EXE alone does not provide OCR processing.
 
 ## Scope and limitations
 
@@ -44,3 +44,9 @@ The Windows portable executable does **not** bundle Tesseract, Poppler (`pdfinfo
 - For multiple companies and concurrent organizational users, use the PostgreSQL 16 Docker Compose deployment described in the main README, after completing the production release gates.
 - Do not use the SQLite package as a substitute for the PostgreSQL backup/restore and disaster-recovery plan.
 - OCR output remains unapproved until manager review. No legal accuracy guarantee, malware scanning/quarantine or production readiness is claimed.
+
+## Build identity
+
+- Source head: `b31d6c7b21fc83e2d66054eb49e0d7a8fed573b5` (Candidate145.1).
+- Exact-head GitHub Actions run #1697 passed all five jobs: main tests, PostgreSQL 16 integration, Chromium browser E2E, OCR engine smoke and Windows portable/installer smoke.
+- The portable binary remains the single-machine SQLite localhost build described above; the OCR engine and separate worker are not bundled.
