@@ -89,8 +89,14 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert migration_names[-1] == "045_document_extraction_provenance_queue.sql"
+            assert len(migration_names) == 45
+            assert migration_names[-3:] == [
+                "043_contract_document_hash_lookup.sql",
+                "044_controlled_supplier_csv_import.sql",
+                "045_document_extraction_provenance_queue.sql",
+            ]
             assert "043_contract_document_hash_lookup.sql" in migration_names
+            assert "044_controlled_supplier_csv_import.sql" in migration_names
             assert "045_document_extraction_provenance_queue.sql" in migration_names
             document_hash_index = db.execute(
                 """SELECT to_regclass('public.ix_contract_documents_company_sha_created')
@@ -1558,7 +1564,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 44
+            assert len(restored_migration_names) == 45
             expected_restored_migration_suffix = [
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
@@ -1572,6 +1578,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "041_contract_archive_all_approval_stages.sql",
                 "042_contract_approval_insert_identity_guard.sql",
                 "043_contract_document_hash_lookup.sql",
+                "044_controlled_supplier_csv_import.sql",
                 "045_document_extraction_provenance_queue.sql",
             ]
             assert restored_migration_names[-len(expected_restored_migration_suffix):] == expected_restored_migration_suffix
