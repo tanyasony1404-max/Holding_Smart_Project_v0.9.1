@@ -24,7 +24,7 @@ def test_one_shot_worker_returns_failure_exit_code_for_failed_job(monkeypatch):
     assert runner.main() == 1
 
 
-@pytest.mark.parametrize("status", ["completed", "idle"])
+@pytest.mark.parametrize("status", ["completed", "idle", "stale"])
 def test_one_shot_worker_returns_success_for_completed_or_empty_queue(monkeypatch, status):
     _configure_worker_context(monkeypatch)
     monkeypatch.setattr(sys, "argv", ["holding-smart-document-ocr-worker", "--once"])
@@ -36,14 +36,15 @@ def test_one_shot_worker_returns_success_for_completed_or_empty_queue(monkeypatc
     assert runner.main() == 0
 
 
-def test_polling_worker_backs_off_after_failed_job(monkeypatch):
+@pytest.mark.parametrize("status", ["failed", "stale"])
+def test_polling_worker_backs_off_after_failed_or_stale_job(monkeypatch, status):
     _configure_worker_context(monkeypatch)
     monkeypatch.setattr(
         sys, "argv", ["holding-smart-document-ocr-worker", "--poll-seconds", "7"]
     )
     monkeypatch.setattr(
         runner, "run_one_document_extraction_job",
-        lambda **_kwargs: {"status": "failed", "error_code": "ENGINE_UNAVAILABLE"},
+        lambda status=status, **_kwargs: {"status": status, "error_code": "ENGINE_UNAVAILABLE"},
     )
 
     class StopPolling(Exception):
