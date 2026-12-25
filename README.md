@@ -141,6 +141,10 @@ docker compose run --rm account-provisioner --email admin@example.com --full-nam
 
 گذرواژه دو بار به‌صورت تعاملی دریافت می‌شود و در history فرمان قرار نمی‌گیرد. این سرویس فقط اعتبارنامه `holding_provisioner` را می‌گیرد؛ برنامه API به این URL دسترسی ندارد و مجوز ساخت/تغییر حساب ندارد. پس از ساخت مدیر، با همان ایمیل و گذرواژه وارد داشبورد شوید. در Compose مقدار `HOLDING_SMART_AUTH_REQUIRED` به‌صورت پیش‌فرض فعال است.
 
+### وضعیت خروج و وقفه Worker OCR
+
+فرمان `holding-smart-document-ocr-worker --once` برای نتیجه `completed` یا `idle` کد خروج ۰ و برای نتیجه `failed` کد خروج ۱ می‌دهد؛ وضعیت ناشناخته با کد ۲ خاتمه می‌یابد. Worker polling پس از `idle` یا `failed` به اندازه `--poll-seconds` مکث می‌کند تا خطای پایدار باعث حلقهٔ پرتکرار نشود. جزئیات اصلاح Candidate145.1 در `docs/CANDIDATE_145_1_OCR_WORKER_EXIT_AND_BACKOFF_HARDENING.md` آمده است.
+
 ### فعال‌سازی Worker بازیابی اسناد با هویت محدود
 
 برای پردازش دوره‌ای عملیات نیمه‌تمام اسناد، یک حساب مستقل برای همان شرکت بسازید؛ از حساب مدیر ارشد برای Worker استفاده نکنید:

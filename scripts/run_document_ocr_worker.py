@@ -81,9 +81,19 @@ def main() -> int:
             result.get("job_id", ""),
             result.get("error_code", ""),
         )
-        if args.once or status == "idle":
-            if args.once:
-                return 0
+        if status not in {"completed", "idle", "failed"}:
+            logging.getLogger(__name__).error(
+                "document OCR worker returned an unexpected status: %r", status
+            )
+            return 2
+        if args.once:
+            # A one-shot invocation is commonly supervised by a scheduler.
+            # Do not report a failed job as a successful process exit.
+            return 1 if status == "failed" else 0
+        if status in {"idle", "failed"}:
+            # Failed jobs are durably marked by the worker. Back off before
+            # polling again so a persistent engine/configuration failure does
+            # not create a CPU/log hot loop.
             time.sleep(args.poll_seconds)
 
 
