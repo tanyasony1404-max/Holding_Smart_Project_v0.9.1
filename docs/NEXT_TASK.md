@@ -1,13 +1,14 @@
 # NEXT TASK — Holding Smart v0.9.1
 
-Current source line: Candidate145 exact head `f36be1e41d5206da8c9373b7e75cce7dcd3efc52` plus Candidate145.1 OCR-worker exit/backoff correction in the stacked draft PR.
+Current source line: Candidate145.1 PR #162, latest verified exact-head build from GitHub Actions run #1698. PR #162 remains Draft/Open/Unmerged and is stacked on PR #161. No merge to main has occurred.
 
 ## Immediate engineering queue
 
-1. Run exact-head CI on Candidate145.1: Linux/SQLite, PostgreSQL 16, Chromium E2E, Windows smoke/portable/installer, and live Tesseract/Poppler with Persian and English traineddata.
-2. Rebuild source, Windows portable and manifest artifacts from the same exact passing commit; extract each archive and verify every SHA-256 entry and ZIP CRC.
-3. Investigate intermittent local SQLite startup-lock reports at connection/transaction level; do not increase timeouts or mark the defect fixed without a reproducible root cause.
-4. Continue MR-016 separately: approved-text-only full-text search, versioned Persian/Arabic normalization, query bounds and tenant-scoping tests. Keep malware scanning/quarantine as a separate security control.
+1. Synchronize the tracked `MANIFEST.sha256` with the generated 239-file Candidate145.1 source manifest, commit the exact generated file, then run manifest verification from a clean checkout without regenerating it.
+2. Reconcile integration order before shared PostgreSQL migration application: PR #157 introduces migration 044 for supplier CSV; the PR #159 OCR chain introduces migration 045 without that 044; include the migration-history/sequence guard from PR #160 in the reviewed branch chain. Do not edit or renumber any migration already applied in an environment.
+3. Investigate historical intermittent SQLite startup-lock stalls with connection/transaction ownership evidence and deterministic regression tests; do not hide the issue with longer timeouts.
+4. Continue approved-text-only full-text search (MR-016): tenant-scoped indexing/query, only human-approved OCR text, versioned Persian/Arabic normalization, result limits and audit events. Keep malware scanning/quarantine as a separate security control.
+5. Maintain matching exact-head source, Windows portable and manifest artifacts; verify ZIP CRC and all embedded hashes from clean extraction, then upload the same-run bundle to Dropbox.
 
 ## Release blockers
 

@@ -687,3 +687,23 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Candidate145.1 exact-head CI and regenerated source/Windows artifacts are pending. The Candidate145.1 source patch is not a release or production-ready build.
 - Existing blockers remain: intermittent SQLite combined-test behavior requires root-cause evidence; PostgreSQL 16, OCR engine, Chromium and Windows release gates must pass on the new exact head.
 - GO-LIVE remains NO-GO pending independent security assessment, SSO/MFA, KMS/secret lifecycle, SBOM/provenance/signing, immutable audit/DR, 20+ company / 500+ user load/soak and business UAT.
+
+## Candidate145.1 exact-head verification — GitHub Actions run #1698 — 2026-12-25
+
+- Final source head for this verified build: `77010bf748df6d94032be8117edc3d627b0f824f`. Candidate145.1 PR #162 remains Draft/Open/Unmerged and is stacked on PR #161; neither this PR nor its base has been merged.
+- Exact-head workflow run #1698 completed successfully with all five jobs: main tests, PostgreSQL 16 integration, authenticated Chromium browser E2E, Tesseract/Poppler OCR engine smoke, and Windows smoke/portable/installer.
+- Main CI suite: 364 passed, 62 skipped, 0 failed, 2 warnings. The source archive manifest was regenerated and verified for 239 files.
+- Windows CI: SQLite application tests, local launcher/API, portable EXE built and smoke-tested outside the source checkout, archive, and guided installer path all passed.
+- Delivered CI artifacts from run #1698: source bundle artifact 17842462544, Windows portable artifact 17842178432, manifest artifact 17843310193. Outer and nested ZIP CRC checks passed. The extracted Windows portable manifest verified 1,513/1,513 files with zero missing and zero mismatches.
+- Outer artifact SHA-256: source `e8f53684582be234461399418b4b594aa7698e23f99b95230526b42d344a52d5`; Windows portable `5c78972e9a8b1df7d1538ec2b8d40eb004eedea99030b8b299f28f552442b1b5`; manifest archive `9d8580df2268621bc7950622ffff1e1eec9ebe69991d3d7fe89f181b5e848fe9`.
+- Extracted source `MANIFEST.sha256` has 239 entries and verifies. The tracked manifest in the Git branch still needs synchronization with this generated manifest; CI regenerates it in the source/build workspace. This is a repository bookkeeping follow-up, not a byte mismatch in the distributed source artifact.
+- Windows portable scope remains SQLite/loopback/single-machine demo. Tesseract, Poppler, traineddata and the separate OCR worker are not bundled into the EXE. The portable README correctly labels Candidate145.1 and states this limit. No production or Go-Live readiness is claimed.
+- The earlier combined local auth/commercial/OCR worker suite passed 53 tests in one controlled run. Earlier intermittent SQLite stalls were not reproduced in that final run or CI, but their original root cause has not been conclusively identified.
+- This is evidence for Candidate145.1 only; it does not resolve the independent PR #157/#159 migration-sequence integration issue or the PR #160 migration-history guard dependency.
+
+## Release and integration gates still open
+
+- Synchronize the tracked `MANIFEST.sha256` with the generated 239-file manifest and validate an ordinary clean clone without regeneration.
+- Reconcile branch ordering: PR #157 adds migration 044 for supplier CSV while the OCR chain uses migration 045 and omits that 044; incorporate the migration catalog protection from PR #160 into the reviewed integration chain. Never renumber or edit an applied migration.
+- Root-cause and regression-proof the intermittent SQLite startup lock reports.
+- Keep production GO-LIVE blocked until independent security assessment, SSO/MFA, KMS/secret lifecycle, SBOM/provenance/signing, WORM/off-host audit, DR restore, 20+ company / 500+ user load/soak and business UAT evidence are complete.

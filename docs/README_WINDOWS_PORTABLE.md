@@ -47,6 +47,6 @@ The Windows portable executable does **not** bundle Tesseract, Poppler (`pdfinfo
 
 ## Build identity
 
-- Source head: `b31d6c7b21fc83e2d66054eb49e0d7a8fed573b5` (Candidate145.1).
-- Exact-head GitHub Actions run #1697 passed all five jobs: main tests, PostgreSQL 16 integration, Chromium browser E2E, OCR engine smoke and Windows portable/installer smoke.
+- Candidate: Candidate145.1 — OCR worker CLI exit-status and polling-backoff hardening.
+- The exact source commit, CI run identifier, source bundle, Windows portable archive and their SHA-256 values are recorded together in the delivery/handover record. Use source and Windows artifacts from the same workflow run; do not mix artifacts from different runs.
 - The portable binary remains the single-machine SQLite localhost build described above; the OCR engine and separate worker are not bundled.
