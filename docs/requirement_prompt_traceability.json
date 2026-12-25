@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "registry_id": "HS-REQ-TRACE-001",
   "project": "Holding_Smart_Project_v0.9.1",
-  "generated_on": "2026-12-24",
+  "generated_on": "2026-12-25",
   "governance": {
     "rule": "Trace every reviewed requirement to source document, module, code, tests, exact CI evidence and open owner decision. Implementation, testing, independent verification, legal approval and certification are separate states.",
     "no_restart": true,
@@ -1040,14 +1040,21 @@
       "id": "MR-017",
       "title": "مهاجرت دسته‌ای داده، Excel/CSV و تطبیق رکوردها",
       "status": "PARTIAL",
-      "summary": "گزارش/خروجی CSV و Excel وجود دارد؛ واردسازی دسته‌ای با mapping، dry-run، گزارش ردیفی، reconciliation و حل تعارض تأییدشده اثبات نشده است.",
+      "summary": "PARTIAL؛ Candidate142/PR #157 واردسازی محدود CSV تأمین‌کنندگان را با preview بدون ثبت، نگهداری رمزگذاری‌شده منبع/ردیف، دفتر append-only، تصمیم تکرار انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL پیاده و CI کرده است. Candidate145.3 در شاخه مستقل در حال ادغام migration 044 پیش از OCR migration 045 و آزمون نهایی است. XLSX، ZIP عمومی، mapping عمومی، واردسازی قرارداد و reconciliation چنددامنه‌ای هنوز کامل نیستند.",
       "source_paths": [
-        "app/reports.py",
-        "app/commercial.py"
+        "app/imports.py",
+        "app/commercial.py",
+        "app/static/supplier-lifecycle.js",
+        "app/static/supplier-lifecycle.css",
+        "migrations/versions/044_controlled_supplier_csv_import.sql",
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md"
       ],
       "test_paths": [
-        "tests/test_reports.py",
-        "tests/test_commercial.py"
+        "tests/test_imports.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_commercial_browser_e2e.py",
+        "tests/test_dashboard.py"
       ]
     },
     {
@@ -1696,9 +1703,22 @@
       "branch": "feature/candidate-142-controlled-supplier-csv-import-2026-12-24",
       "head_commit": "b20a449bdda747447da3b2cc5e403afa0bbcd9bd",
       "base_commit": "2a880bb4f21e2e05815c038734e5f7ac9fdfbd38",
-      "source_paths": [],
-      "test_paths": [],
-      "note": "PR #157 is the separate supplier CSV import branch, not the ZIP attachment branch. It is based on Candidate141 and introduces migration 044. Exact-head run #1618 passed on b20a449bdda747447da3b2cc5e403afa0bbcd9bd; PR remains Draft/Open/Unmerged. Its source/test paths are stored as external_branch_paths because PR #157 is a sibling branch based on Candidate141 and is not merged into this Candidate144 ZIP/document chain; the local validator must not treat sibling files as checked-in files here.",
+      "source_paths": [
+        "app/imports.py",
+        "app/main.py",
+        "migrations/versions/044_controlled_supplier_csv_import.sql",
+        "app/static/supplier-lifecycle.js",
+        "app/static/supplier-lifecycle.css",
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md"
+      ],
+      "test_paths": [
+        "tests/test_imports.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_commercial_browser_e2e.py",
+        "tests/test_dashboard.py"
+      ],
+      "note": "PR #157 remains Draft/Open/Unmerged and passed exact-head CI #1618 on b20a449bdda747447da3b2cc5e403afa0bbcd9bd. Its supplier-only CSV implementation is now being carried into dedicated Candidate145.3 integration branch, which orders migration 044 before OCR migration 045; Candidate145.3 exact-head CI is pending. The separate ZIP attachment import remains a distinct Candidate142/143 line.",
       "external_branch_paths": [
         "app/imports.py",
         "app/main.py",
@@ -1785,6 +1805,34 @@
       ],
       "note": "Candidate144 implementation/test head cd3070f16766cd2224f493a11924b47c58ab1aea passed exact-head CI #1662 on all four jobs: Linux/SQLite full pytest and Docker PostgreSQL smoke, PostgreSQL 16 integration, authenticated Chromium E2E, Windows SQLite/launcher on auto-selected port with 8000 occupied, Portable EXE outside source checkout, archive and guided installer. PR #159 Draft/Open/Unmerged; stacked on Candidate143; no merge to main. Source and Windows Portable artifact sizes/SHA-256 are recorded in the Candidate144 Dropbox checkpoint; a Test Kit was generated for local evaluation. Scope is queue/provenance/review only, not running Tesseract or search. Exact implementation/test head cd3070f16766cd2224f493a11924b47c58ab1aea passed CI #1662 all four jobs. Later commits are documentation/traceability-only; the current Draft PR head requires its own validator/CI pass. ",
       "pr": 159
+    },
+    {
+      "id": "CAND-145.2-PR163",
+      "candidate": "145.2",
+      "pr": 163,
+      "status": "CI_VERIFIED_LIMITED",
+      "title": "Migration history guard, canonical ZIP preview token validation and SQLite manifest sidecar exclusion",
+      "branch": "feature/candidate-145-2-migration-guard-token-canonicalization-2026-12-25",
+      "head_commit": "a7ef9e07761b002cdfb95ae28303dc10dabed58e",
+      "base_commit": "68427dea522e0be5061e1bee807bdcab6b877b8e",
+      "source_paths": [
+        "migrations/runner.py",
+        "app/documents.py",
+        "scripts/release_manifest.py",
+        "docs/CANDIDATE_145_2_MIGRATION_CATALOG_AND_TOKEN_CANONICALIZATION_2026-12-25.md"
+      ],
+      "test_paths": [
+        "tests/test_migration_runner_policy.py",
+        "tests/test_archive_preview_token_canonical_encoding.py",
+        "tests/test_release_manifest.py",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "ci_runs": [
+        1709
+      ],
+      "manual_uat_required": true,
+      "note": "PR #163 remains Draft/Open/Unmerged. Exact-head CI #1709 on a7ef9e07761b002cdfb95ae28303dc10dabed58e passed all five jobs: Linux main pytest 375 passed / 62 skipped / 2 warnings, PostgreSQL16 integration, authenticated Chromium E2E, OCR engine smoke and Windows Portable/installer smoke. Windows occupied-port test selected port 63045 and verified 1513/1513 SHA entries. Limited engineering evidence only; not production approval."
     }
   ],
   "ci_evidence": [
@@ -1954,6 +2002,35 @@
         "postgres-integration: PostgreSQL 16 migrations, RLS/FORCE RLS, tenant policy, extraction trigger and privileges, backup/restore migration 045",
         "browser-e2e: authenticated Chromium contract lifecycle E2E",
         "windows-smoke: SQLite tests, launcher/health/API, occupied port 8000 auto-port selection, self-contained Portable build, EXE smoke outside checkout, archive and guided installer default path"
+      ]
+    },
+    {
+      "id": "CI-1618",
+      "run": 1618,
+      "commit": "b20a449bdda747447da3b2cc5e403afa0bbcd9bd",
+      "scope": "Candidate142 controlled supplier CSV preview/import, encrypted immutable source and row ledgers, row-level duplicate decisions, Persian UI and PostgreSQL migration 044",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51469007532",
+      "jobs": [
+        "Linux/SQLite supplier import tests and requirement validators passed",
+        "PostgreSQL 16 integration with migration 044, FORCE RLS, least-privilege app grants, encrypted source/row payloads and backup/restore passed",
+        "Authenticated Chromium supplier CSV preview, human duplicate decision, source download and cancel E2E passed",
+        "Windows SQLite, localhost launcher/auto-port, Portable EXE and Candidate142 default installer path passed"
+      ]
+    },
+    {
+      "id": "CI-1709",
+      "run": 1709,
+      "commit": "a7ef9e07761b002cdfb95ae28303dc10dabed58e",
+      "scope": "Candidate145.2 migration catalog guard, canonical ZIP preview tokens and Windows guide exact-head verification",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51795824915",
+      "jobs": [
+        "Linux main pytest: 375 passed, 62 skipped, 2 warnings; source manifest 242/242",
+        "PostgreSQL 16 integration passed",
+        "Authenticated Chromium contract lifecycle E2E passed",
+        "Tesseract/Poppler OCR engine smoke passed",
+        "Windows: 375 passed, 62 skipped, 2 warnings; occupied port 8000 selected port 63045; Portable EXE outside checkout; installer default path and SHA-256 1513/1513 passed"
       ]
     }
   ],

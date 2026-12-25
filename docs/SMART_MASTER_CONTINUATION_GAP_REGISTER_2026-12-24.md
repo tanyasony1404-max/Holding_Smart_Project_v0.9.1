@@ -149,3 +149,11 @@ Candidate144 implementation/test head `cd3070f16766cd2224f493a11924b47c58ab1aea`
 The source manifest has 231 entries and all 231 SHA-256 entries matched. Candidate144 Test Kit was built locally from the exact-head source bundle and Windows Portable artifact. Its SHA-256 is `7d58b0b224510e3c60fd4a5e04db59458fab822f409a36dab8c8934b6e960448`.
 
 Candidate144 closes the queue, lease, result provenance, encrypted-at-rest derived text and human-review foundation. It still does not run Tesseract, render PDF/image pages, install Persian/English language packs, or implement FTS/semantic search. Malware scanning/quarantine is also absent. Production GO-LIVE remains NO-GO pending the wider release gates.
+
+## 11. Candidate145.3 supplier CSV + OCR integration — 2026-12-25
+
+Candidate145.2's exact-head CI #1709 passed all five jobs on `a7ef9e07761b002cdfb95ae28303dc10dabed58e`. Candidate145.3 now integrates the separate supplier CSV work from PR #157 (migration 044) with the OCR provenance queue (migration 045) on a dedicated branch based on Candidate145.2. The intended fresh-install order is 044 before 045; no applied migration is renamed, rewritten or renumbered.
+
+The integrated source includes tenant-scoped encrypted supplier CSV preview/commit, append-only batch/row/decision/result/event ledgers, explicit duplicate decisions, source download/cancel, PostgreSQL FORCE RLS, and a bounded formula-injection guard covering every field including phone. A leading plus is accepted only when the remainder is valid phone syntax. Local focused integration tests and both traceability/standards validators pass. Candidate145.3 exact-head CI is pending; do not claim its integration or Windows package as release-verified until that run passes.
+
+Migration safety: databases with migration 045 already applied but without 044 must not receive migration 044 as a late backfill. Review their actual `schema_migrations` history and prepare a separately approved forward-only migration (e.g. 046). Keep PR #157 and PR #163 unmerged; Candidate145.3 is a new isolated integration line. Supplier CSV remains limited: XLSX, generic ZIP, contract migration, cross-domain reconciliation and manual UAT are still open.

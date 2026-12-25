@@ -73,7 +73,7 @@ Candidate141 به‌صورت شاخهٔ مستقل روی Candidate140 ایجا�
 پرامپت جدید کاربر به‌عنوان منبع SMART-MASTER-2026-12-24 ثبت شد. سه ردیف جدید به دفتر افزوده شد:
 
 - MR-016: بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار — PARTIAL؛ بارگذاری رمزگذاری‌شده، پیش‌بررسی SHA-256 دقیق، بارگذاری دسته‌ای محدود و رابط چندفایلی فارسی اضافه شده‌اند؛ OCR/FTS/semantic، ZIP/bulk migration و malware scanning هنوز پیاده نشده‌اند.
-- MR-017: مهاجرت دسته‌ای Excel/CSV و تطبیق رکوردها — PARTIAL؛ خروجی/گزارش وجود دارد، واردسازی با mapping/dry-run/reconciliation کامل نیست.
+- MR-017: مهاجرت دسته‌ای Excel/CSV و تطبیق رکوردها — PARTIAL؛ Candidate142/PR #157 واردسازی محدود CSV تأمین‌کنندگان را با preview بدون ثبت، نگهداری رمزگذاری‌شده منبع/ردیف، دفتر append-only، تصمیم تکرار انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL پیاده و CI کرده است. Candidate145.3 اکنون migration 044 را پیش از OCR migration 045 در خط یکپارچه قرار داده است؛ exact-head CI این ادغام هنوز در انتظار است. XLSX، ZIP عمومی، mapping عمومی، واردسازی قرارداد و reconciliation چنددامنه‌ای کامل نیستند.
 - MR-018: دامنه مستقل بیمه‌گذاران، املاک، پروژه‌ها، بیمه‌نامه‌ها، الحاقیه‌ها و خسارت‌ها — NOT_IMPLEMENTED؛ درخواست ثبت شده اما هیچ schema یا گردش‌کار بیمه‌ای ادعای پیاده‌سازی ندارد. این دامنه باید از قرارداد و امور بازرگانی مستقل بماند.
 
 Candidate140 / PR #155 قابلیت پیش‌بررسی فقط‌خواندنی محتوای تکراری بر اساس SHA-256 و index شرکت/هش را اضافه می‌کند؛ merge/delete خودکار ندارد. وضعیت CI باید فقط بر اساس head دقیق Candidate140 ثبت شود.
@@ -115,3 +115,12 @@ Candidate144 به‌عنوان ادامهٔ زنجیره اسناد روی Candi
 Candidate144 queue/provenance/review implementation passed exact-head CI #1662 on `cd3070f16766cd2224f493a11924b47c58ab1aea`. All four jobs passed: Linux/SQLite full pytest and Docker PostgreSQL runtime smoke, PostgreSQL 16 integration, authenticated Chromium E2E, and Windows SQLite/launcher/occupied-port auto-selection/Portable EXE outside checkout/archive/guided installer. PR #159 remains Draft/Open/Unmerged.
 
 Candidate144 remains PARTIAL for MR-016: encrypted extraction provenance queue, leases and manager review are implemented and tested; actual Tesseract process execution, PDF/image OCR, language packs, full-text/semantic search and malware scanning remain separate requirements. This candidate must not be represented as completed OCR or search.
+
+## Candidate145.2 exact-head validation and Candidate145.3 integration — 2026-12-25
+
+Candidate145.2 PR #163 passed exact-head CI #1709 on `a7ef9e07761b002cdfb95ae28303dc10dabed58e`: all five jobs passed, main pytest 375 passed / 62 skipped / 2 warnings, PostgreSQL 16, authenticated Chromium, OCR engine smoke and Windows portable/installer smoke. Windows occupied-port verification selected port 63045 and verified the installer manifest for 1513 files. PR #163 remains Draft/Open/Unmerged.
+
+Candidate145.3 integration branch `feature/candidate-145-3-supplier-csv-ocr-integrated-2026-12-25` carries the supplier CSV feature from PR #157 into the Candidate145.2/OCR chain. The fresh-install migration order is 044 supplier import followed by 045 extraction provenance/OCR. Candidate145.3 adds a CSV formula-prefix guard for phone values while retaining valid international plus-prefixed numbers, and adds a regression test. Its exact-head CI and release artifact remain pending until the integrated branch is pushed and verified.
+
+The requirement register remains PARTIAL for MR-017: supplier CSV is a bounded first migration slice; Excel/XLSX, general ZIP/ETL, contract imports, generic mapping/reconciliation, manual UAT and owner-approved rollback remain incomplete. Candidate145.3 must not backfill migration 044 into any database whose recorded history already includes 045; inspect actual `schema_migrations` and prepare a reviewed forward-only migration instead.
+

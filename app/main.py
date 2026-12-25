@@ -11,6 +11,7 @@ from .database import connect, initialize, is_postgres, TransientTransactionErro
 from .domain import Contract, DomainError, transition, archive_contract
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
+from .imports import router as imports_router, initialize_imports
 from .auth import router as auth_router, initialize_auth, current_actor_optional, authorize_company, auth_required
 from .audit import router as audit_router, initialize_audit
 from .documents import router as documents_router, initialize_documents
@@ -42,6 +43,7 @@ async def lifespan(_: FastAPI):
     initialize_commercial()
     initialize_auth()
     initialize_audit()
+    initialize_imports()
     initialize_documents()
     initialize_document_extraction()
     initialize_document_retention()
@@ -135,6 +137,7 @@ async def add_security_headers(request, call_next):
 
 app.include_router(workflow_router)
 app.include_router(commercial_router)
+app.include_router(imports_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(documents_router)
@@ -152,18 +155,9 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 @app.get("/", include_in_schema=False)
 def dashboard():
     dashboard_path = Path(__file__).parent / "static" / "index.html"
-    content = dashboard_path.read_text(encoding="utf-8")
-    content = content.replace(
-        "</head>",
-        '<link rel="stylesheet" href="/static/supplier-lifecycle.css">\\n</head>',
-        1,
-    )
-    content = content.replace(
-        "</body>",
-        '<script src="/static/supplier-lifecycle.js" defer></script>\\n</body>',
-        1,
-    )
-    return HTMLResponse(content)
+    # The static dashboard already declares supplier lifecycle assets. Do not
+    # inject them again here; duplicate script execution registers duplicate handlers.
+    return HTMLResponse(dashboard_path.read_text(encoding="utf-8"))
 
 
 @app.get("/health")
