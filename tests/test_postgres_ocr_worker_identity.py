@@ -16,7 +16,10 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_postgres_ocr_worker_uses_exclusive_active_identity_and_database_email(monkeypatch):
-    from app.auth import canonical_document_ocr_worker_actor
+    from fastapi.testclient import TestClient
+
+    from app.auth import authenticate_token, canonical_document_ocr_worker_actor
+    from app.main import app
 
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     company = "pg-ocr-worker-identity-" + uuid.uuid4().hex[:8]
@@ -26,17 +29,30 @@ def test_postgres_ocr_worker_uses_exclusive_active_identity_and_database_email(m
     user_id = create_user_membership(
         email, "OCR Service", password, company, "document_ocr_worker"
     )
-    with connect() as db:
-        actor = canonical_document_ocr_worker_actor(
-            db, {"user_id": user_id, "email": "environment-value@untrusted.invalid"}, company
-        )
-        assert actor["user_id"] == user_id
-        assert actor["email"] == email
-    assert create_user_membership(email, "OCR Service", password, company, "user") == user_id
-    with connect() as db:
-        with pytest.raises(HTTPException) as denied:
-            canonical_document_ocr_worker_actor(db, {"user_id": user_id, "email": email}, company)
-        assert denied.value.status_code == 403
+    with TestClient(app) as client:
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        token = login.json()["access_token"]
+        actor = authenticate_token(token)
+        assert actor is not None
+        actor["email"] = "environment-value@untrusted.invalid"
+        with connect() as db:
+            canonical = canonical_document_ocr_worker_actor(db, actor, company)
+            assert canonical["user_id"] == user_id
+            assert canonical["email"] == email
+            assert canonical["token_hash"] == actor["token_hash"]
+        assert create_user_membership(email, "OCR Service", password, company, "user") == user_id
+        with connect() as db:
+            with pytest.raises(HTTPException) as denied:
+                canonical_document_ocr_worker_actor(db, actor, company)
+            assert denied.value.status_code == 403
+
+        # Revocation must be observed by a still-running worker's next operation.
+        assert client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+        with connect() as db:
+            with pytest.raises(HTTPException) as revoked:
+                canonical_document_ocr_worker_actor(db, actor, company)
+            assert revoked.value.status_code == 401
 
 
 def test_postgres_ocr_worker_identity_migration_and_acl():
