@@ -1,99 +1,76 @@
 # راهنمای نصب و اجرای Candidate148
 
-## دامنه این بسته
-بسته سورس Candidate148 شامل کد، آزمون‌ها، migrationهای 046 و 047، راهنمای فنی و Manifest است. فایل اجرایی Windows در artifact جداگانه holding-smart-windows-portable از CI دقیق Candidate148 ساخته شده است؛ این Portable برای تست تک‌دستگاهی است و نصب‌کننده Production یا سرویس Windows محسوب نمی‌شود.
+## دامنه بسته‌ها
+دو خروجی از یک خط کد وجود دارد:
+- Source bundle برای اجرای توسعه، PostgreSQL، migrationها و worker پردازش OCR.
+- Windows Portable برای نمایش و ارزیابی تک‌دستگاهی با SQLite و loopback؛ این بسته، نصب‌کننده Production یا Windows Service نیست.
 
-## پیش‌نیازهای Windows
-- Windows 10/11
-- Python 3.11 و Python Launcher (`py`)
-- PowerShell
-- اتصال اینترنت برای نصب dependencyهای Python
+Artifactهای Candidate148 از اجرای دقیق GitHub Actions #51986280539 هستند:
+- Source bundle: artifact ID 17927251908.
+- Source manifest: artifact ID 17927246885.
+- Windows Portable: artifact ID 17927516203.
+از Source و Portable یک اجرای واحد استفاده کنید و فایل‌های اجرای متفاوت را با هم ترکیب نکنید. نسخه مرجع پایدارتر برای دریافت، ZIP ترکیبی rev2 ذخیره‌شده در پوشه 05_Final_Handover در Dropbox است.
 
-## اجرای آزمایشی محلی با SQLite
-1. ZIP را در یک مسیر محلی قابل‌نوشتن استخراج کنید.
+## اجرای سریع Windows Portable
+پیش‌نیاز: Windows 10/11 و PowerShell. Portable مستقل از Python سیستم ساخته شده است.
+1. ZIP کامل را در پوشه‌ای قابل‌نوشتن استخراج کنید؛ فایل EXE را مستقیماً از داخل ZIP اجرا نکنید.
 2. PowerShell را در ریشه پوشه استخراج‌شده باز کنید.
-3. این فرمان‌ها را اجرا کنید:
+3. حساب مدیر محلی اولیه را ایجاد کنید:
+    .\Provision-First-User.ps1
+   گذرواژه در prompt تعاملی دریافت می‌شود؛ آن را در اسکریپت یا فرمان command history قرار ندهید.
+4. برنامه را اجرا کنید:
+    .\Start-HoldingSmart.ps1
+5. نشانی Dashboard و API docs در ترمینال چاپ می‌شود. پنجره PowerShell را باز نگه دارید؛ برای توقف برنامه Ctrl+C بزنید.
+6. اگر پورت پیش‌فرض 8000 اشغال باشد، launcher یک پورت آزاد انتخاب می‌کند.
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\run_windows.ps1
-```
+داده محلی، فایل اسناد و secretهای نصب در %LOCALAPPDATA%\HoldingSmart\ نگهداری می‌شوند. پیش از پشتیبان‌گیری برنامه را متوقف کنید و هر دو secret را همراه داده پشتیبان حفظ کنید؛ از قرار دادن secret در Git، ایمیل یا پوشه اشتراکی خودداری کنید.
 
-اسکریپت محیط مجازی `.venv` می‌سازد، dependencyهای توسعه را نصب می‌کند و برنامه را با `--port 0` اجرا می‌کند تا سیستم‌عامل یک پورت آزاد انتخاب کند. نشانی داشبورد و API docs در ترمینال چاپ می‌شود. در نبود `DATABASE_URL`، پایگاه SQLite توسعه در `holding_smart_dev.sqlite3` ساخته می‌شود.
+## مرز و محدودیت Windows Portable
+- یک پایگاه SQLite و اتصال loopback برای تست تک‌دستگاهی.
+- Windows Service، TLS، SSO/MFA، PostgreSQL چندشرکتی، مدیریت کلید سازمانی یا استقرار HA را provision نمی‌کند.
+- Tesseract، Poppler، داده زبانی فارسی/انگلیسی و OCR worker جداگانه را bundle نمی‌کند.
+- از آن برای اطلاعات محرمانه یا بهره‌برداری عملیاتی بیش از یک کاربر/شرکت استفاده نکنید.
 
-برای اجرای آزمون‌های هدفمند Candidate148:
-
-```powershell
-.\scripts\run_candidate148_local_tests.ps1
-```
-
-این اسکریپت گروه‌های آزمون را در فرایندهای مجزا اجرا می‌کند تا مشکل پایان فرایند pytest در اجرای ترکیبی، نتیجه گروه‌های مستقل را مخدوش نکند.
-
-## اجرای Windows Portable ساخته‌شده از CI Candidate148\n\nArtifact مربوط به run دقیق [#51836607941](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51836607941)، با نام holding-smart-windows-portable و شناسه 17868885162، شامل `HoldingSmart.exe` و اسکریپت‌های راه‌اندازی است. ZIP را از بخش Artifacts همان اجرای GitHub Actions دریافت و در مسیری قابل‌نوشتن استخراج کنید. سپس PowerShell را در ریشه پوشه باز کرده و فرمان‌های زیر را اجرا کنید:\n\n```powershell\n.\\Provision-First-User.ps1\n.\\Start-HoldingSmart.ps1\n```\n\nفرمان اول حساب مدیر را با دریافت تعاملی گذرواژه provision می‌کند؛ فرمان دوم برنامه را روی loopback اجرا کرده و در صورت اشغال بودن پورت 8000 یک پورت آزاد انتخاب می‌کند. در CI دقیق Candidate148، Portable EXE هنگام اشغال پورت 8000 روی پورت 58052 اجرا و health، داشبورد و API بررسی شدند. بسته به‌صورت تک‌دستگاهی و SQLite است؛ برای داده محرمانه یا استقرار چندشرکتی production استفاده نشود.\n\n## فعال‌کردن ورود در حالت SQLite محلی
-پیش از اجرای سرور، مدیر اولیه را در پایگاه محلی بسازید:
-
-```powershell
-$env:HOLDING_SMART_DB = Join-Path $PWD 'holding_smart_dev.sqlite3'
-py -3.11 -m scripts.manage_users --email admin@example.com --full-name "Holding Admin" --company-id holding --role senior_manager
-$env:HOLDING_SMART_AUTH_REQUIRED = 'true'
-.\scripts\run_windows.ps1
-```
-
-گذرواژه به‌صورت تعاملی دریافت می‌شود و در history فرمان قرار نمی‌گیرد. آدرس نمونه و شناسه شرکت را برای محیط واقعی مطابق تنظیم سازمان تغییر دهید.
+## اجرای سورس برای توسعه و تست SQLite
+پیش‌نیازها: Windows 10/11، Python 3.11، Python Launcher (py)، PowerShell و اینترنت برای نصب dependencyها.
+1. Source ZIP را استخراج کنید.
+2. PowerShell را در ریشه سورس باز کنید.
+3. اجرا کنید:
+    Set-ExecutionPolicy -Scope Process Bypass
+    .\scripts\run_windows.ps1
+اسکریپت محیط مجازی و dependencyهای توسعه را آماده و سرور را با پورت صفر اجرا می‌کند تا سیستم‌عامل پورت آزاد اختصاص دهد. اگر DATABASE_URL تعریف نشده باشد، SQLite توسعه ساخته می‌شود.
+4. آزمون‌های هدفمند Candidate148 را اجرا کنید:
+    .\scripts\run_candidate148_local_tests.ps1
+این اسکریپت گروه‌های آزمون را در فرایندهای مجزا اجرا می‌کند.
 
 ## اجرای PostgreSQL 16 با Docker Compose
-برای آزمایش چندنقشی و migrationها:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-در `.env` گذرواژه‌های مستقل و قوی را برای نقش‌های مدیر پایگاه، برنامه، migrator و provisioner و نیز راز HMAC تنظیم کنید. از مقادیر نمونه استفاده نکنید. سپس:
-
-```powershell
-docker compose up --build -d
-docker compose ps
-```
-
-پس از بالا آمدن سرویس‌ها، اولین مدیر از طریق provisioner جدا ساخته می‌شود:
-
-```powershell
-docker compose run --rm account-provisioner --email admin@example.com --full-name "Holding Admin" --company-id holding --role senior_manager
-```
-
-این دستور در محیط Compose از اعتبارنامه provisioner مستقل استفاده می‌کند. دستورهای مدیریتی را با حساب مدیر پایگاه یا حساب API اجرا نکنید.
+برای تست چندنقشی و migrationها از Source bundle استفاده کنید. در ریشه سورس:
+    Copy-Item .env.example .env
+مقادیر نمونه را با گذرواژه‌های مستقل و قوی برای نقش مدیر پایگاه، برنامه، migrator و provisioner و نیز راز HMAC جایگزین کنید. سپس:
+    docker compose up --build -d
+    docker compose ps
+حساب مدیر اولیه را با provisioner جدا بسازید:
+    docker compose run --rm account-provisioner --email admin@example.com --full-name "Holding Admin" --company-id holding --role senior_manager
+از اعتبارنامه مدیر پایگاه یا حساب API برای عملیات provisioning استفاده نکنید.
 
 ## ایجاد هویت اختصاصی OCR
-در هر شرکت برای سرویس OCR یک حساب مجزا بسازید؛ حساب انسانی مدیر یا specialist را به worker ندهید:
-
-```powershell
-docker compose run --rm account-provisioner --email ocr-worker@example.com --full-name "OCR Worker" --company-id holding --role document_ocr_worker
-```
-
-شناسه عددی حساب را از خروجی provisioning بردارید. مقدارهای محیطی زیر را فقط در محیط امن worker تنظیم کنید:
-
-```powershell
-$env:HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID = 'holding'
-$env:HOLDING_SMART_DOCUMENT_WORKER_USER_ID = '123'
-$env:HOLDING_SMART_DOCUMENT_WORKER_ID = 'ocr-worker-01'
-python -m scripts.run_document_ocr_worker --once
-```
-
+برای هر شرکت حساب مستقل بسازید؛ حساب انسانی مدیر یا specialist را به worker تبدیل نکنید:
+    docker compose run --rm account-provisioner --email ocr-worker@example.com --full-name "OCR Worker" --company-id holding --role document_ocr_worker
+شناسه عددی worker را از خروجی provisioning دریافت کنید و تنظیمات زیر را فقط در محیط امن همان worker قرار دهید:
+    $env:HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID = 'holding'
+    $env:HOLDING_SMART_DOCUMENT_WORKER_USER_ID = '123'
+    $env:HOLDING_SMART_DOCUMENT_WORKER_ID = 'ocr-worker-01'
+    python -m scripts.run_document_ocr_worker --once
 برای polling پیوسته:
+    python -m scripts.run_document_ocr_worker --poll-seconds 5
+حساب باید فعال و مجموعه نقش‌های شرکت آن دقیقاً {document_ocr_worker} باشد. حساب انسانی یا دارای نقش اضافی رد می‌شود. ایمیل audit از حساب فعال پایگاه داده استخراج می‌شود و از environment email تبعیت نمی‌کند.
+برای OCR واقعی، Tesseract با زبان‌های موردنیاز (مانند fas و eng) و برای PDF ابزارهای Poppler (pdfinfo و pdftoppm) را روی میزبان worker نصب کنید. این اجزای سیستم‌عامل همراه Portable نیستند.
 
-```powershell
-python -m scripts.run_document_ocr_worker --poll-seconds 5
-```
+## ترتیب migration و پایگاه‌های موجود
+در نصب تازه، ترتیب migrationهای انتهایی 043 → 044 → 045 → 046 → 047 است. migration اعمال‌شده را تغییر، حذف یا شماره‌گذاری مجدد نکنید. اگر در پایگاه موجود migration 045 بدون 044 ثبت شده است، migration 044 را backfill نکنید؛ ابتدا schema_migrations و وضعیت واقعی همان پایگاه را بررسی کنید و در صورت نیاز فقط migration جدید forward-only و بازبینی‌شده بسازید.
 
-ایمیل worker از متغیر محیطی گرفته نمی‌شود؛ انتساب رخداد ممیزی باید از حساب فعال canonical در پایگاه داده استخراج شود. عضویت worker باید دقیقاً و فقط `document_ocr_worker` باشد. حساب غیرفعال، specialist یا حساب دارای نقش ترکیبی رد می‌شود.
+## شواهد آزمون و هشدارهای شناخته‌شده
+CI دقیق Candidate148 در پنج job موفق شده است؛ Linux و Windows هرکدام 385 passed، 65 skipped و 2 warnings داشته‌اند. skippedها PASS نیستند و warningها باید بررسی شوند. PostgreSQL 16 integration، authenticated browser E2E، OCR image/PDF smoke و Windows Portable external smoke نیز موفق بوده‌اند. جزئیات و SHA-256ها در docs/CANDIDATE_148_TEST_EVIDENCE_FA.md ثبت شده‌اند.
+این CI معادل نصب روی سیستم شما یا UAT دستی سازمان نیست. قبل از Go-Live به بازبینی امنیت مستقل، SSO/MFA، KMS، SBOM/provenance/signing، malware scan/quarantine، ممیزی WORM/off-host، backup/restore/DR، مانیتورینگ و آزمون load/soak و پذیرش سازمانی نیاز است.
 
-برای OCR واقعی باید Tesseract با زبان‌های موردنیاز (برای نمونه `fas` و `eng`) و در صورت PDF، ابزارهای Poppler (`pdfinfo` و `pdftoppm`) روی ماشین worker نصب و مسیر آن‌ها در PATH یا تنظیمات worker قرار گیرد. بسته سورس این ابزارهای سیستم‌عامل یا traineddata را همراه ندارد.
-
-## ترتیب migration و احتیاط
-در نصب تازه، ترتیب انتهایی migrationها `043 → 044 → 045 → 046 → 047` است. migrationهای اعمال‌شده را تغییر، حذف یا شماره‌گذاری مجدد نکنید. اگر در پایگاه موجود migration 045 بدون 044 ثبت شده است، migration 044 را به‌صورت backfill اجرا نکنید؛ ابتدا `schema_migrations` را بررسی و فقط پس از بازبینی، migration جدید forward-only طراحی کنید.
-
-## محدودیت و هشدار استقرار
-- Candidate148 هنوز CI دقیق روی Commit خودش، آزمون زنده PostgreSQL 16، آزمون Windows روی نسخه جدید و آزمون UAT ندارد.
-- بسته Windows Portable قبلی مربوط به Candidate145.3 است و Candidate148 را شامل نمی‌شود.
-- اجرای SQLite برای توسعه/تست تک‌ماشین است؛ آن را مبنای بهره‌برداری چندشرکتی و بیش از ۵۰۰ کاربر قرار ندهید.
-- قبل از Go-Live به ارزیابی امنیت مستقل، SSO/MFA، مدیریت کلید/KMS، SBOM و امضای انتشار، اسکن بدافزار، ممیزی تغییرناپذیر و خارج از میزبان، بازیابی بحران، آزمون بار و پذیرش سازمانی نیاز است.
+GO-LIVE = NO-GO تا زمان تکمیل و امضای gateهای فوق.
