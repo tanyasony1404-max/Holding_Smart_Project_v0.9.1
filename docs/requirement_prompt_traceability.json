@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "registry_id": "HS-REQ-TRACE-001",
   "project": "Holding_Smart_Project_v0.9.1",
-  "generated_on": "2026-12-25",
+  "generated_on": "2026-12-26",
   "governance": {
     "rule": "Trace every reviewed requirement to source document, module, code, tests, exact CI evidence and open owner decision. Implementation, testing, independent verification, legal approval and certification are separate states.",
     "no_restart": true,
@@ -1050,7 +1050,7 @@
       "id": "MR-016",
       "title": "بایگانی اسناد، OCR فارسی/انگلیسی، جست‌وجو و تشخیص تکرار",
       "status": "PARTIAL",
-      "summary": "بارگذاری رمزگذاری‌شده و نسخه‌ای، SHA-256 تکرار دقیق، بارگذاری دسته‌ای محدود، پیش‌بررسی ZIP قرارداد و تأیید مبتنی بر HMAC، صف/پرووننس استخراج، متن رمزگذاری‌شده، بازبینی انسانی و مرز هویت اختصاصی worker OCR پیاده شده‌اند؛ OCR واقعی و دقت حقوقی فارسی، FTS محتوایی، جست‌وجوی معنایی، ZIP عمومی مهاجرت داده و malware scanning هنوز تکمیل/مستقل ارزیابی نشده‌اند.",
+      "summary": "بارگذاری رمزگذاری‌شده و نسخه‌ای، SHA-256 تکرار دقیق، ورود دسته‌ای محدود، پیش‌بررسی ZIP قرارداد، صف/پرووننس استخراج، OCR واقعی تصویر/PDF با Tesseract و Poppler و زبان فارسی/انگلیسی در CI، نقش انحصاری worker و نشست Bearer قابل‌ابطال با بازاعتبارسنجی در هر عملیات پیاده و آزموده شده‌اند؛ دقت حقوقی OCR، UAT دستی، FTS محتوایی، جست‌وجوی معنایی، ZIP عمومی مهاجرت و malware scanning/quarantine هنوز بازند.",
       "source_paths": [
         "app/documents.py",
         "app/document_retention.py",
@@ -1060,7 +1060,9 @@
         "app/auth.py",
         "migrations/versions/046_document_ocr_worker_service_identity.sql",
         "migrations/versions/047_ocr_worker_identity_resolution.sql",
-        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md"
+        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md",
+        "docs/CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md",
+        "docs/README_WINDOWS_PORTABLE.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
@@ -1072,14 +1074,15 @@
         "tests/test_document_extraction.py",
         "tests/test_document_ocr_worker.py",
         "tests/test_auth.py",
-        "tests/test_run_document_ocr_worker.py"
+        "tests/test_run_document_ocr_worker.py",
+        "tests/test_postgres_ocr_worker_identity.py"
       ]
     },
     {
       "id": "MR-017",
       "title": "مهاجرت دسته‌ای داده، Excel/CSV و تطبیق رکوردها",
       "status": "PARTIAL",
-      "summary": "PARTIAL؛ Candidate142/PR #157 واردسازی محدود CSV تأمین‌کنندگان را با preview بدون ثبت، نگهداری رمزگذاری‌شده منبع/ردیف، دفتر append-only، تصمیم تکرار انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL پیاده و CI کرده است. Candidate145.3 در شاخه مستقل در حال ادغام migration 044 پیش از OCR migration 045 و آزمون نهایی است. XLSX، ZIP عمومی، mapping عمومی، واردسازی قرارداد و reconciliation چنددامنه‌ای هنوز کامل نیستند.",
+      "summary": "واردسازی CSV تأمین‌کنندگان با preview بدون ثبت، نگهداری رمزگذاری‌شده منبع/ردیف، دفتر append-only، تصمیم تکرار انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL در زنجیره Candidate145.3+ تثبیت و با migration 044 پیش از OCR migration 045 آزموده شده است؛ XLSX، mapping عمومی، واردسازی قرارداد و reconciliation بین‌دامنه‌ای هنوز کامل نیستند.",
       "source_paths": [
         "app/imports.py",
         "app/commercial.py",
@@ -1405,7 +1408,9 @@
         "app/auth.py",
         "migrations/versions/046_document_ocr_worker_service_identity.sql",
         "migrations/versions/047_ocr_worker_identity_resolution.sql",
-        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md"
+        "docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md",
+        "docs/CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md",
+        "docs/README_WINDOWS_PORTABLE.md"
       ],
       "test_paths": [
         "tests/test_documents.py",
@@ -1414,17 +1419,21 @@
         "tests/test_postgres_integration.py",
         "tests/test_auth.py",
         "tests/test_document_ocr_worker.py",
-        "tests/test_run_document_ocr_worker.py"
+        "tests/test_run_document_ocr_worker.py",
+        "tests/test_postgres_ocr_worker_identity.py"
       ],
-      "ci_runs": [],
+      "ci_runs": [
+        1740,
+        1746
+      ],
       "manual_uat_required": true,
       "open_questions": [
-        "External Tesseract worker execution, process isolation and executable discovery",
-        "PDF page rendering and image OCR input limits",
-        "Persian/English language-pack availability and confidence thresholds",
+        "12-hour bearer-session rotation and supervised restart policy; automatic refresh is not implemented",
+        "PDF page rendering and image OCR input limits, and Persian/English traineddata availability",
+        "Legal-domain OCR accuracy, confidence thresholds and manager-reviewed correction UAT",
         "Malware scanning/quarantine policy before OCR",
-        "Approved text indexing, normalization versioning and tenant-scoped search",
-        "Manual UAT for extraction retry, lease expiry, review and correction"
+        "Approved content indexing, normalization versioning and tenant-scoped FTS/search",
+        "Manual UAT for extraction retry, lease expiry, revocation during long jobs and review/correction"
       ]
     },
     {
@@ -1913,6 +1922,39 @@
       "ci_runs": [],
       "manual_uat_required": true,
       "note": "Local implementation recovered from Candidate146/147/147.1 checkpoint and reapplied onto exact Candidate145.3 source package (base 7d0f39b1adcd6ec6c3aa428dd4d00b4d3d4fd754). Selected clean-exit local test groups passed; PostgreSQL 16 ACL/migration tests and exact-head GitHub Actions for Candidate148 have not yet run. This record is not a CI pass, merge or production approval."
+    },
+    {
+      "id": "CAND-149-PR168",
+      "candidate": "149",
+      "pr": 168,
+      "status": "DRAFT_OPEN_UNMERGED",
+      "title": "Revocable bearer sessions and per-operation active-session revalidation for the dedicated OCR worker",
+      "branch": "feature/candidate-149-revocable-ocr-worker-session-2026-12-26",
+      "base_commit": "b6b10de08ac6e8fe0bc126b9a20fe1a654af6eb9",
+      "head_commit": "aeecbe14b842c08b56429ff97d6308782aa14789",
+      "tested_documentation_head": "b38d3cef63d3f7578db6e6fc8b7b1105d4df786b",
+      "source_paths": [
+        "app/auth.py",
+        "scripts/run_document_ocr_worker.py",
+        "docs/CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md",
+        "docs/README_WINDOWS_PORTABLE.md"
+      ],
+      "test_paths": [
+        "tests/test_run_document_ocr_worker.py",
+        "tests/test_document_ocr_worker.py",
+        "tests/test_postgres_ocr_worker_identity.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F26-06",
+        "F26-15",
+        "F26-19",
+        "F26-21",
+        "F26-22"
+      ],
+      "note": "The OCR CLI authenticates with HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN; a configured user ID alone is not a credential. The DB session hash is revalidated on each claim/renew/source-read/complete/fail operation. Exact code/test CI #1740 and exact Candidate149 documentation/Portable README CI #1746 each passed all five jobs. Linux and Windows each reported 388 passed, 65 skipped and 2 warnings. PR #168 remains Draft/Open/unmerged, stacked on Candidate148 PR #167; main is unchanged. The 12-hour bearer token has no automatic refresh in this candidate; secret-manager rotation and supervised restart remain operational requirements."
     }
   ],
   "ci_evidence": [
@@ -2111,6 +2153,36 @@
         "Authenticated Chromium contract lifecycle E2E passed",
         "Tesseract/Poppler OCR engine smoke passed",
         "Windows: 375 passed, 62 skipped, 2 warnings; occupied port 8000 selected port 63045; Portable EXE outside checkout; installer default path and SHA-256 1513/1513 passed"
+      ]
+    },
+    {
+      "id": "CI-1740",
+      "run": 1740,
+      "commit": "aeecbe14b842c08b56429ff97d6308782aa14789",
+      "scope": "Candidate149 OCR worker revocable-session code and CLI/SQLite/PostgreSQL regression tests; exact tested code/test commit",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51992173343",
+      "jobs": [
+        "Linux test: 388 passed, 65 skipped, 2 warnings",
+        "PostgreSQL 16 integration: revocable worker session and OCR identity tests passed",
+        "Authenticated Chromium contract lifecycle E2E passed",
+        "Tesseract/Poppler OCR engine smoke passed",
+        "Windows smoke passed"
+      ]
+    },
+    {
+      "id": "CI-1746",
+      "run": 1746,
+      "commit": "b38d3cef63d3f7578db6e6fc8b7b1105d4df786b",
+      "scope": "Candidate149 exact-head documentation/Portable README verification, Windows single-machine Portable artifact and revocable-session code included",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51993187299",
+      "jobs": [
+        "Linux test: 388 passed, 65 skipped, 2 warnings; standards and requirement traceability validators passed",
+        "PostgreSQL 16 integration passed",
+        "Authenticated Chromium browser E2E passed",
+        "Tesseract/Poppler image/PDF OCR engine smoke passed",
+        "Windows: 388 passed, 65 skipped, 2 warnings; launcher selected port 64487 while 8000 was occupied; Portable EXE outside checkout, guided installer and 1513/1513 SHA-256 verification passed"
       ]
     }
   ],
