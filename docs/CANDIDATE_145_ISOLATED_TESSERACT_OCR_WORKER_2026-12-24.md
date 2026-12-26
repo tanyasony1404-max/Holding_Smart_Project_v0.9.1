@@ -34,8 +34,9 @@ Optional environment overrides:
 Worker identity/environment:
 - `HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID` (required)
 - `HOLDING_SMART_DOCUMENT_WORKER_ID` (optional; generated if absent)
-- `HOLDING_SMART_DOCUMENT_WORKER_USER_ID` (required for PostgreSQL; account must have only the `document_ocr_worker` role in that company)
-- `HOLDING_SMART_DOCUMENT_WORKER_EMAIL` is no longer read; the active canonical email is resolved from the database and used for audit attribution.
+- `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN` (required when authentication is enabled; issued by `/api/auth/login` for the dedicated service account and revalidated for every worker operation).
+- `HOLDING_SMART_DOCUMENT_WORKER_USER_ID` is not an authentication credential and cannot authorize the worker by itself.
+- `HOLDING_SMART_DOCUMENT_WORKER_EMAIL` is not read; the active canonical email is resolved from the database and used for audit attribution.
 
 Provision a dedicated service identity (the account-management command prompts for the password):
 
@@ -44,6 +45,8 @@ python -m scripts.manage_users --email ocr-worker@company.example --full-name "O
 ```
 
 For PostgreSQL, run this command with the separate `DATABASE_PROVISIONER_URL`; never give the runtime API credentials the account-provisioner connection string.
+
+After provisioning, obtain an active bearer access token by logging in as this dedicated account over TLS, place it in `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN` using the host's secret manager, and do not write it into source control, logs or ordinary configuration files. Sessions expire after 12 hours and can be revoked using logout. Candidate149 documents the session-backed worker boundary in `CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md`.
 
 Run a single job:
 
