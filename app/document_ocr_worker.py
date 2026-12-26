@@ -32,7 +32,7 @@ from .document_extraction import (
     fail_document_extraction_job,
     renew_document_extraction_lease,
 )
-from .auth import authorize_company
+from .auth import canonical_document_ocr_worker_actor
 
 logger = logging.getLogger("holding_smart.document_ocr")
 
@@ -347,7 +347,7 @@ def _load_source_document(
     *, company_id: str, job: dict[str, Any], actor: dict[str, Any] | None
 ) -> tuple[dict[str, Any], bytes]:
     with connect() as db:
-        authorize_company(db, actor, company_id, "specialist")
+        actor = canonical_document_ocr_worker_actor(db, actor, company_id)
         row = db.execute(
             """SELECT id,company_id,contract_id,version_number,object_key,
                       original_filename,media_type,size_bytes,sha256
@@ -411,6 +411,9 @@ def run_one_document_extraction_job(
 ) -> dict[str, Any]:
     """Claim, OCR and complete one job. The API process never calls this function."""
     config = config or OCRWorkerConfig()
+    if actor is not None:
+        with connect() as db:
+            actor = canonical_document_ocr_worker_actor(db, actor, company_id)
     job = claim_document_extraction_job(
         company_id=company_id,
         worker_id=worker_id,

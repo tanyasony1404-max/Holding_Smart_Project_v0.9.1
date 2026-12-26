@@ -1,7 +1,7 @@
 """Run one tenant-scoped document OCR job or poll continuously.
 
 This is a separate worker process, not part of the FastAPI request lifecycle.
-The worker identity must be a specialist member of the selected company.
+The worker identity must have only the document_ocr_worker role in the selected company.
 """
 from __future__ import annotations
 
@@ -33,10 +33,10 @@ def _worker_context():
             raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_USER_ID must be an integer.") from exc
         if user_id <= 0:
             raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_USER_ID must be positive.")
-        actor = {
-            "user_id": user_id,
-            "email": os.getenv("HOLDING_SMART_DOCUMENT_WORKER_EMAIL", "document-ocr-worker"),
-        }
+        # Do not accept an environment-provided email for audit attribution.
+        # The active canonical identity is resolved from the database after
+        # the signed user/company context is established.
+        actor = {"user_id": user_id}
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", worker_id):
         raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_ID contains unsupported characters.")
     if auth_required() and actor is None:

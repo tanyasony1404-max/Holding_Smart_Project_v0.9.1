@@ -707,3 +707,33 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - Reconcile branch ordering: PR #157 adds migration 044 for supplier CSV while the OCR chain uses migration 045 and omits that 044; incorporate the migration catalog protection from PR #160 into the reviewed integration chain. Never renumber or edit an applied migration.
 - Root-cause and regression-proof the intermittent SQLite startup lock reports.
 - Keep production GO-LIVE blocked until independent security assessment, SSO/MFA, KMS/secret lifecycle, SBOM/provenance/signing, WORM/off-host audit, DR restore, 20+ company / 500+ user load/soak and business UAT evidence are complete.
+
+
+## Checkpoint — Candidate148 OCR service identity hardening — 2026-12-25
+
+### Source recovery and base
+- Retrieved the exact Candidate145.3 source bundle from GitHub Actions artifact for PR #164 / CI #1712, then verified outer ZIP CRC and all 252 files in the inner source manifest. Base commit: `7d0f39b1adcd6ec6c3aa428dd4d00b4d3d4fd754`.
+- Candidate146/147/147.1 records in Dropbox were local-only and had no exact-head GitHub CI. Candidate148 reapplies their reviewed service-identity work to the recoverable Candidate145.3 source; it does not change `main` and is not yet a remote PR/commit.
+
+### Implementation
+- Added `document_ocr_worker` as an exclusive low-privilege company role. SQLite creation/upgrade preserves old memberships and accepts the role.
+- OCR queue claim, lease renewal, completion, failure and pinned source read now require exactly the service role. Specialist enqueue/status and human manager review remain separate.
+- Worker audit actor email now comes from the active database identity, not `HOLDING_SMART_DOCUMENT_WORKER_EMAIL`. PostgreSQL resolver is a SECURITY DEFINER function owned by `holding_auth_lookup`, with `PUBLIC` execution revoked and `holding_app` execution granted.
+- Added migrations 046 and 047; fresh integrated order is 043 → 044 → 045 → 046 → 047. Do not backfill any missing lower migration on a database with a later applied version. Inspect `schema_migrations`; use a new reviewed forward-only migration if needed.
+
+### Local verification (clean process exits)
+- `tests/test_auth.py`: 16 passed.
+- `tests/test_document_ocr_worker.py`: 8 passed, including an audit-persistence test proving the spoofed environment email is ignored and specialist claim is denied.
+- `tests/test_migration_runner_policy.py` + `tests/test_release_manifest.py`: 13 passed.
+- `tests/test_document_extraction.py` + `tests/test_run_document_ocr_worker.py` + `tests/test_document_reconciler_worker.py`: 16 passed in separate/clean runs after adding the CLI-context email regression.
+- Combined earlier run showed 35 progress markers but timed out during process shutdown; it is not counted as an aggregate pass.
+- `tests/test_requirement_traceability.py` + `tests/test_standards_register.py`: 21 passed; both validators pass. Total across individually completed focused groups: 74 tests passed.
+- PostgreSQL tests have been updated for 47 migrations, canonical identity, owner and ACL checks, but local PostgreSQL/psycopg/Docker are unavailable. Candidate148 has no exact-head CI yet.
+- Requirement/standards validators, Python compileall and JavaScript syntax checks passed. Regenerated strict source manifest verifies 258/258 files; `sha256sum -c MANIFEST.sha256` also reports 258/258 OK. Manifest SHA-256: `f33397bddc13512c172630af8112ee9a942ace0dd16679e5eb723f187ed42f4e`.
+- Candidate148 source and handover bundle were generated and independently checked: inner source ZIP CRC passed; extracted source Manifest verified all 258 files; delivery ZIP CRC and SHA-256 sidecars passed. Bundle SHA-256: `70dd475987781634ab5d11a68f9d875ad27e9bade06d84c8d7862fa763754e52`; source ZIP SHA-256: `56b9e42268c4abc0dd6c440b19a955914c3df773c691a95544d0c58f804bcf02`. These binary artifacts are in this conversation workspace only; Dropbox contains text checkpoints only.
+- No Candidate148 branch/commit/PR or exact-head GitHub Actions run was created. Candidate145.3 PR #164 remains Draft/Open/Unmerged and main was not changed.
+- Progress denominator clarification: R242 revision 2 (2026-11-19) recorded a prior estimate of 43.75% with 40–48% uncertainty, but the same source says PMIS/system-of-record is UNKNOWN, WBS/control-account dictionary is OPEN and EVM method is NOT APPROVED. Treat 43.75% only as a historical estimate, not a refreshed or independently evidenced current completion percentage.
+
+### Release boundary
+- Candidate145.3 CI #1712 is evidence only for Candidate145.3, not Candidate148.
+- Candidate148 is local implementation/test candidate, not merged and not production-ready. GO-LIVE remains NO-GO pending exact-head CI, PostgreSQL migration/ACL execution, tenant key isolation, malware scan/quarantine, independent security and OCR accuracy review, SSO/MFA, KMS/secret lifecycle, SBOM/provenance/signing, load/soak, backup/DR and manual UAT.

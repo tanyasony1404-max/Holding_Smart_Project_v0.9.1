@@ -89,11 +89,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 45
-            assert migration_names[-3:] == [
+            assert len(migration_names) == 47
+            assert migration_names[-5:] == [
                 "043_contract_document_hash_lookup.sql",
                 "044_controlled_supplier_csv_import.sql",
                 "045_document_extraction_provenance_queue.sql",
+                "046_document_ocr_worker_service_identity.sql",
+                "047_ocr_worker_identity_resolution.sql",
             ]
             assert "043_contract_document_hash_lookup.sql" in migration_names
             assert "044_controlled_supplier_csv_import.sql" in migration_names
@@ -1564,7 +1566,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 45
+            assert len(restored_migration_names) == 47
             expected_restored_migration_suffix = [
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
@@ -1580,6 +1582,8 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "043_contract_document_hash_lookup.sql",
                 "044_controlled_supplier_csv_import.sql",
                 "045_document_extraction_provenance_queue.sql",
+                "046_document_ocr_worker_service_identity.sql",
+                "047_ocr_worker_identity_resolution.sql",
             ]
             assert restored_migration_names[-len(expected_restored_migration_suffix):] == expected_restored_migration_suffix
             assert restored_migration_names[:22][-8:] == [
