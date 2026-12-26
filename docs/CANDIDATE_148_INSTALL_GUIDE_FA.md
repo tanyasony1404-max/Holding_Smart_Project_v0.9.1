@@ -1,7 +1,7 @@
 # راهنمای نصب و اجرای Candidate148
 
 ## دامنه این بسته
-این بسته شامل سورس Candidate148، آزمون‌های هدفمند، migrationهای 046 و 047، راهنمای فنی و Manifest است. این یک بسته سورس قابل اجرا در محیط توسعه است؛ فایل اجرایی Windows، نصب‌کننده مستقل یا بسته Production در آن ساخته نشده است.
+بسته سورس Candidate148 شامل کد، آزمون‌ها، migrationهای 046 و 047، راهنمای فنی و Manifest است. فایل اجرایی Windows در artifact جداگانه holding-smart-windows-portable از CI دقیق Candidate148 ساخته شده است؛ این Portable برای تست تک‌دستگاهی است و نصب‌کننده Production یا سرویس Windows محسوب نمی‌شود.
 
 ## پیش‌نیازهای Windows
 - Windows 10/11
@@ -29,7 +29,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 این اسکریپت گروه‌های آزمون را در فرایندهای مجزا اجرا می‌کند تا مشکل پایان فرایند pytest در اجرای ترکیبی، نتیجه گروه‌های مستقل را مخدوش نکند.
 
-## فعال‌کردن ورود در حالت SQLite محلی
+## اجرای Windows Portable ساخته‌شده از CI Candidate148\n\nArtifact مربوط به run دقیق [#51836607941](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51836607941)، با نام holding-smart-windows-portable و شناسه 17868885162، شامل `HoldingSmart.exe` و اسکریپت‌های راه‌اندازی است. ZIP را از بخش Artifacts همان اجرای GitHub Actions دریافت و در مسیری قابل‌نوشتن استخراج کنید. سپس PowerShell را در ریشه پوشه باز کرده و فرمان‌های زیر را اجرا کنید:\n\n```powershell\n.\\Provision-First-User.ps1\n.\\Start-HoldingSmart.ps1\n```\n\nفرمان اول حساب مدیر را با دریافت تعاملی گذرواژه provision می‌کند؛ فرمان دوم برنامه را روی loopback اجرا کرده و در صورت اشغال بودن پورت 8000 یک پورت آزاد انتخاب می‌کند. در CI دقیق Candidate148، Portable EXE هنگام اشغال پورت 8000 روی پورت 58052 اجرا و health، داشبورد و API بررسی شدند. بسته به‌صورت تک‌دستگاهی و SQLite است؛ برای داده محرمانه یا استقرار چندشرکتی production استفاده نشود.\n\n## فعال‌کردن ورود در حالت SQLite محلی
 پیش از اجرای سرور، مدیر اولیه را در پایگاه محلی بسازید:
 
 ```powershell
