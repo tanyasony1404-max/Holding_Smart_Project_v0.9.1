@@ -55,15 +55,34 @@ Artifactهای Candidate148 از اجرای دقیق GitHub Actions #51986280539
 
 ## ایجاد هویت اختصاصی OCR
 برای هر شرکت حساب مستقل بسازید؛ حساب انسانی مدیر یا specialist را به worker تبدیل نکنید:
+
     docker compose run --rm account-provisioner --email ocr-worker@example.com --full-name "OCR Worker" --company-id holding --role document_ocr_worker
-شناسه عددی worker را از خروجی provisioning دریافت کنید و تنظیمات زیر را فقط در محیط امن همان worker قرار دهید:
+
+حساب باید فعال و مجموعه نقش‌های آن در شرکت هدف دقیقاً {document_ocr_worker} باشد. حساب انسانی یا دارای نقش اضافی رد می‌شود.
+
+برای worker احراز هویت اجباری، شناسه عددی کاربر به‌تنهایی credential نیست. ابتدا با حساب سرویس از endpoint ورود نشست Bearer دریافت کنید. در PowerShell:
+
+    $credential = Get-Credential -Message "OCR service account"
+    $password = [System.Net.NetworkCredential]::new("", $credential.Password).Password
+    $body = @{ email = $credential.UserName; password = $password } | ConvertTo-Json
+    $session = Invoke-RestMethod -Method Post -Uri "https://<server>/api/auth/login" -ContentType "application/json" -Body $body
     $env:HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID = 'holding'
-    $env:HOLDING_SMART_DOCUMENT_WORKER_USER_ID = '123'
+    $env:HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN = $session.access_token
     $env:HOLDING_SMART_DOCUMENT_WORKER_ID = 'ocr-worker-01'
+    Remove-Variable password,body,credential
+
+در محیط واقعی، endpoint ورود فقط از مسیر TLS فراخوانی شود. access_token را فقط در secret manager یا مخزن secrets مدیر سرویس قرار دهید؛ آن را در Git، log، history فرمان یا فایل تنظیمات عمومی ننویسید. ایمیل audit از حساب فعال پایگاه داده استخراج می‌شود و environment email نادیده گرفته می‌شود.
+
+برای اجرای یک job:
+
     python -m scripts.run_document_ocr_worker --once
+
 برای polling پیوسته:
+
     python -m scripts.run_document_ocr_worker --poll-seconds 5
-حساب باید فعال و مجموعه نقش‌های شرکت آن دقیقاً {document_ocr_worker} باشد. حساب انسانی یا دارای نقش اضافی رد می‌شود. ایمیل audit از حساب فعال پایگاه داده استخراج می‌شود و از environment email تبعیت نمی‌کند.
+
+نشست فعلی ۱۲ ساعت عمر دارد. هر عملیات worker اعتبار نشست را مجدداً از پایگاه داده می‌سنجد؛ logout/logout-all، انقضا یا غیرفعال‌کردن حساب، عملیات بعدی را رد می‌کند. پس از انقضا نشست جدید بگیرید و worker را با secret به‌روز راه‌اندازی کنید. refresh خودکار نشست در این نسخه پیاده نشده است.
+
 برای OCR واقعی، Tesseract با زبان‌های موردنیاز (مانند fas و eng) و برای PDF ابزارهای Poppler (pdfinfo و pdftoppm) را روی میزبان worker نصب کنید. این اجزای سیستم‌عامل همراه Portable نیستند.
 
 ## ترتیب migration و پایگاه‌های موجود
