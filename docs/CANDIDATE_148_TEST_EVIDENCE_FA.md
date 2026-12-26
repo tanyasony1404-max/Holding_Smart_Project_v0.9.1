@@ -27,7 +27,7 @@
 | Windows Portable | 17927516203 | 44,528,264 bytes | 9d9265456f997521d8c87e94e59086b32fcf5b6b4b18952b4f8bb9ba508b7eb1 |
 
 - ZIPهای بیرونی CRC-valid بودند.
-- Source ZIP داخلی: 897,274 bytes؛ SHA-256 = 52125bb357d060b0478c4ab7c3eea4ce20c37142b7ca? 
+- Source ZIP داخلی: 897,274 bytes؛ SHA-256 = 52125bb357d060b0478c4ab7c3eea4ce20c37142b7ca1946b00867f4194d736.
 - Source manifest: 259 ورودی؛ 259/259 hash match؛ missing=0، mismatch=0.
 - Windows Portable داخلی: 44,788,244 bytes؛ SHA-256 = e981ff782b3842e365df02d93e24199aa72600c20f5c028dbfdbcfedefbc2c6c؛ CRC سالم؛ 1519 عضو؛ HoldingSmart.exe موجود؛ SHA256SUMS.txt برابر 1513/1513.
 - انقضای artifactها: 2027-01-25.
