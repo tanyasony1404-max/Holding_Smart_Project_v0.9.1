@@ -1,3 +1,42 @@
+# NEXT TASK — Holding Smart v0.9.1 — ادامه Candidate149 — 2026-12-26
+
+## وضعیت فعلی Candidate149
+- شاخه مستقل: feature/candidate-149-revocable-ocr-worker-session-2026-12-26.
+- مبنا: Candidate148 documentation head b6b10de08ac6e8fe0bc126b9a20fe1a654af6eb9؛ Candidate148 و PR #167 جدا باقی مانده‌اند.
+- تغییر امنیتی کد: commit aeecbe14b842c08b56429ff97d6308782aa14789.
+- آخرین HEAD شاخه شامل مستندات این مرحله: 5a811d711a3c1961bd151273dd6779fa0a2344d1.
+- PR مستقل Candidate149 هنوز ایجاد نشده؛ main تغییر نکرده است.
+- CI اجرای کد/آزمون #1740 و اجرای آخرین HEAD مستندات #1743 در زمان این ثبت هنوز در جریان/صف هستند؛ از قبل نتیجه PASS فرض نشود.
+- آخرین CI تکمیل‌شده Candidate148 روی HEAD مستندات b6b10de08ac6e8fe0bc126b9a20fe1a654af6eb9، run #1735، SUCCESS بوده است.
+
+## تغییرات کد Candidate149
+- CLI به‌جای شناسه کاربر محیطی، HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN را می‌پذیرد و آن را از طریق authenticate_token بررسی می‌کند.
+- canonical_document_ocr_worker_actor به token_hash نشست واقعی نیاز دارد.
+- هر بار استفاده از هویت OCR، نشست در DB دوباره بررسی می‌شود: موجودبودن، انقضا، لغو، فعال‌بودن حساب و تطبیق user_id.
+- PostgreSQL از holding_private.resolve_active_session محدود استفاده می‌کند؛ SQLite نیز session و user فعال را بررسی می‌کند.
+- پس از اعتبار نشست، نقش شرکت باید دقیقاً document_ocr_worker باشد؛ ایمیل ممیزی همچنان از DB می‌آید.
+- این کنترل در claim، تمدید lease، خواندن سند منبع، completion و failure اعمال می‌شود.
+- راهنمای نصب Candidate148 و سند legacy OCR برای ورود token-backed به‌روز شده‌اند؛ دستورهای USER_ID دیگر credential معتبر نیستند.
+
+## شواهد آزمون محلی
+- اجرای هدفمند سه فایل آزمون OCR: 17 passed، 2 skipped.
+- آزمون‌های افزوده شامل CLI با token، رد user ID تنها، رد token نامعتبر، نشست لغوشده، نشست منقضی، حساب غیرفعال، نقش ترکیبی و انتساب canonical است.
+- compileall برای app/scripts/tests موفق بوده است.
+- full pytest در این محیط به‌دلیل نبودن ماژول psycopg هنگام collection، 10 خطای import برای تست‌های PostgreSQL داد؛ اجرای suite بدون PostgreSQL نیز در محیط زمان‌بندی container متوقف شد. این دو نتیجه به‌معنی شکست منطق OCR نیستند، اما آزمون کامل محلی نیز تأیید نشده است.
+- CI PostgreSQL/Windows/Browser/OCR برای Candidate149 هنوز در انتظار نتیجه است؛ شواهد CI Candidate148 جایگزین CI Candidate149 نیست.
+
+## ترتیب ادامه
+1. تأیید run نهایی Candidate149 و بررسی جزئیات تمام jobها؛ در صورت شکست، فقط همان علت قطعی اصلاح و آزمون تکرار شود.
+2. بازبینی اینکه پایان اعتبار token در میانه job، تمدید lease یا ثبت نتیجه را متوقف می‌کند و job بدون مالکیت معتبر قابل complete نیست.
+3. بررسی مدیریت secret و runbook چرخش نشست؛ عمر نشست سامانه ۱۲ ساعت است و refresh خودکار در Candidate149 پیاده نشده، بنابراین supervisor باید تعویض credential/راه‌اندازی مجدد کنترل‌شده را پوشش دهد.
+4. پس از CI موفق، PR مستقل برای review بسازید؛ Candidate148 را merge نکنید و main را بدون تأیید تغییر ندهید.
+5. سپس ادامه‌ی کنترل‌های قرارداد/بازرگانی و gateهای امنیت/عملیات، با حفظ migrationهای forward-only و جلوگیری از بایگانی پیش از تأیید.
+
+## حدود انتشار و پیشرفت
+GO-LIVE = NO-GO. CI موفق جایگزین UAT فارسی/حقوقی، ارزیابی نفوذ مستقل، MFA/SSO/KMS، SBOM/signing، malware quarantine، WORM/off-host audit، backup/restore/DR، load/soak برای بیش از 20 شرکت و 500+ کاربر و تأیید مالک سامانه نیست. درصد کلی پروژه NOT CERTIFIED می‌ماند تا WBS وزن‌دار و baseline مصوب وجود داشته باشد.
+
+---
+
 # NEXT TASK — Holding Smart v0.9.1 — وضعیت واقعی Candidate148 — 2026-12-26
 
 ## وضعیت شاخه و انتشار
