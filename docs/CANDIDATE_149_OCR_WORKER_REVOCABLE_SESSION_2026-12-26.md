@@ -34,12 +34,26 @@ python -m scripts.run_document_ocr_worker --poll-seconds 5
 
 نشست فعلی سامانه ۱۲ ساعت عمر دارد. با logout یا logout-all نشست فوراً لغو می‌شود و عملیات بعدی worker آن را نمی‌پذیرد. برای worker پیوسته، چرخش امن نشست و راه‌اندازی مجدد کنترل‌شده پیش از انقضا باید در supervisor/runbook سازمان تعریف شود؛ Candidate149 فعلاً refresh خودکار credential را ادعا نمی‌کند.
 
-## آزمون‌ها
-- آزمون CLI: دریافت token، نادیده‌گرفتن user ID/email محیطی، رد user ID بدون نشست و رد token نامعتبر/لغوشده.
-- آزمون SQLite: نقش اختصاصی، session-authenticated actor، رد actor ساختگی بدون token_hash، رد حساب غیرفعال، ابطال نشست با logout و رد نشست منقضی.
-- آزمون PostgreSQL: ورود واقعی، بررسی actor canonical، رد نقش ترکیبی و مشاهده ابطال نشست پس از logout.
-- اجرای محلی هدفمند در محیط توسعه: ۱۷ passed و ۲ skipped (آزمون‌های مخصوص PostgreSQL به‌دلیل نبود DATABASE_URL/درایور PostgreSQL در محیط اجرا). این نتیجه، آزمون CI PostgreSQL نیست.
-- اجرای CI دقیق Candidate149 پس از ثبت این سند هنوز در انتظار نتیجه است؛ تا دریافت نتیجه، PASS کامل یا تأیید PostgreSQL اعلام نمی‌شود.
+## آزمون‌ها و شواهد قطعی CI
+- اجرای هدفمند محلی سه فایل OCR: ۱۷ passed و ۲ skipped؛ compileall موفق. Full local pytest در محیط فعلی به علت نبود ماژول psycopg هنگام collection قابل تأیید نبود؛ نتیجه کامل محلی ادعا نمی‌شود.
+- اجرای دقیق کد/آزمون Candidate149: [CI #1740](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51992173343)، commit `aeecbe14b842c08b56429ff97d6308782aa14789)، پنج job از پنج job SUCCESS.
+- اجرای آخرین HEAD شامل README اصلاح‌شده Portable: [CI #1746](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/51993187299)، commit `b38d3cef63d3f7578db6e6fc8b7b1105d4df786b)، پنج job از پنج job SUCCESS: Linux test، PostgreSQL 16 integration، authenticated browser E2E، OCR engine smoke و Windows smoke.
+- در Linux و Windows هرکدام ۳۸۸ passed، ۶۵ skipped و ۲ warnings ثبت شد. skippedها PASS نیستند و warnings حذف یا پنهان نشده‌اند.
+- Docker build و PostgreSQL Compose runtime smoke، آزمون‌های tenant/RLS/migrations، چرخه قرارداد در Chromium و OCR واقعی تصویر/PDF با Tesseract و Poppler و زبان‌های فارسی/انگلیسی موفق شدند.
+- Windows: SQLite test، launcher و API health، ساخت EXE مستقل، smoke خارج از checkout و guided installer موفق. وقتی پورت 8000 اشغال بود EXE پورت 64487 را انتخاب کرد. صحت SHA-256 تعداد 1513 فایل Portable برابر 1513/1513 بود.
+- PyInstaller یک warning غیرمسدودکننده درباره hidden import اختیاری `psycopg_binary._uuid` گزارش کرد؛ اجرای EXE و smoke مستقل موفق بود.
+
+## Artifactهای exact-head CI #1746
+| Artifact | ID | اندازه ZIP بیرونی | SHA-256 بیرونی |
+| --- | ---: | ---: | --- |
+| Source bundle | 17929343101 | 877,605 bytes | `630ae71e2d3e3bf60a6b20a993ab6362c1aa0dc01af8641e722522a5fb61253c` |
+| Source manifest | 17929378056 | 13,463 bytes | `a5bbbfea52f6ef3c95d197a600f90cfb6c83ed2ec7987e4272f5feeea7394f8c` |
+| Windows Portable | 17929583887 | 44,529,528 bytes | `38a3fb4336ad6fc57cb379c76de0487f996c9017599fca45e394ca76484c185f` |
+
+- Source ZIP داخلی: 904,346 bytes؛ SHA-256 `75102e6a3b4ee299170c447e9cffe1e471314d2cd3457a5bbf664ad75ad9ef72`؛ manifest با 260 ردیف، 260/260 hash match و missing=0/mismatch=0. فایل manifest نیز در ZIP به‌صورت جداگانه قرار دارد.
+- Manifest artifact داخلی: 27,917 bytes؛ SHA-256 `a41de7424b797394acb6b920574c7a406c2bebef32a0c80d29d2c4edc575ed51`.
+- Windows Portable ZIP داخلی: 44,789,256 bytes؛ SHA-256 `16b1957ce7068062441a9fbddf62f9c34e146eaf6506152dfca48538191df18b`؛ CRC سالم، EXE موجود، README با Candidate149 هم‌خوان و 1513/1513 فایل checksum-valid.
+- هر سه artifact از همان CI #1746 و HEAD دقیق `b38d3cef63d3f7578db6e6fc8b7b1105d4df786b` هستند؛ artifactهای GitHub در 2027-01-25 منقضی می‌شوند.
 
 ## محدودیت‌ها و gateهای باز
 این تغییر جایگزین secret manager، TLS، MFA/SSO، محدودسازی دسترسی سیستم‌عامل، ارزیابی نفوذ مستقل یا ممیزی عملیاتی نیست. توکن Bearer همچنان credential حساس است و دسترسی خواندن environment/process باید محدود شود. پایان موفق CI، UAT حقوقی فارسی، دقت OCR، بازیابی بحران، آزمون بار بیش از ۲۰ شرکت و ۵۰۰+ کاربر یا آمادگی Production را ثابت نمی‌کند.
