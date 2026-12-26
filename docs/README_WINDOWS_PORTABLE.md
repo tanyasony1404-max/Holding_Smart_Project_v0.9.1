@@ -1,13 +1,13 @@
-# Holding Smart — Candidate148 Windows portable package
+# Holding Smart — Candidate149 Windows portable package
 
-This Candidate148 package is a self-contained **local Windows development/demo build**. It uses SQLite and binds only to loopback (127.0.0.1). It is intended for single-machine evaluation of the contracts and commercial workflows; it is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
+This artifact is built from the Candidate149 source branch, but the Portable runtime is intentionally a **single-machine local demonstration/evaluation build**. It uses SQLite and binds only to loopback (127.0.0.1). It demonstrates the contracts and commercial workflows; it is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
 
 ## Start
 
-1. Download the `holding-smart-windows-portable` artifact from the successful GitHub Actions run associated with the exact Candidate148 source commit. Use the source and Windows artifacts from the same workflow run; never mix artifacts from different runs or commits.
+1. Download the `holding-smart-windows-portable` artifact from the successful GitHub Actions run associated with the exact Candidate149 source commit. Use source, manifest and Windows artifacts from the same workflow run; never mix artifacts from different runs or commits.
 2. Extract the complete ZIP to a folder where the current Windows user has read/execute permission.
 3. Open PowerShell in the extracted folder.
-4. Create the first local administrator account by running:
+4. Create the first local administrator account:
 
    ```powershell
    .\Provision-First-User.ps1
@@ -34,15 +34,15 @@ Back up this directory while the application is stopped. Keep both secret files 
 
 ## Inherited supplier CSV workflow
 
-Candidate148 inherits the bounded supplier-only CSV workflow introduced in Candidate145.3: preview before commit, encrypted retained source/row payloads, tenant-scoped append-only batch and decision records, duplicate review and explicit row-level results. On a fresh PostgreSQL installation, migration 044 precedes OCR migration 045. Do not backfill migration 044 into a database that has already recorded 045; inspect its actual migration history and use a reviewed forward-only migration instead.
+Candidate149 inherits the bounded supplier-only CSV workflow introduced in Candidate145.3: preview before commit, encrypted retained source/row payloads, tenant-scoped append-only batch and decision records, duplicate review and explicit row-level results. On a fresh PostgreSQL installation, migration 044 precedes OCR migration 045. Do not backfill migration 044 into a database that has already recorded 045; inspect its actual migration history and use a reviewed forward-only migration instead.
 
-## OCR worker boundary and Candidate148 identity hardening
+## OCR worker boundary and identity hardening
 
-The Windows portable executable does **not** bundle Tesseract, Poppler (`pdfinfo`/`pdftoppm`), Persian/English traineddata, or the separately invoked OCR worker. OCR processing requires the source deployment, the optional OCR Python dependencies, Tesseract with the required `eng` and/or `fas` language packs, and Poppler for PDF input.
+The Windows Portable executable does **not** bundle Tesseract, Poppler (`pdfinfo`/`pdftoppm`), Persian/English traineddata, or the separately invoked OCR worker. OCR processing requires the source deployment, optional OCR Python dependencies, Tesseract with the required `eng` and/or `fas` language packs, and Poppler for PDF input.
 
-Candidate148 hardens the source worker identity: queue claim, lease renewal, completion, failure and pinned source-document reads require an active account whose complete company-role set is exactly `document_ocr_worker`. Audit attribution resolves the canonical email from the active database identity rather than trusting an environment variable. PostgreSQL migrations 046 and 047 provide the dedicated role and restricted identity lookup. Human enqueue/status and review actions keep their existing human-role gates.
+Candidate148 introduced the dedicated OCR worker role. Candidate149 further requires a revocable bearer session for authenticated worker startup and revalidates the session hash in the database on every queue claim, lease renewal, pinned source-document read, completion and failure operation. A configured user ID alone is not an authentication credential. Logout, expiry or account deactivation prevents the next worker operation. The complete company-role set must remain exactly `document_ocr_worker`; audit email is resolved from the active database account.
 
-For source-based OCR setup, use `docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md` and the main Candidate148 installation guide. The portable EXE alone does not provide OCR processing.
+For source-based OCR setup, use `docs/CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md` and the main installation guide. Set `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN` through a secret manager; do not put bearer tokens in source control, logs or ordinary configuration files. The portable EXE alone does not provide OCR processing or the separate worker.
 
 ## Scope and limitations
 
@@ -55,8 +55,7 @@ For source-based OCR setup, use `docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12
 
 ## Build identity
 
-- Candidate: Candidate148 — dedicated OCR worker identity and canonical audit attribution, based on the Candidate145.3 source line.
-- Source branch: `feature/candidate-148-ocr-worker-identity-2026-12-25`.
-- Exact source commit and CI run, source bundle, source manifest, Windows portable archive and their SHA-256 values are recorded together in `docs/CANDIDATE_148_TEST_EVIDENCE_FA.md` and the Dropbox project checkpoint. Use source and Windows artifacts from the same exact workflow run; do not mix artifacts.
+- Candidate: Candidate149 — revocable OCR worker sessions, stacked on Candidate148.
+- Source branch: `feature/candidate-149-revocable-ocr-worker-session-2026-12-26`.
+- Exact source commit, CI run, source bundle, source manifest, Windows portable archive and their SHA-256 values are recorded together in the Candidate149 test evidence and the Dropbox project checkpoint. Use source and Windows artifacts from the same exact workflow run; do not mix artifacts.
 - The portable binary remains the single-machine SQLite localhost build described above; the OCR engine and separate worker are not bundled.
-
