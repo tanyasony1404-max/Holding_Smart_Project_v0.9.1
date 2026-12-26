@@ -28,7 +28,7 @@
 - آزمون‌های SQLite/PostgreSQL برای نقش انحصاری، وضعیت فعال حساب، انتساب canonical و ACL.
 
 ## Artifactهای اجرای دقیق CI #51986280539
-| Artifact | ID | اندازه ZIP بیرونی |
+| Artifact | ID | اندازه ZIP |
 | --- | ---: | ---: |
 | holding-smart-source-bundle | 17927251908 | 870,422 bytes |
 | holding-smart-source-manifest | 17927246885 | 13,409 bytes |
@@ -36,7 +36,7 @@
 
 - SHA-256 فایل‌های ZIP بیرونی: source = 64a08496fd775b0b3617df1b6b47d3874458003111c72bda5323c9b0098cdc54؛ manifest = 720f15666cdfeb1629aa8d3d1e95b804b2b94fb7506e4bf8db3adf9185ba685e؛ Windows = 9d9265456f997521d8c87e94e59086b32fcf5b6b4b18952b4f8bb9ba508b7eb1.
 - Windows Portable ZIP داخلی: 44,788,244 bytes؛ SHA-256 = e981ff782b3842e365df02d93e24199aa72600c20f5c028dbfdbcfedefbc2c6c؛ CRC سالم، 1519 عضو و 1513/1513 فایل checksum-valid؛ HoldingSmart.exe موجود است.
-- Source ZIP داخلی: 897,274 bytes؛ SHA-256 = 52125bb357d060b0478c4ab7c3eea4ce20c37142b7bca1946b00867f4194d736.
+| Source ZIP داخلی | — | 897,274 bytes |
 - Source manifest شامل 259 فایل و 259/259 hash match است.
 - artifactهای GitHub در 2027-01-25 منقضی می‌شوند؛ بسته Dropbox برای تحویل پایدارتر استفاده شود.
 
