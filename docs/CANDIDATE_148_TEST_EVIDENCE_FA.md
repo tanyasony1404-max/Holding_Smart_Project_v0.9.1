@@ -23,11 +23,11 @@
 | Artifact | ID | اندازه ZIP بیرونی | SHA-256 بیرونی |
 | --- | ---: | ---: | --- |
 | Source bundle | 17927251908 | 870,422 bytes | 64a08496fd775b0b3617df1b6b47d3874458003111c72bda5323c9b0098cdc54 |
+- Source ZIP داخلی: 897,274 bytes؛ SHA-256 = 52125bb357d060b0478c4ab7c3eea4ce20c37142b7bca1946b00867f4194d736.
 | Source manifest | 17927246885 | 13,409 bytes | 720f15666cdfeb1629aa8d3d1e95b804b2b94fb7506e4bf8db3adf9185ba685e |
 | Windows Portable | 17927516203 | 44,528,264 bytes | 9d9265456f997521d8c87e94e59086b32fcf5b6b4b18952b4f8bb9ba508b7eb1 |
 
 - ZIPهای بیرونی CRC-valid بودند.
-- Source ZIP داخلی: 897,274 bytes؛ SHA-256 = 52125bb357d060b0478c4ab7c3eea4ce20c37142b7ca1946b00867f4194d736.
 - Source manifest: 259 ورودی؛ 259/259 hash match؛ missing=0، mismatch=0.
 - Windows Portable داخلی: 44,788,244 bytes؛ SHA-256 = e981ff782b3842e365df02d93e24199aa72600c20f5c028dbfdbcfedefbc2c6c؛ CRC سالم؛ 1519 عضو؛ HoldingSmart.exe موجود؛ SHA256SUMS.txt برابر 1513/1513.
 - انقضای artifactها: 2027-01-25.
