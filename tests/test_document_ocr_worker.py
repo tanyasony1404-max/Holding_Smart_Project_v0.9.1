@@ -377,6 +377,7 @@ def test_pdf_worker_rejects_encrypted_pdf_before_rendering(monkeypatch, tmp_path
 
 def test_ocr_worker_requires_exclusive_active_service_identity_and_canonical_email(monkeypatch):
     from app.auth import (
+        authenticate_token,
         authorize_company,
         canonical_document_ocr_worker_actor,
         create_user_membership,
@@ -384,7 +385,7 @@ def test_ocr_worker_requires_exclusive_active_service_identity_and_canonical_ema
 
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     company = "ocr-worker-identity-boundary"
-    with TestClient(app):
+    with TestClient(app) as client:
         service_id = create_user_membership(
             "ocr-service@example.com", "OCR Service", "OCR-Service-Strong-2026!",
             company, "document_ocr_worker",
@@ -406,10 +407,28 @@ def test_ocr_worker_requires_exclusive_active_service_identity_and_canonical_ema
             company, "document_ocr_worker",
         )
 
+        def login_actor(email, password):
+            response = client.post("/api/auth/login", json={"email": email, "password": password})
+            assert response.status_code == 200, response.text
+            actor = authenticate_token(response.json()["access_token"])
+            assert actor is not None
+            return actor
+
+        service_actor = login_actor("ocr-service@example.com", "OCR-Service-Strong-2026!")
+        specialist_actor = login_actor("ocr-specialist@example.com", "OCR-Specialist-Strong-2026!")
+        mixed_actor = login_actor("ocr-mixed@example.com", "OCR-Mixed-Strong-2026!")
+        inactive_actor = login_actor("ocr-inactive@example.com", "OCR-Inactive-Strong-2026!")
+
         with connect() as db:
             with pytest.raises(HTTPException) as missing_actor:
                 canonical_document_ocr_worker_actor(db, None, company)
             assert missing_actor.value.status_code == 401
+
+            with pytest.raises(HTTPException) as missing_session:
+                canonical_document_ocr_worker_actor(
+                    db, {"user_id": service_id, "email": "ocr-service@example.com"}, company
+                )
+            assert missing_session.value.status_code == 401
 
             with pytest.raises(HTTPException) as no_general_access:
                 authorize_company(
@@ -417,39 +436,29 @@ def test_ocr_worker_requires_exclusive_active_service_identity_and_canonical_ema
                 )
             assert no_general_access.value.status_code == 403
 
-            canonical = canonical_document_ocr_worker_actor(
-                db,
-                {"user_id": service_id, "email": "spoofed@untrusted.invalid"},
-                company,
-            )
-            assert canonical == {
-                "user_id": service_id,
-                "email": "ocr-service@example.com",
-            }
+            service_actor["email"] = "spoofed@untrusted.invalid"
+            canonical = canonical_document_ocr_worker_actor(db, service_actor, company)
+            assert canonical["user_id"] == service_id
+            assert canonical["email"] == "ocr-service@example.com"
+            assert canonical["token_hash"] == service_actor["token_hash"]
 
             with pytest.raises(HTTPException) as specialist_denied:
-                canonical_document_ocr_worker_actor(
-                    db, {"user_id": specialist_id, "email": "spoofed@example.com"}, company
-                )
+                canonical_document_ocr_worker_actor(db, specialist_actor, company)
             assert specialist_denied.value.status_code == 403
 
             with pytest.raises(HTTPException) as mixed_denied:
-                canonical_document_ocr_worker_actor(
-                    db, {"user_id": mixed_id, "email": "spoofed@example.com"}, company
-                )
+                canonical_document_ocr_worker_actor(db, mixed_actor, company)
             assert mixed_denied.value.status_code == 403
 
             db.execute("UPDATE auth_users SET is_active=0 WHERE id=?", (inactive_id,))
             db.commit()
             with pytest.raises(HTTPException) as inactive_denied:
-                canonical_document_ocr_worker_actor(
-                    db, {"user_id": inactive_id, "email": "ocr-inactive@example.com"}, company
-                )
-            assert inactive_denied.value.status_code == 403
+                canonical_document_ocr_worker_actor(db, inactive_actor, company)
+            assert inactive_denied.value.status_code == 401
 
 
 def test_ocr_worker_writes_audit_with_database_identity_and_denies_specialist(monkeypatch, tmp_path):
-    from app.auth import create_user_membership
+    from app.auth import authenticate_token, create_user_membership
     from app.document_extraction import (
         claim_document_extraction_job,
         complete_document_extraction_job,
@@ -473,17 +482,32 @@ def test_ocr_worker_writes_audit_with_database_identity_and_denies_specialist(mo
             "ocr-ordinary-specialist@example.com", "Ordinary Specialist",
             "OCR-Ordinary-Specialist-2026!", company, "specialist",
         )
-        forged_actor = {
-            "user_id": service_id,
-            "email": "forged-environment-label@untrusted.invalid",
-        }
+        service_login = client.post(
+            "/api/auth/login",
+            json={"email": service_email, "password": "OCR-Canonical-Service-2026!"},
+        )
+        assert service_login.status_code == 200, service_login.text
+        forged_actor = authenticate_token(service_login.json()["access_token"])
+        assert forged_actor is not None
+        forged_actor["email"] = "forged-environment-label@untrusted.invalid"
+
+        specialist_login = client.post(
+            "/api/auth/login",
+            json={
+                "email": "ocr-ordinary-specialist@example.com",
+                "password": "OCR-Ordinary-Specialist-2026!",
+            },
+        )
+        assert specialist_login.status_code == 200, specialist_login.text
+        specialist_actor = authenticate_token(specialist_login.json()["access_token"])
+        assert specialist_actor is not None
 
         with pytest.raises(HTTPException) as denied:
             claim_document_extraction_job(
                 company_id=company,
                 worker_id="ocr-worker-denied-01",
                 job_id=queued["id"],
-                actor={"user_id": specialist_id, "email": "ocr-ordinary-specialist@example.com"},
+                actor=specialist_actor,
             )
         assert denied.value.status_code == 403
 
@@ -518,3 +542,56 @@ def test_ocr_worker_writes_audit_with_database_identity_and_denies_specialist(mo
             "extraction_claimed": service_email,
             "extraction_completed": service_email,
         }
+
+
+def test_ocr_worker_rechecks_session_revocation_and_expiry_on_each_operation(monkeypatch):
+    import time
+
+    from app.auth import (
+        authenticate_token,
+        canonical_document_ocr_worker_actor,
+        create_user_membership,
+    )
+
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
+    company = "ocr-worker-session-revalidation"
+    email = "ocr-session-service@example.com"
+    password = "OCR-Session-Service-Password-2026!"
+    with TestClient(app) as client:
+        create_user_membership(
+            email, "OCR Session Service", password, company, "document_ocr_worker"
+        )
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        token = login.json()["access_token"]
+        actor = authenticate_token(token)
+        assert actor is not None
+
+        with connect() as db:
+            accepted = canonical_document_ocr_worker_actor(db, actor, company)
+            assert accepted["email"] == email
+
+        logout = client.post(
+            "/api/auth/logout", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert logout.status_code == 200, logout.text
+        with connect() as db:
+            with pytest.raises(HTTPException) as revoked:
+                canonical_document_ocr_worker_actor(db, actor, company)
+            assert revoked.value.status_code == 401
+
+        second_login = client.post(
+            "/api/auth/login", json={"email": email, "password": password}
+        )
+        assert second_login.status_code == 200, second_login.text
+        second_actor = authenticate_token(second_login.json()["access_token"])
+        assert second_actor is not None
+        with connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET expires_at=? WHERE token_hash=?",
+                (int(time.time()) - 1, second_actor["token_hash"]),
+            )
+            db.commit()
+            with pytest.raises(HTTPException) as expired:
+                canonical_document_ocr_worker_actor(db, second_actor, company)
+            assert expired.value.status_code == 401
