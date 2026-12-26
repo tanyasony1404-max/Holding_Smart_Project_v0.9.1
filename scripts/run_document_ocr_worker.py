@@ -12,7 +12,7 @@ import platform
 import re
 import time
 
-from app.auth import auth_required
+from app.auth import authenticate_token, auth_required
 from app.document_ocr_worker import OCRWorkerConfig, run_one_document_extraction_job
 
 
@@ -24,23 +24,17 @@ def _worker_context():
         "HOLDING_SMART_DOCUMENT_WORKER_ID",
         f"{platform.node()}-{os.getpid()}",
     )[:80]
-    raw_user_id = os.getenv("HOLDING_SMART_DOCUMENT_WORKER_USER_ID", "").strip()
-    actor = None
-    if raw_user_id:
-        try:
-            user_id = int(raw_user_id)
-        except ValueError as exc:
-            raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_USER_ID must be an integer.") from exc
-        if user_id <= 0:
-            raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_USER_ID must be positive.")
-        # Do not accept an environment-provided email for audit attribution.
-        # The active canonical identity is resolved from the database after
-        # the signed user/company context is established.
-        actor = {"user_id": user_id}
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", worker_id):
         raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_ID contains unsupported characters.")
+
+    # Authenticate with a revocable bearer session, not a configured user ID.
+    # The DB session is revalidated by every individual worker operation.
+    session_token = os.getenv("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN", "").strip()
+    actor = authenticate_token(session_token) if session_token else None
+    if session_token and actor is None:
+        raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN is invalid, expired or revoked.")
     if auth_required() and actor is None:
-        raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_USER_ID is required when authentication is enabled.")
+        raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN is required when authentication is enabled.")
     return company_id, worker_id, actor
 
 

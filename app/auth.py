@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import time
 from typing import Any
@@ -423,6 +424,28 @@ def canonical_document_ocr_worker_actor(
     if user_id <= 0:
         raise HTTPException(401, "شناسه هویت سرویس OCR معتبر نیست")
 
+    # A configured user ID is not a credential. Revalidate the bearer session
+    # for every worker operation so revocation and expiry interrupt long jobs.
+    token_hash = actor.get("token_hash")
+    if not isinstance(token_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", token_hash):
+        raise HTTPException(401, "نشست معتبر برای هویت سرویس OCR ارائه نشده است")
+    now = int(time.time())
+    if is_postgres():
+        session = db.execute(
+            "SELECT * FROM holding_private.resolve_active_session(?,?)",
+            (token_hash, now),
+        ).fetchone()
+    else:
+        session = db.execute(
+            """SELECT u.id AS user_id,u.email,u.full_name,s.token_hash
+               FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id
+               WHERE s.token_hash=? AND s.revoked_at IS NULL
+                 AND s.expires_at>? AND u.is_active=1""",
+            (token_hash, now),
+        ).fetchone()
+    if session is None or int(session["user_id"]) != user_id:
+        raise HTTPException(401, "نشست سرویس OCR نامعتبر، منقضی یا لغوشده است")
+
     service_actor = {"user_id": user_id}
     roles = _company_roles(db, service_actor, company_id)
     if roles != {"document_ocr_worker"}:
@@ -433,10 +456,7 @@ def canonical_document_ocr_worker_actor(
             "SELECT holding_private.current_authenticated_user_email() AS email"
         ).fetchone()
     else:
-        row = db.execute(
-            "SELECT email FROM auth_users WHERE id=? AND is_active=1",
-            (user_id,),
-        ).fetchone()
+        row = session
     email = str(row["email"] or "").strip().lower() if row else ""
     if not email:
         raise HTTPException(403, "حساب سرویس OCR فعال یا قابل شناسایی نیست")
@@ -445,6 +465,7 @@ def canonical_document_ocr_worker_actor(
     canonical_actor = dict(actor)
     canonical_actor["user_id"] = user_id
     canonical_actor["email"] = email
+    canonical_actor["token_hash"] = token_hash
     return canonical_actor
 
 

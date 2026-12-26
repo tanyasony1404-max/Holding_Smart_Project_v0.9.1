@@ -150,7 +150,7 @@ docker compose run --rm account-provisioner --email admin@example.com --full-nam
 ### وضعیت خروج و وقفه Worker OCR
 
 فرمان `holding-smart-document-ocr-worker --once` برای نتیجه `completed` یا `idle` کد خروج ۰ و برای نتیجه `failed` کد خروج ۱ می‌دهد؛ وضعیت ناشناخته با کد ۲ خاتمه می‌یابد. Worker polling پس از `idle` یا `failed` به اندازه `--poll-seconds` مکث می‌کند تا خطای پایدار باعث حلقهٔ پرتکرار نشود. جزئیات اصلاح Candidate145.1 در `docs/CANDIDATE_145_1_OCR_WORKER_EXIT_AND_BACKOFF_HARDENING.md` آمده است.
-در حالت احراز هویت فعال، worker OCR باید با حسابی اجرا شود که در شرکت مقصد فقط عضویت `document_ocr_worker` دارد؛ نقش specialist یا ترکیب نقش سرویس با نقش انسانی برای پردازش صف پذیرفته نیست. ایمیل audit از حساب فعال پایگاه داده خوانده می‌شود و مقدار محیطی ایمیل مبنای انتساب نیست. راهنمای provision در `docs/CANDIDATE_148_OCR_SERVICE_IDENTITY_2026-12-25.md` آمده است.
+در حالت احراز هویت فعال، worker OCR باید با حسابی اجرا شود که در شرکت مقصد فقط عضویت `document_ocr_worker` دارد؛ نقش specialist یا ترکیب نقش سرویس با نقش انسانی پذیرفته نیست. CLI از `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN` استفاده می‌کند، نه شناسه کاربر محیطی؛ hash نشست در هر عملیات از DB بازاعتبارسنجی می‌شود تا logout، انقضا یا غیرفعال‌سازی حساب پردازش بعدی را رد کند. ایمیل audit از حساب فعال پایگاه داده خوانده می‌شود. راهنمای Candidate149 در `docs/CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md` ثبت شده است.
 
 ### فعال‌سازی Worker بازیابی اسناد با هویت محدود
 
