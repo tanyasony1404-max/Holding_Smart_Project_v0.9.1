@@ -23,7 +23,7 @@
 | Artifact | ID | اندازه ZIP بیرونی | SHA-256 بیرونی |
 | --- | ---: | ---: | --- |
 | Source bundle | 17927251908 | 870,422 bytes | 64a08496fd775b0b3617df1b6b47d3874458003111c72bda5323c9b0098cdc54 |
-- Source ZIP داخلی: 897,274 bytes؛ SHA-256 = 52125bb357d060b0478c4ab7c3eea4ce20c37142b7bca1946b00867f4194d736.
+| Source ZIP داخلی | — | 897,274 bytes | 52125bb357d060b0478c4ab7c3eea4ce20c37142b7bca1946b00867f4194d736 |
 | Source manifest | 17927246885 | 13,409 bytes | 720f15666cdfeb1629aa8d3d1e95b804b2b94fb7506e4bf8db3adf9185ba685e |
 | Windows Portable | 17927516203 | 44,528,264 bytes | 9d9265456f997521d8c87e94e59086b32fcf5b6b4b18952b4f8bb9ba508b7eb1 |
 
