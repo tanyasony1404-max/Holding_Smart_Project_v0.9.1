@@ -1,9 +1,11 @@
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
+from pydantic import BaseModel
 from .schemas import ContractCreate, ContractResponse
+from .idempotency import _claim_idempotency, _complete_idempotency
 
 from .database import connect, initialize, is_postgres, TransientTransactionError
 from .domain import Contract, DomainError, transition, archive_contract
@@ -247,12 +249,23 @@ def list_contracts(
         return [dict(row) for row in rows]
 
 
+class ContractArchiveIdempotency(BaseModel):
+    company_id: str
+    contract_id: int
+    current_version: int
+    approved_version: int | None
+    target: str = "archived"
+
+
 @app.post("/api/contracts/{contract_id}/transition", response_model=ContractResponse)
 def change_contract_status(
     contract_id: int,
     company_id: str = Query(min_length=1, max_length=80),
     target: str = Query(pattern="^(draft|review|approved|archived)$"),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         # Serialize SQLite archive/version transitions; PostgreSQL uses SELECT FOR UPDATE below.
@@ -279,6 +292,30 @@ def change_contract_status(
         )
 
         if target == "archived":
+            operation = "contracts.archive"
+            fingerprint = ContractArchiveIdempotency(
+                company_id=company_id,
+                contract_id=contract_id,
+                current_version=int(row["current_version"]),
+                approved_version=(
+                    int(row["approved_version"]) if row["approved_version"] is not None else None
+                ),
+                target="archived",
+            )
+            replay = _claim_idempotency(
+                db,
+                company_id=company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                payload=fingerprint,
+            )
+            if replay is not None:
+                return JSONResponse(
+                    status_code=replay.status_code,
+                    content=replay.body,
+                    headers={"Idempotency-Replayed": "true"},
+                )
             try:
                 archive_contract(contract)
             except DomainError as exc:
@@ -311,7 +348,17 @@ def change_contract_status(
                     "approved_version": updated["approved_version"],
                 },
             )
-            return dict(updated)
+            result = dict(updated)
+            _complete_idempotency(
+                db,
+                company_id=company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                status_code=200,
+                body=ContractResponse.model_validate(result),
+            )
+            return result
 
         try:
             status, approved_version = transition(contract, target)

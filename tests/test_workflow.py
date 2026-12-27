@@ -607,3 +607,195 @@ def test_ordinary_members_only_receive_published_template_snapshots(monkeypatch)
         )
         assert reader_unpublished_category.status_code == 200
         assert reader_unpublished_category.json() == []
+
+
+
+def test_contract_approval_history_is_append_only():
+    company = "approval-history-immutable"
+
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "APPROVAL-IMMUTABLE-001",
+            "title": "قرارداد با سابقه تأیید غیرقابل‌تغییر",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}"
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        approval = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            json={
+                "stage": "legal",
+                "approver_id": "legal-reviewer",
+                "decision": "approved",
+                "comment": "نظر اولیه بازبین حقوقی",
+            },
+        )
+        assert approval.status_code == 200, approval.text
+
+        with connect() as db:
+            with pytest.raises(Exception, match="contract approval history is immutable"):
+                db.execute(
+                    "UPDATE contract_approvals SET comment=? WHERE contract_id=?",
+                    ("نظر دستکاری‌شده", contract_id),
+                )
+
+        with connect() as db:
+            with pytest.raises(Exception, match="contract approval history is immutable"):
+                db.execute(
+                    "DELETE FROM contract_approvals WHERE contract_id=?",
+                    (contract_id,),
+                )
+
+        history = client.get(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}"
+        )
+        assert history.status_code == 200, history.text
+        assert len(history.json()) == 1
+        assert history.json()[0]["comment"] == "نظر اولیه بازبین حقوقی"
+
+ 
+
+def test_contract_version_creation_idempotency_replays_original_after_newer_version():
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": "co-version-idempotency",
+            "contract_number": "VERSION-IDEM-001",
+            "title": "قرارداد پایه",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        url = f"/api/contracts/{contract_id}/versions?company_id=co-version-idempotency"
+        original_payload = {
+            "title": "نسخه دوم", "body": "متن کامل نسخه دوم قرارداد",
+            "created_by": "version-author",
+        }
+        headers = {"Idempotency-Key": "contract-version-idempotency-0001"}
+
+        created = client.post(url, headers=headers, json=original_payload)
+        assert created.status_code == 201, created.text
+        assert created.json()["version_number"] == 2
+
+        replayed = client.post(url, headers=headers, json=original_payload)
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == created.json()
+
+        mismatch = client.post(url, headers=headers, json={**original_payload, "body": "متن متفاوت"})
+        assert mismatch.status_code == 409, mismatch.text
+
+        newer = client.post(
+            url, headers={"Idempotency-Key": "contract-version-idempotency-0002"},
+            json={"title": "نسخه سوم", "body": "متن نسخه سوم", "created_by": "version-author"},
+        )
+        assert newer.status_code == 201, newer.text
+        assert newer.json()["version_number"] == 3
+
+        replay_after_newer = client.post(url, headers=headers, json=original_payload)
+        assert replay_after_newer.status_code == 201, replay_after_newer.text
+        assert replay_after_newer.headers.get("idempotency-replayed") == "true"
+        assert replay_after_newer.json() == created.json()
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id=co-version-idempotency"
+        )
+        assert versions.status_code == 200, versions.text
+        assert [row["version_number"] for row in versions.json()] == [3, 2, 1]
+
+        from app.database import connect
+        with connect() as db:
+            total = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract' AND entity_id=? AND action='contract.version_created'",
+                ("co-version-idempotency", str(contract_id)),
+            ).fetchone()["total"]
+        assert total == 2
+
+
+def test_contract_submission_idempotency_replays_and_rejects_key_reuse_for_another_contract():
+    with TestClient(app) as client:
+        first = client.post("/api/contracts", json={
+            "company_id": "co-submit-idem", "contract_number": "SUB-IDEM-1",
+            "title": "قرارداد ارسال تکرارناپذیر اول"
+        }).json()
+        second = client.post("/api/contracts", json={
+            "company_id": "co-submit-idem", "contract_number": "SUB-IDEM-2",
+            "title": "قرارداد ارسال تکرارناپذیر دوم"
+        }).json()
+        key = "contract-submit-idempotency-2026"
+        headers = {"Idempotency-Key": key}
+        url = f"/api/contracts/{first['id']}/submit?company_id=co-submit-idem"
+        submitted = client.post(url, headers=headers)
+        assert submitted.status_code == 200, submitted.text
+        replay = client.post(url, headers=headers)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == submitted.json()
+        reused = client.post(
+            f"/api/contracts/{second['id']}/submit?company_id=co-submit-idem",
+            headers=headers,
+        )
+        assert reused.status_code == 409, reused.text
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract' AND entity_id=? "
+                "AND action='contract.submitted'",
+                ("co-submit-idem", str(first["id"])),
+            ).fetchone()["total"]
+            record_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.submit_for_approval'",
+                ("co-submit-idem",),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert record_count == 1
+
+
+def test_contract_approval_idempotency_replays_and_rejects_changed_decision():
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": "co-approval-idem", "contract_number": "APR-IDEM-1",
+            "title": "قرارداد تأیید تکرارناپذیر"
+        }).json()
+        contract_id = contract["id"]
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id=co-approval-idem"
+        )
+        assert submitted.status_code == 200, submitted.text
+        url = f"/api/contracts/{contract_id}/approvals?company_id=co-approval-idem"
+        key = "contract-approval-idempotency-2026"
+        headers = {"Idempotency-Key": key}
+        payload = {
+            "stage": "legal", "approver_id": "legal-reviewer",
+            "decision": "approved", "comment": "تأیید حقوقی اولیه"
+        }
+        approval = client.post(url, headers=headers, json=payload)
+        assert approval.status_code == 200, approval.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == approval.json()
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "comment": "توضیح متفاوت"}
+        )
+        assert mismatch.status_code == 409, mismatch.text
+        with connect() as db:
+            approval_count = db.execute(
+                "SELECT COUNT(*) AS total FROM contract_approvals "
+                "WHERE contract_id=? AND version_number=1 AND stage='legal'",
+                (contract_id,),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND entity_type='contract' AND entity_id=? "
+                "AND action='contract.approval_recorded'",
+                ("co-approval-idem", str(contract_id)),
+            ).fetchone()["total"]
+        assert approval_count == 1
+        assert audit_count == 1

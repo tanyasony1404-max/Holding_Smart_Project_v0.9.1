@@ -126,12 +126,44 @@ function contractRequestPayload(data){
   if(amount!==null&&(!Number.isSafeInteger(amount)||amount<0))throw new Error("مبلغ برآوردی باید عدد صحیح و نامنفی باشد.");
   return {...data,amount_minor:amount,currency:String(data.currency||"IRR").trim().toUpperCase(),needed_by:data.needed_by||null};
 }
+const CONTRACT_REQUEST_PENDING_KEY="holdingSmart.contractRequest.pending.v1";
+let pendingContractRequestFallback=null;
+async function contractRequestIdempotencyKey(payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_REQUEST_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractRequestFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-request-ui-"+token};
+    pendingContractRequestFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_REQUEST_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractRequestIdempotencyKey(){
+  pendingContractRequestFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_REQUEST_PENDING_KEY)}catch{}
+}
 $("#contract-request-form").addEventListener("submit",async e=>{
   e.preventDefault();
   const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
   try{
     const payload=contractRequestPayload(formData(form));
-    const row=await request("/api/contract-requests",{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=await contractRequestIdempotencyKey(payload);
+    const row=await request("/api/contract-requests",{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractRequestIdempotencyKey();
     $("#contract-request-result").textContent="درخواست "+row.request_number+" ثبت شد. وضعیت فعلی: ثبت‌شده برای بررسی اولیه.";
     form.reset();
     form.elements.company_id.value=payload.company_id;
@@ -140,6 +172,7 @@ $("#contract-request-form").addEventListener("submit",async e=>{
     await loadContractRequests();
     toast("درخواست قرارداد ثبت شد.");
   }catch(err){$("#contract-request-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#refresh-contract-requests").addEventListener("click",loadContractRequests);
 $("#close-contract-request-detail").addEventListener("click",()=>$("#contract-request-detail-panel").classList.add("hidden"));
@@ -215,13 +248,22 @@ $("#contract-requests-table").addEventListener("click",async e=>{
     return;
   }
   if(start){
+    if(start.disabled)return;
+    start.disabled=true;
+    const requestId=Number(start.dataset.requestStartReview);
+    const scope="start-review:"+company+":"+requestId;
     try{
-      const row=await request("/api/contract-requests/"+start.dataset.requestStartReview+"/start-review?company_id="+encodeURIComponent(company),{method:"POST"});
+      const key=await contractRequestMutationIdempotencyKey(scope,{company_id:company,request_id:requestId});
+      const row=await request("/api/contract-requests/"+requestId+"/start-review?company_id="+encodeURIComponent(company),{
+        method:"POST",headers:{"Idempotency-Key":key}
+      });
+      clearContractRequestMutationIdempotencyKey(scope);
       $("#contract-request-decision-form [name=company_id]").value=company;
       $("#contract-request-decision-form [name=request_id]").value=row.id;
       $("#contract-request-decision-result").textContent="بررسی اولیه "+row.request_number+" شروع شد.";
       await loadContractRequests();
     }catch(err){toast(err.message)}
+    finally{start.disabled=false}
   }else if(select){
     const rowId=select.dataset.requestSelectDecision;
     $("#contract-request-decision-form [name=company_id]").value=company;
@@ -229,30 +271,107 @@ $("#contract-requests-table").addEventListener("click",async e=>{
     $("#contract-request-decision-form").scrollIntoView({behavior:"smooth",block:"start"});
   }
 });
+const CONTRACT_REQUEST_PENDING_KEYS="holdingSmart.contractRequest.pending.v1";
+let contractRequestPendingFallback={};
+async function contractRequestMutationIdempotencyKey(scope,payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending={};
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_REQUEST_PENDING_KEYS)||"{}")}catch{}
+  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=contractRequestPendingFallback;
+  const previous=pending[scope];
+  if(!previous||previous.fingerprint!==fingerprint){
+    const bytes=new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const token=Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending[scope]={fingerprint,key:"contract-request-ui-"+token};
+    contractRequestPendingFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_REQUEST_PENDING_KEYS,JSON.stringify(pending))}catch{}
+  }
+  return pending[scope].key;
+}
+function clearContractRequestMutationIdempotencyKey(scope){
+  let pending={};
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_REQUEST_PENDING_KEYS)||"{}")}catch{}
+  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=contractRequestPendingFallback;
+  delete pending[scope];
+  contractRequestPendingFallback=pending;
+  try{sessionStorage.setItem(CONTRACT_REQUEST_PENDING_KEYS,JSON.stringify(pending))}catch{}
+}
 $("#contract-request-decision-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
+  const requestId=Number(data.request_id);
+  const scope="decision:"+data.company_id+":"+requestId;
+  const payload={decision:data.decision,comment:data.comment||""};
   try{
-    const row=await request("/api/contract-requests/"+Number(data.request_id)+"/decision?company_id="+encodeURIComponent(data.company_id),{
-      method:"POST",body:JSON.stringify({decision:data.decision,comment:data.comment||""})
+    const key=await contractRequestMutationIdempotencyKey(scope,{
+      company_id:data.company_id,request_id:requestId,...payload
     });
+    const row=await request("/api/contract-requests/"+requestId+"/decision?company_id="+encodeURIComponent(data.company_id),{
+      method:"POST",headers:{"Idempotency-Key":key},body:JSON.stringify(payload)
+    });
+    clearContractRequestMutationIdempotencyKey(scope);
     $("#contract-request-decision-result").textContent=row.status==="approved"
       ?"درخواست تأیید اولیه شد؛ اکنون می‌تواند به مرحله تهیه پیش‌نویس از الگوی مصوب ارجاع شود."
       :"درخواست رد شد؛ علت در سابقه درخواست ثبت شد.";
     await loadContractRequests();
     toast("تصمیم بررسی اولیه ثبت شد.");
   }catch(err){$("#contract-request-decision-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
+const CONTRACT_CONVERT_PENDING_KEY="holdingSmart.contractRequest.convert.pending.v1";
+let pendingContractConvertFallback=null;
+async function contractConversionIdempotencyKey(payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_CONVERT_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractConvertFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const bytes=new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const token=Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-convert-ui-"+token};
+    pendingContractConvertFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_CONVERT_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractConversionIdempotencyKey(){
+  pendingContractConvertFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_CONVERT_PENDING_KEY)}catch{}
+}
 $("#contract-request-convert-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
   const requestId=Number(data.request_id);
   const templateId=Number(data.template_id);
+  const conversionPayload={
+    request_id:requestId,
+    company_id:data.company_id,
+    template_id:templateId,
+    contract_number:data.contract_number,
+    title:data.title
+  };
   try{
+    const idempotencyKey=await contractConversionIdempotencyKey(conversionPayload);
     const result=await request("/api/contract-requests/"+requestId+"/create-contract?company_id="+encodeURIComponent(data.company_id),{
       method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
       body:JSON.stringify({template_id:templateId,contract_number:data.contract_number,title:data.title})
     });
+    clearContractConversionIdempotencyKey();
     $("#contract-request-convert-result").textContent="پیش‌نویس قرارداد "+result.contract.contract_number+" ایجاد و به درخواست "+result.request.request_number+" متصل شد.";
     e.currentTarget.classList.add("hidden");
     await loadContractRequests();
@@ -268,6 +387,7 @@ $("#contract-request-convert-form").addEventListener("submit",async e=>{
     await loadContractDocuments();
     $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(err){$("#contract-request-convert-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 function buildCsvReportUrl(path,company,filters={}){
   const params=new URLSearchParams({company_id:String(company||"").trim()});
@@ -840,19 +960,53 @@ $("#contracts-table").addEventListener("click",async e=>{
   await loadContractDocuments();
   $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
 });
+const CONTRACT_VERSION_PENDING_KEY="holdingSmart.contractVersion.pending.v1";
+let pendingContractVersionFallback=null;
+async function contractVersionIdempotencyKey(companyId,contractId,payload){
+  const fingerprintInput=JSON.stringify({company_id:companyId,contract_id:Number(contractId),payload});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_VERSION_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractVersionFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-version-ui-"+token};
+    pendingContractVersionFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_VERSION_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractVersionIdempotencyKey(){
+  pendingContractVersionFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_VERSION_PENDING_KEY)}catch{}
+}
 $("#contract-version-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
   const contractId=Number(data.contract_id);
   const payload={title:data.title,body:data.body,created_by:data.created_by||"dashboard"};
   try{
-    const version=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(data.company_id)}`,{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=await contractVersionIdempotencyKey(data.company_id,contractId,payload);
+    const version=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(data.company_id)}`,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractVersionIdempotencyKey();
     $("#contract-workflow-form [name=contract_id]").value=String(contractId);
     $("#contract-workflow-result").textContent=`نسخه ${version.version_number} ثبت شد؛ تأییدهای قبلی باطل شدند. اکنون نسخه جدید را برای بررسی ارسال کنید.`;
     toast("نسخه جدید قرارداد ثبت شد.");
     await loadContracts();
     await loadContractVersions();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 async function loadSuppliers(){const company=($("#supplier-form [name=company_id]")?.value||"company-demo").trim();try{const rows=await requestAllCommercial("/api/commercial/suppliers",company);$("#suppliers-list").innerHTML=rows.length?rows.map(x=>`<div class="list-item"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.supplier_code)} · ${escapeHtml(x.status)}</span></div>`).join(""):"<p class='muted'>تأمین‌کننده‌ای ثبت نشده است.</p>"}catch(e){toast(e.message)}}async function loadMetrics(){
   const company=(activeCompanyId||$("#contract-form [name=company_id]")?.value||"company-demo").trim();
@@ -1011,29 +1165,142 @@ $("#template-contract-form").addEventListener("submit",async e=>{
     toast("قرارداد از الگو ثبت شد");navigate("contracts");$("#contract-form [name=company_id]").value=data.company_id;loadContracts();
   }catch(err){toast(err.message)}
 });
+const CONTRACT_WORKFLOW_PENDING_KEYS="holdingSmart.contractWorkflow.pending.v1";
+let contractWorkflowPendingFallback={};
+async function contractWorkflowIdempotencyKey(scope,payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending={};
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_WORKFLOW_PENDING_KEYS)||"{}")}catch{}
+  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=contractWorkflowPendingFallback;
+  if(!pending[scope]||pending[scope].fingerprint!==fingerprint){
+    const bytes=new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const token=Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending[scope]={fingerprint,key:"contract-workflow-ui-"+token};
+    contractWorkflowPendingFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_WORKFLOW_PENDING_KEYS,JSON.stringify(pending))}catch{}
+  }
+  return pending[scope].key;
+}
+function clearContractWorkflowIdempotencyKey(scope){
+  let pending={};
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_WORKFLOW_PENDING_KEYS)||"{}")}catch{}
+  if(!pending||typeof pending!=="object"||Array.isArray(pending))pending=contractWorkflowPendingFallback;
+  delete pending[scope];
+  contractWorkflowPendingFallback=pending;
+  try{sessionStorage.setItem(CONTRACT_WORKFLOW_PENDING_KEYS,JSON.stringify(pending))}catch{}
+}
 $("#contract-workflow-form").addEventListener("submit",async e=>{
-  e.preventDefault();const data=formData(e.currentTarget);const id=Number(data.contract_id);let result;
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
+  const id=Number(data.contract_id);
+  let result;
   const companyId=$("#contract-form [name=company_id]")?.value||"company-demo";
   const companyQuery="?company_id="+encodeURIComponent(companyId);
   try{
     if(data.action==="submit"){
-      result=await request(`/api/contracts/${id}/submit${companyQuery}`,{method:"POST"});
+      const scope="submit:"+companyId+":"+id;
+      const key=await contractWorkflowIdempotencyKey(scope,{
+        company_id:companyId,contract_id:id,action:"submit"
+      });
+      result=await request(`/api/contracts/${id}/submit${companyQuery}`,{
+        method:"POST",headers:{"Idempotency-Key":key}
+      });
+      clearContractWorkflowIdempotencyKey(scope);
       $("#contract-workflow-result").textContent="قرارداد برای بررسی ارسال شد.";
     }else if(data.action==="archive"){
       const readiness=await fetchContractArchiveReadiness(id,companyId);
-      if(!readiness.ready){
+      const scope="archive:"+companyId+":"+id;
+      const key=await contractWorkflowIdempotencyKey(scope,{
+        company_id:companyId,contract_id:id,action:"archive",
+        current_version:Number(readiness.current_version),
+        approved_version:readiness.approved_version==null?null:Number(readiness.approved_version)
+      });
+      const alreadyArchived=readiness.blockers?.some(item=>item.code==="already_archived");
+      if(!readiness.ready&&!alreadyArchived){
         throw new Error("بایگانی انجام نشد: "+readiness.blockers.map(item=>item.message).join("؛ "));
       }
-      result=await request(`/api/contracts/${id}/transition?target=archived&company_id=${encodeURIComponent(companyId)}`,{method:"POST"});
+      result=await request(`/api/contracts/${id}/transition?target=archived&company_id=${encodeURIComponent(companyId)}`,{
+        method:"POST",headers:{"Idempotency-Key":key}
+      });
+      clearContractWorkflowIdempotencyKey(scope);
       $("#contract-workflow-result").textContent="قرارداد بایگانی شد.";
       await loadContractArchiveReadiness();
     }else{
-      result=await request(`/api/contracts/${id}/approvals${companyQuery}`,{method:"POST",body:JSON.stringify({stage:data.stage,approver_id:data.approver_id||"local-approver",decision:data.action==="reject"?"rejected":"approved",comment:data.comment||""})});
+      const decision=data.action==="reject"?"rejected":"approved";
+      const comment=data.comment||"";
+      const scope="approval:"+companyId+":"+id+":"+data.stage;
+      const payload={
+        company_id:companyId,contract_id:id,stage:data.stage,
+        approver_id:data.approver_id||"local-approver",decision,comment
+      };
+      const key=await contractWorkflowIdempotencyKey(scope,payload);
+      result=await request(`/api/contracts/${id}/approvals${companyQuery}`,{
+        method:"POST",
+        headers:{"Idempotency-Key":key},
+        body:JSON.stringify({
+          stage:data.stage,approver_id:data.approver_id||"local-approver",
+          decision,comment
+        })
+      });
+      clearContractWorkflowIdempotencyKey(scope);
       $("#contract-workflow-result").textContent=result.status==="approved"?"همه مراحل تأیید شدند.":result.decision==="rejected"?"قرارداد رد شد؛ برای ارسال مجدد نسخه جدید بسازید.":"مرحله ثبت شد؛ مرحله بعد: "+(result.next_stage||"—");
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();loadContractExpiryWatch();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
-});$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers();loadRfqSupplierOptions()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);
+  finally{if(submit)submit.disabled=false}
+});
+const SUPPLIER_CREATE_PENDING_KEY="holdingSmart.supplierCreate.pending.v1";
+let pendingSupplierCreateFallback=null;
+async function supplierCreateIdempotencyKey(payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(SUPPLIER_CREATE_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingSupplierCreateFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"supplier-create-ui-"+token};
+    pendingSupplierCreateFallback=pending;
+    try{sessionStorage.setItem(SUPPLIER_CREATE_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearSupplierCreateIdempotencyKey(){
+  pendingSupplierCreateFallback=null;
+  try{sessionStorage.removeItem(SUPPLIER_CREATE_PENDING_KEY)}catch{}
+}
+$("#supplier-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  try{
+    const payload=formData(form);
+    const idempotencyKey=await supplierCreateIdempotencyKey(payload);
+    await request("/api/commercial/suppliers",{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearSupplierCreateIdempotencyKey();
+    toast("تأمین‌کننده ثبت شد");
+    loadSuppliers();
+    loadRfqSupplierOptions();
+  }catch(err){toast(err.message)}
+  finally{if(submit)submit.disabled=false}
+});
+$("#refresh-suppliers").addEventListener("click",loadSuppliers);
 let quotationOptionsRequestId=0;
 let quotationOptionsCompanyId="";
 function resetQuotationSupplierOptions(message="ابتدا استعلام باز را انتخاب کنید."){
@@ -1354,8 +1621,12 @@ function signatureEvidenceReviewActions(row,companyId=activeCompanyId){
   if(!current)return "<span>نسخه تاریخی؛ اقدام بررسی برای نسخه جاری انجام می‌شود.</span>";
   if(row.review_status==="accepted")return "—";
   if(canReviewSignatureEvidence(companyId)){
-    return "<button type='button' data-signature-review='accepted' data-evidence-id='"+escapeHtml(row.id)+"'>پذیرش</button> "+
-      "<button type='button' data-signature-review='rejected' data-evidence-id='"+escapeHtml(row.id)+"'>رد</button>";
+    return "<button type='button' data-signature-review='accepted' data-evidence-id='"+escapeHtml(row.id)+
+      "' data-evidence-version='"+Number(row.version_number)+"' data-signature-contract='"+Number(row.contract_id)+
+      "' data-signature-company='"+escapeHtml(row.company_id)+"'>پذیرش</button> "+
+      "<button type='button' data-signature-review='rejected' data-evidence-id='"+escapeHtml(row.id)+
+      "' data-evidence-version='"+Number(row.version_number)+"' data-signature-contract='"+Number(row.contract_id)+
+      "' data-signature-company='"+escapeHtml(row.company_id)+"'>رد</button>";
   }
   return "<button type='button' data-signature-login>ورود برای بررسی مستقل</button>";
 }
@@ -1503,6 +1774,31 @@ $("#quotation-form").addEventListener("submit",async e=>{
     await loadQuotationInvitees(rfqId,d.company_id,quotationOptionsRequestId);
   }catch(err){toast(err.message)}
 });
+const PURCHASE_ORDER_ITEM_PENDING_KEY="holdingSmart.purchaseOrderItem.pending.v1";
+let pendingPurchaseOrderItemFallbacks={};
+async function purchaseOrderItemIdempotencyKey(orderId,payload){
+  const storageKey=PURCHASE_ORDER_ITEM_PENDING_KEY+":"+String(Number(orderId));
+  const fingerprintInput=JSON.stringify({order_id:Number(orderId),payload});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||"null")}catch{}
+  if(!pending)pending=pendingPurchaseOrderItemFallbacks[storageKey];
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"po-item-ui-"+token};
+    pendingPurchaseOrderItemFallbacks[storageKey]=pending;
+    try{sessionStorage.setItem(storageKey,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearPurchaseOrderItemIdempotencyKey(orderId){
+  const storageKey=PURCHASE_ORDER_ITEM_PENDING_KEY+":"+String(Number(orderId));
+  delete pendingPurchaseOrderItemFallbacks[storageKey];
+  try{sessionStorage.removeItem(storageKey)}catch{}
+}
 async function loadOrderItems(){
   const company=($("#purchase-order-item-form [name=company_id]")?.value||"").trim();
   const orderId=Number($("#purchase-order-item-form [name=order_id]")?.value||0);
@@ -1516,7 +1812,12 @@ async function loadOrderItems(){
 }
 $("#refresh-order-items").addEventListener("click",loadOrderItems);
 $("#purchase-order-item-form").addEventListener("submit",async e=>{
-  e.preventDefault();const d=formData(e.currentTarget);
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"]');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const d=formData(form);
   const stockItemId=Number(d.stock_item_id||0)||null;
   const stockItemUnitId=Number(d.stock_item_unit_id||0)||null;
   const payload={
@@ -1527,12 +1828,19 @@ $("#purchase-order-item-form").addEventListener("submit",async e=>{
   };
   try{
     const id=Number(d.order_id);
-    const item=await request(`/api/commercial/purchase-orders/${id}/items`,{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=await purchaseOrderItemIdempotencyKey(id,payload);
+    const item=await request(`/api/commercial/purchase-orders/${id}/items`,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearPurchaseOrderItemIdempotencyKey(id);
     showOrderResult("قلم سفارش ثبت شد؛ مبلغ قلم: "+Number(item.line_total_minor).toLocaleString("fa-IR")+" ریال");
     $("#issue-order-form [name=company_id]").value=d.company_id;
     $("#issue-order-form [name=order_id]").value=d.order_id;
     await loadOrderItems();loadOrders();
   }catch(err){toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 $("#purchase-order-form").addEventListener("submit",async e=>{
   e.preventDefault();const d=formData(e.currentTarget);const payload={company_id:d.company_id,po_number:d.po_number,quotation_id:Number(d.quotation_id)};
@@ -2323,13 +2631,23 @@ $("#archive-contract-from-readiness").addEventListener("click",async e=>{
     if(requestVersion!==contractArchiveReadinessRequestVersion ||
        !isCurrentContractArchiveReadinessSelection(company,contractId) ||
        Number(readiness.contract_id)!==contractId)return;
-    if(!readiness.ready){
+    const alreadyArchived=readiness.blockers?.some(item=>item.code==="already_archived");
+    if(!readiness.ready&&!alreadyArchived){
       renderContractArchiveReadiness(readiness);
       toast("شرایط بایگانی تغییر کرده است؛ موانع دوباره بررسی شدند.");
       return;
     }
     if(!window.confirm("آیا از بایگانی نسخه تأییدشده این قرارداد اطمینان دارید؟"))return;
-    await request("/api/contracts/"+contractId+"/transition?target=archived&company_id="+encodeURIComponent(company),{method:"POST"});
+    const archiveScope="archive:"+company+":"+contractId;
+    const archiveKey=await contractWorkflowIdempotencyKey(archiveScope,{
+      company_id:company,contract_id:contractId,action:"archive",
+      current_version:Number(readiness.current_version),
+      approved_version:readiness.approved_version==null?null:Number(readiness.approved_version)
+    });
+    await request("/api/contracts/"+contractId+"/transition?target=archived&company_id="+encodeURIComponent(company),{
+      method:"POST",headers:{"Idempotency-Key":archiveKey}
+    });
+    clearContractWorkflowIdempotencyKey(archiveScope);
     $("#contract-workflow-result").textContent="قرارداد و نسخه تأییدشده آن بایگانی شد.";
     await Promise.all([loadContractArchiveReadiness(),loadContracts(),loadContractSignatures()]);
     toast("قرارداد با موفقیت بایگانی شد.");
@@ -2367,16 +2685,27 @@ $("#contract-signatures-table").addEventListener("click",async e=>{
     return;
   }
   const form=$("#contract-signature-form");
-  const company=(form.elements.company_id.value||activeCompanyId||"").trim();
-  const contractId=Number(form.elements.contract_id.value||0);
+  const company=(button.dataset.signatureCompany||form.elements.company_id.value||activeCompanyId||"").trim();
+  const contractId=Number(button.dataset.signatureContract||form.elements.contract_id.value||0);
+  const evidenceId=button.dataset.evidenceId;
+  const evidenceVersion=Number(button.dataset.evidenceVersion||0);
+  const note=reviewNote.trim();
+  const scope="signature-review:"+company+":"+contractId+":"+evidenceId;
+  button.disabled=true;
   try{
+    const key=await contractWorkflowIdempotencyKey(scope,{
+      company_id:company,contract_id:contractId,evidence_id:evidenceId,
+      evidence_version:evidenceVersion,decision,review_note:note
+    });
     await request(
-      `/api/contracts/${contractId}/signatures/${encodeURIComponent(button.dataset.evidenceId)}/review?company_id=${encodeURIComponent(company)}`,
-      {method:"POST",body:JSON.stringify({decision,review_note:reviewNote.trim()})}
+      `/api/contracts/${contractId}/signatures/${encodeURIComponent(evidenceId)}/review?company_id=${encodeURIComponent(company)}`,
+      {method:"POST",headers:{"Idempotency-Key":key},body:JSON.stringify({decision,review_note:note})}
     );
+    clearContractWorkflowIdempotencyKey(scope);
     await Promise.all([loadContractSignatures(),loadContractArchiveReadiness()]);
     toast("نتیجه بررسی مستقل ثبت شد.");
   }catch(err){toast(err.message)}
+  finally{button.disabled=false;}
 });
 
 $("#refresh-contract-documents").addEventListener("click",loadContractDocuments);

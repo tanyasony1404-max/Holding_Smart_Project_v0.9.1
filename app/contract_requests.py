@@ -5,12 +5,14 @@ import re
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .auth import authorize_company, current_actor_optional
 from .audit import write_audit
 from .database import connect, is_postgres
+from .idempotency import _claim_idempotency, _complete_idempotency
 from .schemas import ContractType
 
 router = APIRouter(prefix="/api/contract-requests", tags=["contract-requests"])
@@ -142,6 +144,18 @@ class ContractRequestDecision(BaseModel):
         return self
 
 
+class ContractRequestStartReviewIdempotency(BaseModel):
+    request_id: int = Field(gt=0)
+    company_id: str = Field(min_length=1, max_length=80)
+
+
+class ContractRequestDecisionIdempotency(BaseModel):
+    request_id: int = Field(gt=0)
+    company_id: str = Field(min_length=1, max_length=80)
+    decision: Literal["approved", "rejected"]
+    comment: str = Field(default="", max_length=4000)
+
+
 class ContractRequestOut(ContractRequestCreate):
     id: int
     request_number: str
@@ -170,6 +184,15 @@ class ContractRequestConvert(BaseModel):
         return normalized
 
 
+class ContractRequestConversionIdempotency(BaseModel):
+    """Fingerprint the tenant, source request and full conversion decision."""
+    request_id: int = Field(gt=0)
+    company_id: str = Field(min_length=1, max_length=80)
+    template_id: int = Field(gt=0)
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=300)
+
+
 def _request_by_id(db, request_id: int, company_id: str, *, lock: bool = False):
     return db.execute(
         "SELECT * FROM contract_requests WHERE id=? AND company_id=?" +
@@ -182,9 +205,30 @@ def _request_by_id(db, request_id: int, company_id: str, *, lock: bool = False):
 def create_contract_request(
     payload: ContractRequestCreate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
+    """Create one contract request and safely replay uncertain client retries."""
     with connect() as db:
+        if not is_postgres():
+            db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, payload.company_id, "specialist")
+        operation = "contracts.request.create"
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         created_by = actor["email"] if actor else "anonymous-development"
         cursor = db.execute(
             """INSERT INTO contract_requests(
@@ -220,9 +264,20 @@ def create_contract_request(
                 "priority": payload.priority,
             },
         )
-        return dict(db.execute(
+        result = dict(db.execute(
             "SELECT * FROM contract_requests WHERE id=?", (request_id,)
         ).fetchone())
+        replay_body = ContractRequestOut.model_validate(result).model_dump(mode="json")
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=replay_body,
+        )
+        return result
 
 
 @router.get("", response_model=list[ContractRequestOut])
@@ -264,6 +319,9 @@ def start_contract_request_review(
     request_id: int,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -271,6 +329,19 @@ def start_contract_request_review(
         row = _request_by_id(db, request_id, company_id, lock=True)
         if row is None:
             raise HTTPException(404, "درخواست قرارداد یافت نشد")
+        operation = "contracts.request.start_review"
+        fingerprint = ContractRequestStartReviewIdempotency(
+            request_id=request_id, company_id=company_id
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if row["status"] != "submitted":
             raise HTTPException(409, "فقط درخواست ثبت‌شده قابل شروع بررسی است")
         reviewer = actor["email"] if actor else "anonymous-development"
@@ -286,9 +357,15 @@ def start_contract_request_review(
             action="contract_request.review_started",
             details={"request_number": row["request_number"]},
         )
-        return dict(db.execute(
-            "SELECT * FROM contract_requests WHERE id=?", (request_id,)
-        ).fetchone())
+        result = ContractRequestOut.model_validate(dict(db.execute(
+            "SELECT * FROM contract_requests WHERE id=? AND company_id=?",
+            (request_id, company_id),
+        ).fetchone())).model_dump(mode="json")
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=result,
+        )
+        return result
 
 
 @router.post("/{request_id}/decision", response_model=ContractRequestOut)
@@ -297,6 +374,9 @@ def decide_contract_request(
     payload: ContractRequestDecision,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -304,6 +384,20 @@ def decide_contract_request(
         row = _request_by_id(db, request_id, company_id, lock=True)
         if row is None:
             raise HTTPException(404, "درخواست قرارداد یافت نشد")
+        operation = "contracts.request.decision"
+        fingerprint = ContractRequestDecisionIdempotency(
+            request_id=request_id, company_id=company_id,
+            decision=payload.decision, comment=payload.comment,
+        )
+        replay = _claim_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, payload=fingerprint,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code, content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if row["status"] != "under_review":
             raise HTTPException(409, "تصمیم فقط پس از شروع بررسی ثبت می‌شود")
         reviewer = actor["email"] if actor else "anonymous-development"
@@ -322,9 +416,15 @@ def decide_contract_request(
                 "decision": payload.decision,
             },
         )
-        return dict(db.execute(
-            "SELECT * FROM contract_requests WHERE id=?", (request_id,)
-        ).fetchone())
+        result = ContractRequestOut.model_validate(dict(db.execute(
+            "SELECT * FROM contract_requests WHERE id=? AND company_id=?",
+            (request_id, company_id),
+        ).fetchone())).model_dump(mode="json")
+        _complete_idempotency(
+            db, company_id=company_id, actor=actor, operation=operation,
+            key=idempotency_key, status_code=200, body=result,
+        )
+        return result
 
 
 @router.post("/{request_id}/create-contract", status_code=201)
@@ -333,14 +433,39 @@ def create_contract_from_approved_request(
     payload: ContractRequestConvert,
     company_id: str = Query(min_length=1, max_length=80),
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
-    """Create one draft contract from an approved request and a selected company template."""
+    """Create one draft contract and safely replay a committed conversion."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
         request_row = _request_by_id(db, request_id, company_id, lock=True)
         if request_row is None:
             raise HTTPException(404, "درخواست قرارداد یافت نشد")
+        operation = "contracts.request.convert"
+        fingerprint_payload = ContractRequestConversionIdempotency(
+            request_id=request_id,
+            company_id=company_id,
+            template_id=payload.template_id,
+            contract_number=payload.contract_number,
+            title=payload.title,
+        )
+        replay = _claim_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            payload=fingerprint_payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if request_row["status"] != "approved":
             raise HTTPException(409, "تهیه پیش‌نویس فقط برای درخواست تأییدشده مجاز است")
         if request_row["contract_id"] is not None:
@@ -449,4 +574,14 @@ def create_contract_from_approved_request(
             "SELECT * FROM contract_requests WHERE id=? AND company_id=?",
             (request_id, company_id),
         ).fetchone())
-        return {"request": linked_request, "contract": contract}
+        result = {"request": linked_request, "contract": contract}
+        _complete_idempotency(
+            db,
+            company_id=company_id,
+            actor=actor,
+            operation=operation,
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result

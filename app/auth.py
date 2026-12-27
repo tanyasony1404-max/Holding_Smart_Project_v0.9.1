@@ -36,6 +36,8 @@ _DUMMY_PASSWORD_HASH = (
 )
 
 ROLE_LEVEL = {
+    # Service-only role; normal company API authorization treats it as below user.
+    "document_reconciler": -1,
     "user": 0,
     "specialist": 1,
     "manager": 2,
@@ -66,7 +68,7 @@ def initialize_auth() -> None:
         CREATE TABLE IF NOT EXISTS company_memberships (
             user_id INTEGER NOT NULL REFERENCES auth_users(id),
             company_id TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('user','specialist','manager','senior_manager')),
+            role TEXT NOT NULL CHECK(role IN ('user','specialist','manager','senior_manager','document_reconciler')),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(user_id, company_id, role)
         );
@@ -91,6 +93,37 @@ def initialize_auth() -> None:
         CREATE INDEX IF NOT EXISTS ix_auth_login_throttle_updated
             ON auth_login_throttle(updated_at);
         """)
+        # Migrate existing local databases without dropping existing memberships.
+        membership_schema = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='company_memberships'"
+        ).fetchone()
+        if membership_schema and "document_reconciler" not in membership_schema["sql"]:
+            db.execute("PRAGMA foreign_keys=OFF")
+            try:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE company_memberships_upgrade (
+                    user_id INTEGER NOT NULL REFERENCES auth_users(id),
+                    company_id TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN (
+                        'user','specialist','manager','senior_manager','document_reconciler'
+                    )),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(user_id, company_id, role)
+                );
+                INSERT INTO company_memberships_upgrade(user_id,company_id,role,created_at)
+                    SELECT user_id,company_id,role,created_at FROM company_memberships;
+                DROP TABLE company_memberships;
+                ALTER TABLE company_memberships_upgrade RENAME TO company_memberships;
+                CREATE INDEX ix_company_memberships_company
+                    ON company_memberships(company_id, user_id);
+                COMMIT;
+                """)
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.execute("PRAGMA foreign_keys=ON")
 
 
 def hash_password(password: str) -> str:
@@ -300,42 +333,79 @@ async def require_actor(
     return actor
 
 
-def authorize_company(
-    db, actor: dict[str, Any] | None, company_id: str, minimum_role: str = "user"
-) -> None:
-    if actor is None:
-        if is_postgres():
-            raise HTTPException(401, "احراز هویت برای دسترسی PostgreSQL الزامی است")
-        return
-    if minimum_role not in ROLE_LEVEL:
-        raise ValueError("Unknown minimum role.")
+def _company_roles(db, actor: dict[str, Any], company_id: str) -> set[str]:
     if is_postgres():
         set_authenticated_user_context(db, int(actor["user_id"]))
     rows = db.execute(
         "SELECT role FROM company_memberships WHERE user_id=? AND company_id=?",
         (actor["user_id"], company_id),
     ).fetchall()
-    if not rows:
+    roles = {str(row["role"]) for row in rows}
+    if not roles:
         raise HTTPException(403, "کاربر به اطلاعات این شرکت دسترسی ندارد")
-    highest = max((ROLE_LEVEL[row["role"]] for row in rows), default=-1)
+    return roles
+
+
+def _bind_signed_company_context(db, actor: dict[str, Any], company_id: str) -> None:
+    if not is_postgres():
+        return
+    signing_secret = os.getenv("HOLDING_RLS_SECRET", "")
+    issued_at = str(int(time.time()))
+    message = f"{company_id}:{actor['user_id']}:{issued_at}".encode("utf-8")
+    signature = hmac.new(
+        signing_secret.encode("utf-8"), message, hashlib.sha256
+    ).hexdigest()
+    for setting, value in (
+        ("holding.company_id", company_id),
+        ("holding.user_id", str(actor["user_id"])),
+        ("holding.issued_at", issued_at),
+        ("holding.signature", signature),
+    ):
+        db.execute("SELECT set_config(?, ?, true)", (setting, value))
+
+
+def authorize_company(
+    db, actor: dict[str, Any] | None, company_id: str, minimum_role: str = "user"
+) -> None:
+    if actor is None:
+        if is_postgres() or auth_required():
+            raise HTTPException(401, "احراز هویت برای دسترسی شرکت الزامی است")
+        return
+    if minimum_role not in ROLE_LEVEL:
+        raise ValueError("Unknown minimum role.")
+    roles = _company_roles(db, actor, company_id)
+    highest = max((ROLE_LEVEL[role] for role in roles), default=-1)
     if highest < ROLE_LEVEL[minimum_role]:
         raise HTTPException(403, "نقش کاربر برای انجام این عملیات کافی نیست")
-    if is_postgres():
-        # The user proof establishes identity-table visibility; the separate
-        # company proof binds business-table access to this user's membership.
-        signing_secret = os.getenv("HOLDING_RLS_SECRET", "")
-        issued_at = str(int(time.time()))
-        message = f"{company_id}:{actor['user_id']}:{issued_at}".encode("utf-8")
-        signature = hmac.new(
-            signing_secret.encode("utf-8"), message, hashlib.sha256
-        ).hexdigest()
-        for setting, value in (
-            ("holding.company_id", company_id),
-            ("holding.user_id", str(actor["user_id"])),
-            ("holding.issued_at", issued_at),
-            ("holding.signature", signature),
-        ):
-            db.execute("SELECT set_config(?, ?, true)", (setting, value))
+    _bind_signed_company_context(db, actor, company_id)
+
+
+def authorize_document_reconciliation(
+    db, actor: dict[str, Any] | None, company_id: str
+) -> None:
+    """Only a dedicated tenant service identity or senior manager may reconcile."""
+    if actor is None:
+        if is_postgres() or auth_required():
+            raise HTTPException(401, "احراز هویت برای بازیابی اسناد الزامی است")
+        return
+    roles = _company_roles(db, actor, company_id)
+    if "document_reconciler" not in roles and "senior_manager" not in roles:
+        raise HTTPException(403, "این هویت مجوز بازیابی اسناد شرکت را ندارد")
+    _bind_signed_company_context(db, actor, company_id)
+
+
+def authorize_document_write_worker(
+    db, actor: dict[str, Any] | None, company_id: str
+) -> None:
+    """Allow document internals to run for specialists and the dedicated worker."""
+    if actor is None:
+        if is_postgres() or auth_required():
+            raise HTTPException(401, "احراز هویت برای عملیات سند الزامی است")
+        return
+    roles = _company_roles(db, actor, company_id)
+    if not roles.intersection({"specialist", "manager", "senior_manager", "document_reconciler"}):
+        raise HTTPException(403, "نقش کاربر برای عملیات سند کافی نیست")
+    _bind_signed_company_context(db, actor, company_id)
 
 
 class LoginRequest(BaseModel):

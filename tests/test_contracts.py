@@ -672,3 +672,83 @@ def test_contract_obligation_register_pagination_and_filter_metadata():
             f"/api/contract-obligations?company_id={company}&offset=-1"
         ).status_code == 422
         assert client.get("/api/contract-obligations?company_id=other-obligation-company").json() == []
+
+
+def test_contract_allows_only_one_active_renewal_follow_up_and_reopens_after_resolution():
+    company = "company-single-renewal"
+    due_date = (date.today() + timedelta(days=30)).isoformat()
+
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "RENEWAL-UNIQUE-001",
+            "title": "قرارداد دارای یک پیگیری تمدید فعال",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        url = f"/api/contracts/{contract_id}/obligations?company_id={company}"
+
+        first = client.post(url, json={
+            "title": "پیگیری تمدید اول",
+            "obligation_type": "renewal",
+            "due_date": due_date,
+        })
+        assert first.status_code == 201, first.text
+
+        duplicate = client.post(url, json={
+            "title": "پیگیری تمدید تکراری",
+            "obligation_type": "renewal",
+            "due_date": due_date,
+        })
+        assert duplicate.status_code == 409
+        assert "پیگیری تمدید فعال" in duplicate.json()["detail"]
+
+        # Other obligation types remain independent of the renewal singleton.
+        payment = client.post(url, json={
+            "title": "پرداخت مرحله‌ای",
+            "obligation_type": "payment",
+            "due_date": due_date,
+        })
+        assert payment.status_code == 201, payment.text
+        convertible = client.post(url, json={
+            "title": "گزارش قابل تبدیل به پیگیری تمدید",
+            "obligation_type": "report",
+            "due_date": due_date,
+        })
+        assert convertible.status_code == 201, convertible.text
+
+        blocked_conversion = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{convertible.json()['id']}?company_id={company}",
+            json={"obligation_type": "renewal"},
+        )
+        assert blocked_conversion.status_code == 409
+
+        resolved = client.post(
+            f"/api/contracts/{contract_id}/obligations/{first.json()['id']}/transition"
+            f"?company_id={company}&target=completed",
+            json={"resolution_note": "مذاکره تمدید انجام و نتیجه ثبت شد"},
+        )
+        assert resolved.status_code == 200, resolved.text
+
+        converted = client.patch(
+            f"/api/contracts/{contract_id}/obligations/{convertible.json()['id']}?company_id={company}",
+            json={"obligation_type": "renewal"},
+        )
+        assert converted.status_code == 200, converted.text
+        assert converted.json()["obligation_type"] == "renewal"
+
+        active_renewals = client.get(
+            f"/api/contracts/{contract_id}/obligations?company_id={company}&status=open"
+        )
+        assert active_renewals.status_code == 200
+        assert sum(row["obligation_type"] == "renewal" for row in active_renewals.json()) == 1
+
+        with connect() as db:
+            total_created = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE company_id=? AND action='contract_obligation.created'",
+                (company,),
+            ).fetchone()["total"]
+        # One renewal, one payment and one report; the rejected duplicate
+        # creation/conversion create no extra row or audit event.
+        assert total_created == 3

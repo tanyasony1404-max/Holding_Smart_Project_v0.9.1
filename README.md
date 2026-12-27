@@ -139,6 +139,27 @@ docker compose run --rm account-provisioner --email admin@example.com --full-nam
 
 گذرواژه دو بار به‌صورت تعاملی دریافت می‌شود و در history فرمان قرار نمی‌گیرد. این سرویس فقط اعتبارنامه `holding_provisioner` را می‌گیرد؛ برنامه API به این URL دسترسی ندارد و مجوز ساخت/تغییر حساب ندارد. پس از ساخت مدیر، با همان ایمیل و گذرواژه وارد داشبورد شوید. در Compose مقدار `HOLDING_SMART_AUTH_REQUIRED` به‌صورت پیش‌فرض فعال است.
 
+### فعال‌سازی Worker بازیابی اسناد با هویت محدود
+
+برای پردازش دوره‌ای عملیات نیمه‌تمام اسناد، یک حساب مستقل برای همان شرکت بسازید؛ از حساب مدیر ارشد برای Worker استفاده نکنید:
+
+```powershell
+docker compose --profile management run --rm account-provisioner --email document-reconciler@example.com --full-name "Document Reconciler Service" --company-id holding --role document_reconciler
+```
+
+در فایل محلی و خارج از Git مقدارهای `HOLDING_SMART_RECONCILER_EMAIL`، `HOLDING_SMART_RECONCILER_PASSWORD` و `HOLDING_SMART_RECONCILER_COMPANY_ID` را تنظیم کنید. رمز حساب سرویس حداقل ۱۲ نویسه باشد و مانند سایر اعتبارنامه‌ها در مخزن یا گزارش‌ها ثبت نشود.
+
+Worker فقط با profile مستقل فعال می‌شود:
+
+```powershell
+docker compose --profile document-reconciler up --build -d document-reconciler
+docker compose --profile document-reconciler logs -f document-reconciler
+```
+
+فاصله پیش‌فرض اجرا ۳۰۰ ثانیه و اندازه batch پیش‌فرض ۲۰ است؛ بازه مجاز زمان ۶۰ تا ۳۶۰۰ ثانیه و batch از ۱ تا ۱۰۰ است. برای تغییر، `HOLDING_SMART_RECONCILER_INTERVAL_SECONDS` و `HOLDING_SMART_RECONCILER_BATCH_LIMIT` را در فایل محلی تنظیم و سرویس را بازآفرینی کنید. Worker فقط مسیر `POST /api/companies/{company_id}/document-write-intents/reconcile` را با نقش اختصاصی صدا می‌زند؛ نقش `document_reconciler` مجوز مشاهده قراردادها یا عملیات عمومی شرکت را ندارد. مدیر ارشد همچنان می‌تواند بازیابی دستی انجام دهد.
+
+این Worker فقط سند معتبر را نهایی می‌کند، مورد ناسازگار را قرنطینه یا برای پاک‌سازی کنترل‌شده علامت‌گذاری می‌کند و **هیچ فایل رمزگذاری‌شده‌ای را خودکار حذف نمی‌کند**. سیاست نگهداری، مدت مهلت و تأیید انسانی برای حذف همچنان مستقل و الزامی است. در استقرار سازمانی، متغیر گذرواژه Worker را از Secret Manager یا سازوکار مدیریت اسرار پلتفرم تأمین کنید؛ فایل `.env` فقط برای محیط محلی است.
+
 برای بررسی وضعیت سرویس‌ها:
 
 ```powershell
