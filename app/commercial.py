@@ -1404,6 +1404,9 @@ def add_purchase_order_item(
     order_id: int,
     payload: PurchaseOrderItemCreate,
     actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
 ):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -1415,6 +1418,23 @@ def add_purchase_order_item(
         ).fetchone()
         if order is None:
             raise HTTPException(404, "سفارش خرید یافت نشد")
+
+        # Include the route resource in the operation scope. The order row lock
+        # serializes concurrent inserts on PostgreSQL before the key is claimed.
+        replay = _claim_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.purchase-order.item.add:{order_id}",
+            key=idempotency_key,
+            payload=payload,
+        )
+        if replay is not None:
+            return JSONResponse(
+                status_code=replay.status_code,
+                content=replay.body,
+                headers={"Idempotency-Replayed": "true"},
+            )
         if order["status"] != "draft":
             raise HTTPException(409, "اقلام فقط پیش از صدور سفارش قابل افزودن هستند")
 
@@ -1487,9 +1507,19 @@ def add_purchase_order_item(
                 "stock_item_id": payload.stock_item_id,
             },
         )
-        return dict(
+        result = dict(
             db.execute("SELECT * FROM purchase_order_items WHERE id=?", (cur.lastrowid,)).fetchone()
         )
+        _complete_idempotency(
+            db,
+            company_id=payload.company_id,
+            actor=actor,
+            operation=f"commercial.purchase-order.item.add:{order_id}",
+            key=idempotency_key,
+            status_code=201,
+            body=result,
+        )
+        return result
 
 
 @router.get("/purchase-orders/{order_id}/items")
