@@ -890,10 +890,33 @@ def _decorate_rfq(row):
 
 
 @router.post("/suppliers", status_code=201)
-def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(current_actor_optional)):
+def create_supplier(
+    payload: SupplierCreate,
+    actor: dict | None = Depends(current_actor_optional),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
+):
+    """Create a supplier once when a client retries after an uncertain response."""
     try:
         with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             authorize_company(db, actor, payload.company_id, "specialist")
+            operation = "commercial.supplier.create"
+            replay = _claim_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                payload=payload,
+            )
+            if replay is not None:
+                return JSONResponse(
+                    status_code=replay.status_code,
+                    content=replay.body,
+                    headers={"Idempotency-Replayed": "true"},
+                )
             cur = db.execute(
                 """INSERT INTO suppliers(company_id,supplier_code,name,national_id,contact_name,email,phone)
                    VALUES(?,?,?,?,?,?,?)""",
@@ -904,7 +927,19 @@ def create_supplier(payload: SupplierCreate, actor: dict | None = Depends(curren
                         entity_type="supplier", entity_id=cur.lastrowid,
                         action="supplier.created",
                         details={"supplier_code": payload.supplier_code, "name": payload.name})
-            return dict(db.execute("SELECT * FROM suppliers WHERE id=?", (cur.lastrowid,)).fetchone())
+            result = dict(
+                db.execute("SELECT * FROM suppliers WHERE id=?", (cur.lastrowid,)).fetchone()
+            )
+            _complete_idempotency(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                operation=operation,
+                key=idempotency_key,
+                status_code=201,
+                body=result,
+            )
+            return result
     except Exception as exc:
         _unique_error(exc, "کد تأمین‌کننده در این شرکت تکراری است")
 

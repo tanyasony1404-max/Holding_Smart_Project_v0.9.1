@@ -1033,7 +1033,52 @@ $("#contract-workflow-form").addEventListener("submit",async e=>{
     }
     toast("عملیات گردش قرارداد ثبت شد");loadContracts();loadContractExpiryWatch();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
-});$("#supplier-form").addEventListener("submit",async e=>{e.preventDefault();try{await request("/api/commercial/suppliers",{method:"POST",body:JSON.stringify(formData(e.currentTarget))});toast("تأمین‌کننده ثبت شد");loadSuppliers();loadRfqSupplierOptions()}catch(err){toast(err.message)}});$("#refresh-suppliers").addEventListener("click",loadSuppliers);
+});
+const SUPPLIER_CREATE_PENDING_KEY="holdingSmart.supplierCreate.pending.v1";
+let pendingSupplierCreateFallback=null;
+async function supplierCreateIdempotencyKey(payload){
+  const canonical=JSON.stringify(payload);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(SUPPLIER_CREATE_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingSupplierCreateFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"supplier-create-ui-"+token};
+    pendingSupplierCreateFallback=pending;
+    try{sessionStorage.setItem(SUPPLIER_CREATE_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearSupplierCreateIdempotencyKey(){
+  pendingSupplierCreateFallback=null;
+  try{sessionStorage.removeItem(SUPPLIER_CREATE_PENDING_KEY)}catch{}
+}
+$("#supplier-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  try{
+    const payload=formData(form);
+    const idempotencyKey=await supplierCreateIdempotencyKey(payload);
+    await request("/api/commercial/suppliers",{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearSupplierCreateIdempotencyKey();
+    toast("تأمین‌کننده ثبت شد");
+    loadSuppliers();
+    loadRfqSupplierOptions();
+  }catch(err){toast(err.message)}
+  finally{if(submit)submit.disabled=false}
+});
+$("#refresh-suppliers").addEventListener("click",loadSuppliers);
 let quotationOptionsRequestId=0;
 let quotationOptionsCompanyId="";
 function resetQuotationSupplierOptions(message="ابتدا استعلام باز را انتخاب کنید."){

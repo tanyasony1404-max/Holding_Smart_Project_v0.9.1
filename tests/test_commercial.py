@@ -1372,3 +1372,54 @@ def test_stock_item_catalog_pagination_filters_inactive_rows_and_scopes_company(
         assert foreign.json() == []
         assert foreign.headers["x-total-count"] == "0"
         assert foreign.headers["x-has-more"] == "false"
+
+
+def test_supplier_creation_idempotency_replays_original_result_and_rejects_changed_payload():
+    with TestClient(app) as client:
+        payload = {
+            "company_id": "co-supplier-idem",
+            "supplier_code": "SUP-IDEM-001",
+            "name": "تأمین‌کننده آزمون تکرارپذیری",
+            "contact_name": "واحد فروش",
+            "email": "sales@example.test",
+            "phone": "02100000000",
+        }
+        headers = {"Idempotency-Key": "supplier-create-idempotency-0001"}
+        created = client.post("/api/commercial/suppliers", headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+
+        replayed = client.post("/api/commercial/suppliers", headers=headers, json=payload)
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == created.json()
+
+        mismatch = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={**payload, "name": "نام تغییر یافته"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        changed = client.patch(
+            f"/api/commercial/suppliers/{created.json()['id']}",
+            json={"company_id": payload["company_id"], "status": "inactive"},
+        )
+        assert changed.status_code == 200, changed.text
+        replay_after_change = client.post(
+            "/api/commercial/suppliers", headers=headers, json=payload
+        )
+        assert replay_after_change.status_code == 201, replay_after_change.text
+        assert replay_after_change.headers.get("idempotency-replayed") == "true"
+        assert replay_after_change.json() == created.json()
+
+        with connect() as db:
+            supplier_count = db.execute(
+                "SELECT COUNT(*) AS total FROM suppliers WHERE company_id=?",
+                (payload["company_id"],),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='supplier.created'",
+                (payload["company_id"],),
+            ).fetchone()["total"]
+        assert supplier_count == 1
+        assert audit_count == 1
