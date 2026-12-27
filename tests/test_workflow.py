@@ -607,3 +607,60 @@ def test_ordinary_members_only_receive_published_template_snapshots(monkeypatch)
         )
         assert reader_unpublished_category.status_code == 200
         assert reader_unpublished_category.json() == []
+
+ 
+
+def test_contract_version_creation_idempotency_replays_original_after_newer_version():
+    with TestClient(app) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": "co-version-idempotency",
+            "contract_number": "VERSION-IDEM-001",
+            "title": "قرارداد پایه",
+        })
+        assert contract.status_code == 201, contract.text
+        contract_id = contract.json()["id"]
+        url = f"/api/contracts/{contract_id}/versions?company_id=co-version-idempotency"
+        original_payload = {
+            "title": "نسخه دوم", "body": "متن کامل نسخه دوم قرارداد",
+            "created_by": "version-author",
+        }
+        headers = {"Idempotency-Key": "contract-version-idempotency-0001"}
+
+        created = client.post(url, headers=headers, json=original_payload)
+        assert created.status_code == 201, created.text
+        assert created.json()["version_number"] == 2
+
+        replayed = client.post(url, headers=headers, json=original_payload)
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == created.json()
+
+        mismatch = client.post(url, headers=headers, json={**original_payload, "body": "متن متفاوت"})
+        assert mismatch.status_code == 409, mismatch.text
+
+        newer = client.post(
+            url, headers={"Idempotency-Key": "contract-version-idempotency-0002"},
+            json={"title": "نسخه سوم", "body": "متن نسخه سوم", "created_by": "version-author"},
+        )
+        assert newer.status_code == 201, newer.text
+        assert newer.json()["version_number"] == 3
+
+        replay_after_newer = client.post(url, headers=headers, json=original_payload)
+        assert replay_after_newer.status_code == 201, replay_after_newer.text
+        assert replay_after_newer.headers.get("idempotency-replayed") == "true"
+        assert replay_after_newer.json() == created.json()
+
+        versions = client.get(
+            f"/api/contracts/{contract_id}/versions?company_id=co-version-idempotency"
+        )
+        assert versions.status_code == 200, versions.text
+        assert [row["version_number"] for row in versions.json()] == [3, 2, 1]
+
+        from app.database import connect
+        with connect() as db:
+            total = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? "
+                "AND entity_type='contract' AND entity_id=? AND action='contract.version_created'",
+                ("co-version-idempotency", str(contract_id)),
+            ).fetchone()["total"]
+        assert total == 2

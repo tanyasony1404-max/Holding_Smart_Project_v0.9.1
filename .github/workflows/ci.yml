@@ -346,4 +346,4 @@ jobs:
       - run: python -m migrations.bootstrap_roles
       - run: python -c "import base64,secrets,os; open(os.environ['GITHUB_ENV'],'a').write('HOLDING_SMART_DOCUMENT_KEY='+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()+'\\nHOLDING_SMART_DOCUMENT_ROOT=/tmp/holding-smart-ci-documents\\n')"
       - run: python -m compileall -q app migrations tests
-      - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py
+      - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py tests/test_postgres_contract_version_idempotency.py

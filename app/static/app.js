@@ -840,19 +840,53 @@ $("#contracts-table").addEventListener("click",async e=>{
   await loadContractDocuments();
   $("#contract-version-form").scrollIntoView({behavior:"smooth",block:"start"});
 });
+const CONTRACT_VERSION_PENDING_KEY="holdingSmart.contractVersion.pending.v1";
+let pendingContractVersionFallback=null;
+async function contractVersionIdempotencyKey(companyId,contractId,payload){
+  const fingerprintInput=JSON.stringify({company_id:companyId,contract_id:Number(contractId),payload});
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(fingerprintInput));
+  const fingerprint=Array.from(new Uint8Array(digest),value=>value.toString(16).padStart(2,"0")).join("");
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(CONTRACT_VERSION_PENDING_KEY)||"null")}catch{}
+  if(!pending)pending=pendingContractVersionFallback;
+  if(!pending||pending.fingerprint!==fingerprint){
+    const randomBytes=new Uint8Array(24);
+    crypto.getRandomValues(randomBytes);
+    const token=Array.from(randomBytes,value=>value.toString(16).padStart(2,"0")).join("");
+    pending={fingerprint,key:"contract-version-ui-"+token};
+    pendingContractVersionFallback=pending;
+    try{sessionStorage.setItem(CONTRACT_VERSION_PENDING_KEY,JSON.stringify(pending))}catch{}
+  }
+  return pending.key;
+}
+function clearContractVersionIdempotencyKey(){
+  pendingContractVersionFallback=null;
+  try{sessionStorage.removeItem(CONTRACT_VERSION_PENDING_KEY)}catch{}
+}
 $("#contract-version-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  const data=formData(e.currentTarget);
+  const form=e.currentTarget;
+  const submit=form.querySelector('button[type="submit"],button:not([type])');
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true;
+  const data=formData(form);
   const contractId=Number(data.contract_id);
   const payload={title:data.title,body:data.body,created_by:data.created_by||"dashboard"};
   try{
-    const version=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(data.company_id)}`,{method:"POST",body:JSON.stringify(payload)});
+    const idempotencyKey=await contractVersionIdempotencyKey(data.company_id,contractId,payload);
+    const version=await request(`/api/contracts/${contractId}/versions?company_id=${encodeURIComponent(data.company_id)}`,{
+      method:"POST",
+      headers:{"Idempotency-Key":idempotencyKey},
+      body:JSON.stringify(payload)
+    });
+    clearContractVersionIdempotencyKey();
     $("#contract-workflow-form [name=contract_id]").value=String(contractId);
     $("#contract-workflow-result").textContent=`نسخه ${version.version_number} ثبت شد؛ تأییدهای قبلی باطل شدند. اکنون نسخه جدید را برای بررسی ارسال کنید.`;
     toast("نسخه جدید قرارداد ثبت شد.");
     await loadContracts();
     await loadContractVersions();
   }catch(err){$("#contract-workflow-result").textContent=err.message;toast(err.message)}
+  finally{if(submit)submit.disabled=false}
 });
 async function loadSuppliers(){const company=($("#supplier-form [name=company_id]")?.value||"company-demo").trim();try{const rows=await requestAllCommercial("/api/commercial/suppliers",company);$("#suppliers-list").innerHTML=rows.length?rows.map(x=>`<div class="list-item"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.supplier_code)} · ${escapeHtml(x.status)}</span></div>`).join(""):"<p class='muted'>تأمین‌کننده‌ای ثبت نشده است.</p>"}catch(e){toast(e.message)}}async function loadMetrics(){
   const company=(activeCompanyId||$("#contract-form [name=company_id]")?.value||"company-demo").trim();

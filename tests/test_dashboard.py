@@ -148,6 +148,10 @@ def test_dashboard_and_static_assets_are_served():
         assert "reminder_due_only:" in js.text
         assert 'data-contract-obligations="' in js.text
         assert 'data-contract-versions="' in js.text
+        assert 'contractVersionIdempotencyKey(data.company_id,contractId,payload)' in js.text
+        assert 'headers:{"Idempotency-Key":idempotencyKey}' in js.text
+        assert 'clearContractVersionIdempotencyKey()' in js.text
+        assert 'sessionStorage.setItem(CONTRACT_VERSION_PENDING_KEY' in js.text
         assert "/api/audit?company_id=" in js.text
         assert "/items?company_id=" in js.text
         assert '/items`,{method:"POST"' in js.text
