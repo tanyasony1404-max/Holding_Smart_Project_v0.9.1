@@ -11,14 +11,29 @@ from pathlib import Path
 from urllib.parse import quote
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
 from .audit import write_audit
-from .auth import authorize_company, current_actor_optional
+from .auth import (
+    authorize_company,
+    authorize_document_reconciliation,
+    authorize_document_write_worker,
+    current_actor_optional,
+)
 from .database import connect, is_postgres
 from .document_generation import TemplateRenderError, render_contract_docx
 from .pdf_generation import render_contract_pdf
+from .document_write_intents import (
+    DocumentWriteIntentError,
+    IdempotencyFingerprintMismatch,
+    InvalidDocumentWriteIntentTransition,
+    claim_document_write_intent,
+    create_or_get_document_write_intent,
+    document_request_fingerprint,
+    get_document_write_intent,
+    transition_document_write_intent,
+)
 
 router = APIRouter(prefix="/api", tags=["contract-documents"])
 
@@ -45,6 +60,97 @@ def initialize_documents() -> None:
         return
     with connect() as db:
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS document_write_intents (
+            id TEXT PRIMARY KEY,
+            company_id TEXT NOT NULL,
+            contract_id INTEGER NOT NULL,
+            version_number INTEGER NOT NULL CHECK(version_number > 0),
+            document_id TEXT NOT NULL UNIQUE,
+            object_key TEXT NOT NULL UNIQUE,
+            operation_kind TEXT NOT NULL CHECK(
+                operation_kind IN ('upload','generate_docx','generate_pdf')
+            ),
+            idempotency_key TEXT CHECK(
+                idempotency_key IS NULL OR length(idempotency_key) BETWEEN 16 AND 128
+            ),
+            request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
+            plaintext_sha256 TEXT NOT NULL CHECK(length(plaintext_sha256)=64),
+            ciphertext_sha256 TEXT CHECK(
+                ciphertext_sha256 IS NULL OR length(ciphertext_sha256)=64
+            ),
+            size_bytes INTEGER NOT NULL CHECK(size_bytes > 0 AND size_bytes <= 10485760),
+            media_type TEXT NOT NULL,
+            original_filename TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'PREPARED' CHECK(state IN (
+                'PREPARED','OBJECT_WRITTEN','COMMITTED',
+                'CLEANUP_PENDING','QUARANTINED','FAILED'
+            )),
+            lease_owner TEXT,
+            lease_expires_at TEXT,
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+            next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_error_code TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            committed_at TEXT,
+            FOREIGN KEY(contract_id,version_number)
+                REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT,
+            UNIQUE(company_id,created_by,operation_kind,idempotency_key),
+            CHECK(state NOT IN ('OBJECT_WRITTEN','COMMITTED') OR ciphertext_sha256 IS NOT NULL),
+            CHECK((state='COMMITTED' AND committed_at IS NOT NULL)
+                OR (state<>'COMMITTED' AND committed_at IS NULL))
+        );
+        CREATE INDEX IF NOT EXISTS ix_document_write_intents_pending
+            ON document_write_intents(state,next_attempt_at,created_at);
+        CREATE INDEX IF NOT EXISTS ix_document_write_intents_company_contract
+            ON document_write_intents(company_id,contract_id,created_at DESC);
+        CREATE TRIGGER IF NOT EXISTS trg_document_write_intents_state_guard
+        BEFORE UPDATE OF state ON document_write_intents
+        WHEN NOT (
+            OLD.state = NEW.state
+            OR (OLD.state='PREPARED' AND NEW.state IN (
+                'OBJECT_WRITTEN','CLEANUP_PENDING','QUARANTINED','FAILED'
+            ))
+            OR (OLD.state='OBJECT_WRITTEN' AND NEW.state IN (
+                'COMMITTED','CLEANUP_PENDING','QUARANTINED','FAILED'
+            ))
+            OR (OLD.state='CLEANUP_PENDING' AND NEW.state IN ('FAILED','QUARANTINED'))
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'invalid document write intent state transition');
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_document_write_intents_identity_guard
+        BEFORE UPDATE ON document_write_intents
+        WHEN
+            OLD.id IS NOT NEW.id
+            OR OLD.company_id IS NOT NEW.company_id
+            OR OLD.contract_id IS NOT NEW.contract_id
+            OR OLD.version_number IS NOT NEW.version_number
+            OR OLD.document_id IS NOT NEW.document_id
+            OR OLD.object_key IS NOT NEW.object_key
+            OR OLD.operation_kind IS NOT NEW.operation_kind
+            OR OLD.idempotency_key IS NOT NEW.idempotency_key
+            OR OLD.request_fingerprint IS NOT NEW.request_fingerprint
+            OR OLD.plaintext_sha256 IS NOT NEW.plaintext_sha256
+            OR OLD.size_bytes IS NOT NEW.size_bytes
+            OR OLD.media_type IS NOT NEW.media_type
+            OR OLD.original_filename IS NOT NEW.original_filename
+            OR OLD.created_by IS NOT NEW.created_by
+            OR OLD.created_at IS NOT NEW.created_at
+            OR (OLD.ciphertext_sha256 IS NOT NULL
+                AND OLD.ciphertext_sha256 IS NOT NEW.ciphertext_sha256)
+            OR (OLD.committed_at IS NOT NULL
+                AND OLD.committed_at IS NOT NEW.committed_at)
+            OR NEW.attempt_count < OLD.attempt_count
+        BEGIN
+            SELECT RAISE(ABORT, 'document write intent identity is immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_document_write_intents_no_delete
+        BEFORE DELETE ON document_write_intents
+        BEGIN
+            SELECT RAISE(ABORT, 'document write intent history is immutable');
+        END;
         CREATE TABLE IF NOT EXISTS contract_documents (
             id TEXT PRIMARY KEY,
             company_id TEXT NOT NULL,
@@ -56,6 +162,7 @@ def initialize_documents() -> None:
             size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
             sha256 TEXT NOT NULL,
             uploaded_by TEXT NOT NULL,
+            intent_id TEXT REFERENCES document_write_intents(id) ON DELETE RESTRICT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(contract_id,version_number)
                 REFERENCES contract_versions(contract_id,version_number) ON DELETE RESTRICT
@@ -80,6 +187,34 @@ def initialize_documents() -> None:
         BEFORE DELETE ON contract_documents
         BEGIN
             SELECT RAISE(ABORT, 'contract document metadata is immutable');
+        END;
+        """)
+        # Existing local databases predate the intent ledger. Keep their document
+        # metadata readable and add a nullable linkage without rewriting history.
+        document_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(contract_documents)")
+        }
+        if "intent_id" not in document_columns:
+            db.execute("ALTER TABLE contract_documents ADD COLUMN intent_id TEXT")
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_contract_documents_intent_id "
+            "ON contract_documents(intent_id) WHERE intent_id IS NOT NULL"
+        )
+        db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS trg_contract_documents_intent_match
+        BEFORE INSERT ON contract_documents
+        WHEN NEW.intent_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM document_write_intents i
+            WHERE i.id=NEW.intent_id
+              AND i.company_id=NEW.company_id
+              AND i.contract_id=NEW.contract_id
+              AND i.version_number=NEW.version_number
+              AND i.document_id=NEW.id
+              AND i.object_key=NEW.object_key
+              AND i.state='OBJECT_WRITTEN'
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'document metadata must reference a matching OBJECT_WRITTEN intent');
         END;
         """)
 
@@ -161,6 +296,19 @@ class EncryptedDocumentStore:
             raise HTTPException(500, "مسیر سند از محدوده ذخیره‌سازی خارج شده است") from exc
         return resolved
 
+    def exists(self, object_key: str) -> bool:
+        """Return whether a server-generated object key already exists."""
+        return self._path(object_key).is_file()
+
+    def ciphertext_sha256(self, object_key: str) -> str:
+        """Hash the stored encrypted bytes without exposing their content."""
+        path = self._path(object_key)
+        try:
+            encrypted = path.read_bytes()
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "فایل سند در مخزن پیدا نشد") from exc
+        return hashlib.sha256(encrypted).hexdigest()
+
     def write(
         self,
         *,
@@ -170,7 +318,13 @@ class EncryptedDocumentStore:
         version_number: int,
         document_id: str,
         plaintext: bytes,
-    ) -> None:
+    ) -> str:
+        """Encrypt and atomically create an object without overwriting an existing key.
+
+        A hard-link promotion from a fully fsynced temporary file provides
+        no-clobber semantics on the same filesystem. If the key already exists,
+        FileExistsError is raised and the caller must verify/reuse that object.
+        """
         target = self._path(object_key)
         folder = target.parent
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -179,6 +333,7 @@ class EncryptedDocumentStore:
         nonce = os.urandom(12)
         aad = self._associated_data(company_id, contract_id, version_number, document_id)
         encrypted = MAGIC + nonce + AESGCM(self._key).encrypt(nonce, plaintext, aad)
+        ciphertext_digest = hashlib.sha256(encrypted).hexdigest()
         temp_name: str | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -193,8 +348,24 @@ class EncryptedDocumentStore:
             except OSError:
                 # Windows ACLs are managed by the deployment directory permissions.
                 pass
-            os.replace(temp_name, target)
+
+            # os.replace() would overwrite a prior object after a retry race.
+            # os.link() creates the destination atomically only when it is absent.
+            os.link(temp_name, target)
+            os.unlink(temp_name)
             temp_name = None
+            if os.name != "nt":
+                try:
+                    directory_fd = os.open(folder, os.O_RDONLY)
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
+                except OSError:
+                    # The object itself is fully fsynced; the durable intent lets
+                    # the reconciler verify its presence after a restart.
+                    pass
+            return ciphertext_digest
         finally:
             if temp_name:
                 try:
@@ -233,11 +404,931 @@ class EncryptedDocumentStore:
             pass
 
 
+def _current_contract_version(
+    *, company_id: str, contract_id: int, actor: dict | None
+) -> int:
+    """Read the current version for fingerprinting; write path re-locks and revalidates."""
+    with connect() as db:
+        authorize_company(db, actor, company_id, "specialist")
+        row = db.execute(
+            "SELECT current_version FROM contracts WHERE id=? AND company_id=?",
+            (contract_id, company_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+        return int(row["current_version"])
+
+
+def _document_metadata_for_intent(db, *, intent_id: str, company_id: str):
+    row = db.execute(
+        """SELECT id,company_id,contract_id,version_number,original_filename,
+                  media_type,size_bytes,sha256,uploaded_by,created_at
+           FROM contract_documents
+           WHERE intent_id=? AND company_id=?""",
+        (intent_id, company_id),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def _document_intent_contract(db, *, contract_id: int, company_id: str):
+    statement = (
+        "SELECT id,status,archive_status,current_version "
+        "FROM contracts WHERE id=? AND company_id=?"
+    )
+    if is_postgres():
+        statement += " FOR UPDATE"
+    return db.execute(statement, (contract_id, company_id)).fetchone()
+
+
+def _release_document_intent_lease(
+    *,
+    intent_id: str,
+    company_id: str,
+    actor: dict | None,
+    lease_owner: str,
+) -> None:
+    """Release only this request's lease; a newer worker's lease is never cleared."""
+    try:
+        with connect() as db:
+            authorize_document_write_worker(db, actor, company_id)
+            db.execute(
+                """UPDATE document_write_intents
+                   SET lease_owner=NULL,lease_expires_at=NULL,
+                       updated_at=CURRENT_TIMESTAMP
+                   WHERE id=? AND company_id=? AND lease_owner=?
+                     AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                (intent_id, company_id, lease_owner),
+            )
+            db.commit()
+    except Exception:
+        # Lease expiry remains the safe fallback if immediate release is unavailable.
+        pass
+
+
+def _read_committed_document_after_reconnect(
+    *,
+    intent_id: str,
+    company_id: str,
+    actor: dict | None,
+    release_lease_owner: str | None = None,
+):
+    """Read an uncertain final COMMIT using a fresh connection; never delete here."""
+    try:
+        with connect() as db:
+            authorize_document_write_worker(db, actor, company_id)
+            intent = get_document_write_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+            if intent is None or intent["state"] != "COMMITTED":
+                if (
+                    intent is not None
+                    and release_lease_owner is not None
+                    and intent["lease_owner"] == release_lease_owner
+                    and intent["state"] in {"PREPARED", "OBJECT_WRITTEN"}
+                ):
+                    db.execute(
+                        """UPDATE document_write_intents
+                           SET lease_owner=NULL,lease_expires_at=NULL,
+                               updated_at=CURRENT_TIMESTAMP
+                           WHERE id=? AND company_id=? AND lease_owner=?
+                             AND state IN ('PREPARED','OBJECT_WRITTEN')""",
+                        (intent_id, company_id, release_lease_owner),
+                    )
+                    db.commit()
+                return None
+            return _document_metadata_for_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+    except Exception:
+        return None
+
+
+def _quarantine_document_intent(
+    *,
+    intent_id: str,
+    company_id: str,
+    actor: dict | None,
+    error_code: str,
+    expected_lease_owner: str | None = None,
+) -> None:
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_document_write_worker(db, actor, company_id)
+        current = get_document_write_intent(
+            db, intent_id=intent_id, company_id=company_id
+        )
+        if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
+            previous_state = current["state"]
+            updated = transition_document_write_intent(
+                db,
+                intent_id=intent_id,
+                company_id=company_id,
+                expected_state=previous_state,
+                new_state="QUARANTINED",
+                error_code=error_code,
+                expected_lease_owner=expected_lease_owner,
+            )
+            if updated["state"] == "QUARANTINED":
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent_id,
+                    action="contract.document_write_quarantined",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": error_code,
+                        "previous_state": previous_state,
+                    },
+                )
+        db.commit()
+
+
+def _reconcile_one_document_write_intent(
+    *,
+    intent_id: str,
+    company_id: str,
+    actor: dict | None,
+) -> dict:
+    """Safely resume a previously authorized write without deleting any object.
+
+    This operation is intentionally supervisor-triggered and tenant-scoped.
+    PREPARED without an object is left available for a client retry. Invalid or
+    missing OBJECT_WRITTEN objects are quarantined. Stale contract versions
+    move to CLEANUP_PENDING, but the object is retained for a separate reviewed
+    retention/cleanup process.
+    """
+    lease_owner = uuid.uuid4().hex
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_document_reconciliation(db, actor, company_id)
+            current = get_document_write_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+            if current is None:
+                db.commit()
+                return {"intent_id": intent_id, "status": "not_found"}
+            if current["state"] == "COMMITTED":
+                metadata = _document_metadata_for_intent(
+                    db, intent_id=intent_id, company_id=company_id
+                )
+                db.commit()
+                return {
+                    "intent_id": intent_id,
+                    "document_id": metadata["id"] if metadata else None,
+                    "status": "already_committed" if metadata else "quarantined",
+                }
+            if current["state"] not in {"PREPARED", "OBJECT_WRITTEN"}:
+                db.commit()
+                return {"intent_id": intent_id, "status": current["state"].lower()}
+            claimed = claim_document_write_intent(
+                db,
+                intent_id=intent_id,
+                company_id=company_id,
+                lease_owner=lease_owner,
+                lease_seconds=180,
+            )
+            db.commit()
+    except DocumentWriteIntentError:
+        # Another live worker may own the lease, or the state may have changed.
+        try:
+            with connect() as db:
+                authorize_document_reconciliation(db, actor, company_id)
+                current = get_document_write_intent(
+                    db, intent_id=intent_id, company_id=company_id
+                )
+            if current is None:
+                return {"intent_id": intent_id, "status": "not_found"}
+            if current["state"] == "COMMITTED":
+                metadata = _read_committed_document_after_reconnect(
+                    intent_id=intent_id, company_id=company_id, actor=actor
+                )
+                return {
+                    "intent_id": intent_id,
+                    "document_id": metadata["id"] if metadata else None,
+                    "status": "already_committed" if metadata else "quarantined",
+                }
+            return {"intent_id": intent_id, "status": "busy_or_changed"}
+        except Exception:
+            return {"intent_id": intent_id, "status": "retryable_error"}
+
+    store = EncryptedDocumentStore()
+    if not store.exists(claimed["object_key"]):
+        if claimed["state"] == "PREPARED":
+            _release_document_intent_lease(
+                intent_id=intent_id,
+                company_id=company_id,
+                actor=actor,
+                lease_owner=lease_owner,
+            )
+            return {"intent_id": intent_id, "status": "awaiting_object"}
+        _quarantine_document_intent(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            error_code="reconcile_written_object_missing",
+            expected_lease_owner=lease_owner,
+        )
+        return {"intent_id": intent_id, "status": "quarantined"}
+
+    try:
+        plaintext = store.read(
+            object_key=claimed["object_key"],
+            company_id=company_id,
+            contract_id=int(claimed["contract_id"]),
+            version_number=int(claimed["version_number"]),
+            document_id=claimed["document_id"],
+        )
+        ciphertext_digest = store.ciphertext_sha256(claimed["object_key"])
+    except HTTPException:
+        _quarantine_document_intent(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            error_code="reconcile_encrypted_object_invalid",
+            expected_lease_owner=lease_owner,
+        )
+        return {"intent_id": intent_id, "status": "quarantined"}
+
+    if hashlib.sha256(plaintext).hexdigest() != claimed["plaintext_sha256"]:
+        _quarantine_document_intent(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            error_code="reconcile_plaintext_hash_mismatch",
+            expected_lease_owner=lease_owner,
+        )
+        return {"intent_id": intent_id, "status": "quarantined"}
+    if (
+        claimed["state"] == "OBJECT_WRITTEN"
+        and claimed["ciphertext_sha256"] != ciphertext_digest
+    ):
+        _quarantine_document_intent(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            error_code="reconcile_ciphertext_hash_mismatch",
+            expected_lease_owner=lease_owner,
+        )
+        return {"intent_id": intent_id, "status": "quarantined"}
+
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_document_reconciliation(db, actor, company_id)
+            current = get_document_write_intent(
+                db, intent_id=intent_id, company_id=company_id, for_update=True
+            )
+            if current is None:
+                raise DocumentWriteIntentNotFound("Document write intent was not found")
+            if current["state"] == "COMMITTED":
+                metadata = _document_metadata_for_intent(
+                    db, intent_id=intent_id, company_id=company_id
+                )
+                db.commit()
+                return {
+                    "intent_id": intent_id,
+                    "document_id": metadata["id"] if metadata else None,
+                    "status": "already_committed" if metadata else "quarantined",
+                }
+            if (
+                current["lease_owner"] != lease_owner
+                or current["state"] not in {"PREPARED", "OBJECT_WRITTEN"}
+            ):
+                raise InvalidDocumentWriteIntentTransition(
+                    "The document reconciliation lease was transferred"
+                )
+
+            contract = _document_intent_contract(
+                db,
+                contract_id=int(current["contract_id"]),
+                company_id=company_id,
+            )
+            if (
+                contract is None
+                or contract["archive_status"] == "archived"
+                or contract["status"] == "archived"
+                or int(contract["current_version"]) != int(current["version_number"])
+            ):
+                previous_state = current["state"]
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent_id,
+                    company_id=company_id,
+                    expected_state=previous_state,
+                    new_state="CLEANUP_PENDING",
+                    error_code="reconcile_contract_version_not_current",
+                    expected_lease_owner=lease_owner,
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent_id,
+                    action="contract.document_write_cleanup_pending",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": "reconcile_contract_version_not_current",
+                        "previous_state": previous_state,
+                    },
+                )
+                db.commit()
+                return {"intent_id": intent_id, "status": "cleanup_pending"}
+
+            existing = db.execute(
+                """SELECT id,company_id,contract_id,version_number,intent_id,
+                          object_key,original_filename,media_type,size_bytes,sha256,
+                          uploaded_by
+                   FROM contract_documents
+                   WHERE intent_id=? AND company_id=?""",
+                (intent_id, company_id),
+            ).fetchone()
+            expected_metadata = {
+                "id": current["document_id"],
+                "company_id": company_id,
+                "contract_id": int(current["contract_id"]),
+                "version_number": int(current["version_number"]),
+                "intent_id": intent_id,
+                "object_key": current["object_key"],
+                "original_filename": current["original_filename"],
+                "media_type": current["media_type"],
+                "size_bytes": int(current["size_bytes"]),
+                "sha256": current["plaintext_sha256"],
+                "uploaded_by": current["created_by"],
+            }
+            if existing is not None and any(
+                existing[key] != value for key, value in expected_metadata.items()
+            ):
+                previous_state = current["state"]
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent_id,
+                    company_id=company_id,
+                    expected_state=previous_state,
+                    new_state="QUARANTINED",
+                    error_code="reconcile_metadata_mismatch",
+                    expected_lease_owner=lease_owner,
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent_id,
+                    action="contract.document_write_quarantined",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": "reconcile_metadata_mismatch",
+                        "previous_state": previous_state,
+                    },
+                )
+                db.commit()
+                return {"intent_id": intent_id, "status": "quarantined"}
+
+            if current["state"] == "PREPARED":
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent_id,
+                    company_id=company_id,
+                    expected_state="PREPARED",
+                    new_state="OBJECT_WRITTEN",
+                    ciphertext_sha256=ciphertext_digest,
+                    lease_owner=lease_owner,
+                    lease_expires_at=current["lease_expires_at"],
+                    expected_lease_owner=lease_owner,
+                )
+
+            if existing is None:
+                db.execute(
+                    """INSERT INTO contract_documents(
+                           id,company_id,contract_id,version_number,intent_id,object_key,
+                           original_filename,media_type,size_bytes,sha256,uploaded_by
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        current["document_id"], company_id, current["contract_id"],
+                        current["version_number"], intent_id, current["object_key"],
+                        current["original_filename"], current["media_type"],
+                        current["size_bytes"], current["plaintext_sha256"],
+                        current["created_by"],
+                    ),
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="contract_document",
+                    entity_id=current["document_id"],
+                    action="contract.document_reconciled",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "intent_id": intent_id,
+                        "operation_kind": current["operation_kind"],
+                        "original_uploaded_by": current["created_by"],
+                        "filename": current["original_filename"],
+                        "sha256": current["plaintext_sha256"],
+                        "ciphertext_sha256": ciphertext_digest,
+                    },
+                )
+
+            transition_document_write_intent(
+                db,
+                intent_id=intent_id,
+                company_id=company_id,
+                expected_state="OBJECT_WRITTEN",
+                new_state="COMMITTED",
+                expected_lease_owner=lease_owner,
+            )
+            metadata = _document_metadata_for_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+            if metadata is None:
+                raise RuntimeError("Reconciled document metadata could not be read")
+            db.commit()
+            return {
+                "intent_id": intent_id,
+                "document_id": metadata["id"],
+                "status": "committed",
+            }
+    except Exception:
+        committed = _read_committed_document_after_reconnect(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            release_lease_owner=lease_owner,
+        )
+        if committed is not None:
+            return {
+                "intent_id": intent_id,
+                "document_id": committed["id"],
+                "status": "committed_after_reconnect",
+            }
+        _release_document_intent_lease(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            lease_owner=lease_owner,
+        )
+        return {"intent_id": intent_id, "status": "retryable_error"}
+
+
+def _persist_contract_document(
+    *,
+    store: EncryptedDocumentStore,
+    company_id: str,
+    contract_id: int,
+    version_number: int,
+    plaintext: bytes,
+    filename: str,
+    media_type: str,
+    operation_kind: str,
+    idempotency_key: str | None,
+    actor: dict | None,
+    audit_action: str,
+    audit_details: dict,
+) -> tuple[dict, str, bool]:
+    """Durably persist an encrypted document through the intent ledger.
+
+    A visible or ambiguous final COMMIT never causes the object to be deleted.
+    The same Idempotency-Key can resume PREPARED/OBJECT_WRITTEN work or replay
+    a COMMITTED result after a lost HTTP response.
+    """
+    digest = hashlib.sha256(plaintext).hexdigest()
+    created_by = actor["email"] if actor else "development"
+    fingerprint = document_request_fingerprint(
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=version_number,
+        operation_kind=operation_kind,
+        plaintext_sha256=digest,
+        size_bytes=len(plaintext),
+        media_type=media_type,
+        original_filename=filename,
+        created_by=created_by,
+    )
+
+    # Phase 1: reserve durable intent before any final object is created.
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        authorize_company(db, actor, company_id, "specialist")
+        contract = _document_intent_contract(
+            db, contract_id=contract_id, company_id=company_id
+        )
+        if contract is None:
+            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
+
+        if idempotency_key is not None:
+            existing = db.execute(
+                """SELECT id,request_fingerprint FROM document_write_intents
+                   WHERE company_id=? AND created_by=? AND operation_kind=?
+                     AND idempotency_key=?""",
+                (company_id, created_by, operation_kind, idempotency_key),
+            ).fetchone()
+            if existing is not None and existing["request_fingerprint"] != fingerprint:
+                raise HTTPException(409, "کلید Idempotency قبلاً برای محتوای متفاوتی استفاده شده است")
+            if existing is not None:
+                intent = get_document_write_intent(
+                    db, intent_id=existing["id"], company_id=company_id
+                )
+            else:
+                intent = None
+        else:
+            intent = None
+
+        replayed = intent is not None
+        if intent is not None and intent["state"] == "COMMITTED":
+            metadata = _document_metadata_for_intent(
+                db, intent_id=intent["id"], company_id=company_id
+            )
+            if metadata is None:
+                raise HTTPException(500, "وضعیت سند ثبت‌شده با فراداده آن سازگار نیست")
+            db.commit()
+            return metadata, intent["id"], True
+
+        if (
+            contract["archive_status"] == "archived"
+            or contract["status"] == "archived"
+            or int(contract["current_version"]) != int(version_number)
+        ):
+            # Do not change a pending intent here: another worker may still own
+            # its lease while writing the encrypted object. The supervisor
+            # reconciler will acquire the lease and mark CLEANUP_PENDING safely.
+            raise HTTPException(
+                409,
+                "افزودن سند فقط برای نسخه جاری و بایگانی‌نشده قرارداد مجاز است؛ "
+                "عملیات قبلی در صورت وجود از مسیر بازیابی مدیر شرکت تعیین‌تکلیف می‌شود",
+            )
+
+        document_id = intent["document_id"] if intent is not None else uuid.uuid4().hex
+        object_key = (
+            intent["object_key"]
+            if intent is not None
+            else f"{document_id[:2]}/{document_id}.enc"
+        )
+        try:
+            intent = create_or_get_document_write_intent(
+                db,
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                document_id=document_id,
+                object_key=object_key,
+                operation_kind=operation_kind,
+                idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint,
+                plaintext_sha256=digest,
+                size_bytes=len(plaintext),
+                media_type=media_type,
+                original_filename=filename,
+                created_by=created_by,
+            )
+        except IdempotencyFingerprintMismatch as exc:
+            raise HTTPException(
+                409, "کلید Idempotency هم‌زمان برای محتوای متفاوتی ثبت شده است"
+            ) from exc
+        db.commit()
+
+    # Phase 2: one worker owns the intent while it verifies/writes the object.
+    lease_owner = uuid.uuid4().hex
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_company(db, actor, company_id, "specialist")
+            claimed = claim_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id=company_id,
+                lease_owner=lease_owner,
+                lease_seconds=180,
+            )
+            db.commit()
+    except DocumentWriteIntentError as exc:
+        committed = _read_committed_document_after_reconnect(
+            intent_id=intent["id"], company_id=company_id, actor=actor,
+            release_lease_owner=lease_owner,
+        )
+        if committed is not None:
+            return committed, intent["id"], True
+        raise HTTPException(
+            409,
+            "عملیات ذخیره سند توسط پردازش دیگری در حال انجام است؛ با همان کلید Idempotency تلاش کنید",
+            headers={"Retry-After": "2"},
+        ) from exc
+
+    if claimed["state"] not in {"PREPARED", "OBJECT_WRITTEN"}:
+        raise HTTPException(409, "وضعیت عملیات ذخیره سند اجازه ادامه نمی‌دهد")
+
+    # Phase 3: verify a previously promoted object or atomically create it
+    # without overwriting a file left by a concurrent retry or a prior crash.
+    object_exists = store.exists(intent["object_key"])
+    if object_exists:
+        try:
+            stored_plaintext = store.read(
+                object_key=intent["object_key"],
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                document_id=intent["document_id"],
+            )
+            ciphertext_digest = store.ciphertext_sha256(intent["object_key"])
+        except HTTPException as exc:
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="encrypted_object_invalid",
+                expected_lease_owner=lease_owner,
+            )
+            raise HTTPException(409, "فایل رمزگذاری‌شده ناسازگار است و به قرنطینه منتقل شد") from exc
+        if hashlib.sha256(stored_plaintext).hexdigest() != digest:
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="plaintext_hash_mismatch",
+                expected_lease_owner=lease_owner,
+            )
+            raise HTTPException(409, "محتوای فایل با اثرانگشت عملیات مطابقت ندارد؛ فایل قرنطینه شد")
+        if (
+            claimed["state"] == "OBJECT_WRITTEN"
+            and claimed["ciphertext_sha256"] != ciphertext_digest
+        ):
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="ciphertext_hash_mismatch",
+                expected_lease_owner=lease_owner,
+            )
+            raise HTTPException(409, "تمامیت فایل رمزگذاری‌شده تأیید نشد؛ فایل قرنطینه شد")
+    else:
+        if claimed["state"] == "OBJECT_WRITTEN":
+            _quarantine_document_intent(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                error_code="written_object_missing",
+                expected_lease_owner=lease_owner,
+            )
+            raise HTTPException(409, "فایلی که قبلاً ثبت شده بود در مخزن پیدا نشد؛ عملیات قرنطینه شد")
+        try:
+            ciphertext_digest = store.write(
+                object_key=intent["object_key"],
+                company_id=company_id,
+                contract_id=contract_id,
+                version_number=version_number,
+                document_id=intent["document_id"],
+                plaintext=plaintext,
+            )
+        except FileExistsError:
+            # Another process may have promoted the same server-generated key.
+            try:
+                stored_plaintext = store.read(
+                    object_key=intent["object_key"],
+                    company_id=company_id,
+                    contract_id=contract_id,
+                    version_number=version_number,
+                    document_id=intent["document_id"],
+                )
+                ciphertext_digest = store.ciphertext_sha256(intent["object_key"])
+            except HTTPException as exc:
+                _quarantine_document_intent(
+                    intent_id=intent["id"], company_id=company_id, actor=actor,
+                    error_code="encrypted_object_race_invalid",
+                    expected_lease_owner=lease_owner,
+                )
+                raise HTTPException(409, "فایل ایجادشده توسط درخواست هم‌زمان معتبر نیست") from exc
+            if hashlib.sha256(stored_plaintext).hexdigest() != digest:
+                _quarantine_document_intent(
+                    intent_id=intent["id"], company_id=company_id, actor=actor,
+                    error_code="concurrent_plaintext_mismatch",
+                    expected_lease_owner=lease_owner,
+                )
+                raise HTTPException(409, "محتوای فایل هم‌زمان با درخواست جاری متفاوت است")
+        except Exception as exc:
+            # PREPARED remains durable; a later retry can inspect the key and
+            # resume. Do not remove a possibly promoted object on uncertainty.
+            _release_document_intent_lease(
+                intent_id=intent["id"], company_id=company_id,
+                actor=actor, lease_owner=lease_owner,
+            )
+            raise HTTPException(
+                503,
+                "ثبت پایدار سند آغاز شده اما نوشتن فایل کامل تأیید نشد؛ با همان کلید Idempotency تلاش کنید",
+            ) from exc
+
+    if claimed["state"] == "PREPARED":
+        try:
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                authorize_company(db, actor, company_id, "specialist")
+                current = get_document_write_intent(
+                    db, intent_id=intent["id"], company_id=company_id
+                )
+                if current is None:
+                    raise HTTPException(404, "عملیات ذخیره سند پیدا نشد")
+                if current["state"] == "PREPARED":
+                    transition_document_write_intent(
+                        db,
+                        intent_id=intent["id"],
+                        company_id=company_id,
+                        expected_state="PREPARED",
+                        new_state="OBJECT_WRITTEN",
+                        ciphertext_sha256=ciphertext_digest,
+                        lease_owner=lease_owner,
+                        lease_expires_at=claimed["lease_expires_at"],
+                        expected_lease_owner=lease_owner,
+                    )
+                elif (
+                    current["state"] != "OBJECT_WRITTEN"
+                    or current["ciphertext_sha256"] != ciphertext_digest
+                ):
+                    raise InvalidDocumentWriteIntentTransition(
+                        "The encrypted object state changed while it was being verified"
+                    )
+                db.commit()
+        except Exception as exc:
+            # The object is kept. Release only this worker's lease after verifying
+            # the database state; a future retry can inspect the same object key.
+            _read_committed_document_after_reconnect(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                release_lease_owner=lease_owner,
+            )
+            raise HTTPException(
+                503,
+                "فایل رمزگذاری‌شده نوشته شد اما ثبت وضعیت آن در پایگاه داده تأیید نشد؛ با همان کلید Idempotency تلاش کنید",
+            ) from exc
+
+    # Phase 4: attach metadata, append audit, and mark COMMITTED atomically.
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_company(db, actor, company_id, "specialist")
+            contract = _document_intent_contract(
+                db, contract_id=contract_id, company_id=company_id
+            )
+            current = get_document_write_intent(
+                db, intent_id=intent["id"], company_id=company_id
+            )
+            if current is None:
+                raise HTTPException(404, "عملیات ذخیره سند پیدا نشد")
+            if current["state"] == "COMMITTED":
+                metadata = _document_metadata_for_intent(
+                    db, intent_id=intent["id"], company_id=company_id
+                )
+                if metadata is None:
+                    raise HTTPException(500, "سند متعهدشده فاقد فراداده است")
+                db.commit()
+                return metadata, intent["id"], True
+            if current["state"] != "OBJECT_WRITTEN":
+                raise InvalidDocumentWriteIntentTransition(
+                    "Only an OBJECT_WRITTEN intent can be finalized"
+                )
+            if (
+                contract is None
+                or contract["archive_status"] == "archived"
+                or contract["status"] == "archived"
+                or int(contract["current_version"]) != int(version_number)
+            ):
+                transition_document_write_intent(
+                    db,
+                    intent_id=intent["id"],
+                    company_id=company_id,
+                    expected_state="OBJECT_WRITTEN",
+                    new_state="CLEANUP_PENDING",
+                    error_code="contract_version_changed_before_finalize",
+                    expected_lease_owner=lease_owner,
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="document_write_intent",
+                    entity_id=intent["id"],
+                    action="contract.document_write_cleanup_pending",
+                    version_number=int(current["version_number"]),
+                    details={
+                        "error_code": "contract_version_changed_before_finalize",
+                        "previous_state": "OBJECT_WRITTEN",
+                    },
+                )
+                db.commit()
+                raise HTTPException(409, "نسخه قرارداد هنگام ذخیره سند تغییر کرده است؛ عملیات برای پاک‌سازی کنترل‌شده علامت‌گذاری شد")
+
+            existing_metadata = _document_metadata_for_intent(
+                db, intent_id=intent["id"], company_id=company_id
+            )
+            if existing_metadata is None:
+                db.execute(
+                    """INSERT INTO contract_documents(
+                           id,company_id,contract_id,version_number,intent_id,object_key,
+                           original_filename,media_type,size_bytes,sha256,uploaded_by
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        intent["document_id"], company_id, contract_id, version_number,
+                        intent["id"], intent["object_key"], filename, media_type,
+                        len(plaintext), digest, created_by,
+                    ),
+                )
+                write_audit(
+                    db,
+                    company_id=company_id,
+                    actor=actor,
+                    entity_type="contract_document",
+                    entity_id=intent["document_id"],
+                    action=audit_action,
+                    version_number=version_number,
+                    details={
+                        **audit_details,
+                        "contract_id": contract_id,
+                        "filename": filename,
+                        "size_bytes": len(plaintext),
+                        "sha256": digest,
+                        "intent_id": intent["id"],
+                    },
+                )
+            transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id=company_id,
+                expected_state="OBJECT_WRITTEN",
+                new_state="COMMITTED",
+                expected_lease_owner=lease_owner,
+            )
+            metadata = db.execute(
+                """SELECT id,company_id,contract_id,version_number,original_filename,
+                          media_type,size_bytes,sha256,uploaded_by,created_at
+                   FROM contract_documents WHERE intent_id=? AND company_id=?""",
+                (intent["id"], company_id),
+            ).fetchone()
+            if metadata is None:
+                raise HTTPException(500, "ثبت نهایی سند کامل نشد")
+            db.commit()
+            return dict(metadata), intent["id"], replayed
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # COMMIT may have succeeded even if its acknowledgement was lost.
+        # Read-after-reconnect decides; the encrypted object is never deleted.
+        committed = _read_committed_document_after_reconnect(
+            intent_id=intent["id"], company_id=company_id, actor=actor,
+            release_lease_owner=lease_owner,
+        )
+        if committed is not None:
+            return committed, intent["id"], True
+        raise HTTPException(
+            503,
+            "نتیجه نهایی ذخیره سند هنوز قطعی نیست؛ فایل نگهداری شده است. با همان کلید Idempotency دوباره تلاش کنید",
+            headers={"Retry-After": "2"},
+        ) from exc
+
+
+@router.post("/companies/{company_id}/document-write-intents/reconcile")
+def reconcile_company_document_write_intents(
+    company_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    actor: dict | None = Depends(current_actor_optional),
+):
+    """Manually reconcile pending document writes for a company supervisor.
+
+    The operation never deletes encrypted objects. CLEANUP_PENDING and
+    QUARANTINED outcomes require a separate reviewed retention process.
+    """
+    with connect() as db:
+        authorize_document_reconciliation(db, actor, company_id)
+        rows = db.execute(
+            """SELECT id FROM document_write_intents
+               WHERE company_id=? AND state IN ('PREPARED','OBJECT_WRITTEN')
+               ORDER BY created_at ASC,id ASC
+               LIMIT ?""",
+            (company_id, limit),
+        ).fetchall()
+        intent_ids = [row["id"] for row in rows]
+
+    results = [
+        _reconcile_one_document_write_intent(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+        )
+        for intent_id in intent_ids
+    ]
+    counts: dict[str, int] = {}
+    for result in results:
+        status = result["status"]
+        counts[status] = counts.get(status, 0) + 1
+    return {
+        "company_id": company_id,
+        "checked": len(results),
+        "counts": counts,
+        "results": results,
+        "automatic_deletion": False,
+    }
+
+
 @router.post("/contracts/{contract_id}/documents", status_code=201)
 async def upload_contract_document(
     contract_id: int,
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
     file: UploadFile = File(...),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
     actor: dict | None = Depends(current_actor_optional),
 ):
     filename = _safe_original_name(file.filename)
@@ -248,77 +1339,40 @@ async def upload_contract_document(
         raise HTTPException(413, "حداکثر حجم مجاز هر سند ۱۰ مگابایت است")
     media_type = _detect_media_type(filename, file.content_type, data)
     store = EncryptedDocumentStore()
-
-    with connect() as db:
-        authorize_company(db, actor, company_id, "specialist")
-        contract = db.execute(
-            "SELECT id,status,archive_status,current_version FROM contracts WHERE id=? AND company_id=?",
-            (contract_id, company_id),
-        ).fetchone()
-        if contract is None:
-            raise HTTPException(404, "قرارداد در شرکت موردنظر یافت نشد")
-        if contract["archive_status"] == "archived" or contract["status"] == "archived":
-            raise HTTPException(409, "برای قرارداد بایگانی‌شده نمی‌توان سند جدید افزود")
-
-        document_id = uuid.uuid4().hex
-        object_key = f"{document_id[:2]}/{document_id}.enc"
-        digest = hashlib.sha256(data).hexdigest()
-        uploaded_by = actor["email"] if actor else "development"
-        store.write(
-            object_key=object_key,
-            company_id=company_id,
-            contract_id=contract_id,
-            version_number=contract["current_version"],
-            document_id=document_id,
-            plaintext=data,
-        )
-        try:
-            db.execute(
-                """INSERT INTO contract_documents(
-                       id,company_id,contract_id,version_number,object_key,
-                       original_filename,media_type,size_bytes,sha256,uploaded_by
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    document_id, company_id, contract_id, contract["current_version"],
-                    object_key, filename, media_type, len(data), digest, uploaded_by,
-                ),
-            )
-            write_audit(
-                db, company_id=company_id, actor=actor,
-                entity_type="contract_document", entity_id=document_id,
-                action="contract.document_uploaded",
-                version_number=contract["current_version"],
-                details={
-                    "contract_id": contract_id,
-                    "filename": filename,
-                    "size_bytes": len(data),
-                    "sha256": digest,
-                },
-            )
-            row = db.execute(
-                """SELECT id,company_id,contract_id,version_number,original_filename,
-                          media_type,size_bytes,sha256,uploaded_by,created_at
-                   FROM contract_documents WHERE id=?""",
-                (document_id,),
-            ).fetchone()
-            return dict(row)
-        except Exception:
-            store.remove(object_key)
-            raise
+    metadata, intent_id, replayed = _persist_contract_document(
+        store=store,
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=_current_contract_version(
+            company_id=company_id, contract_id=contract_id, actor=actor
+        ),
+        plaintext=data,
+        filename=filename,
+        media_type=media_type,
+        operation_kind="upload",
+        idempotency_key=idempotency_key,
+        actor=actor,
+        audit_action="contract.document_uploaded",
+        audit_details={},
+    )
+    if response is not None:
+        response.headers["X-Document-Write-Intent"] = intent_id
+        if replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+    return metadata
 
 
 @router.post("/contracts/{contract_id}/documents/generate-docx", status_code=201)
 def generate_contract_docx(
     contract_id: int,
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
     actor: dict | None = Depends(current_actor_optional),
 ):
-    """Generate and encrypt a DOCX from the exact published template snapshot.
-
-    Only an unsubmitted draft can receive a generated draft document. The
-    contract's version snapshot, template snapshot and lifecycle state are
-    read-only in this operation.
-    """
+    """Generate an encrypted draft DOCX from an immutable published template snapshot."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         authorize_company(db, actor, company_id, "specialist")
@@ -385,67 +1439,45 @@ def generate_contract_docx(
         if not generated.startswith(b"PK\x03\x04"):
             raise HTTPException(500, "ساختار فایل DOCX تولیدشده معتبر نیست")
 
-        document_id = uuid.uuid4().hex
-        object_key = f"{document_id[:2]}/{document_id}.enc"
         filename_token = re.sub(r"[^A-Za-z0-9._-]+", "_", str(contract["contract_number"]))
         filename_token = filename_token.strip("._-")[:80] or f"contract-{contract_id}"
         filename = f"HoldingSmart_{filename_token}_v{contract['current_version']}_draft.docx"
-        media_type = MIME_BY_EXTENSION[".docx"][0]
-        digest = hashlib.sha256(generated).hexdigest()
-        uploaded_by = actor["email"] if actor else "development"
-        store = EncryptedDocumentStore()
-        store.write(
-            object_key=object_key,
-            company_id=company_id,
-            contract_id=contract_id,
-            version_number=int(contract["current_version"]),
-            document_id=document_id,
-            plaintext=generated,
-        )
-        try:
-            db.execute(
-                """INSERT INTO contract_documents(
-                       id,company_id,contract_id,version_number,object_key,
-                       original_filename,media_type,size_bytes,sha256,uploaded_by
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    document_id,company_id,contract_id,int(contract["current_version"]),
-                    object_key,filename,media_type,len(generated),digest,uploaded_by,
-                ),
-            )
-            write_audit(
-                db, company_id=company_id, actor=actor,
-                entity_type="contract_document", entity_id=document_id,
-                action="contract.document_generated",
-                version_number=int(contract["current_version"]),
-                details={
-                    "contract_id": contract_id,
-                    "filename": filename,
-                    "size_bytes": len(generated),
-                    "sha256": digest,
-                    "template_id": int(template_id),
-                    "template_version": int(template_version),
-                    "format": "docx",
-                    "draft_only": True,
-                },
-            )
-            row = db.execute(
-                """SELECT id,company_id,contract_id,version_number,original_filename,
-                          media_type,size_bytes,sha256,uploaded_by,created_at
-                   FROM contract_documents WHERE id=?""",
-                (document_id,),
-            ).fetchone()
-            return dict(row)
-        except Exception:
-            store.remove(object_key)
-            raise
+        version_number = int(contract["current_version"])
+        template_version_number = int(template_version)
 
+    metadata, intent_id, replayed = _persist_contract_document(
+        store=EncryptedDocumentStore(),
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=version_number,
+        plaintext=generated,
+        filename=filename,
+        media_type=MIME_BY_EXTENSION[".docx"][0],
+        operation_kind="generate_docx",
+        idempotency_key=idempotency_key,
+        actor=actor,
+        audit_action="contract.document_generated",
+        audit_details={
+            "template_id": int(template_id),
+            "template_version": template_version_number,
+            "format": "docx",
+            "draft_only": True,
+        },
+    )
+    response.headers["X-Document-Write-Intent"] = intent_id
+    if replayed:
+        response.headers["Idempotency-Replayed"] = "true"
+    return metadata
 
 
 @router.post("/contracts/{contract_id}/documents/generate-pdf", status_code=201)
 def generate_contract_pdf(
     contract_id: int,
+    response: Response,
     company_id: str = Query(min_length=1, max_length=80),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=16, max_length=128
+    ),
     actor: dict | None = Depends(current_actor_optional),
 ):
     """Generate and encrypt an RTL PDF from the exact published template snapshot."""
@@ -517,60 +1549,35 @@ def generate_contract_pdf(
         if not generated.startswith(b"%PDF-") or not generated.rstrip().endswith(b"%%EOF"):
             raise HTTPException(500, "ساختار فایل PDF تولیدشده معتبر نیست")
 
-        document_id = uuid.uuid4().hex
-        object_key = f"{document_id[:2]}/{document_id}.enc"
         filename_token = re.sub(r"[^A-Za-z0-9._-]+", "_", str(contract["contract_number"]))
         filename_token = filename_token.strip("._-")[:80] or f"contract-{contract_id}"
         filename = f"HoldingSmart_{filename_token}_v{contract['current_version']}_draft.pdf"
-        media_type = MIME_BY_EXTENSION[".pdf"][0]
-        digest = hashlib.sha256(generated).hexdigest()
-        uploaded_by = actor["email"] if actor else "development"
-        store = EncryptedDocumentStore()
-        store.write(
-            object_key=object_key,
-            company_id=company_id,
-            contract_id=contract_id,
-            version_number=int(contract["current_version"]),
-            document_id=document_id,
-            plaintext=generated,
-        )
-        try:
-            db.execute(
-                """INSERT INTO contract_documents(
-                       id,company_id,contract_id,version_number,object_key,
-                       original_filename,media_type,size_bytes,sha256,uploaded_by
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    document_id, company_id, contract_id, int(contract["current_version"]),
-                    object_key, filename, media_type, len(generated), digest, uploaded_by,
-                ),
-            )
-            write_audit(
-                db, company_id=company_id, actor=actor,
-                entity_type="contract_document", entity_id=document_id,
-                action="contract.document_generated",
-                version_number=int(contract["current_version"]),
-                details={
-                    "contract_id": contract_id,
-                    "filename": filename,
-                    "size_bytes": len(generated),
-                    "sha256": digest,
-                    "template_id": int(template_id),
-                    "template_version": int(template_version),
-                    "format": "pdf",
-                    "draft_only": True,
-                },
-            )
-            row = db.execute(
-                """SELECT id,company_id,contract_id,version_number,original_filename,
-                          media_type,size_bytes,sha256,uploaded_by,created_at
-                   FROM contract_documents WHERE id=?""",
-                (document_id,),
-            ).fetchone()
-            return dict(row)
-        except Exception:
-            store.remove(object_key)
-            raise
+        version_number = int(contract["current_version"])
+        template_version_number = int(template_version)
+
+    metadata, intent_id, replayed = _persist_contract_document(
+        store=EncryptedDocumentStore(),
+        company_id=company_id,
+        contract_id=contract_id,
+        version_number=version_number,
+        plaintext=generated,
+        filename=filename,
+        media_type=MIME_BY_EXTENSION[".pdf"][0],
+        operation_kind="generate_pdf",
+        idempotency_key=idempotency_key,
+        actor=actor,
+        audit_action="contract.document_generated",
+        audit_details={
+            "template_id": int(template_id),
+            "template_version": template_version_number,
+            "format": "pdf",
+            "draft_only": True,
+        },
+    )
+    response.headers["X-Document-Write-Intent"] = intent_id
+    if replayed:
+        response.headers["Idempotency-Replayed"] = "true"
+    return metadata
 
 
 @router.get("/contracts/{contract_id}/documents")

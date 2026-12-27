@@ -1,8 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership
-from app.database import DB_PATH
+from app.database import DB_PATH, connect
 from app.main import app
 
 
@@ -77,6 +80,72 @@ def test_request_creation_tracking_search_and_tenant_scope():
         )
         assert other_tenant.status_code == 200
         assert other_tenant.json() == []
+
+
+def test_contract_request_creation_idempotency_replays_and_rejects_payload_mismatch():
+    with TestClient(app) as client:
+        headers = {"Idempotency-Key": "contract-request-idempotency-2026"}
+        payload = request_payload(subject="  خرید خدمات پشتیبانی  ")
+        first = client.post("/api/contract-requests", headers=headers, json=payload)
+        assert first.status_code == 201, first.text
+
+        replay = client.post(
+            "/api/contract-requests",
+            headers=headers,
+            json=request_payload(subject="خرید خدمات پشتیبانی"),
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+
+        mismatch = client.post(
+            "/api/contract-requests",
+            headers=headers,
+            json=request_payload(subject="درخواست متفاوت"),
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        rows = client.get("/api/contract-requests?company_id=request-company")
+        assert rows.status_code == 200
+        assert len(rows.json()) == 1
+        request_id = first.json()["id"]
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_request' AND entity_id=?",
+                (request_id,),
+            ).fetchone()["total"]
+        assert audit_count == 1
+
+
+def test_contract_request_sqlite_idempotency_serializes_concurrent_same_key_requests():
+    with TestClient(app) as client:
+        headers = {"Idempotency-Key": "contract-request-sqlite-race-2026"}
+        payload = request_payload(subject="درخواست هم‌زمان قرارداد")
+        barrier = Barrier(2)
+
+        def submit_same_request():
+            barrier.wait(timeout=10)
+            return client.post("/api/contract-requests", headers=headers, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(submit_same_request),
+                executor.submit(submit_same_request),
+            ]
+            responses = [future.result(timeout=20) for future in futures]
+
+        assert [response.status_code for response in responses] == [201, 201], [
+            (response.status_code, response.text) for response in responses
+        ]
+        assert responses[0].json() == responses[1].json()
+        assert sum(
+            response.headers.get("idempotency-replayed") == "true"
+            for response in responses
+        ) == 1
+        rows = client.get("/api/contract-requests?company_id=request-company")
+        assert rows.status_code == 200
+        assert len(rows.json()) == 1
 
 
 def test_request_review_requires_order_and_rejection_reason():
@@ -193,15 +262,36 @@ def test_approved_request_converts_to_one_draft_contract_from_selected_template(
         assert approved.status_code == 200
         assert approved.json()["contract_id"] is None
 
+        conversion_headers = {
+            "Idempotency-Key": "contract-request-convert-idempotency-2026"
+        }
+        conversion_payload = {
+            "template_id": template.json()["id"],
+            "contract_number": "CTR-REQUEST-001",
+            "title": "قرارداد خدمات پشتیبانی",
+        }
         converted = client.post(
             f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
-            json={
-                "template_id": template.json()["id"],
-                "contract_number": "CTR-REQUEST-001",
-                "title": "قرارداد خدمات پشتیبانی",
-            },
+            headers=conversion_headers,
+            json=conversion_payload,
         )
-        assert converted.status_code == 201
+        assert converted.status_code == 201, converted.text
+
+        replayed = client.post(
+            f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
+            headers=conversion_headers,
+            json=conversion_payload,
+        )
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == converted.json()
+
+        key_mismatch = client.post(
+            f"/api/contract-requests/{request_id}/create-contract?company_id=request-company",
+            headers=conversion_headers,
+            json={**conversion_payload, "title": "عنوان متفاوت"},
+        )
+        assert key_mismatch.status_code == 409, key_mismatch.text
         request_link = converted.json()["request"]
         contract = converted.json()["contract"]
         assert request_link["contract_id"] == contract["id"]
@@ -238,6 +328,13 @@ def test_approved_request_converts_to_one_draft_contract_from_selected_template(
         assert duplicate.status_code == 409
         contracts = client.get("/api/contracts?company_id=request-company")
         assert len(contracts.json()) == 1
+        with connect() as db:
+            conversion_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.request.convert'",
+                ("request-company",),
+            ).fetchone()["total"]
+        assert conversion_count == 1
 
 
 def test_request_conversion_requires_approval_and_company_owned_template():
@@ -318,3 +415,80 @@ def test_contract_request_sqlite_upgrade_adds_contract_link_to_existing_table():
             ("CR-LEGACY-001",),
         ).fetchone()
         assert old["contract_id"] is None
+
+
+def test_contract_request_start_review_idempotency_replays_and_conflicts_on_other_request():
+    with TestClient(app) as client:
+        first_request = client.post(
+            "/api/contract-requests", json=request_payload(subject="درخواست نخست")
+        ).json()
+        second_request = client.post(
+            "/api/contract-requests", json=request_payload(subject="درخواست دوم")
+        ).json()
+        key = "contract-request-start-review-idem-2026"
+        headers = {"Idempotency-Key": key}
+        url = f"/api/contract-requests/{first_request['id']}/start-review?company_id=request-company"
+        first = client.post(url, headers=headers)
+        assert first.status_code == 200, first.text
+        replay = client.post(url, headers=headers)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+        other_request_reuse = client.post(
+            f"/api/contract-requests/{second_request['id']}/start-review?company_id=request-company",
+            headers=headers,
+        )
+        assert other_request_reuse.status_code == 409, other_request_reuse.text
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.review_started'",
+                (first_request["id"],),
+            ).fetchone()["total"]
+            idempotency_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.request.start_review'",
+                ("request-company",),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert idempotency_count == 1
+
+
+def test_contract_request_decision_idempotency_replays_and_rejects_payload_mismatch():
+    with TestClient(app) as client:
+        request_row = client.post(
+            "/api/contract-requests", json=request_payload()
+        ).json()
+        request_id = request_row["id"]
+        started = client.post(
+            f"/api/contract-requests/{request_id}/start-review?company_id=request-company"
+        )
+        assert started.status_code == 200, started.text
+        url = f"/api/contract-requests/{request_id}/decision?company_id=request-company"
+        headers = {"Idempotency-Key": "contract-request-decision-idem-2026"}
+        payload = {"decision": "approved", "comment": "تأیید برای انعقاد"}
+        first = client.post(url, headers=headers, json=payload)
+        assert first.status_code == 200, first.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.headers.get("idempotency-replayed") == "true"
+        assert replay.json() == first.json()
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "comment": "متن متفاوت"}
+        )
+        assert mismatch.status_code == 409, mismatch.text
+        with connect() as db:
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events "
+                "WHERE entity_type='contract_request' AND entity_id=? "
+                "AND action='contract_request.approved'",
+                (request_id,),
+            ).fetchone()["total"]
+            idempotency_count = db.execute(
+                "SELECT COUNT(*) AS total FROM api_idempotency_records "
+                "WHERE company_id=? AND operation='contracts.request.decision'",
+                ("request-company",),
+            ).fetchone()["total"]
+        assert audit_count == 1
+        assert idempotency_count == 1

@@ -13,6 +13,128 @@ def setup_function():
         DB_PATH.unlink()
 
 
+def test_supplier_and_quotation_text_fields_are_normalized():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": " co-normalize ",
+            "supplier_code": " SUP-NORM ",
+            "name": "  شرکت نمونه  ",
+            "national_id": "  123456  ",
+            "contact_name": "  مدیر فروش  ",
+            "email": "  SALES@EXAMPLE.COM  ",
+            "phone": "  +98-21-555  ",
+        })
+        assert supplier.status_code == 201, supplier.text
+        supplier_data = supplier.json()
+        assert supplier_data["company_id"] == "co-normalize"
+        assert supplier_data["supplier_code"] == "SUP-NORM"
+        assert supplier_data["name"] == "شرکت نمونه"
+        assert supplier_data["national_id"] == "123456"
+        assert supplier_data["contact_name"] == "مدیر فروش"
+        assert supplier_data["email"] == "sales@example.com"
+        assert supplier_data["phone"] == "+98-21-555"
+
+        blank_name = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-normalize", "supplier_code": "SUP-BLANK", "name": "   "
+        })
+        assert blank_name.status_code == 422
+
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-normalize", "rfq_number": "RFQ-NORM",
+            "title": "استعلام آزمون استانداردسازی", "supplier_ids": [supplier_data["id"]]
+        })
+        assert rfq.status_code == 201, rfq.text
+        quote_url = (
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations"
+            "?company_id=co-normalize"
+        )
+        quote = client.post(quote_url, json={
+            "supplier_id": supplier_data["id"], "amount_minor": 5000,
+            "currency": " usd ", "delivery_days": 3,
+        })
+        assert quote.status_code == 201, quote.text
+        assert quote.json()["currency"] == "USD"
+
+        invalid_currency = client.post(quote_url, json={
+            "supplier_id": supplier_data["id"], "amount_minor": 5000,
+            "currency": "ریال", "delivery_days": 3,
+        })
+        assert invalid_currency.status_code == 422
+
+
+def test_rfq_and_quotation_text_fields_are_normalized_and_invalid_invitees_rejected():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-rfq-normalize", "supplier_code": "RFQ-NORM-SUP",
+            "name": "تأمین‌کننده آزمون استعلام",
+        })
+        assert supplier.status_code == 201, supplier.text
+        supplier_id = supplier.json()["id"]
+
+        rfq_headers = {"Idempotency-Key": "rfq-normalize-replay-2026"}
+        rfq = client.post("/api/commercial/rfqs", headers=rfq_headers, json={
+            "company_id": " co-rfq-normalize ",
+            "rfq_number": " RFQ-NORM-02 ",
+            "title": "  خرید تجهیزات اداری  ",
+            "description": "  شرح درخواست خرید  ",
+            "supplier_ids": [supplier_id],
+        })
+        assert rfq.status_code == 201, rfq.text
+        assert rfq.json()["company_id"] == "co-rfq-normalize"
+        assert rfq.json()["rfq_number"] == "RFQ-NORM-02"
+        assert rfq.json()["title"] == "خرید تجهیزات اداری"
+        assert rfq.json()["description"] == "شرح درخواست خرید"
+        rfq_replay = client.post("/api/commercial/rfqs", headers=rfq_headers, json={
+            "company_id": "co-rfq-normalize", "rfq_number": "RFQ-NORM-02",
+            "title": "خرید تجهیزات اداری", "description": "شرح درخواست خرید",
+            "supplier_ids": [supplier_id],
+        })
+        assert rfq_replay.status_code == 201, rfq_replay.text
+        assert rfq_replay.headers["idempotency-replayed"] == "true"
+        assert rfq_replay.json() == rfq.json()
+
+        quote_headers = {"Idempotency-Key": "quotation-normalize-replay-2026"}
+        quote = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-rfq-normalize",
+            headers=quote_headers,
+            json={
+                "supplier_id": supplier_id,
+                "amount_minor": 25000,
+                "currency": " eur ",
+                "delivery_days": 5,
+                "notes": "  تحویل در محل شرکت  ",
+            },
+        )
+        assert quote.status_code == 201, quote.text
+        assert quote.json()["currency"] == "EUR"
+        assert quote.json()["notes"] == "تحویل در محل شرکت"
+        quote_replay = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-rfq-normalize",
+            headers=quote_headers,
+            json={"supplier_id": supplier_id, "amount_minor": 25000,
+                  "currency": "EUR", "delivery_days": 5,
+                  "notes": "تحویل در محل شرکت"},
+        )
+        assert quote_replay.status_code == 201, quote_replay.text
+        assert quote_replay.headers["idempotency-replayed"] == "true"
+        assert quote_replay.json() == quote.json()
+
+        for invalid_payload in (
+            {"company_id": "co-rfq-normalize", "rfq_number": "   ",
+             "title": "عنوان", "supplier_ids": [supplier_id]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-BLANK-TITLE",
+             "title": "   ", "supplier_ids": [supplier_id]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-ZERO-ID",
+             "title": "عنوان", "supplier_ids": [0]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-NEGATIVE-ID",
+             "title": "عنوان", "supplier_ids": [-4]},
+            {"company_id": "co-rfq-normalize", "rfq_number": "RFQ-DUPLICATE-ID",
+             "title": "عنوان", "supplier_ids": [supplier_id, supplier_id]},
+        ):
+            invalid = client.post("/api/commercial/rfqs", json=invalid_payload)
+            assert invalid.status_code == 422, invalid.text
+
+
 def test_supplier_rfq_quote_comparison_and_purchase_order():
     with TestClient(app) as client:
         s1 = client.post("/api/commercial/suppliers", json={
@@ -44,6 +166,7 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
             "company_id": "co-a",
             "po_number": "PO-1",
             "quotation_id": q2.json()["id"],
+            "award_reason": "تحویل قابل قبول و صرفه اقتصادی با رعایت مشخصات فنی",
         }
         purchase_order_headers = {"Idempotency-Key": "purchase-order-award-idempotency-2026"}
         order = client.post(
@@ -60,12 +183,27 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
         assert replayed_order.status_code == 201, replayed_order.text
         assert replayed_order.headers["idempotency-replayed"] == "true"
         assert replayed_order.json() == order.json()
+        assert order.json()["award_reason"] == purchase_order_payload["award_reason"]
+        award_decision = client.get(
+            f"/api/commercial/rfqs/{rid}/award-decision?company_id=co-a"
+        )
+        assert award_decision.status_code == 200, award_decision.text
+        assert award_decision.json()["quotation_id"] == q2.json()["id"]
+        assert award_decision.json()["supplier_id"] == s2.json()["id"]
+        assert award_decision.json()["purchase_order_id"] == order.json()["id"]
+        assert award_decision.json()["award_reason"] == purchase_order_payload["award_reason"]
         mismatch_order = client.post(
             "/api/commercial/purchase-orders",
             headers=purchase_order_headers,
             json={**purchase_order_payload, "po_number": "PO-CHANGED"},
         )
         assert mismatch_order.status_code == 409
+        mismatch_reason = client.post(
+            "/api/commercial/purchase-orders",
+            headers=purchase_order_headers,
+            json={**purchase_order_payload, "award_reason": "دلیل متفاوت برای همان کلید تکرارپذیری"},
+        )
+        assert mismatch_reason.status_code == 409
         order_id = order.json()["id"]
         rfq_register = client.get("/api/commercial/rfqs?company_id=co-a")
         assert rfq_register.status_code == 200
@@ -74,7 +212,8 @@ def test_supplier_rfq_quote_comparison_and_purchase_order():
 
         duplicate_award = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-a", "po_number": "PO-DUPLICATE",
-            "quotation_id": q1.json()["id"]
+            "quotation_id": q1.json()["id"],
+            "award_reason": "پیشنهاد جایگزین برای آزمون کنترل انتخاب"
         })
         assert duplicate_award.status_code == 409
         item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
@@ -267,6 +406,7 @@ def test_rfq_contract_link_is_company_scoped_and_inherited_to_purchase_order():
             "company_id": "co-link",
             "po_number": "PO-LINK-001",
             "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق مشخصات فنی و تحویل در موعد مقرر",
         })
         assert order.status_code == 201, order.text
         assert order.json()["contract_id"] == contract.json()["id"]
@@ -342,7 +482,8 @@ def test_partial_receipts_full_receipt_and_return_limits():
         }).json()
         order = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-receipt", "po_number": "PO-R",
-            "quotation_id": quotation["id"]
+            "quotation_id": quotation["id"],
+            "award_reason": "توجیه فنی و زمان تحویل متناسب با نیاز",
         }).json()
         order_id = order["id"]
         item = client.post(f"/api/commercial/purchase-orders/{order_id}/items", json={
@@ -530,7 +671,8 @@ def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
             "company_id": "co-items", "po_number": "ITEM-PO",
-            "quotation_id": quotation["id"]
+            "quotation_id": quotation["id"],
+            "award_reason": "تطبیق فنی و هزینه مناسب برای سازمان",
         }).json()
         order_id = order["id"]
 
@@ -592,6 +734,69 @@ def test_purchase_order_items_are_company_scoped_and_balanced_before_issue():
         )
         assert blocked.status_code == 409
 
+
+
+def test_purchase_order_item_idempotency_replays_same_item_and_rejects_key_reuse():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-po-item-idem", "supplier_code": "PO-ITEM-IDEM-SUP",
+            "name": "تأمین‌کننده آزمون تکرارناپذیری قلم",
+        }).json()
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-po-item-idem", "rfq_number": "PO-ITEM-IDEM-RFQ",
+            "title": "آزمون ثبت تکرارناپذیر قلم سفارش", "supplier_ids": [supplier["id"]],
+        }).json()
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq['id']}/quotations?company_id=co-po-item-idem",
+            json={"supplier_id": supplier["id"], "amount_minor": 3000,
+                  "currency": "IRR", "delivery_days": 2},
+        ).json()
+        order = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-po-item-idem", "po_number": "PO-ITEM-IDEM-PO",
+            "quotation_id": quotation["id"],
+            "award_reason": "تطبیق فنی و زمان تحویل قابل قبول",
+        }).json()
+        url = f"/api/commercial/purchase-orders/{order['id']}/items"
+        headers = {"Idempotency-Key": "po-item-create-idem-0001"}
+        payload = {
+            "company_id": "co-po-item-idem", "item_number": "1",
+            "description": "قلم آزمایشی تکرارناپذیر", "quantity_milli": 1000,
+            "unit": "عدد", "unit_price_minor": 3000,
+        }
+
+        created = client.post(url, headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+        replay = client.post(url, headers=headers, json=payload)
+        assert replay.status_code == 201, replay.text
+        assert replay.json() == created.json()
+        assert replay.headers.get("idempotency-replayed") == "true"
+
+        mismatch = client.post(
+            url, headers=headers, json={**payload, "quantity_milli": 2000}
+        )
+        assert mismatch.status_code == 409
+
+        items = client.get(
+            f"/api/commercial/purchase-orders/{order['id']}/items?company_id=co-po-item-idem"
+        )
+        assert items.status_code == 200
+        assert len(items.json()["items"]) == 1
+        assert items.json()["items_total_minor"] == 3000
+
+        issued = client.post(
+            f"/api/commercial/purchase-orders/{order['id']}/issue?company_id=co-po-item-idem"
+        )
+        assert issued.status_code == 200, issued.text
+        replay_after_issue = client.post(url, headers=headers, json=payload)
+        assert replay_after_issue.status_code == 201
+        assert replay_after_issue.json() == created.json()
+        assert replay_after_issue.headers.get("idempotency-replayed") == "true"
+
+        final_items = client.get(
+            f"/api/commercial/purchase-orders/{order['id']}/items?company_id=co-po-item-idem"
+        )
+        assert final_items.status_code == 200
+        assert len(final_items.json()["items"]) == 1
 
 
 def test_rfq_invitee_register_is_company_scoped_and_marks_prior_quotations():
@@ -829,7 +1034,8 @@ def test_stock_catalog_uom_conversion_flows_into_purchase_and_inventory_balances
                   "currency": "IRR", "delivery_days": 5},
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
-            "company_id": company, "po_number": "PO-STOCK-1", "quotation_id": quotation["id"]
+            "company_id": company, "po_number": "PO-STOCK-1", "quotation_id": quotation["id"],
+            "award_reason": "تطبیق فنی با موجودی و قیمت مناسب",
         }).json()
         line = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
             "company_id": company, "item_number": "10", "quantity_milli": 2000,
@@ -1127,7 +1333,8 @@ def test_catalog_linked_purchase_order_item_rejects_inactive_item_or_unpaired_uo
                   "currency": "IRR", "delivery_days": 1},
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
-            "company_id": company, "po_number": "PO-INACTIVE", "quotation_id": quotation["id"]
+            "company_id": company, "po_number": "PO-INACTIVE", "quotation_id": quotation["id"],
+            "award_reason": "پیشنهاد برای بررسی وضعیت تأمین‌کننده غیرفعال",
         }).json()
         unit_link = client.get(
             f"/api/commercial/stock-items/{product['id']}/units?company_id={company}"
@@ -1188,7 +1395,8 @@ def test_database_trigger_blocks_supplier_return_until_quality_disposition():
                   "currency": "IRR", "delivery_days": 1},
         ).json()
         order = client.post("/api/commercial/purchase-orders", json={
-            "company_id": "co-quality-guard", "po_number": "PO", "quotation_id": quotation["id"]
+            "company_id": "co-quality-guard", "po_number": "PO", "quotation_id": quotation["id"],
+            "award_reason": "تأیید کیفیت و زمان تحویل مناسب",
         }).json()
         item = client.post(f"/api/commercial/purchase-orders/{order['id']}/items", json={
             "company_id": "co-quality-guard", "item_number": "1", "description": "قلم",
@@ -1268,6 +1476,7 @@ def test_commercial_catalog_pagination_for_suppliers_rfqs_and_purchase_orders():
                 "company_id": company,
                 "po_number": f"CAT-PO-{index:02d}",
                 "quotation_id": quotation.json()["id"],
+                "award_reason": "تطبیق مشخصات فنی و شرایط تحویل",
             })
             assert order.status_code == 201, order.text
             order_ids.append(order.json()["id"])
@@ -1372,3 +1581,100 @@ def test_stock_item_catalog_pagination_filters_inactive_rows_and_scopes_company(
         assert foreign.json() == []
         assert foreign.headers["x-total-count"] == "0"
         assert foreign.headers["x-has-more"] == "false"
+
+
+def test_supplier_creation_idempotency_replays_original_result_and_rejects_changed_payload():
+    with TestClient(app) as client:
+        payload = {
+            "company_id": "co-supplier-idem",
+            "supplier_code": "SUP-IDEM-001",
+            "name": "تأمین‌کننده آزمون تکرارپذیری",
+            "contact_name": "واحد فروش",
+            "email": "sales@example.test",
+            "phone": "02100000000",
+        }
+        headers = {"Idempotency-Key": "supplier-create-idempotency-0001"}
+        created = client.post("/api/commercial/suppliers", headers=headers, json=payload)
+        assert created.status_code == 201, created.text
+
+        replayed = client.post("/api/commercial/suppliers", headers=headers, json=payload)
+        assert replayed.status_code == 201, replayed.text
+        assert replayed.headers.get("idempotency-replayed") == "true"
+        assert replayed.json() == created.json()
+
+        mismatch = client.post(
+            "/api/commercial/suppliers",
+            headers=headers,
+            json={**payload, "name": "نام تغییر یافته"},
+        )
+        assert mismatch.status_code == 409, mismatch.text
+
+        changed = client.patch(
+            f"/api/commercial/suppliers/{created.json()['id']}",
+            json={"company_id": payload["company_id"], "status": "inactive"},
+        )
+        assert changed.status_code == 200, changed.text
+        replay_after_change = client.post(
+            "/api/commercial/suppliers", headers=headers, json=payload
+        )
+        assert replay_after_change.status_code == 201, replay_after_change.text
+        assert replay_after_change.headers.get("idempotency-replayed") == "true"
+        assert replay_after_change.json() == created.json()
+
+        with connect() as db:
+            supplier_count = db.execute(
+                "SELECT COUNT(*) AS total FROM suppliers WHERE company_id=?",
+                (payload["company_id"],),
+            ).fetchone()["total"]
+            audit_count = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='supplier.created'",
+                (payload["company_id"],),
+            ).fetchone()["total"]
+        assert supplier_count == 1
+        assert audit_count == 1
+
+
+def test_rfq_award_reason_is_required_and_award_ledger_is_append_only():
+    with TestClient(app) as client:
+        supplier = client.post("/api/commercial/suppliers", json={
+            "company_id": "co-award-ledger", "supplier_code": "AWARD-SUP-1",
+            "name": "تأمین‌کننده تصمیم‌نامه"
+        })
+        assert supplier.status_code == 201
+        rfq = client.post("/api/commercial/rfqs", json={
+            "company_id": "co-award-ledger", "rfq_number": "RFQ-AWARD-LEDGER",
+            "title": "آزمون ثبت دلیل انتخاب", "supplier_ids": [supplier.json()["id"]]
+        })
+        assert rfq.status_code == 201
+        quotation = client.post(
+            f"/api/commercial/rfqs/{rfq.json()['id']}/quotations?company_id=co-award-ledger",
+            json={"supplier_id": supplier.json()["id"], "amount_minor": 12000,
+                  "currency": "IRR", "delivery_days": 2},
+        )
+        assert quotation.status_code == 201
+        invalid = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-award-ledger", "po_number": "PO-AWARD-INVALID",
+            "quotation_id": quotation.json()["id"], "award_reason": " کوتاه "
+        })
+        assert invalid.status_code == 422
+        missing = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-award-ledger", "po_number": "PO-AWARD-MISSING",
+            "quotation_id": quotation.json()["id"]
+        })
+        assert missing.status_code == 422
+        created = client.post("/api/commercial/purchase-orders", json={
+            "company_id": "co-award-ledger", "po_number": "PO-AWARD-VALID",
+            "quotation_id": quotation.json()["id"],
+            "award_reason": "تطبیق مشخصات فنی و زمان تحویل مناسب"
+        })
+        assert created.status_code == 201, created.text
+        with connect() as db:
+            rows = db.execute(
+                "SELECT * FROM rfq_award_decisions WHERE company_id=?",
+                ("co-award-ledger",),
+            ).fetchall()
+            assert len(rows) == 1
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("UPDATE rfq_award_decisions SET award_reason='تغییر غیرمجاز' WHERE id=?", (rows[0]["id"],))
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM rfq_award_decisions WHERE id=?", (rows[0]["id"],))

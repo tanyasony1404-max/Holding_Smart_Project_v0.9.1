@@ -139,6 +139,27 @@ docker compose run --rm account-provisioner --email admin@example.com --full-nam
 
 گذرواژه دو بار به‌صورت تعاملی دریافت می‌شود و در history فرمان قرار نمی‌گیرد. این سرویس فقط اعتبارنامه `holding_provisioner` را می‌گیرد؛ برنامه API به این URL دسترسی ندارد و مجوز ساخت/تغییر حساب ندارد. پس از ساخت مدیر، با همان ایمیل و گذرواژه وارد داشبورد شوید. در Compose مقدار `HOLDING_SMART_AUTH_REQUIRED` به‌صورت پیش‌فرض فعال است.
 
+### فعال‌سازی Worker بازیابی اسناد با هویت محدود
+
+برای پردازش دوره‌ای عملیات نیمه‌تمام اسناد، یک حساب مستقل برای همان شرکت بسازید؛ از حساب مدیر ارشد برای Worker استفاده نکنید:
+
+```powershell
+docker compose --profile management run --rm account-provisioner --email document-reconciler@example.com --full-name "Document Reconciler Service" --company-id holding --role document_reconciler
+```
+
+در فایل محلی و خارج از Git مقدارهای `HOLDING_SMART_RECONCILER_EMAIL`، `HOLDING_SMART_RECONCILER_PASSWORD` و `HOLDING_SMART_RECONCILER_COMPANY_ID` را تنظیم کنید. رمز حساب سرویس حداقل ۱۲ نویسه باشد و مانند سایر اعتبارنامه‌ها در مخزن یا گزارش‌ها ثبت نشود.
+
+Worker فقط با profile مستقل فعال می‌شود:
+
+```powershell
+docker compose --profile document-reconciler up --build -d document-reconciler
+docker compose --profile document-reconciler logs -f document-reconciler
+```
+
+فاصله پیش‌فرض اجرا ۳۰۰ ثانیه و اندازه batch پیش‌فرض ۲۰ است؛ بازه مجاز زمان ۶۰ تا ۳۶۰۰ ثانیه و batch از ۱ تا ۱۰۰ است. برای تغییر، `HOLDING_SMART_RECONCILER_INTERVAL_SECONDS` و `HOLDING_SMART_RECONCILER_BATCH_LIMIT` را در فایل محلی تنظیم و سرویس را بازآفرینی کنید. Worker فقط مسیر `POST /api/companies/{company_id}/document-write-intents/reconcile` را با نقش اختصاصی صدا می‌زند؛ نقش `document_reconciler` مجوز مشاهده قراردادها یا عملیات عمومی شرکت را ندارد. مدیر ارشد همچنان می‌تواند بازیابی دستی انجام دهد.
+
+این Worker فقط سند معتبر را نهایی می‌کند، مورد ناسازگار را قرنطینه یا برای پاک‌سازی کنترل‌شده علامت‌گذاری می‌کند و **هیچ فایل رمزگذاری‌شده‌ای را خودکار حذف نمی‌کند**. سیاست نگهداری، مدت مهلت و تأیید انسانی برای حذف همچنان مستقل و الزامی است. در استقرار سازمانی، متغیر گذرواژه Worker را از Secret Manager یا سازوکار مدیریت اسرار پلتفرم تأمین کنید؛ فایل `.env` فقط برای محیط محلی است.
+
 برای بررسی وضعیت سرویس‌ها:
 
 ```powershell
@@ -418,3 +439,39 @@ python -m scripts.release_manifest verify
 ### کنترل آمادگی بایگانی قرارداد
 
 برای مشاهده موانع بایگانی نسخه جاری، مدیر شرکت می‌تواند از `GET /api/contracts/{contract_id}/archive-readiness?company_id=...` استفاده کند. این endpoint وضعیت مراحل تأیید، انطباق نسخه جاری با نسخه مصوب و وضعیت آخرین بررسی مستقل تمام شواهد امضای نسخه جاری را برمی‌گرداند. رابط کاربری فقط در صورت نبود مانع دکمه بایگانی را فعال می‌کند و پیش از عملیات دوباره بررسی می‌کند. گیت نهایی در endpoint انتقال و trigger پایگاه داده مستقل باقی می‌ماند. جزئیات کد موانع در `docs/CONTRACT_ARCHIVE_READINESS.md` آمده است.
+
+
+## سیاست نگهداری و بررسی انسانی اسناد
+
+برای عملیات سندی که پس از بازیابی در وضعیت CLEANUP_PENDING باقی مانده‌اند، این نسخه یک مسیر ارزیابی و بررسی انسانیِ محدود به شرکت فراهم می‌کند. هیچ مدت نگهداری پیش‌فرضی فرض نمی‌شود؛ مدیر ارشد هر شرکت باید دوره انتظار را صریحاً تعیین و دلیل آن را ثبت کند.
+
+مسیرها:
+- GET /api/companies/{company_id}/document-retention-policy
+- POST /api/companies/{company_id}/document-retention-policy
+- GET /api/companies/{company_id}/document-cleanup/candidates?limit=50
+- POST /api/companies/{company_id}/document-cleanup/intents/{intent_id}/open-review
+- GET /api/companies/{company_id}/document-cleanup/reviews?limit=50
+- POST /api/companies/{company_id}/document-cleanup/intents/{intent_id}/decisions
+
+تنظیم سیاست نمونه:
+```json
+{
+  "grace_period_days": 180,
+  "reason": "Approved internal retention window"
+}
+```
+
+این مقدار فقط نمونه نحوه فراخوانی API است و سیاست پیشنهادی یا الزام قانونی محسوب نمی‌شود. دوره واقعی باید توسط سازمان تعیین شود. فقط نقش senior_manager همان شرکت اجازه تنظیم سیاست، مشاهده نامزدها و ثبت تصمیم را دارد.
+
+فهرست نامزدها فقط CLEANUP_PENDING را بررسی می‌کند و پیش از بازکردن پرونده، گذشت دوره انتظار، نبود ارجاع به metadata، وجود شیء رمزگذاری‌شده و تطبیق SHA-256 محتوای رمزگشایی‌شده را کنترل می‌کند. رخدادهای OPENED، HOLD_PLACED، HOLD_RELEASED و RETAINED تغییرناپذیر و ممیزی‌شده‌اند. رکورد سیاست و رخدادهای بررسی در SQLite و PostgreSQL محافظت append-only و جداسازی tenant دارند.
+
+**محدودیت ایمنی:** این نسخه هیچ فایل یا metadata را حذف نمی‌کند و هیچ API یا Worker برای حذف ندارد. وضعیت RETAINED یعنی نگهداری سند. مورد QUARANTINED وارد این چرخه نمی‌شود. اضافه‌کردن قابلیت حذف احتمالی در آینده به سیاست مصوب جداگانه، بازبینی مستقل و سازوکار تأیید مجزا نیاز خواهد داشت. جزئیات Candidate 080 در docs/CANDIDATE_080_RETENTION_REVIEW_CONTROLS.md ثبت شده است.
+
+
+## ثبت دلیل انتخاب پیشنهاد برنده استعلام
+
+برای ایجاد پیش‌نویس سفارش خرید از یک پیشنهاد، مدیر باید دلیل انتخاب را در فیلد `award_reason` با حداقل ۱۰ نویسه غیرخالی ثبت کند. این دلیل همراه شناسه استعلام، پیشنهاد، تأمین‌کننده، سفارش، کاربر تصمیم‌گیر و زمان ثبت در جدول تغییرناپذیر `rfq_award_decisions` ذخیره می‌شود.
+
+برای مشاهده تصمیم ثبت‌شده: `GET /api/commercial/rfqs/{rfq_id}/award-decision?company_id=...`.
+
+دفتر تصمیمات برای هر استعلام حداکثر یک تصمیم برنده می‌پذیرد، به همان پیشنهاد و سفارش خرید متصل است و در SQLite و PostgreSQL در برابر UPDATE/DELETE محافظت می‌شود. دلیل انتخاب جایگزین ارزیابی رسمی فنی/حقوقی/مالی یا کنترل حدود اختیار خرید سازمان نیست؛ معیارهای مصوب خرید همچنان باید در فرایند داخلی شرکت رعایت شوند.

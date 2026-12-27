@@ -4,6 +4,8 @@ import base64
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
@@ -210,3 +212,273 @@ def test_document_upload_requires_key_and_cannot_attach_to_archived_contract(mon
             files={"file": ("agreement.pdf", document_bytes, "application/pdf")},
         )
         assert archived_upload.status_code == 409
+
+def test_document_upload_commit_failure_resumes_same_intent(monkeypatch, tmp_path):
+    """A database COMMIT error must not leave an encrypted object without metadata."""
+    import app.documents as documents_module
+
+    store_root = tmp_path / "encrypted-store"
+    configure_document_store(monkeypatch, store_root)
+    document_bytes = b"%PDF-1.7\\ncommit failure cleanup check\\n"
+    original_connect = documents_module.connect
+
+    class FailFinalCommitConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.fail_final_commit = False
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def execute(self, statement, parameters=None):
+            if "INSERT INTO contract_documents" in statement:
+                self.fail_final_commit = True
+            return self.connection.execute(statement, parameters or ())
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            try:
+                if exc_type is None:
+                    self.connection.commit()
+                else:
+                    self.connection.rollback()
+            finally:
+                self.connection.close()
+            return False
+
+        def commit(self):
+            if self.fail_final_commit:
+                self.connection.rollback()
+                raise RuntimeError("simulated final metadata COMMIT failure")
+            self.connection.commit()
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_contract(client, "document-commit-failure-company")
+        monkeypatch.setattr(
+            documents_module,
+            "connect",
+            lambda: FailFinalCommitConnection(original_connect()),
+        )
+        idempotency_key = "upload-commit-failure-key-0001"
+        response = client.post(
+            f"/api/contracts/{contract['id']}/documents?company_id=document-commit-failure-company",
+            headers={"Idempotency-Key": idempotency_key},
+            files={"file": ("commit-failure.pdf", document_bytes, "application/pdf")},
+        )
+        assert response.status_code == 503
+
+        # Retry after the failed COMMIT acknowledgement using the same key.
+        monkeypatch.setattr(documents_module, "connect", original_connect)
+        replay = client.post(
+            f"/api/contracts/{contract['id']}/documents?company_id=document-commit-failure-company",
+            headers={"Idempotency-Key": idempotency_key},
+            files={"file": ("commit-failure.pdf", document_bytes, "application/pdf")},
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("Idempotency-Replayed") == "true"
+
+    with connect() as db:
+        row = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE company_id=?",
+            ("document-commit-failure-company",),
+        ).fetchone()
+        assert row["total"] == 1
+    encrypted_objects = list(store_root.rglob("*.enc"))
+    assert len(encrypted_objects) == 1
+    with connect() as db:
+        intent = db.execute(
+            "SELECT state FROM document_write_intents WHERE company_id=?",
+            ("document-commit-failure-company",),
+        ).fetchone()
+        assert intent is not None
+        assert intent["state"] == "COMMITTED"
+
+
+
+def _assert_generated_document_commit_failure_resumes_same_intent(
+    monkeypatch, tmp_path, *, document_format: str
+):
+    """Generated DOCX/PDF writes must clean encrypted objects on COMMIT failure."""
+    import app.documents as documents_module
+
+    company_id = f"document-{document_format}-commit-failure"
+    store_root = tmp_path / f"encrypted-store-{document_format}"
+    configure_document_store(monkeypatch, store_root)
+    original_connect = documents_module.connect
+
+    # Isolate document persistence from rendering-engine differences. The route
+    # still validates the native file signature and exercises its real DB/store path.
+    generated_bytes = (
+        b"PK\x03\x04generated-docx-fixture"
+        if document_format == "docx"
+        else b"%PDF-1.7\ngenerated-pdf-fixture\n%%EOF"
+    )
+    renderer_name = f"render_contract_{document_format}"
+    monkeypatch.setattr(
+        documents_module, renderer_name, lambda **_kwargs: generated_bytes
+    )
+
+    class FailFinalCommitConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.fail_final_commit = False
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def execute(self, statement, parameters=None):
+            if "INSERT INTO contract_documents" in statement:
+                self.fail_final_commit = True
+            return self.connection.execute(statement, parameters or ())
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            try:
+                if exc_type is None:
+                    self.connection.commit()
+                else:
+                    self.connection.rollback()
+            finally:
+                self.connection.close()
+            return False
+
+        def commit(self):
+            if self.fail_final_commit:
+                self.connection.rollback()
+                raise RuntimeError("simulated final metadata COMMIT failure")
+            self.connection.commit()
+
+    route = (
+        "generate-docx" if document_format == "docx" else "generate-pdf"
+    )
+    with TestClient(app, raise_server_exceptions=False) as client:
+        template = client.post(
+            "/api/templates",
+            json={
+                "company_id": company_id,
+                "code": f"COMMIT-{document_format.upper()}",
+                "name": f"Commit failure {document_format.upper()} fixture",
+                "body": "متن آزمایشی قرارداد",
+                "category": "خدمات",
+            },
+        )
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+
+        submitted = client.post(
+            f"/api/templates/{template_id}/submit?company_id={company_id}"
+        )
+        assert submitted.status_code == 200, submitted.text
+        approved = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company_id}"
+        )
+        assert approved.status_code == 200, approved.text
+        published = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company_id}"
+        )
+        assert published.status_code == 200, published.text
+
+        contract = client.post(
+            f"/api/templates/{template_id}/contracts",
+            json={
+                "company_id": company_id,
+                "contract_number": f"COMMIT-{document_format.upper()}-001",
+                "title": f"قرارداد آزمایشی {document_format.upper()}",
+                "created_by": "document-commit-regression",
+            },
+        )
+        assert contract.status_code == 201, contract.text
+
+        monkeypatch.setattr(
+            documents_module,
+            "connect",
+            lambda: FailFinalCommitConnection(original_connect()),
+        )
+        idempotency_key = f"generated-{document_format}-commit-failure-0001"
+        response = client.post(
+            f"/api/contracts/{contract.json()['id']}/documents/{route}"
+            f"?company_id={company_id}",
+            headers={"Idempotency-Key": idempotency_key},
+        )
+        assert response.status_code == 503, response.text
+
+        # Resume the same PREPARED/OBJECT_WRITTEN operation without rewriting
+        # the encrypted object or allocating another document ID.
+        monkeypatch.setattr(documents_module, "connect", original_connect)
+        replay = client.post(
+            f"/api/contracts/{contract.json()['id']}/documents/{route}"
+            f"?company_id={company_id}",
+            headers={"Idempotency-Key": idempotency_key},
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.headers.get("Idempotency-Replayed") == "true"
+
+    with connect() as db:
+        row = db.execute(
+            "SELECT COUNT(*) AS total FROM contract_documents WHERE company_id=?",
+            (company_id,),
+        ).fetchone()
+        assert row["total"] == 1
+    encrypted_objects = list(store_root.rglob("*.enc"))
+    assert len(encrypted_objects) == 1
+    with connect() as db:
+        intent = db.execute(
+            "SELECT state FROM document_write_intents WHERE company_id=?", (company_id,)
+        ).fetchone()
+        assert intent is not None
+        assert intent["state"] == "COMMITTED"
+
+
+def test_generated_docx_commit_failure_resumes_same_intent(monkeypatch, tmp_path):
+    _assert_generated_document_commit_failure_resumes_same_intent(
+        monkeypatch, tmp_path, document_format="docx"
+    )
+
+
+def test_generated_pdf_commit_failure_resumes_same_intent(monkeypatch, tmp_path):
+    _assert_generated_document_commit_failure_resumes_same_intent(
+        monkeypatch, tmp_path, document_format="pdf"
+    )
+
+
+def test_encrypted_document_store_never_overwrites_an_existing_object_key(monkeypatch, tmp_path):
+    from app.documents import EncryptedDocumentStore
+
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    store = EncryptedDocumentStore()
+    document_id = "a" * 32
+    object_key = "aa/" + document_id + ".enc"
+    original = b"%PDF-1.7\\noriginal content\\n"
+    replacement = b"%PDF-1.7\\nreplacement content\\n"
+
+    first_digest = store.write(
+        object_key=object_key,
+        company_id="no-clobber-company",
+        contract_id=101,
+        version_number=1,
+        document_id=document_id,
+        plaintext=original,
+    )
+    with pytest.raises(FileExistsError):
+        store.write(
+            object_key=object_key,
+            company_id="no-clobber-company",
+            contract_id=101,
+            version_number=1,
+            document_id=document_id,
+            plaintext=replacement,
+        )
+
+    assert store.exists(object_key)
+    assert store.read(
+        object_key=object_key,
+        company_id="no-clobber-company",
+        contract_id=101,
+        version_number=1,
+        document_id=document_id,
+    ) == original
+    assert store.ciphertext_sha256(object_key) == first_digest

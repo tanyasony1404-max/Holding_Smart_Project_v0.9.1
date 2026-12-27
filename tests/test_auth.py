@@ -246,6 +246,7 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
             json={
                 "company_id": company, "po_number": "SEC-PO-DENIED",
                 "quotation_id": quote.json()["id"],
+                "award_reason": "دلیل تصمیم مدیر برای سفارش خرید آزمون",
             },
         )
         assert denied_award.status_code == 403
@@ -256,6 +257,7 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
             json={
                 "company_id": company, "po_number": "SEC-PO-001",
                 "quotation_id": quote.json()["id"],
+                "award_reason": "دلیل تصمیم مدیر برای سفارش خرید آزمون",
             },
         )
         assert awarded.status_code == 201
@@ -272,6 +274,7 @@ def test_rfq_award_and_closure_require_manager_role(monkeypatch):
             json={
                 "company_id": company, "po_number": "SEC-PO-002",
                 "quotation_id": quote.json()["id"],
+                "award_reason": "دلیل تصمیم مدیر برای سفارش خرید آزمون",
             },
         )
         assert duplicate_award.status_code == 409
@@ -729,3 +732,54 @@ def test_senior_manager_can_revoke_sessions_for_single_company_members_only(monk
         assert event is not None
         assert event["action"] == "auth.admin_sessions_revoked"
         assert json.loads(event["details_json"]) == {"revoked_sessions": 2}
+
+
+def test_sqlite_auth_upgrade_preserves_memberships_and_adds_reconciler_role(
+    monkeypatch, tmp_path
+):
+    from app import auth
+    from app import database
+
+    database_path = tmp_path / "legacy-auth.sqlite3"
+    monkeypatch.setattr(database, "DB_PATH", database_path)
+
+    with database.connect() as db:
+        db.executescript("""
+        CREATE TABLE auth_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,
+            full_name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE company_memberships (
+            user_id INTEGER NOT NULL REFERENCES auth_users(id),
+            company_id TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('user','specialist','manager','senior_manager')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(user_id, company_id, role)
+        );
+        INSERT INTO auth_users(email,full_name,password_hash)
+        VALUES('legacy@example.com','Legacy User','not-a-real-password-hash');
+        INSERT INTO company_memberships(user_id,company_id,role)
+        VALUES(1,'legacy-company','senior_manager');
+        """)
+        db.commit()
+
+    auth.initialize_auth()
+
+    with database.connect() as db:
+        legacy = db.execute(
+            "SELECT company_id,role FROM company_memberships WHERE user_id=1"
+        ).fetchone()
+        assert dict(legacy) == {
+            "company_id": "legacy-company",
+            "role": "senior_manager",
+        }
+        db.execute(
+            "INSERT INTO company_memberships(user_id,company_id,role) VALUES(1,?,?)",
+            ("service-company", "document_reconciler"),
+        )
+        db.commit()
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
