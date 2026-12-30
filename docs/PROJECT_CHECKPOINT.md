@@ -899,3 +899,9 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - CI run #1752 isolated the remaining PostgreSQL failure to a legacy integration test that sent `is_official=true` directly to `TemplateCreate`. The current API schema intentionally uses `extra="forbid"` and does not accept a client-controlled official flag; a company template becomes official only after DRAFT → REVIEW → APPROVED → PUBLISHED with an independent manager and senior-manager publisher.
 - The integration test now verifies that the legacy checkbox is rejected with HTTP 422, then creates the template through the supported workflow, approves it with the separate legal manager, publishes it with the independent senior manager, and only then creates a contract from the immutable published snapshot. This aligns the test with the existing security design; production route logic is not weakened.
 - Candidate168 commit e9203c3b1ea657b5ccad6b7cf53b426c964f787c contains the secret-file/Windows fixes. CI run #1753 is evaluating that head; the template-lifecycle correction is committed as a follow-up and requires another exact-head run.
+
+
+## Candidate168 repair 4 — CI secret file permission order — 2026-12-30
+
+- CI run #1753 reached hardened OCR worker runtime smoke and failed before container build because the workflow changed secret-file ownership to UID/GID 10001 using `sudo chown`, then attempted `chmod 0400` as the unprivileged runner. The owner change correctly removed the runner's ability to chmod the file; the workflow now uses `sudo chmod 0400` after `sudo chown`.
+- The smoke still verifies exact `10001:10001:400` metadata and then runs host-side validator, Docker OCR worker runtime validator and invalid-session exit-code check. This workflow repair is committed for exact-head CI revalidation; run #1754 is testing the prior workflow version.
