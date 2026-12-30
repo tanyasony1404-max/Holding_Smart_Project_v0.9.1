@@ -917,3 +917,9 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 - CI run #1755 تأیید کرد که `sudo chown` و `sudo chmod` اکنون فایل را با UID/GID 10001 و mode 0400 می‌سازند، اما اجرای validator با کاربر runner به‌درستی به‌دلیل unreadable بودن فایل برای runner با `secret_open_failed` متوقف می‌شود.
 - host-side metadata/content preflight اکنون با `sudo` و همان Python انتخاب‌شده اجرا می‌شود تا فایل 0400 را بخواند و مالکیت/گروه/حالت/محتوا را بررسی کند. اثبات دسترسی واقعی حساب 10001 همچنان در مرحلهٔ بعدی و از داخل کانتینر محدودشدهٔ OCR Worker انجام می‌شود؛ آن runtime gate حذف نشده است.
+
+
+## Candidate168 repair 7 — Dockerfile OCR cache incompatibility — 2026-12-30
+
+- Exact-head CI #1757 موفق شد: pytest، PostgreSQL، Browser، OCR، ClamAV live EICAR و host secret preflight عبور کردند؛ اما ساخت Dockerfile.ocr-worker در انتهای pip install شکست خورد، چون Dockerfile همزمان `PIP_NO_CACHE_DIR=1` را تنظیم می‌کرد و سپس `pip cache purge` را اجرا می‌کرد. pip با پیام `pip cache commands can not function since cache is disabled` خارج شد.
+- فرمان purge حذف شد، زیرا با cache غیرفعال اصلاً cache قابل purge وجود ندارد. تست Compose profile اکنون وجود `PIP_NO_CACHE_DIR=1` و نبود `pip cache purge` را کنترل می‌کند. این repair در یک commit جدید انجام شد و full exact-head CI باید دوباره اجرا شود.

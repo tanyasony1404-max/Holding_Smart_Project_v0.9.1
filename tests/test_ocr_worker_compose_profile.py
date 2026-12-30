@@ -77,6 +77,8 @@ def test_ocr_worker_compose_profile_is_isolated_and_hardened():
     assert "tesseract-ocr-fas" in dockerfile
     assert "poppler-utils" in dockerfile
     assert "USER 10001:10001" in dockerfile
+    assert "PIP_NO_CACHE_DIR=1" in dockerfile
+    assert "pip cache purge" not in dockerfile
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX sticky-bit semantics are not available on Windows hosts")
