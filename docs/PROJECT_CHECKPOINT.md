@@ -875,5 +875,12 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 - سرویس clamav فقط به شبکه bridge اختصاصی malware_scan متصل شد؛ holding-smart روی شبکه default و malware_scan قرار گرفت. دیگر سرویس‌ها به‌طور پیش‌فرض عضو شبکه scanner نیستند. پورت 3310 روی host منتشر نشده و network برای FreshClam egress محدود نشده است.
 - اسکریپت scripts/smoke_clamav_live.py از حافظه یک payload پاک و سپس امضای آزمایشی EICAR را به ClamD می‌فرستد؛ هیچ فایل یا سندی ثبت نمی‌شود. تست‌های harness و Compose به suite افزوده شدند.
-- Candidate167 از Dropbox بازسازی شد: 272 متن فایل با SHA-256 manifest تطبیق داشت، پنج مورد از blobهای Candidate149 با SHA-256 مطابق manifest بازیابی شد و Noto font نیز با hash اصلی تطبیق داده شد. سه فایل README.md، docs/NEXT_TASK.md و tests/test_postgres_integration.py در بازیابی متنی normalize و در Manifest جدید Candidate168 دوباره hash شدند؛ این واریانت byte-identical به Candidate167 نیست.
+- Candidate167 از Dropbox بازسازی شد: 272 متن فایل با SHA-256 manifest تطبیق داشت، پنج مورد از blobهای Candidate149 با SHA-256 مطابق manifest بازیابی شد و Noto font نیز با hash اصلی تطبیق داده شد. فایل tests/test_postgres_integration.py پس از معکوس‌سازی mojibake با SHA-256 اصلی Candidate167 بازیابی شد. فقط README.md و docs/NEXT_TASK.md به‌علت محدودیت استخراج متنی در Manifest جدید hash شدند.
 - Docker daemon و ClamAV engine/EICAR واقعی در محیط authoring اجرا نشده‌اند؛ smoke واقعی هنوز open است. هیچ migration/schema تغییر نکرد. GO-LIVE = NO-GO.
+
+
+## Candidate168 repair — 2026-12-30
+
+- شکست اولیه PostgreSQL CI #1751 بررسی شد. آزمون OCR worker فهرست مهاجرت‌ها را تا 047 انتظار داشت، درحالی‌که migration 048 contract signature review identity guard نیز در زنجیره وجود دارد؛ assertion به ترتیب 046/047/048 اصلاح شد.
+- فایل tests/test_postgres_integration.py از خروجی متنی Dropbox با معکوس‌سازی Latin-1/UTF-8 mojibake به بایت‌های اصلی برگردانده شد و SHA-256 آن دقیقاً با Manifest Candidate167 برابر شد: 31dd923512cdd89ed89e504342c0e4a3c52eff5018aceb7de6757e87fda8b101. این بازیابی، رشته‌های فارسی آزمون DOCX و template را نیز اصلاح می‌کند.
+- ترتیب MANIFEST.sha256 به ترتیب codepoint پایدار اصلاح شد. اجرای مجدد CI روی commit بعدی برای تأیید کامل لازم است.
