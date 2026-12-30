@@ -1,3 +1,16 @@
+# وضعیت جاری checkpoint — Candidate169 — 2026-12-30 (در حال اعتبارسنجی)
+
+- مبنای کد Candidate168: commit `95d5e188bb6734e419b65ca5af8d805ed208ede6`؛ exact-head CI run #1764 پنج job از پنج job را با conclusion=success گذرانده و بسته‌های Candidate168 پیش‌تر بررسی شده‌اند.
+- Candidate169 یک نقص واقعی را اصلاح می‌کند: failure در ثبت audit رخداد بدافزار دیگر بلعیده نمی‌شود؛ در نبود commit موفق audit، API با 503 دقیق متوقف می‌شود و هرگز پیام ثبت موفق رخداد را برنمی‌گرداند.
+- تست بازگشتی خرابی audit store، عدم ایجاد write-intent/سند و عدم ادعای ثبت رخداد را بررسی می‌کند. تمام مسیرهای آلوده همچنان پیش از persist و OCR رد می‌شوند؛ payload ذخیره یا نگهداری نمی‌شود.
+- اعتبارسنجی محلی Candidate169: اسکن بدافزار 14 passed؛ malware + document generation + PDF generation برابر 32 passed و 2 skipped؛ audit/traceability/standards/manifest/integrity برابر 33 passed؛ compileall موفق.
+- اجرای ترکیبی حاوی `tests/test_documents.py` timeout شد و PASS نیست. Full pytest و CI exact-head Candidate169 هنوز تأیید نشده‌اند.
+- schema/migration تغییر نکرده است. شاخه مستقل و CI دقیق لازم است؛ main نباید تغییر کند.
+- Quarantine Vault هنوز نیازمند تصمیم رسمی retention/اختیار/رمزنگاری/دسترسی سازمان است و عمداً اضافه نشده است. PostgreSQL16، Docker و ClamAV runtime، UAT حقوقی، independent pentest، SSO/MFA، TLS/KMS، backup/restore/DR، load/soak و تأیید سازمانی باز هستند.
+- وضعیت انتشار: `GO-LIVE = NO-GO`; کل محصول `NOT CERTIFIED` تا تصویب WBS وزن‌دار و معیارهای پذیرش.
+
+---
+
 # وضعیت جاری checkpoint — Candidate167 — 2026-12-29
 
 - اسکن بدافزار ClamD INSTREAM به‌صورت fail-closed افزوده شد؛ production/staging بدون اسکنر سالم آپلود را با 503 متوقف می‌کنند و detection با 422 متوقف می‌شود.

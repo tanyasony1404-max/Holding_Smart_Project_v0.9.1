@@ -1,3 +1,24 @@
+# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-30
+
+## Candidate169 — fail-closed شدن ثبت ممیزی امنیتی
+- failure در `write_audit` دیگر swallow نمی‌شود؛ `DocumentScanAuditUnavailable` خطا را منتقل می‌کند.
+- پس از MalwareDetected، پاسخ 422 با عبارت ثبت موفق رخداد فقط پس از commit ممیزی برگردانده می‌شود؛ در غیر این صورت HTTP 503 و پیام صریح audit unavailable برگردانده می‌شود. Scanner-unavailable + audit failure نیز با 503 مجزا گزارش می‌شود.
+- regression test خرابی audit store را شبیه‌سازی می‌کند و نبود سند/write-intent و عدم ادعای ثبت رخداد را بررسی می‌کند.
+- نتایج محلی: `test_malware_scan.py` برابر 14 passed؛ malware + document generation + PDF برابر 32 passed و 2 skipped؛ audit/traceability/standards/manifest/integrity برابر 33 passed؛ compileall PASS.
+- اجرای گروه بزرگ شامل `test_documents.py` timeout شد و PASS نیست. Full pytest و exact-head CI Candidate169 باید اجرا و ثبت شود.
+- بدون schema/migration. Candidate169 هنوز تحویل نهایی یا مجاز برای Go-Live نیست.
+
+## اولویت بعدی
+1. بازسازی و strict-verify کردن `MANIFEST.sha256`؛ ایجاد شاخه Candidate169 مستقل از HEAD تأییدشده Candidate168 و PR Draft، بدون تغییر `main` یا merge.
+2. اجرای CI exact-head شامل Linux/full pytest، PostgreSQL16، Browser E2E، OCR smoke، ClamAV live/EICAR، Docker Compose و Windows Portable/installer؛ فقط نتایج واقعی را ثبت کنید.
+3. بررسی failureهای احتمالی CI و اصلاح فقط در شاخه Candidate169؛ artifact و SHA-256 را از همان اجرای نهایی استخراج کنید.
+4. تصمیم رسمی سازمان دربارهٔ Quarantine Vault (retention، مسئول دسترسی، KMS، audit، حذف و بازیابی) پیش‌نیاز پیاده‌سازی payload retention است؛ تا آن زمان فایل آلوده discard می‌شود.
+5. تکمیل Office corpus/UAT حقوقی، independent pentest، SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR و load/soak برای بیش از 20 شرکت و 500+ کاربر.
+
+`GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+---
+
 # NEXT TASK — Holding Smart v0.9.1 — Candidate167 — 2026-12-29
 
 ## Candidate167 — اسکن بدافزار فایل‌های قرارداد قبل از ذخیره

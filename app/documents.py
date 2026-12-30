@@ -72,6 +72,10 @@ MAX_OFFICE_XML_BYTES = 4 * 1024 * 1024
 LOGGER = logging.getLogger(__name__)
 
 
+class DocumentScanAuditUnavailable(RuntimeError):
+    """The security event for a blocked document could not be durably recorded."""
+
+
 def _record_document_scan_audit(
     *,
     company_id: str,
@@ -82,7 +86,11 @@ def _record_document_scan_audit(
     disposition: str,
     detection: str | None = None,
 ) -> None:
-    """Append a tenant-scoped security event without retaining uploaded bytes."""
+    """Append a tenant-scoped security event without retaining uploaded bytes.
+
+    A malware rejection is not reported as fully handled unless its security
+    event commits. The caller must fail closed when the audit store is unavailable.
+    """
     digest = hashlib.sha256(data).hexdigest()
     details = {
         "filename": _safe_original_name(filename),
@@ -109,10 +117,14 @@ def _record_document_scan_audit(
                 action=action,
                 details=details,
             )
-    except Exception:
-        # The upload remains blocked regardless of audit-store availability.
-        # The failure is visible in server logs but never causes payload storage.
+    except Exception as exc:
+        # Never claim an event was recorded when the transaction did not commit.
+        # The caller still blocks the payload, but returns a distinct 503 so an
+        # operator can investigate the missing audit evidence.
         LOGGER.exception("Document malware-scan audit append failed for sha256=%s", digest)
+        raise DocumentScanAuditUnavailable(
+            "document scan security audit could not be committed"
+        ) from exc
 
 
 def _scan_document_upload(
@@ -127,28 +139,40 @@ def _scan_document_upload(
         result = scan_bytes(data, filename=filename)
         return result.status
     except MalwareDetected as exc:
-        _record_document_scan_audit(
-            company_id=company_id,
-            actor=actor,
-            filename=filename,
-            data=data,
-            action="contract.document_upload_blocked_malware",
-            disposition="blocked_and_discarded",
-            detection=exc.signature,
-        )
+        try:
+            _record_document_scan_audit(
+                company_id=company_id,
+                actor=actor,
+                filename=filename,
+                data=data,
+                action="contract.document_upload_blocked_malware",
+                disposition="blocked_and_discarded",
+                detection=exc.signature,
+            )
+        except DocumentScanAuditUnavailable as audit_exc:
+            raise HTTPException(
+                503,
+                "بدافزار شناسایی شد و فایل ذخیره نشد، اما ثبت رخداد امنیتی در دسترس نیست؛ بررسی مسئول سامانه لازم است.",
+            ) from audit_exc
         raise HTTPException(
             422,
             "فایل به‌عنوان بدافزار شناسایی شد؛ فایل ذخیره نشد و رویداد امنیتی ثبت شد.",
         ) from exc
     except MalwareScannerUnavailable as exc:
-        _record_document_scan_audit(
-            company_id=company_id,
-            actor=actor,
-            filename=filename,
-            data=data,
-            action="contract.document_scan_unavailable",
-            disposition="blocked_scanner_unavailable",
-        )
+        try:
+            _record_document_scan_audit(
+                company_id=company_id,
+                actor=actor,
+                filename=filename,
+                data=data,
+                action="contract.document_scan_unavailable",
+                disposition="blocked_scanner_unavailable",
+            )
+        except DocumentScanAuditUnavailable as audit_exc:
+            raise HTTPException(
+                503,
+                "سرویس اسکن و ثبت رخداد امنیتی در دسترس نیست؛ فایل ذخیره نشد و بررسی مسئول سامانه لازم است.",
+            ) from audit_exc
         raise HTTPException(
             503,
             "سرویس اسکن امنیتی فایل در دسترس نیست؛ فایل ثبت نشد. پس از برقراری اسکنر دوباره تلاش کنید.",
