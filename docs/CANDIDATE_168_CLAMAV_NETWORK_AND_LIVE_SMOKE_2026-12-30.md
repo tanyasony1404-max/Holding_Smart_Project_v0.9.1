@@ -24,3 +24,8 @@
 ## محدودیت و وضعیت انتشار
 
 در محیط authoring دسترسی به Docker daemon و موتور واقعی ClamAV فراهم نبود؛ بنابراین smoke واقعی EICAR هنوز اجرا و تأیید نشده است. پیکربندی شبکه و harness به‌تنهایی اثبات سلامت signature database، ظرفیت RAM، کارایی، false-positive، quarantine vault یا UAT سازمانی نیستند. فایل آلوده در Candidate167 رد و discard می‌شود؛ vault قرنطینه نگهداری هنوز پیاده نشده است. GO-LIVE = NO-GO.
+
+
+## Exact-head CI live gate
+
+The main CI test job now waits up to 15 minutes for a clean verdict from the ClamAV daemon over the private `malware_scan` network, then runs `python -m scripts.smoke_clamav_live` inside the API container. This exercises the real ClamAV image, loaded signature database, benign content and EICAR detection on the exact commit. The step fails the CI job if ClamAV is unavailable or EICAR is not detected. Its result is pending until the new exact-head Actions run completes.

@@ -905,3 +905,9 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 - CI run #1753 reached hardened OCR worker runtime smoke and failed before container build because the workflow changed secret-file ownership to UID/GID 10001 using `sudo chown`, then attempted `chmod 0400` as the unprivileged runner. The owner change correctly removed the runner's ability to chmod the file; the workflow now uses `sudo chmod 0400` after `sudo chown`.
 - The smoke still verifies exact `10001:10001:400` metadata and then runs host-side validator, Docker OCR worker runtime validator and invalid-session exit-code check. This workflow repair is committed for exact-head CI revalidation; run #1754 is testing the prior workflow version.
+
+
+## Candidate168 repair 5 — ClamAV live EICAR in exact-head CI — 2026-12-30
+
+- CI اکنون پس از بالا آمدن API، تا ۱۵ دقیقه منتظر verdict پاک از ClamAV روی شبکه خصوصی malware_scan می‌ماند؛ سپس `python -m scripts.smoke_clamav_live` را داخل کانتینر API اجرا می‌کند. این smoke از ClamAV واقعی، signature database آماده، یک نمونه پاک و EICAR استفاده می‌کند و هیچ فایل/سند تستی را ثبت نمی‌کند.
+- در صورت unavailable بودن daemon، آماده‌نشدن signature database یا عدم تشخیص EICAR، job تست شکست می‌خورد و log سرویس ClamAV چاپ می‌شود. نتیجهٔ اجرای exact-head پس از تکمیل run بعدی ثبت می‌شود.

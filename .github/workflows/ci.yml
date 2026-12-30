@@ -57,6 +57,23 @@ jobs:
           done
           python -c "import json; d=json.load(open('/tmp/holding-health.json')); assert d['status']=='ok' and d['auth_required'] is True, d"
           docker compose exec -T holding-smart python -c "from app.database import connect; d=connect(); r=d.execute('SELECT current_user').fetchone(); assert r['current_user']=='holding_app', r; print('Runtime database role:', r['current_user'])"
+      - name: Wait for ClamAV signatures and run live clean/EICAR smoke
+        run: |
+          set -euo pipefail
+          scanner_ready=0
+          for attempt in $(seq 1 180); do
+            if docker compose exec -T holding-smart python -c "from app.malware_scan import scan_bytes; scan_bytes(b'holding-smart ClamAV readiness check', filename='ci-clamav-readiness')" >/dev/null 2>&1; then
+              scanner_ready=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$scanner_ready" -ne 1 ]; then
+            docker compose logs clamav
+            echo "ClamAV did not become ready with a clean verdict within 15 minutes." >&2
+            exit 1
+          fi
+          docker compose exec -T holding-smart python -m scripts.smoke_clamav_live
       - name: Build and verify hardened OCR worker container runtime
         run: |
           set -euo pipefail
