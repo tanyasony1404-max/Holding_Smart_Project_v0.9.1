@@ -923,3 +923,10 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 - Exact-head CI #1757 موفق شد: pytest، PostgreSQL، Browser، OCR، ClamAV live EICAR و host secret preflight عبور کردند؛ اما ساخت Dockerfile.ocr-worker در انتهای pip install شکست خورد، چون Dockerfile همزمان `PIP_NO_CACHE_DIR=1` را تنظیم می‌کرد و سپس `pip cache purge` را اجرا می‌کرد. pip با پیام `pip cache commands can not function since cache is disabled` خارج شد.
 - فرمان purge حذف شد، زیرا با cache غیرفعال اصلاً cache قابل purge وجود ندارد. تست Compose profile اکنون وجود `PIP_NO_CACHE_DIR=1` و نبود `pip cache purge` را کنترل می‌کند. این repair در یک commit جدید انجام شد و full exact-head CI باید دوباره اجرا شود.
+
+
+## Candidate168 repair 8 — تشخیص tmpfs mode در mountinfo — 2026-12-30
+
+- اجرای #1758 با موفقیت Dockerfile.ocr-worker را ساخت و کانتینر را با UID 10001، root read-only، CapEff صفر، NoNewPrivs=1، pids=64، memory=1GiB، CPU=1 و tmpfs قابل نوشتن 256MiB راه‌اندازی کرد؛ تنها validator به علت نبود field اختیاری mode= در mountinfo خطای tmp_mount_not_hardened_tmpfs داد، در حالی که stat() مجوز واقعی /tmp را 01777 نشان می‌داد.
+- parser اکنون mode= را هرگاه kernel گزارش کند اعتبارسنجی می‌کند؛ اگر گزارش نشود، کنترل همچنان به stat() واقعی و probe نوشتن فایل متکی است. تعداد گزینه‌های mode تکراری یا مقدار ناسازگار همچنان رد می‌شود. هیچ گیت noexec/nosuid/rw/size یا مجوز واقعی حذف نشده است.
+- یک regression test اضافه شد که mountinfo فاقد mode را با directory mode مؤثر 01777 قبول کند؛ تست قبلیِ mode=1775 همچنان fail-closed است. این اصلاح نیازمند اجرای مجدد exact-head CI است.

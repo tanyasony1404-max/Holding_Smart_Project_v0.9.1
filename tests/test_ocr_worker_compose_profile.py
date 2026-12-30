@@ -109,6 +109,20 @@ def test_runtime_validator_accepts_effective_hardened_settings(tmp_path):
         ({"cpu.max": "200000 100000\n"}, "cpu_limit_missing_or_too_high"),
     ],
 )
+def test_runtime_validator_accepts_mountinfo_without_reported_tmpfs_mode_option(tmp_path):
+    proc_root, sys_root, effective_tmp = _runtime_fixture(tmp_path)
+    mountinfo_path = proc_root / "self" / "mountinfo"
+    mountinfo = mountinfo_path.read_text(encoding="utf-8")
+    assert ",mode=1777" in mountinfo
+    mountinfo_path.write_text(mountinfo.replace(",mode=1777", ""), encoding="utf-8")
+
+    report = validate_runtime(proc_root=proc_root, sys_root=sys_root, tmp_path=effective_tmp)
+
+    assert report["passed"] is True, report
+    assert report["tmp_mode_option"] is None
+    assert report["tmp_directory_mode"] == "0o1777"
+    assert report["tmp_mount_hardened"] is True
+
 def test_runtime_validator_rejects_weakened_effective_settings(tmp_path, override, error):
     proc_root, sys_root, effective_tmp = _runtime_fixture(tmp_path, overrides=override)
     report = validate_runtime(proc_root=proc_root, sys_root=sys_root, tmp_path=effective_tmp)

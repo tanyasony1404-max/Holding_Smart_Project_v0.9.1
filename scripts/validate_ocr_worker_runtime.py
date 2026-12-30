@@ -155,11 +155,14 @@ def validate_runtime(
             tmp_size = _parse_size(size_options[0])
             if tmp_size is None or tmp_size > max_tmp_bytes:
                 tmp_ok = False
+        # Linux does not consistently expose tmpfs "mode=" in mountinfo.
+        # When present, validate it; stat() below remains the mandatory
+        # authoritative check of the effective directory mode.
         mode_options = [option.split("=", 1)[1] for option in tmp_options
                         if option.startswith("mode=") and "=" in option]
-        if len(mode_options) != 1:
+        if len(mode_options) > 1:
             tmp_ok = False
-        else:
+        elif mode_options:
             tmp_mode_option = mode_options[0]
             try:
                 if int(tmp_mode_option, 8) != 0o1777:
