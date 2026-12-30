@@ -911,3 +911,9 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 
 - CI اکنون پس از بالا آمدن API، تا ۱۵ دقیقه منتظر verdict پاک از ClamAV روی شبکه خصوصی malware_scan می‌ماند؛ سپس `python -m scripts.smoke_clamav_live` را داخل کانتینر API اجرا می‌کند. این smoke از ClamAV واقعی، signature database آماده، یک نمونه پاک و EICAR استفاده می‌کند و هیچ فایل/سند تستی را ثبت نمی‌کند.
 - در صورت unavailable بودن daemon، آماده‌نشدن signature database یا عدم تشخیص EICAR، job تست شکست می‌خورد و log سرویس ClamAV چاپ می‌شود. نتیجهٔ اجرای exact-head پس از تکمیل run بعدی ثبت می‌شود.
+
+
+## Candidate168 repair 6 — اجرای host secret preflight با دسترسی لازم — 2026-12-30
+
+- CI run #1755 تأیید کرد که `sudo chown` و `sudo chmod` اکنون فایل را با UID/GID 10001 و mode 0400 می‌سازند، اما اجرای validator با کاربر runner به‌درستی به‌دلیل unreadable بودن فایل برای runner با `secret_open_failed` متوقف می‌شود.
+- host-side metadata/content preflight اکنون با `sudo` و همان Python انتخاب‌شده اجرا می‌شود تا فایل 0400 را بخواند و مالکیت/گروه/حالت/محتوا را بررسی کند. اثبات دسترسی واقعی حساب 10001 همچنان در مرحلهٔ بعدی و از داخل کانتینر محدودشدهٔ OCR Worker انجام می‌شود؛ آن runtime gate حذف نشده است.

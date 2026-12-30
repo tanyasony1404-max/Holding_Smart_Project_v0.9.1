@@ -83,7 +83,7 @@ jobs:
           sudo chmod 0400 .ci-secrets/ocr-worker-session-token
           test "$(stat -c '%u:%g:%a' .ci-secrets/ocr-worker-session-token)" = "10001:10001:400"
           export HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE="$PWD/.ci-secrets/ocr-worker-session-token"
-          python -m scripts.validate_ocr_worker_secret \
+          sudo "$(command -v python)" -m scripts.validate_ocr_worker_secret \
             --path "$HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE" \
             --expected-uid 10001 --expected-gid 10001 --json
           export HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID="ci-runtime-company"
