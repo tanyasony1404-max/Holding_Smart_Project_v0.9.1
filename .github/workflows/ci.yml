@@ -57,11 +57,43 @@ jobs:
           done
           python -c "import json; d=json.load(open('/tmp/holding-health.json')); assert d['status']=='ok' and d['auth_required'] is True, d"
           docker compose exec -T holding-smart python -c "from app.database import connect; d=connect(); r=d.execute('SELECT current_user').fetchone(); assert r['current_user']=='holding_app', r; print('Runtime database role:', r['current_user'])"
+      - name: Build and verify hardened OCR worker container runtime
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-secrets
+          printf 'invalid-ci-ocr-session-token' > .ci-secrets/ocr-worker-session-token
+          sudo chown 10001:10001 .ci-secrets/ocr-worker-session-token
+          chmod 0400 .ci-secrets/ocr-worker-session-token
+          test "$(stat -c '%u:%g:%a' .ci-secrets/ocr-worker-session-token)" = "10001:10001:400"
+          export HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE="$PWD/.ci-secrets/ocr-worker-session-token"
+          python -m scripts.validate_ocr_worker_secret \
+            --path "$HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE" \
+            --expected-uid 10001 --expected-gid 10001 --json
+          export HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID="ci-runtime-company"
+          export HOLDING_SMART_DOCUMENT_WORKER_ID="ci-runtime-worker"
+          docker compose -f compose.yaml -f compose.ocr-worker.yaml --profile document-ocr config -q
+          docker compose -f compose.yaml -f compose.ocr-worker.yaml --profile document-ocr build document-ocr-worker
+          docker compose -f compose.yaml -f compose.ocr-worker.yaml --profile document-ocr run --rm --entrypoint python document-ocr-worker scripts/validate_ocr_worker_runtime.py --json
+          set +e
+          docker compose -f compose.yaml -f compose.ocr-worker.yaml --profile document-ocr run --rm document-ocr-worker --once > /tmp/ocr-worker-auth-smoke.log 2>&1
+          worker_status=$?
+          set -e
+          if [ "$worker_status" -ne 3 ]; then
+            cat /tmp/ocr-worker-auth-smoke.log
+            echo "Expected invalid worker session to exit with code 3, received $worker_status" >&2
+            exit 1
+          fi
+          if grep -F 'invalid-ci-ocr-session-token' /tmp/ocr-worker-auth-smoke.log; then
+            echo "Worker session token leaked into logs." >&2
+            exit 1
+          fi
+          rm -rf .ci-secrets /tmp/ocr-worker-auth-smoke.log
       - name: Clean up Docker Compose smoke test
         if: always()
         run: |
           if [ ! -f .env ]; then cp .env.example .env; fi
           docker compose down --volumes --remove-orphans || true
+          rm -rf .ci-secrets
           rm -f .env
       - name: Generate and verify source SHA-256 manifest
         run: |
@@ -426,7 +458,7 @@ jobs:
         run: |
           find app migrations scripts tests -type d -name __pycache__ -prune -exec rm -rf {} +
           find app migrations scripts tests -type f -name '*.pyc' -delete
-          python -c "from pathlib import Path; s=Path('tests/test_postgres_integration.py').read_text(); assert 'expected_restored_migration_suffix' in s and '043_contract_document_hash_lookup.sql' in s and '044_controlled_supplier_csv_import.sql' in s and '045_document_extraction_provenance_queue.sql' in s and '031_restrict_obligation_lookup_privileges.sql' not in s; assert Path('migrations/versions/044_controlled_supplier_csv_import.sql').is_file() and Path('migrations/versions/045_document_extraction_provenance_queue.sql').is_file(); assert Path('migrations/versions/046_document_ocr_worker_service_identity.sql').is_file() and Path('migrations/versions/047_ocr_worker_identity_resolution.sql').is_file() and Path('tests/test_postgres_ocr_worker_identity.py').is_file(); print('PostgreSQL migration ordering preflight: 044 supplier import precedes 045 OCR provenance; 046/047 OCR service identity tests are present')"
+          python -c "from pathlib import Path; s=Path('tests/test_postgres_integration.py').read_text(); assert 'expected_restored_migration_suffix' in s and '043_contract_document_hash_lookup.sql' in s and '044_controlled_supplier_csv_import.sql' in s and '045_document_extraction_provenance_queue.sql' in s and '031_restrict_obligation_lookup_privileges.sql' not in s; assert Path('migrations/versions/044_controlled_supplier_csv_import.sql').is_file() and Path('migrations/versions/045_document_extraction_provenance_queue.sql').is_file(); assert Path('migrations/versions/046_document_ocr_worker_service_identity.sql').is_file() and Path('migrations/versions/047_ocr_worker_identity_resolution.sql').is_file() and Path('migrations/versions/048_contract_signature_review_identity_guard.sql').is_file() and Path('tests/test_postgres_ocr_worker_identity.py').is_file(); print('PostgreSQL migration ordering preflight: 044 supplier import precedes 045 OCR provenance; 046-048 identity guards are present')"
       - run: python -m compileall -q app migrations tests
       - run: env -u MIGRATIONS_DATABASE_URL pytest -q tests/test_postgres_ocr_worker_identity.py tests/test_postgres_integration.py tests/test_postgres_contract_assignments.py tests/test_postgres_contract_version_idempotency.py tests/test_postgres_contract_metadata_snapshots.py tests/test_postgres_purchase_order_item_idempotency.py tests/test_postgres_supplier_idempotency.py tests/test_postgres_commercial_inventory_idempotency.py tests/test_stock_unit_idempotency.py tests/test_postgres_signature_review_idempotency.py tests/test_postgres_document_retention_idempotency.py tests/test_postgres_document_reconciliation.py tests/test_postgres_contract_approval_insert_identity_guard.py tests/test_postgres_imports.py tests/test_pg_maintenance_postgres.py
 

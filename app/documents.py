@@ -9,6 +9,7 @@ import json
 import logging
 import lzma
 import os
+import posixpath
 import re
 import stat
 import tempfile
@@ -17,13 +18,17 @@ import unicodedata
 import uuid
 import zipfile
 import zlib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
+
+from .malware_scan import MalwareDetected, MalwareScannerUnavailable, scan_bytes
 
 from .audit import write_audit
 from .auth import (
@@ -40,7 +45,7 @@ from .document_generation import (
     render_contract_docx,
     template_context,
 )
-from .pdf_generation import render_contract_pdf
+from .pdf_generation import PdfTextShapingDependencyError, render_contract_pdf
 from .document_write_intents import (
     DocumentWriteIntentError,
     IdempotencyFingerprintMismatch,
@@ -60,7 +65,103 @@ MAX_BATCH_DOCUMENT_BYTES = 50 * 1024 * 1024
 MAX_DOCUMENT_ARCHIVE_BYTES = 50 * 1024 * 1024
 MAX_DOCUMENT_ARCHIVE_ENTRIES = 100
 MAX_DOCUMENT_ARCHIVE_RATIO = 200
+MAX_OFFICE_PACKAGE_ENTRIES = 4096
+MAX_OFFICE_PACKAGE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_OFFICE_PACKAGE_PART_BYTES = 32 * 1024 * 1024
+MAX_OFFICE_XML_BYTES = 4 * 1024 * 1024
 LOGGER = logging.getLogger(__name__)
+
+
+def _record_document_scan_audit(
+    *,
+    company_id: str,
+    actor: dict | None,
+    filename: str,
+    data: bytes,
+    action: str,
+    disposition: str,
+    detection: str | None = None,
+) -> None:
+    """Append a tenant-scoped security event without retaining uploaded bytes."""
+    digest = hashlib.sha256(data).hexdigest()
+    details = {
+        "filename": _safe_original_name(filename),
+        "sha256": digest,
+        "size_bytes": len(data),
+        "disposition": disposition,
+        "payload_retained": False,
+    }
+    if detection:
+        # Do not let an untrusted daemon response inject controls or huge strings
+        # into the append-only audit record.
+        details["detection"] = "".join(
+            char for char in detection[:200] if char.isprintable()
+        )
+    try:
+        with connect() as db:
+            authorize_company(db, actor, company_id, "specialist")
+            write_audit(
+                db,
+                company_id=company_id,
+                actor=actor,
+                entity_type="document_upload_attempt",
+                entity_id=digest,
+                action=action,
+                details=details,
+            )
+    except Exception:
+        # The upload remains blocked regardless of audit-store availability.
+        # The failure is visible in server logs but never causes payload storage.
+        LOGGER.exception("Document malware-scan audit append failed for sha256=%s", digest)
+
+
+def _scan_document_upload(
+    *, company_id: str, actor: dict | None, filename: str, data: bytes
+) -> str:
+    """Scan before write-intent creation; infected bytes are rejected, not retained."""
+    # Resolve tenant authorization before contacting the scanner so an
+    # unauthorised caller cannot use this endpoint as a scanner oracle.
+    with connect() as db:
+        authorize_company(db, actor, company_id, "specialist")
+    try:
+        result = scan_bytes(data, filename=filename)
+        return result.status
+    except MalwareDetected as exc:
+        _record_document_scan_audit(
+            company_id=company_id,
+            actor=actor,
+            filename=filename,
+            data=data,
+            action="contract.document_upload_blocked_malware",
+            disposition="blocked_and_discarded",
+            detection=exc.signature,
+        )
+        raise HTTPException(
+            422,
+            "فایل به‌عنوان بدافزار شناسایی شد؛ فایل ذخیره نشد و رویداد امنیتی ثبت شد.",
+        ) from exc
+    except MalwareScannerUnavailable as exc:
+        _record_document_scan_audit(
+            company_id=company_id,
+            actor=actor,
+            filename=filename,
+            data=data,
+            action="contract.document_scan_unavailable",
+            disposition="blocked_scanner_unavailable",
+        )
+        raise HTTPException(
+            503,
+            "سرویس اسکن امنیتی فایل در دسترس نیست؛ فایل ثبت نشد. پس از برقراری اسکنر دوباره تلاش کنید.",
+        ) from exc
+
+
+def _scan_generated_document(
+    *, company_id: str, actor: dict | None, filename: str, data: bytes
+) -> str:
+    """Synchronous equivalent for generated DOCX/PDF routes."""
+    return _scan_document_upload(
+        company_id=company_id, actor=actor, filename=filename, data=data
+    )
 
 
 def _contract_context_from_version_snapshot(contract: dict[str, Any]) -> dict[str, Any]:
@@ -469,8 +570,183 @@ def _safe_original_name(value: str | None) -> str:
     return (name or "document")[:200]
 
 
+
+def _validate_office_package(data: bytes, *, extension: str) -> None:
+    """Validate the OOXML package envelope before accepting DOCX/XLSX uploads.
+
+    A generic ZIP local-file header is not evidence that a file is an Office
+    document. Bound the central directory, reject unsafe/duplicate/encrypted
+    entries and active-content payloads, then verify content types and the root
+    officeDocument relationship.
+    """
+    if extension == ".docx":
+        main_part = "word/document.xml"
+        expected_main_root = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}document"
+        expected_content_type = (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+        )
+    elif extension == ".xlsx":
+        main_part = "xl/workbook.xml"
+        expected_main_root = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}workbook"
+        expected_content_type = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+        )
+    else:
+        return
+
+    expected_relationship_root = (
+        "{http://schemas.openxmlformats.org/package/2006/relationships}Relationships"
+    )
+    expected_content_types_root = (
+        "{http://schemas.openxmlformats.org/package/2006/content-types}Types"
+    )
+    office_relationship_type = (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+    )
+
+    def reject() -> None:
+        raise HTTPException(
+            415,
+            "ساختار بسته Office معتبر نیست یا شامل محتوای فعال/ماکرو است",
+        )
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), mode="r") as package:
+            entries = package.infolist()
+            if not entries or len(entries) > MAX_OFFICE_PACKAGE_ENTRIES:
+                reject()
+
+            names: set[str] = set()
+            casefold_names: set[str] = set()
+            total_uncompressed = 0
+            for info in entries:
+                name = info.filename
+                parts = name.rstrip("/").split("/")
+                mode = (info.external_attr >> 16) & 0xFFFF
+                if (
+                    not name
+                    or name in names
+                    or name.casefold() in casefold_names
+                    or name.startswith(("/", "\\"))
+                    or "\\" in name
+                    or "\x00" in name
+                    or any(part in {"", ".", ".."} for part in parts)
+                    or (info.flag_bits & 0x1)
+                    or stat.S_ISLNK(mode)
+                    or info.file_size < 0
+                    or info.file_size > MAX_OFFICE_PACKAGE_PART_BYTES
+                    or info.compress_size < 0
+                ):
+                    reject()
+                names.add(name)
+                casefold_names.add(name.casefold())
+                total_uncompressed += int(info.file_size)
+                if total_uncompressed > MAX_OFFICE_PACKAGE_UNCOMPRESSED_BYTES:
+                    reject()
+                if info.file_size and (
+                    info.compress_size <= 0
+                    or info.file_size / max(info.compress_size, 1) > MAX_DOCUMENT_ARCHIVE_RATIO
+                ):
+                    reject()
+
+                lowered = name.lower()
+                if (
+                    lowered.endswith("/vbaproject.bin")
+                    or lowered == "vbaproject.bin"
+                    or "/activex/" in f"/{lowered}"
+                    or "/embeddings/" in f"/{lowered}"
+                    or "/customui/" in f"/{lowered}"
+                    or "/macrosheets/" in f"/{lowered}"
+                    or lowered.endswith("/vbadata.xml")
+                ):
+                    reject()
+
+            required = {"[Content_Types].xml", "_rels/.rels", main_part}
+            if not required.issubset(names):
+                reject()
+
+            content_types_info = package.getinfo("[Content_Types].xml")
+            relationships_info = package.getinfo("_rels/.rels")
+            main_info = package.getinfo(main_part)
+            if any(
+                info.file_size > MAX_OFFICE_XML_BYTES
+                for info in (content_types_info, relationships_info, main_info)
+            ):
+                reject()
+
+            content_types_bytes = package.read(content_types_info)
+            relationships_bytes = package.read(relationships_info)
+            main_bytes = package.read(main_info)
+            xml_payloads = (content_types_bytes, relationships_bytes, main_bytes)
+            if any(
+                b"\x00" in payload
+                or b"<!DOCTYPE" in payload.upper()
+                or b"<!ENTITY" in payload.upper()
+                for payload in xml_payloads
+            ):
+                reject()
+
+            content_types_root = ET.fromstring(content_types_bytes)
+            relationships_root = ET.fromstring(relationships_bytes)
+            main_root = ET.fromstring(main_bytes)
+
+            if content_types_root.tag != expected_content_types_root:
+                reject()
+            if relationships_root.tag != expected_relationship_root or main_root.tag != expected_main_root:
+                reject()
+
+            for node in content_types_root.iter():
+                content_type = str(node.attrib.get("ContentType", "")).lower()
+                if "macroenabled" in content_type or "vbaproject" in content_type:
+                    reject()
+
+            declared_main_types = [
+                node.attrib.get("ContentType")
+                for node in content_types_root
+                if node.tag.endswith("}Override")
+                and node.attrib.get("PartName") == f"/{main_part}"
+            ]
+            if declared_main_types != [expected_content_type]:
+                reject()
+
+            office_relationships = [
+                node for node in relationships_root
+                if node.attrib.get("Type") == office_relationship_type
+            ]
+            if len(office_relationships) != 1:
+                reject()
+            relationship = office_relationships[0]
+            if relationship.attrib.get("TargetMode", "Internal").lower() == "external":
+                reject()
+            raw_target = relationship.attrib.get("Target", "")
+            if not raw_target or "\\" in raw_target or "?" in raw_target or "#" in raw_target:
+                reject()
+            normalized_target = posixpath.normpath(unquote(raw_target))
+            if normalized_target != main_part or normalized_target.startswith("../"):
+                reject()
+    except HTTPException:
+        raise
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        KeyError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        EOFError,
+        NotImplementedError,
+        zlib.error,
+        lzma.LZMAError,
+        ET.ParseError,
+    ) as exc:
+        raise HTTPException(
+            415,
+            "ساختار بسته Office معتبر نیست یا شامل محتوای فعال/ماکرو است",
+        ) from exc
+
 def _detect_media_type(filename: str, supplied_type: str | None, data: bytes) -> str:
-    expected = MIME_BY_EXTENSION.get(Path(filename).suffix.lower())
+    extension = Path(filename).suffix.lower()
+    expected = MIME_BY_EXTENSION.get(extension)
     if expected is None:
         raise HTTPException(415, "پسوند فایل مجاز نیست")
     media_type, signature = expected
@@ -478,6 +754,8 @@ def _detect_media_type(filename: str, supplied_type: str | None, data: bytes) ->
         raise HTTPException(415, "ساختار محتوای فایل با پسوند آن مطابقت ندارد")
     if supplied_type and supplied_type not in (media_type, "application/octet-stream"):
         raise HTTPException(415, "نوع محتوای اعلام‌شده با فایل مطابقت ندارد")
+    if extension in {".docx", ".xlsx"}:
+        _validate_office_package(data, extension=extension)
     return media_type
 
 
@@ -1710,6 +1988,13 @@ async def exact_duplicate_document_check(
         raise HTTPException(422, "فایل خالی قابل بررسی نیست")
     if len(data) > MAX_DOCUMENT_BYTES:
         raise HTTPException(413, "حداکثر حجم مجاز هر سند ۱۰ مگابایت است")
+    malware_scan = await run_in_threadpool(
+        _scan_document_upload,
+        company_id=company_id,
+        actor=actor,
+        filename=file.filename or "document",
+        data=data,
+    )
     media_type = _detect_media_type(file.filename, file.content_type, data)
     evidence = _exact_duplicate_document_evidence(
         company_id=company_id,
@@ -1722,6 +2007,7 @@ async def exact_duplicate_document_check(
         "sha256": hashlib.sha256(data).hexdigest(),
         "size_bytes": len(data),
         "media_type": media_type,
+        "malware_scan": malware_scan,
         "duplicate_check": evidence,
     }
 
@@ -1984,6 +2270,25 @@ async def import_contract_document_archive(
         company_id=company_id,
         actor=actor,
     )
+    # The outer ZIP is a transport container and is never persisted. Every
+    # accepted extracted file is scanned before preview or confirmation can
+    # produce a document write intent.
+    scan_status_by_index: dict[int, str] = {}
+    for item in prepared:
+        scan_status = await run_in_threadpool(
+            _scan_document_upload,
+            company_id=company_id,
+            actor=actor,
+            filename=item["filename"],
+            data=item["plaintext"],
+        )
+        item["malware_scan"] = scan_status
+        scan_status_by_index[int(item["index"])] = scan_status
+    for preview_item in preview_results:
+        if preview_item.get("status") == "ready":
+            preview_item["malware_scan"] = scan_status_by_index.get(
+                int(preview_item["index"]), "unknown"
+            )
     rejected_count = sum(
         1 for item in preview_results if item["status"] == "rejected"
     )
@@ -2057,6 +2362,7 @@ async def import_contract_document_archive(
                     "archive_sha256": archive_sha256,
                     "archive_position": index,
                     "archive_size": len(prepared),
+                    "malware_scan": item.get("malware_scan", "unknown"),
                 },
             )
             try:
@@ -2182,10 +2488,18 @@ async def upload_contract_documents_batch(
                 raise HTTPException(
                     413, "حجم مجموع فایل‌های بسته از ۵۰ مگابایت بیشتر است"
                 )
+            malware_scan = await run_in_threadpool(
+                _scan_document_upload,
+                company_id=company_id,
+                actor=actor,
+                filename=filename,
+                data=data,
+            )
             prepared.append({
                 "index": index,
                 "filename": filename,
                 "plaintext": data,
+                "malware_scan": malware_scan,
                 "media_type": _detect_media_type(
                     filename, upload.content_type, data
                 ),
@@ -2214,6 +2528,7 @@ async def upload_contract_documents_batch(
                 "filename": item["filename"],
                 "size_bytes": len(item["plaintext"]),
                 "sha256": digest,
+                "malware_scan": item.get("malware_scan", "unknown"),
                 "duplicate_check": duplicate_evidence,
                 "batch_duplicate_of": first_batch_index,
             })
@@ -2259,6 +2574,7 @@ async def upload_contract_documents_batch(
                     "batch_id": batch_id,
                     "batch_position": index + 1,
                     "batch_size": len(prepared),
+                    "malware_scan": item.get("malware_scan", "unknown"),
                 },
             )
             try:
@@ -2348,15 +2664,23 @@ async def upload_contract_document(
         raise HTTPException(422, "فایل خالی قابل بارگذاری نیست")
     if len(data) > MAX_DOCUMENT_BYTES:
         raise HTTPException(413, "حداکثر حجم مجاز هر سند ۱۰ مگابایت است")
+    version_number = _current_contract_version(
+        company_id=company_id, contract_id=contract_id, actor=actor
+    )
+    malware_scan = await run_in_threadpool(
+        _scan_document_upload,
+        company_id=company_id,
+        actor=actor,
+        filename=filename,
+        data=data,
+    )
     media_type = _detect_media_type(filename, file.content_type, data)
     store = EncryptedDocumentStore()
     metadata, intent_id, replayed = _persist_contract_document(
         store=store,
         company_id=company_id,
         contract_id=contract_id,
-        version_number=_current_contract_version(
-            company_id=company_id, contract_id=contract_id, actor=actor
-        ),
+        version_number=version_number,
         plaintext=data,
         filename=filename,
         media_type=media_type,
@@ -2364,7 +2688,7 @@ async def upload_contract_document(
         idempotency_key=idempotency_key,
         actor=actor,
         audit_action="contract.document_uploaded",
-        audit_details={},
+        audit_details={"malware_scan": malware_scan},
     )
     if response is not None:
         response.headers["X-Document-Write-Intent"] = intent_id
@@ -2599,6 +2923,9 @@ def generate_contract_docx(
         version_number = int(contract["current_version"])
         template_version_number = int(template_version)
 
+    malware_scan = _scan_generated_document(
+        company_id=company_id, actor=actor, filename=filename, data=generated
+    )
     metadata, intent_id, replayed = _persist_contract_document(
         store=EncryptedDocumentStore(),
         company_id=company_id,
@@ -2615,6 +2942,7 @@ def generate_contract_docx(
             "template_id": int(template_id),
             "template_version": template_version_number,
             "format": "docx",
+            "malware_scan": malware_scan,
             "draft_only": True,
             "empty_placeholder_count": len(empty_placeholder_fields),
             "empty_placeholder_acknowledged": bool(empty_placeholder_fields and acknowledge_empty_fields),
@@ -2711,6 +3039,15 @@ def generate_contract_pdf(
             )
         except TemplateRenderError as exc:
             raise HTTPException(422, str(exc)) from exc
+        except PdfTextShapingDependencyError as exc:
+            # Missing renderer dependencies are an unavailable service capability,
+            # not an internal rendering defect. Fail before any document intent or
+            # encrypted object is written so the caller can retry after deployment repair.
+            raise HTTPException(
+                503,
+                f"سرویس تولید PDF فارسی آماده نیست؛ بسته {exc.distribution} نصب نیست. "
+                "وابستگی‌های arabic-reshaper و python-bidi را نصب کنید",
+            ) from exc
         except RuntimeError as exc:
             raise HTTPException(500, str(exc)) from exc
         if not generated:
@@ -2726,6 +3063,9 @@ def generate_contract_pdf(
         version_number = int(contract["current_version"])
         template_version_number = int(template_version)
 
+    malware_scan = _scan_generated_document(
+        company_id=company_id, actor=actor, filename=filename, data=generated
+    )
     metadata, intent_id, replayed = _persist_contract_document(
         store=EncryptedDocumentStore(),
         company_id=company_id,
@@ -2742,6 +3082,7 @@ def generate_contract_pdf(
             "template_id": int(template_id),
             "template_version": template_version_number,
             "format": "pdf",
+            "malware_scan": malware_scan,
             "draft_only": True,
             "empty_placeholder_count": len(empty_placeholder_fields),
             "empty_placeholder_acknowledged": bool(empty_placeholder_fields and acknowledge_empty_fields),

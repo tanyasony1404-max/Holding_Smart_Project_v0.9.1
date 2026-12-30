@@ -460,6 +460,9 @@ def test_template_preflight_reports_empty_known_fields_without_inventing_require
 def test_docx_and_pdf_generation_require_server_side_acknowledgement_for_empty_placeholders(
     endpoint, extension, monkeypatch, tmp_path
 ):
+    if endpoint == "generate-pdf":
+        pytest.importorskip("arabic_reshaper", reason="Persian PDF integration requires arabic-reshaper.")
+        pytest.importorskip("bidi", reason="Persian PDF integration requires python-bidi.")
     configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
     with TestClient(app) as client:
         template_id = create_published_template(
@@ -510,6 +513,9 @@ def test_docx_and_pdf_generation_require_server_side_acknowledgement_for_empty_p
 def test_document_generation_uses_immutable_version_metadata_snapshot_not_live_contract_row(
     endpoint, extension, monkeypatch, tmp_path
 ):
+    if endpoint == "generate-pdf":
+        pytest.importorskip("arabic_reshaper", reason="Persian PDF integration requires arabic-reshaper.")
+        pytest.importorskip("bidi", reason="Persian PDF integration requires python-bidi.")
     configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
     body = "Snapshot: {{counterparty_name}}"
     pinned_value = "SNAPSHOT-PINNED-001"
@@ -754,3 +760,70 @@ def test_document_generation_rejects_a_stale_template_preflight_version(monkeypa
             f"/api/contracts/{contract_id}/documents/generate-docx?company_id={COMPANY}&expected_current_version=2"
         )
         assert generated.status_code == 201, generated.text
+
+
+@pytest.mark.parametrize("missing_dependency", ["arabic_reshaper", "bidi"])
+def test_pdf_generation_fails_closed_for_each_missing_rtl_dependency_without_side_effects(
+    missing_dependency, monkeypatch, tmp_path
+):
+    """Each missing shaping dependency must return 503 before any durable write."""
+    from types import SimpleNamespace
+    from app import pdf_generation
+
+    configure_document_store(monkeypatch, tmp_path / "encrypted-documents")
+    real_import_module = pdf_generation._import_module
+
+    with TestClient(app) as client:
+        template_id = create_published_template(
+            client, "طرف قرارداد: {{counterparty_name}}"
+        )
+        created = create_contract_from_template(client, template_id)
+        contract_id = created["id"]
+
+        def import_with_one_missing_rtl_dependency(name):
+            if missing_dependency == "arabic_reshaper" and name == "arabic_reshaper":
+                raise ImportError("simulated missing arabic-reshaper")
+            if missing_dependency == "bidi":
+                if name == "arabic_reshaper":
+                    # Simulate the first dependency being installed so the import
+                    # reaches the separately missing python-bidi dependency.
+                    return SimpleNamespace(reshape=lambda value: value)
+                if name == "bidi.algorithm":
+                    raise ImportError("simulated missing python-bidi")
+            return real_import_module(name)
+
+        with connect() as db:
+            intent_count_before = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents WHERE company_id=? AND contract_id=?",
+                (COMPANY, contract_id),
+            ).fetchone()["total"]
+            audit_count_before = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='contract.document_generated'",
+                (COMPANY,),
+            ).fetchone()["total"]
+
+        monkeypatch.setattr(pdf_generation, "_import_module", import_with_one_missing_rtl_dependency)
+        response = client.post(
+            f"/api/contracts/{contract_id}/documents/generate-pdf?company_id={COMPANY}&expected_current_version=1"
+        )
+
+        assert response.status_code == 503, response.text
+        assert missing_dependency.replace("_", "-") in response.json()["detail"]
+        assert "arabic-reshaper" in response.json()["detail"]
+        assert "python-bidi" in response.json()["detail"]
+        assert client.get(
+            f"/api/contracts/{contract_id}/documents?company_id={COMPANY}"
+        ).json() == []
+        assert "X-Document-Write-Intent" not in response.headers
+
+        with connect() as db:
+            intent_count_after = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents WHERE company_id=? AND contract_id=?",
+                (COMPANY, contract_id),
+            ).fetchone()["total"]
+            audit_count_after = db.execute(
+                "SELECT COUNT(*) AS total FROM audit_events WHERE company_id=? AND action='contract.document_generated'",
+                (COMPANY,),
+            ).fetchone()["total"]
+        assert intent_count_after == intent_count_before
+        assert audit_count_after == audit_count_before

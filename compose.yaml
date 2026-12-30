@@ -15,6 +15,17 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  clamav:
+    image: ${CLAMAV_IMAGE:-clamav/clamav:1.5}
+    environment:
+      CLAMD_STARTUP_TIMEOUT: 1800
+      CLAMAV_NO_MILTERD: "true"
+    volumes:
+      - holding_smart_clamav:/var/lib/clamav
+    restart: unless-stopped
+    networks:
+      - malware_scan
+
   db-bootstrap:
     build: .
     image: holding-smart:dev
@@ -83,9 +94,14 @@ services:
   holding-smart:
     build: .
     image: holding-smart:dev
+    networks:
+      - default
+      - malware_scan
     depends_on:
       db-bootstrap:
         condition: service_completed_successfully
+      clamav:
+        condition: service_started
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -95,6 +111,10 @@ services:
       HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET in your local .env file}
       HOLDING_SMART_DOCUMENT_KEY: ${HOLDING_SMART_DOCUMENT_KEY:?Set an independent base64url 32-byte document key}
       HOLDING_SMART_DOCUMENT_ROOT: /data/documents
+      HOLDING_SMART_MALWARE_SCAN_MODE: ${HOLDING_SMART_MALWARE_SCAN_MODE:-required}
+      HOLDING_SMART_CLAMD_HOST: clamav
+      HOLDING_SMART_CLAMD_PORT: "3310"
+      HOLDING_SMART_CLAMD_TIMEOUT_SECONDS: ${HOLDING_SMART_CLAMD_TIMEOUT_SECONDS:-12}
     volumes:
       - holding_smart_documents:/data
     restart: unless-stopped
@@ -105,6 +125,11 @@ services:
       retries: 3
       start_period: 10s
 
+networks:
+  malware_scan:
+    driver: bridge
+
 volumes:
   holding_smart_postgres:
   holding_smart_documents:
+  holding_smart_clamav:

@@ -1,0 +1,27 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE=/run/secrets/ocr_worker_session_token
+
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y \
+       poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-fas fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 appuser \
+    && useradd --system --uid 10001 --gid 10001 --home-dir /app --no-create-home appuser
+
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY app ./app
+COPY migrations ./migrations
+COPY scripts ./scripts
+COPY standards ./standards
+RUN python -m pip install --upgrade pip \
+    && python -m pip install '.[ocr]' \
+    && python -m pip cache purge
+
+USER 10001:10001
+ENTRYPOINT ["python", "-m", "scripts.run_document_ocr_worker"]
+CMD ["--once"]

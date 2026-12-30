@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import uuid
 
-import psycopg
 import pytest
+psycopg = pytest.importorskip("psycopg", reason="PostgreSQL integration tests require psycopg.")
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership

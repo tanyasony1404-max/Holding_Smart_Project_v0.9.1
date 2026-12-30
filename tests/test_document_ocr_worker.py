@@ -595,3 +595,44 @@ def test_ocr_worker_rechecks_session_revocation_and_expiry_on_each_operation(mon
             with pytest.raises(HTTPException) as expired:
                 canonical_document_ocr_worker_actor(db, second_actor, company)
             assert expired.value.status_code == 401
+
+
+@pytest.mark.parametrize(("status_code", "status"), [(401, "auth_lost"), (403, "access_denied")])
+def test_worker_distinguishes_authentication_loss_from_role_denial_before_claim(
+    monkeypatch, status_code, status
+):
+    from fastapi import HTTPException
+
+    def reject_claim(**_kwargs):
+        raise HTTPException(status_code=status_code, detail="denied")
+
+    monkeypatch.setattr(worker, "canonical_document_ocr_worker_actor", lambda _db, actor, _company: actor)
+    monkeypatch.setattr(worker, "claim_document_extraction_job", reject_claim)
+    result = run_one_document_extraction_job(
+        company_id="company-auth-test", worker_id="ocr-worker-auth-01", actor={"user_id": 7}
+    )
+    assert result["status"] == status
+    assert "job_id" not in result
+
+
+@pytest.mark.parametrize(("status_code", "status"), [(401, "auth_lost"), (403, "access_denied")])
+def test_worker_does_not_write_job_failure_after_authentication_or_role_rejection(
+    monkeypatch, status_code, status
+):
+    from fastapi import HTTPException
+
+    claimed = {"id": "job-auth-test", "languages": "fas+eng", "media_type": "image/png"}
+    monkeypatch.setattr(worker, "canonical_document_ocr_worker_actor", lambda _db, actor, _company: actor)
+    monkeypatch.setattr(worker, "claim_document_extraction_job", lambda **_kwargs: claimed)
+
+    def reject_source(**_kwargs):
+        raise HTTPException(status_code=status_code, detail="denied")
+
+    failure_writes = []
+    monkeypatch.setattr(worker, "_load_source_document", reject_source)
+    monkeypatch.setattr(worker, "fail_document_extraction_job", lambda **kwargs: failure_writes.append(kwargs))
+    result = run_one_document_extraction_job(
+        company_id="company-auth-test", worker_id="ocr-worker-auth-01", actor={"user_id": 7}
+    )
+    assert result == {"status": status, "job_id": "job-auth-test"}
+    assert failure_writes == []

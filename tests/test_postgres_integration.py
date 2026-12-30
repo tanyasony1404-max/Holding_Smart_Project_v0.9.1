@@ -16,9 +16,9 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import pytest
+psycopg = pytest.importorskip("psycopg", reason="PostgreSQL integration tests require psycopg.")
 from docx import Document
 from pypdf import PdfReader
-import psycopg
 from fastapi.testclient import TestClient
 
 from app import commercial as commercial_module
@@ -89,13 +89,14 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 47
-            assert migration_names[-5:] == [
+            assert len(migration_names) == 48
+            assert migration_names[-6:] == [
                 "043_contract_document_hash_lookup.sql",
                 "044_controlled_supplier_csv_import.sql",
                 "045_document_extraction_provenance_queue.sql",
                 "046_document_ocr_worker_service_identity.sql",
                 "047_ocr_worker_identity_resolution.sql",
+                "048_contract_signature_review_identity_guard.sql",
             ]
             assert "043_contract_document_hash_lookup.sql" in migration_names
             assert "044_controlled_supplier_csv_import.sql" in migration_names
@@ -383,12 +384,12 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
 
         request_payload = {
             "company_id": company,
-            "department": "واحد آزمون",
-            "requester_name": "درخواست‌کننده PostgreSQL",
+            "department": "ÙØ§Ø­Ø¯ Ø¢Ø²ÙÙÙ",
+            "requester_name": "Ø¯Ø±Ø®ÙØ§Ø³ØªâÚ©ÙÙØ¯Ù PostgreSQL",
             "contract_type": "service",
-            "subject": "درخواست خدمات پشتیبانی",
-            "justification": "تأمین نیاز عملیاتی",
-            "proposed_counterparty_name": "شرکت پیشنهادی",
+            "subject": "Ø¯Ø±Ø®ÙØ§Ø³Øª Ø®Ø¯ÙØ§Øª Ù¾Ø´ØªÛØ¨Ø§ÙÛ",
+            "justification": "ØªØ£ÙÛÙ ÙÛØ§Ø² Ø¹ÙÙÛØ§ØªÛ",
+            "proposed_counterparty_name": "Ø´Ø±Ú©Øª Ù¾ÛØ´ÙÙØ§Ø¯Û",
             "amount_minor": 950000,
             "currency": "IRR",
             "priority": "high",
@@ -409,7 +410,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         approved_request = client.post(
             f"/api/contract-requests/{request_row['id']}/decision?company_id={company}",
             headers=headers,
-            json={"decision": "approved", "comment": "بررسی اولیه انجام شد"},
+            json={"decision": "approved", "comment": "Ø¨Ø±Ø±Ø³Û Ø§ÙÙÛÙ Ø§ÙØ¬Ø§Ù Ø´Ø¯"},
         )
         assert approved_request.status_code == 200
         assert approved_request.json()["status"] == "approved"
@@ -422,10 +423,10 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         template = client.post("/api/templates", headers=headers, json={
             "company_id": company,
             "code": "PG-REQUEST-TEMPLATE",
-            "name": "الگوی درخواست PostgreSQL",
-            "category": "خدمات",
+            "name": "Ø§ÙÚ¯ÙÛ Ø¯Ø±Ø®ÙØ§Ø³Øª PostgreSQL",
+            "category": "Ø®Ø¯ÙØ§Øª",
             "scope": "company",
-            "body": "متن الگوی قرارداد ایجادشده از درخواست",
+            "body": "ÙØªÙ Ø§ÙÚ¯ÙÛ ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø§ÛØ¬Ø§Ø¯Ø´Ø¯Ù Ø§Ø² Ø¯Ø±Ø®ÙØ§Ø³Øª",
         })
         assert template.status_code == 201
         template_id = template.json()["id"]
@@ -466,13 +467,13 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             json={
                 "template_id": template.json()["id"],
                 "contract_number": "PG-REQUEST-CONTRACT-001",
-                "title": "قرارداد حاصل از درخواست PostgreSQL",
+                "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø­Ø§ØµÙ Ø§Ø² Ø¯Ø±Ø®ÙØ§Ø³Øª PostgreSQL",
             },
         )
         assert request_conversion.status_code == 201
         converted_contract = request_conversion.json()["contract"]
         assert converted_contract["contract_type"] == "service"
-        assert converted_contract["counterparty_name"] == "شرکت پیشنهادی"
+        assert converted_contract["counterparty_name"] == "Ø´Ø±Ú©Øª Ù¾ÛØ´ÙÙØ§Ø¯Û"
         assert converted_contract["amount_minor"] == 950000
         assert request_conversion.json()["request"]["contract_id"] == converted_contract["id"]
         assert converted_contract["source_template_id"] == template_id
@@ -486,7 +487,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             json={
                 "company_id": company,
                 "supplier_code": "PG-LINK-" + uuid.uuid4().hex[:8],
-                "name": "تأمین‌کننده پیوند PostgreSQL",
+                "name": "ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù Ù¾ÛÙÙØ¯ PostgreSQL",
             },
         )
         assert commercial_supplier.status_code == 201, commercial_supplier.text
@@ -496,7 +497,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             json={
                 "company_id": company,
                 "rfq_number": "PG-RFQ-LINK-" + uuid.uuid4().hex[:8],
-                "title": "استعلام مرتبط با قرارداد PostgreSQL",
+                "title": "Ø§Ø³ØªØ¹ÙØ§Ù ÙØ±ØªØ¨Ø· Ø¨Ø§ ÙØ±Ø§Ø±Ø¯Ø§Ø¯ PostgreSQL",
                 "contract_id": converted_contract["id"],
                 "supplier_ids": [commercial_supplier.json()["id"]],
             },
@@ -521,7 +522,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "company_id": company,
                 "po_number": "PG-PO-LINK-" + uuid.uuid4().hex[:8],
                 "quotation_id": linked_quote.json()["id"],
-                "award_reason": "تطبیق نیاز قرارداد و شرایط تجاری تأمین‌کننده",
+                "award_reason": "ØªØ·Ø¨ÛÙ ÙÛØ§Ø² ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ù Ø´Ø±Ø§ÛØ· ØªØ¬Ø§Ø±Û ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù",
             },
         )
         assert linked_order.status_code == 201, linked_order.text
@@ -544,7 +545,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         assert contract_trace.json()["rfq_count"] == 1
         assert contract_trace.json()["purchase_order_count"] == 1
         assert contract_trace.json()["purchase_orders"][0]["po_number"] == linked_order.json()["po_number"]
-        assert contract_trace.json()["purchase_orders"][0]["supplier_name"] == "تأمین‌کننده پیوند PostgreSQL"
+        assert contract_trace.json()["purchase_orders"][0]["supplier_name"] == "ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù Ù¾ÛÙÙØ¯ PostgreSQL"
         wrong_company_trace = client.get(
             f"/api/commercial/contracts/{converted_contract['id']}/procurement-trace?company_id=pg-other-{uuid.uuid4().hex[:6]}",
             headers=headers,
@@ -589,8 +590,8 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         generated_word = Document(io.BytesIO(generated_download.content))
         generated_text = "\n".join(paragraph.text for paragraph in generated_word.paragraphs)
         assert "PG-REQUEST-CONTRACT-001" in generated_text
-        assert "متن الگوی قرارداد ایجادشده از درخواست" in generated_text
-        assert "پیش‌نویس" in generated_word.sections[0].footer.paragraphs[0].text
+        assert "ÙØªÙ Ø§ÙÚ¯ÙÛ ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø§ÛØ¬Ø§Ø¯Ø´Ø¯Ù Ø§Ø² Ø¯Ø±Ø®ÙØ§Ø³Øª" in generated_text
+        assert "Ù¾ÛØ´âÙÙÛØ³" in generated_word.sections[0].footer.paragraphs[0].text
 
         generated_pdf = client.post(
             f"/api/contracts/{converted_contract['id']}/documents/generate-pdf?company_id={company}&expected_current_version={expected_contract_version}",
@@ -618,7 +619,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             json={
                 "template_id": template.json()["id"],
                 "contract_number": "PG-REQUEST-CONTRACT-DUP",
-                "title": "قرارداد تکراری",
+                "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ ØªÚ©Ø±Ø§Ø±Û",
             },
         ).status_code == 409
 
@@ -996,7 +997,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
             "company_id": company,
             "po_number": "PG-PO-001",
             "quotation_id": quotation.json()["id"],
-            "award_reason": "تطبیق مشخصات فنی و زمان تحویل موردنیاز سازمان",
+            "award_reason": "ØªØ·Ø¨ÛÙ ÙØ´Ø®ØµØ§Øª ÙÙÛ Ù Ø²ÙØ§Ù ØªØ­ÙÛÙ ÙÙØ±Ø¯ÙÛØ§Ø² Ø³Ø§Ø²ÙØ§Ù",
         }
         purchase_order_headers = {
             **headers,
@@ -1092,7 +1093,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "company_id": company,
                 "po_number": "PG-PO-DUPLICATE",
                 "quotation_id": quotation.json()["id"],
-                "award_reason": "آزمون جلوگیری از انتخاب دوم برای استعلام برنده‌شده",
+                "award_reason": "Ø¢Ø²ÙÙÙ Ø¬ÙÙÚ¯ÛØ±Û Ø§Ø² Ø§ÙØªØ®Ø§Ø¨ Ø¯ÙÙ Ø¨Ø±Ø§Û Ø§Ø³ØªØ¹ÙØ§Ù Ø¨Ø±ÙØ¯ÙâØ´Ø¯Ù",
             },
         )
         assert duplicate_award.status_code == 409
@@ -1344,7 +1345,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         ).status_code == 403
 
 
-def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch):
+def test_postgres_official_template_creation_and_contract_generation(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     company = "pg-approval-" + uuid.uuid4().hex[:12]
     suffix = uuid.uuid4().hex[:8]
@@ -1357,6 +1358,7 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
 
     with TestClient(app) as client:
         tokens = {}
+        user_ids = {}
         for role, (email, password, membership_role) in accounts.items():
             create_user_membership(email, role.title(), password, company, membership_role)
             response = client.post("/api/auth/login", json={
@@ -1370,8 +1372,8 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
         template = client.post("/api/templates", headers=tokens["author"], json={
             "company_id": company,
             "code": "PG-TEMPLATE-001",
-            "name": "الگوی آزمون PostgreSQL",
-            "body": "متن مبنای قرارداد آزمون",
+            "name": "Ø§ÙÚ¯ÙÛ Ø¢Ø²ÙÙÙ PostgreSQL",
+            "body": "ÙØªÙ ÙØ¨ÙØ§Û ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø¢Ø²ÙÙÙ",
             "is_official": True,
         })
         assert template.status_code == 201
@@ -1382,7 +1384,7 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
             json={
                 "company_id": company,
                 "contract_number": "PG-FROM-TEMPLATE-001",
-                "title": "قرارداد ساخته‌شده از الگو",
+                "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø³Ø§Ø®ØªÙâØ´Ø¯Ù Ø§Ø² Ø§ÙÚ¯Ù",
                 "created_by": "forged-caller-value",
             },
         )
@@ -1566,7 +1568,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 47
+            assert len(restored_migration_names) == 48
             expected_restored_migration_suffix = [
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
@@ -1584,6 +1586,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "045_document_extraction_provenance_queue.sql",
                 "046_document_ocr_worker_service_identity.sql",
                 "047_ocr_worker_identity_resolution.sql",
+                "048_contract_signature_review_identity_guard.sql",
             ]
             assert restored_migration_names[-len(expected_restored_migration_suffix):] == expected_restored_migration_suffix
             assert restored_migration_names[:22][-8:] == [
@@ -1750,8 +1753,8 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
         template = client.post("/api/templates", headers=tokens["author"], json={
             "company_id": company,
             "code": "PG-TEMPLATE-001",
-            "name": "الگوی آزمون PostgreSQL",
-            "body": "متن مبنای قرارداد آزمون",
+            "name": "Ø§ÙÚ¯ÙÛ Ø¢Ø²ÙÙÙ PostgreSQL",
+            "body": "ÙØªÙ ÙØ¨ÙØ§Û ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø¢Ø²ÙÙÙ",
             "scope": "company",
         })
         assert template.status_code == 201
@@ -1774,7 +1777,7 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
             json={
                 "company_id": company,
                 "contract_number": "PG-FROM-TEMPLATE-001",
-                "title": "قرارداد ساخته‌شده از الگو",
+                "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø³Ø§Ø®ØªÙâØ´Ø¯Ù Ø§Ø² Ø§ÙÚ¯Ù",
                 "created_by": "forged-caller-value",
             },
         )
@@ -1861,7 +1864,7 @@ def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatc
         contract = client.post("/api/contracts", headers=headers, json={
             "company_id": company,
             "contract_number": "OBL-POSTGRES-001",
-            "title": "قرارداد دارای تعهد",
+            "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø¯Ø§Ø±Ø§Û ØªØ¹ÙØ¯",
         })
         assert contract.status_code == 201
         contract_id = contract.json()["id"]
@@ -1872,10 +1875,10 @@ def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatc
             f"/api/contracts/{contract_id}/obligations?company_id={company}",
             headers=headers,
             json={
-                "title": "تحویل گزارش دوره‌ای",
+                "title": "ØªØ­ÙÛÙ Ú¯Ø²Ø§Ø±Ø´ Ø¯ÙØ±ÙâØ§Û",
                 "obligation_type": "report",
-                "description": "ارسال گزارش عملکرد دوره اول",
-                "responsible_person": "مسئول قرارداد",
+                "description": "Ø§Ø±Ø³Ø§Ù Ú¯Ø²Ø§Ø±Ø´ Ø¹ÙÙÚ©Ø±Ø¯ Ø¯ÙØ±Ù Ø§ÙÙ",
+                "responsible_person": "ÙØ³Ø¦ÙÙ ÙØ±Ø§Ø±Ø¯Ø§Ø¯",
                 "due_date": due_date.isoformat(),
                 "reminder_date": reminder_date.isoformat(),
             },
@@ -1918,7 +1921,7 @@ def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatc
             f"/api/contracts/{contract_id}/obligations?company_id={other_company}",
             headers=headers,
             json={
-                "title": "تعهد غیرمجاز بین‌شرکتی",
+                "title": "ØªØ¹ÙØ¯ ØºÛØ±ÙØ¬Ø§Ø² Ø¨ÛÙâØ´Ø±Ú©ØªÛ",
                 "due_date": due_date.isoformat(),
             },
         )
@@ -1937,12 +1940,12 @@ def test_postgres_contract_obligations_due_dates_and_tenant_isolation(monkeypatc
             f"/api/contracts/{contract_id}/obligations/{obligation['id']}/transition"
             f"?company_id={company}&target=completed",
             headers=headers,
-            json={"resolution_note": "گزارش دریافت و بررسی شد"},
+            json={"resolution_note": "Ú¯Ø²Ø§Ø±Ø´ Ø¯Ø±ÛØ§ÙØª Ù Ø¨Ø±Ø±Ø³Û Ø´Ø¯"},
         )
         assert completed.status_code == 200
         assert completed.json()["status"] == "completed"
         assert completed.json()["due_state"] == "resolved"
-        assert completed.json()["resolution_note"] == "گزارش دریافت و بررسی شد"
+        assert completed.json()["resolution_note"] == "Ú¯Ø²Ø§Ø±Ø´ Ø¯Ø±ÛØ§ÙØª Ù Ø¨Ø±Ø±Ø³Û Ø´Ø¯"
 
         terminal = client.post(
             f"/api/contracts/{contract_id}/obligations/{obligation['id']}/transition"
@@ -1966,7 +1969,7 @@ def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypa
         headers = {"Authorization": "Bearer " + login.json()["access_token"]}
         contract = client.post("/api/contracts", headers=headers, json={
             "company_id": company, "contract_number": "PG-OBL-EDIT-001",
-            "title": "قرارداد ویرایش تعهد PostgreSQL",
+            "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ ÙÛØ±Ø§ÛØ´ ØªØ¹ÙØ¯ PostgreSQL",
         })
         assert contract.status_code == 201, contract.text
         contract_id = contract.json()["id"]
@@ -1974,7 +1977,7 @@ def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypa
             f"/api/contracts/{contract_id}/obligations?company_id={company}",
             headers=headers,
             json={
-                "title": "تعهد اولیه",
+                "title": "ØªØ¹ÙØ¯ Ø§ÙÙÛÙ",
                 "due_date": (date.today()+timedelta(days=20)).isoformat(),
                 "reminder_date": (date.today()+timedelta(days=10)).isoformat(),
             },
@@ -1986,15 +1989,15 @@ def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypa
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
             headers=headers,
             json={
-                "title": "تعهد ویرایش‌شده",
-                "responsible_person": "مسئول جدید",
+                "title": "ØªØ¹ÙØ¯ ÙÛØ±Ø§ÛØ´âØ´Ø¯Ù",
+                "responsible_person": "ÙØ³Ø¦ÙÙ Ø¬Ø¯ÛØ¯",
                 "due_date": new_due_date,
                 "reminder_date": None,
             },
         )
         assert updated.status_code == 200, updated.text
-        assert updated.json()["title"] == "تعهد ویرایش‌شده"
-        assert updated.json()["responsible_person"] == "مسئول جدید"
+        assert updated.json()["title"] == "ØªØ¹ÙØ¯ ÙÛØ±Ø§ÛØ´âØ´Ø¯Ù"
+        assert updated.json()["responsible_person"] == "ÙØ³Ø¦ÙÙ Ø¬Ø¯ÛØ¯"
         assert updated.json()["due_date"] == new_due_date
         assert updated.json()["reminder_date"] is None
         invalid_reminder = client.patch(
@@ -2005,7 +2008,7 @@ def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypa
         assert invalid_reminder.status_code == 422
         no_op = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
-            headers=headers, json={"title": "تعهد ویرایش‌شده"},
+            headers=headers, json={"title": "ØªØ¹ÙØ¯ ÙÛØ±Ø§ÛØ´âØ´Ø¯Ù"},
         )
         assert no_op.status_code == 200, no_op.text
 
@@ -2019,19 +2022,19 @@ def test_postgres_contract_obligation_partial_update_and_terminal_guard(monkeypa
         viewer_headers = {"Authorization": "Bearer " + viewer_login.json()["access_token"]}
         forbidden = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
-            headers=viewer_headers, json={"title": "ویرایش غیرمجاز"},
+            headers=viewer_headers, json={"title": "ÙÛØ±Ø§ÛØ´ ØºÛØ±ÙØ¬Ø§Ø²"},
         )
         assert forbidden.status_code == 403
 
         completed = client.post(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}/transition"
             f"?company_id={company}&target=completed",
-            headers=headers, json={"resolution_note": "ثبت تکمیل در آزمون"},
+            headers=headers, json={"resolution_note": "Ø«Ø¨Øª ØªÚ©ÙÛÙ Ø¯Ø± Ø¢Ø²ÙÙÙ"},
         )
         assert completed.status_code == 200, completed.text
         blocked = client.patch(
             f"/api/contracts/{contract_id}/obligations/{obligation_id}?company_id={company}",
-            headers=headers, json={"title": "نباید تغییر کند"},
+            headers=headers, json={"title": "ÙØ¨Ø§ÛØ¯ ØªØºÛÛØ± Ú©ÙØ¯"},
         )
         assert blocked.status_code == 409
 
@@ -2047,22 +2050,25 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         "legal": ("sig-legal-" + suffix + "@example.com", "Legal-Password-Strong-2026", "manager"),
         "finance": ("sig-finance-" + suffix + "@example.com", "Finance-Password-Strong-2026", "manager"),
         "executive": ("sig-exec-" + suffix + "@example.com", "Executive-Password-Strong-2026", "senior_manager"),
+        "specialist": ("sig-specialist-" + suffix + "@example.com", "Specialist-Password-Strong-2026", "specialist"),
         "outsider": ("sig-outsider-" + suffix + "@example.com", "Outsider-Password-Strong-2026", "manager"),
     }
 
     with TestClient(app) as client:
         tokens = {}
+        user_ids = {}
         for role, (email, password, membership_role) in accounts.items():
             membership_company = other_company if role == "outsider" else company
             create_user_membership(email, role.title(), password, membership_company, membership_role)
             login = client.post("/api/auth/login", json={"email": email, "password": password})
             assert login.status_code == 200, login.text
             tokens[role] = {"Authorization": "Bearer " + login.json()["access_token"]}
+            user_ids[role] = int(login.json()["user"]["id"])
 
         contract = client.post("/api/contracts", headers=tokens["author"], json={
             "company_id": company,
             "contract_number": "PG-SIGNATURE-001",
-            "title": "قرارداد برای ثبت شاهد امضا",
+            "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø¨Ø±Ø§Û Ø«Ø¨Øª Ø´Ø§ÙØ¯ Ø§ÙØ¶Ø§",
         })
         assert contract.status_code == 201, contract.text
         contract_id = contract.json()["id"]
@@ -2121,6 +2127,37 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         )
         assert second_signer.status_code == 201, second_signer.text
 
+        def insert_signature_review_directly(actor_role: str, signature_id: str, reviewer_email: str):
+            review_id = uuid.uuid4().hex
+            with connect() as db:
+                set_authenticated_user_context(db, user_ids[actor_role])
+                _set_signed_business_context(db, company, user_ids[actor_role])
+                row = db.execute(
+                    """INSERT INTO contract_signature_reviews(
+                           id,company_id,contract_id,signature_id,version_number,
+                           decision,review_note,reviewed_by,reviewed_at
+                       ) VALUES(?,?,?,?,?,?,?,?,?) RETURNING reviewed_by""",
+                    (
+                        review_id, company, contract_id, signature_id,
+                        int(evidence["version_number"]), "accepted",
+                        "direct SQL identity guard regression", reviewer_email,
+                        datetime.now(timezone.utc),
+                    ),
+                ).fetchone()
+                return row["reviewed_by"]
+
+        # A signed manager cannot impersonate another reviewer through direct SQL.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="reviewed_by must match"):
+            insert_signature_review_directly(
+                "legal", evidence["id"], "forged-reviewer@example.com"
+            )
+
+        # A correctly identified specialist still cannot perform a manager review.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="role is not permitted"):
+            insert_signature_review_directly(
+                "specialist", evidence["id"], accounts["specialist"][0]
+            )
+
         # A legacy direct SQL lifecycle update must not bypass the archive_state gate.
         with pytest.raises(psycopg.errors.CheckViolation):
             with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
@@ -2156,6 +2193,12 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
             headers=tokens["author"],
         )
         assert blocked_with_second_pending.status_code == 409, blocked_with_second_pending.text
+
+        # A valid manager identity is canonicalized to the account email at the DB boundary.
+        canonical_direct_reviewer = insert_signature_review_directly(
+            "finance", second_signer.json()["id"], accounts["finance"][0].upper()
+        )
+        assert canonical_direct_reviewer == accounts["finance"][0]
 
         second_review = client.post(
             f"/api/contracts/{contract_id}/signatures/{second_signer.json()['id']}/review?company_id={company}",
@@ -2324,9 +2367,9 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         template = client.post("/api/templates", headers=headers["author"], json={
             "company_id": company,
             "code": "PG-AMD-" + suffix,
-            "name": "الگوی PostgreSQL الحاقیه",
-            "body": "متن الگوی الحاقیه",
-            "category": "الحاقیه",
+            "name": "Ø§ÙÚ¯ÙÛ PostgreSQL Ø§ÙØ­Ø§ÙÛÙ",
+            "body": "ÙØªÙ Ø§ÙÚ¯ÙÛ Ø§ÙØ­Ø§ÙÛÙ",
+            "category": "Ø§ÙØ­Ø§ÙÛÙ",
             "scope": "company",
         })
         assert template.status_code == 201, template.text
@@ -2350,17 +2393,17 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         parent = client.post("/api/contracts", headers=headers["author"], json={
             "company_id": company,
             "contract_number": "PG-PARENT-" + suffix,
-            "title": "قرارداد مادر PostgreSQL",
+            "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ ÙØ§Ø¯Ø± PostgreSQL",
             "contract_type": "service",
         })
         assert parent.status_code == 201, parent.text
         parent_id = int(parent.json()["id"])
-        parent_base_text = "متن مبنای PostgreSQL:" + ("پ" * 50001)
+        parent_base_text = "ÙØªÙ ÙØ¨ÙØ§Û PostgreSQL:" + ("Ù¾" * 50001)
         parent_version_response = client.post(
             f"/api/contracts/{parent_id}/versions?company_id={company}",
             headers=headers["author"],
             json={
-                "title": "نسخه مبنای قرارداد مادر PostgreSQL",
+                "title": "ÙØ³Ø®Ù ÙØ¨ÙØ§Û ÙØ±Ø§Ø±Ø¯Ø§Ø¯ ÙØ§Ø¯Ø± PostgreSQL",
                 "body": parent_base_text,
                 "created_by": "forged-client-value",
             },
@@ -2388,12 +2431,12 @@ def test_postgres_contract_amendment_lineage_rls_and_immutability(monkeypatch):
         payload = {
             "template_id": template_id,
             "contract_number": "PG-AMD-CHILD-" + suffix,
-            "title": "الحاقیه مستقل PostgreSQL",
+            "title": "Ø§ÙØ­Ø§ÙÛÙ ÙØ³ØªÙÙ PostgreSQL",
             "amendment_type": "supplemental",
-            "reason": "تکمیل توافق",
-            "change_summary": "افزودن پیوست فنی",
+            "reason": "ØªÚ©ÙÛÙ ØªÙØ§ÙÙ",
+            "change_summary": "Ø§ÙØ²ÙØ¯Ù Ù¾ÛÙØ³Øª ÙÙÛ",
             "before_text": parent_base_text,
-            "after_text": "متن الحاقیه بلند PostgreSQL:" + ("ت" * 50001),
+            "after_text": "ÙØªÙ Ø§ÙØ­Ø§ÙÛÙ Ø¨ÙÙØ¯ PostgreSQL:" + ("Øª" * 50001),
         }
         created = client.post(
             f"/api/contracts/{parent_id}/amendments?company_id={company}",
@@ -2509,7 +2552,7 @@ def test_postgres_supplier_lifecycle_update_is_company_and_role_scoped(monkeypat
         assert new_rfq.status_code == 422
         blocked_order = client.post("/api/commercial/purchase-orders", headers=manager_headers, json={
             "company_id": company, "po_number": "PG-SUP-PO-1", "quotation_id": quotation.json()["id"],
-            "award_reason": "آزمون جلوگیری از سفارش به تأمین‌کننده غیرفعال",
+            "award_reason": "Ø¢Ø²ÙÙÙ Ø¬ÙÙÚ¯ÛØ±Û Ø§Ø² Ø³ÙØ§Ø±Ø´ Ø¨Ù ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù ØºÛØ±ÙØ¹Ø§Ù",
         })
         assert blocked_order.status_code == 409
         listed = client.get("/api/commercial/suppliers?company_id=" + company, headers=reader_headers)
@@ -2805,15 +2848,15 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         headers = {"Authorization": "Bearer " + login.json()["access_token"]}
 
         pieces = client.post("/api/commercial/stock-units", headers=headers, json={
-            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count"
+            "company_id": company, "code": "PCS", "name": "Ø¹Ø¯Ø¯", "dimension": "count"
         })
         cartons = client.post("/api/commercial/stock-units", headers=headers, json={
-            "company_id": company, "code": "CTN", "name": "کارتن", "dimension": "count"
+            "company_id": company, "code": "CTN", "name": "Ú©Ø§Ø±ØªÙ", "dimension": "count"
         })
         assert pieces.status_code == cartons.status_code == 201
         item = client.post("/api/commercial/stock-items", headers=headers, json={
             "company_id": company, "sku": "PG-STOCK-" + suffix,
-            "name": "قطعه PostgreSQL", "category": "آزمون", "base_unit_id": pieces.json()["id"]
+            "name": "ÙØ·Ø¹Ù PostgreSQL", "category": "Ø¢Ø²ÙÙÙ", "base_unit_id": pieces.json()["id"]
         })
         assert item.status_code == 201, item.text
         conversion = client.post(
@@ -2829,7 +2872,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
             extra = client.post("/api/commercial/stock-items", headers=headers, json={
                 "company_id": company,
                 "sku": f"PG-STOCK-PAGE-{suffix}-{index}",
-                "name": f"کالای صفحه PostgreSQL {index}",
+                "name": f"Ú©Ø§ÙØ§Û ØµÙØ­Ù PostgreSQL {index}",
                 "base_unit_id": pieces.json()["id"],
             })
             assert extra.status_code == 201, extra.text
@@ -2875,12 +2918,12 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         assert denied.status_code == 403
 
         supplier = client.post("/api/commercial/suppliers", headers=headers, json={
-            "company_id": company, "supplier_code": "STOCK-SUP-" + suffix, "name": "تأمین‌کننده"
+            "company_id": company, "supplier_code": "STOCK-SUP-" + suffix, "name": "ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù"
         })
         assert supplier.status_code == 201, supplier.text
         rfq = client.post("/api/commercial/rfqs", headers=headers, json={
             "company_id": company, "rfq_number": "STOCK-RFQ-" + suffix,
-            "title": "استعلام قطعه", "supplier_ids": [supplier.json()["id"]]
+            "title": "Ø§Ø³ØªØ¹ÙØ§Ù ÙØ·Ø¹Ù", "supplier_ids": [supplier.json()["id"]]
         })
         assert rfq.status_code == 201, rfq.text
         quotation = client.post(
@@ -2893,7 +2936,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         order = client.post("/api/commercial/purchase-orders", headers=headers, json={
             "company_id": company, "po_number": "STOCK-PO-" + suffix,
             "quotation_id": quotation.json()["id"],
-            "award_reason": "تطبیق مشخصات فنی و قیمت مورد تأیید",
+            "award_reason": "ØªØ·Ø¨ÛÙ ÙØ´Ø®ØµØ§Øª ÙÙÛ Ù ÙÛÙØª ÙÙØ±Ø¯ ØªØ£ÛÛØ¯",
         })
         assert order.status_code == 201, order.text
         line = client.post(
@@ -2907,7 +2950,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         assert line.json()["unit"] == "CTN"
         assert line.json()["company_id"] == company
         warehouse = client.post("/api/commercial/warehouses", headers=headers, json={
-            "company_id": company, "warehouse_code": "STOCK-MAIN", "name": "انبار اصلی"
+            "company_id": company, "warehouse_code": "STOCK-MAIN", "name": "Ø§ÙØ¨Ø§Ø± Ø§ØµÙÛ"
         })
         assert warehouse.status_code == 201, warehouse.text
         issue = client.post(
@@ -2938,7 +2981,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
         assert inventory.json()[0]["on_hand_quantity_milli"] == 24000
 
         destination = client.post("/api/commercial/warehouses", headers=headers, json={
-            "company_id": company, "warehouse_code": "STOCK-BRANCH", "name": "انبار شعبه"
+            "company_id": company, "warehouse_code": "STOCK-BRANCH", "name": "Ø§ÙØ¨Ø§Ø± Ø´Ø¹Ø¨Ù"
         })
         assert destination.status_code == 201, destination.text
         transfer_payload = {
@@ -3129,7 +3172,7 @@ def test_postgres_stock_catalog_uom_conversion_and_inventory_are_tenant_scoped(m
             "company_id": company,
             "po_number": "STOCK-RECEIPT-RACE-PO-" + suffix,
             "quotation_id": receipt_quote.json()["id"],
-            "award_reason": "تطبیق کیفیت و زمان تحویل با نیاز انبار",
+            "award_reason": "ØªØ·Ø¨ÛÙ Ú©ÛÙÛØª Ù Ø²ÙØ§Ù ØªØ­ÙÛÙ Ø¨Ø§ ÙÛØ§Ø² Ø§ÙØ¨Ø§Ø±",
         })
         assert receipt_order.status_code == 201, receipt_order.text
         receipt_line = client.post(
@@ -3342,7 +3385,7 @@ def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_
                     "code": code,
                     "name": name,
                     "body": body,
-                    "category": "خدمات",
+                    "category": "Ø®Ø¯ÙØ§Øª",
                 },
             )
             assert created.status_code == 201, created.text
@@ -3381,7 +3424,7 @@ def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_
             json={
                 "name": "Unpublished working revision A",
                 "body": "Draft body that must not leak",
-                "category": "پیش‌نویس",
+                "category": "Ù¾ÛØ´âÙÙÛØ³",
             },
         )
         assert revision.status_code == 201, revision.text
@@ -3394,7 +3437,7 @@ def test_postgres_template_catalog_pagination_published_snapshot_and_privileged_
                 "code": "PG-CATALOG-DRAFT-" + suffix,
                 "name": "Unpublished draft",
                 "body": "Unpublished draft body",
-                "category": "خدمات",
+                "category": "Ø®Ø¯ÙØ§Øª",
             },
         )
         assert draft.status_code == 201, draft.text
@@ -3532,7 +3575,7 @@ def test_postgres_commercial_catalog_pagination_and_company_scope(monkeypatch):
                 "company_id": company,
                 "po_number": f"PG-CAT-PO-{index:02d}-" + uuid.uuid4().hex[:4],
                 "quotation_id": quotation.json()["id"],
-                "award_reason": "تطبیق فنی و اقتصادی برای آزمون صفحه‌بندی",
+                "award_reason": "ØªØ·Ø¨ÛÙ ÙÙÛ Ù Ø§ÙØªØµØ§Ø¯Û Ø¨Ø±Ø§Û Ø¢Ø²ÙÙÙ ØµÙØ­ÙâØ¨ÙØ¯Û",
             })
             assert order.status_code == 201, order.text
             order_ids.append(order.json()["id"])
@@ -3580,21 +3623,21 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
         headers = {"Authorization": "Bearer " + login.json()["access_token"]}
 
         pieces = client.post("/api/commercial/stock-units", headers=headers, json={
-            "company_id": company, "code": "PCS", "name": "عدد", "dimension": "count"
+            "company_id": company, "code": "PCS", "name": "Ø¹Ø¯Ø¯", "dimension": "count"
         })
         assert pieces.status_code == 201, pieces.text
         supplier = client.post("/api/commercial/suppliers", headers=headers, json={
             "company_id": company, "supplier_code": "CROSS-RACE-SUP-" + suffix,
-            "name": "تأمین‌کننده آزمون هم‌زمانی",
+            "name": "ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù Ø¢Ø²ÙÙÙ ÙÙâØ²ÙØ§ÙÛ",
         })
         assert supplier.status_code == 201, supplier.text
         source = client.post("/api/commercial/warehouses", headers=headers, json={
             "company_id": company, "warehouse_code": "CROSS-RACE-SOURCE-" + suffix,
-            "name": "انبار مبدأ آزمون هم‌زمانی",
+            "name": "Ø§ÙØ¨Ø§Ø± ÙØ¨Ø¯Ø£ Ø¢Ø²ÙÙÙ ÙÙâØ²ÙØ§ÙÛ",
         })
         destination = client.post("/api/commercial/warehouses", headers=headers, json={
             "company_id": company, "warehouse_code": "CROSS-RACE-DEST-" + suffix,
-            "name": "انبار مقصد آزمون هم‌زمانی",
+            "name": "Ø§ÙØ¨Ø§Ø± ÙÙØµØ¯ Ø¢Ø²ÙÙÙ ÙÙâØ²ÙØ§ÙÛ",
         })
         assert source.status_code == destination.status_code == 201
 
@@ -3623,14 +3666,14 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             stock_item = client.post("/api/commercial/stock-items", headers=headers, json={
                 "company_id": company,
                 "sku": "CROSS-RACE-" + sku_suffix + "-" + suffix,
-                "name": "کالای آزمون هم‌زمانی " + sku_suffix,
+                "name": "Ú©Ø§ÙØ§Û Ø¢Ø²ÙÙÙ ÙÙâØ²ÙØ§ÙÛ " + sku_suffix,
                 "base_unit_id": pieces.json()["id"],
             })
             assert stock_item.status_code == 201, stock_item.text
             rfq = client.post("/api/commercial/rfqs", headers=headers, json={
                 "company_id": company,
                 "rfq_number": "CROSS-RACE-RFQ-" + sku_suffix + "-" + suffix,
-                "title": "آزمون رقابت گردش موجودی",
+                "title": "Ø¢Ø²ÙÙÙ Ø±ÙØ§Ø¨Øª Ú¯Ø±Ø¯Ø´ ÙÙØ¬ÙØ¯Û",
                 "supplier_ids": [supplier.json()["id"]],
             })
             assert rfq.status_code == 201, rfq.text
@@ -3649,7 +3692,7 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
                 "company_id": company,
                 "po_number": "CROSS-RACE-PO-" + sku_suffix + "-" + suffix,
                 "quotation_id": quotation.json()["id"],
-                "award_reason": "تطبیق مشخصات سفارش با پیشنهاد تأمین‌کننده",
+                "award_reason": "ØªØ·Ø¨ÛÙ ÙØ´Ø®ØµØ§Øª Ø³ÙØ§Ø±Ø´ Ø¨Ø§ Ù¾ÛØ´ÙÙØ§Ø¯ ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù",
             })
             assert order.status_code == 201, order.text
             order_item = client.post(
@@ -3727,7 +3770,7 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
                 f"/api/commercial/purchase-orders/{order.json()['id']}/receipts/"
                 f"{receipt.json()['receipt']['id']}/items/{receipt_item_id}/quality",
                 headers=headers,
-                json={"company_id": company, "quality_status": "accepted", "note": "بازرسی پایه انجام شد"},
+                json={"company_id": company, "quality_status": "accepted", "note": "Ø¨Ø§Ø²Ø±Ø³Û Ù¾Ø§ÛÙ Ø§ÙØ¬Ø§Ù Ø´Ø¯"},
             )
             assert accepted.status_code == 200, accepted.text
             return {
@@ -3758,7 +3801,7 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
             "company_id": company,
             "return_number": "CROSS-RACE-RETURN-RT-" + suffix,
             "amount_minor": 700,
-            "reason": "رقابت مرجوعی تأمین‌کننده با انتقال داخلی",
+            "reason": "Ø±ÙØ§Ø¨Øª ÙØ±Ø¬ÙØ¹Û ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù Ø¨Ø§ Ø§ÙØªÙØ§Ù Ø¯Ø§Ø®ÙÛ",
             "items": [{"receipt_item_id": returned_stock["receipt_item_id"], "quantity_milli": 7000}],
         }
         def post_return_race():
@@ -3919,7 +3962,7 @@ def test_postgres_stock_movement_races_serialize_return_transfer_and_quality_tra
         quality_payload = {
             "company_id": company,
             "quality_status": "rejected",
-            "note": "رد در آزمون رقابت با انتقال",
+            "note": "Ø±Ø¯ Ø¯Ø± Ø¢Ø²ÙÙÙ Ø±ÙØ§Ø¨Øª Ø¨Ø§ Ø§ÙØªÙØ§Ù",
         }
         quality_transfer_payload = {
             "company_id": company,
@@ -4020,14 +4063,14 @@ def test_postgres_rfq_creation_idempotency_serializes_concurrent_same_key_reques
             json={
                 "company_id": company,
                 "supplier_code": "RFQ-IDEM-" + suffix,
-                "name": "تأمین‌کننده آزمون تکرارپذیری",
+                "name": "ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù Ø¢Ø²ÙÙÙ ØªÚ©Ø±Ø§Ø±Ù¾Ø°ÛØ±Û",
             },
         )
         assert supplier.status_code == 201, supplier.text
         payload = {
             "company_id": company,
             "rfq_number": "RFQ-IDEM-" + suffix,
-            "title": "استعلام هم‌زمان با کلید یکسان",
+            "title": "Ø§Ø³ØªØ¹ÙØ§Ù ÙÙâØ²ÙØ§Ù Ø¨Ø§ Ú©ÙÛØ¯ ÛÚ©Ø³Ø§Ù",
             "description": "PostgreSQL same-key concurrency",
             "supplier_ids": [supplier.json()["id"]],
         }
@@ -4112,7 +4155,7 @@ def test_postgres_rfq_quotation_idempotency_serializes_concurrent_same_key_reque
             json={
                 "company_id": company,
                 "supplier_code": "QUOTE-IDEM-" + suffix,
-                "name": "تأمین‌کننده آزمون هم‌زمانی پیشنهاد",
+                "name": "ØªØ£ÙÛÙâÚ©ÙÙØ¯Ù Ø¢Ø²ÙÙÙ ÙÙâØ²ÙØ§ÙÛ Ù¾ÛØ´ÙÙØ§Ø¯",
             },
         )
         assert supplier.status_code == 201, supplier.text
@@ -4122,7 +4165,7 @@ def test_postgres_rfq_quotation_idempotency_serializes_concurrent_same_key_reque
             json={
                 "company_id": company,
                 "rfq_number": "QUOTE-IDEM-RFQ-" + suffix,
-                "title": "استعلام برای آزمون هم‌زمانی پیشنهاد",
+                "title": "Ø§Ø³ØªØ¹ÙØ§Ù Ø¨Ø±Ø§Û Ø¢Ø²ÙÙÙ ÙÙâØ²ÙØ§ÙÛ Ù¾ÛØ´ÙÙØ§Ø¯",
                 "supplier_ids": [supplier.json()["id"]],
             },
         )
@@ -4321,7 +4364,7 @@ def test_postgres_contract_approval_history_is_append_only(monkeypatch):
             json={
                 "company_id": company,
                 "contract_number": "APPROVAL-LEDGER-" + suffix,
-                "title": "قرارداد آزمون سابقه تأیید غیرقابل‌تغییر",
+                "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø¢Ø²ÙÙÙ Ø³Ø§Ø¨ÙÙ ØªØ£ÛÛØ¯ ØºÛØ±ÙØ§Ø¨ÙâØªØºÛÛØ±",
             },
         )
         assert contract.status_code == 201, contract.text
@@ -4340,7 +4383,7 @@ def test_postgres_contract_approval_history_is_append_only(monkeypatch):
                 "stage": "legal",
                 "approver_id": "ignored-authenticated-attribution",
                 "decision": "approved",
-                "comment": "نظر اولیه بازبین حقوقی",
+                "comment": "ÙØ¸Ø± Ø§ÙÙÛÙ Ø¨Ø§Ø²Ø¨ÛÙ Ø­ÙÙÙÛ",
             },
         )
         assert approval.status_code == 200, approval.text
@@ -4390,7 +4433,7 @@ def test_postgres_contract_approval_history_is_append_only(monkeypatch):
         )
         assert history.status_code == 200, history.text
         assert len(history.json()) == 1
-        assert history.json()[0]["comment"] == "نظر اولیه بازبین حقوقی"
+        assert history.json()[0]["comment"] == "ÙØ¸Ø± Ø§ÙÙÛÙ Ø¨Ø§Ø²Ø¨ÛÙ Ø­ÙÙÙÛ"
         assert history.json()[0]["approver_id"] == reviewer_email
 
 
@@ -4408,13 +4451,13 @@ def test_postgres_contract_allows_only_one_active_renewal_under_concurrency(monk
         contract = client.post("/api/contracts", headers=headers, json={
             "company_id": company,
             "contract_number": "PG-RENEWAL-GUARD-001",
-            "title": "قرارداد آزمون جلوگیری از پیگیری تمدید تکراری",
+            "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø¢Ø²ÙÙÙ Ø¬ÙÙÚ¯ÛØ±Û Ø§Ø² Ù¾ÛÚ¯ÛØ±Û ØªÙØ¯ÛØ¯ ØªÚ©Ø±Ø§Ø±Û",
         })
         assert contract.status_code == 201, contract.text
         contract_id = contract.json()["id"]
         url = f"/api/contracts/{contract_id}/obligations?company_id={company}"
         payload = {
-            "title": "پیگیری تمدید هم‌زمان",
+            "title": "Ù¾ÛÚ¯ÛØ±Û ØªÙØ¯ÛØ¯ ÙÙâØ²ÙØ§Ù",
             "obligation_type": "renewal",
             "due_date": (date.today() + timedelta(days=30)).isoformat(),
         }
@@ -4434,7 +4477,7 @@ def test_postgres_contract_allows_only_one_active_renewal_under_concurrency(monk
         created = next(response for response in responses if response.status_code == 201)
         duplicate = next(response for response in responses if response.status_code == 409)
         assert created.json()["obligation_type"] == "renewal"
-        assert "پیگیری تمدید فعال" in duplicate.json()["detail"]
+        assert "Ù¾ÛÚ¯ÛØ±Û ØªÙØ¯ÛØ¯ ÙØ¹Ø§Ù" in duplicate.json()["detail"]
 
         register = client.get(
             f"/api/contracts/{contract_id}/obligations?company_id={company}&status=open",
@@ -4474,12 +4517,12 @@ def test_postgres_contract_request_idempotency_serializes_concurrent_same_key_re
         }
         payload = {
             "company_id": company,
-            "department": "فناوری اطلاعات",
-            "requester_name": "کارشناس درخواست",
+            "department": "ÙÙØ§ÙØ±Û Ø§Ø·ÙØ§Ø¹Ø§Øª",
+            "requester_name": "Ú©Ø§Ø±Ø´ÙØ§Ø³ Ø¯Ø±Ø®ÙØ§Ø³Øª",
             "contract_type": "service",
-            "subject": "درخواست قرارداد خدمات پشتیبانی " + suffix,
-            "justification": "تداوم خدمت و رفع نیاز عملیاتی",
-            "proposed_counterparty_name": "شرکت خدمات نمونه",
+            "subject": "Ø¯Ø±Ø®ÙØ§Ø³Øª ÙØ±Ø§Ø±Ø¯Ø§Ø¯ Ø®Ø¯ÙØ§Øª Ù¾Ø´ØªÛØ¨Ø§ÙÛ " + suffix,
+            "justification": "ØªØ¯Ø§ÙÙ Ø®Ø¯ÙØª Ù Ø±ÙØ¹ ÙÛØ§Ø² Ø¹ÙÙÛØ§ØªÛ",
+            "proposed_counterparty_name": "Ø´Ø±Ú©Øª Ø®Ø¯ÙØ§Øª ÙÙÙÙÙ",
             "budget_reference": "BUD-1405-11",
             "amount_minor": 1800000,
             "currency": "irr",
@@ -4512,7 +4555,7 @@ def test_postgres_contract_request_idempotency_serializes_concurrent_same_key_re
         mismatch = client.post(
             "/api/contract-requests",
             headers=headers,
-            json={**payload, "subject": "درخواست با موضوع متفاوت"},
+            json={**payload, "subject": "Ø¯Ø±Ø®ÙØ§Ø³Øª Ø¨Ø§ ÙÙØ¶ÙØ¹ ÙØªÙØ§ÙØª"},
         )
         assert mismatch.status_code == 409, mismatch.text
 
@@ -4584,9 +4627,9 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
         template = client.post("/api/templates", headers=author_headers, json={
             "company_id": company,
             "code": "CONVERT-" + suffix,
-            "name": "الگوی پایه تبدیل درخواست",
-            "category": "خدمات",
-            "body": "متن پایه الگوی قرارداد",
+            "name": "Ø§ÙÚ¯ÙÛ Ù¾Ø§ÛÙ ØªØ¨Ø¯ÛÙ Ø¯Ø±Ø®ÙØ§Ø³Øª",
+            "category": "Ø®Ø¯ÙØ§Øª",
+            "body": "ÙØªÙ Ù¾Ø§ÛÙ Ø§ÙÚ¯ÙÛ ÙØ±Ø§Ø±Ø¯Ø§Ø¯",
             "scope": "company",
         })
         assert template.status_code == 201, template.text
@@ -4609,12 +4652,12 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
 
         request_payload = {
             "company_id": company,
-            "department": "فناوری اطلاعات",
-            "requester_name": "مدیر درخواست",
+            "department": "ÙÙØ§ÙØ±Û Ø§Ø·ÙØ§Ø¹Ø§Øª",
+            "requester_name": "ÙØ¯ÛØ± Ø¯Ø±Ø®ÙØ§Ø³Øª",
             "contract_type": "service",
-            "subject": "تبدیل درخواست به پیش‌نویس " + suffix,
-            "justification": "تکمیل فرایند آزمایشی ایجاد قرارداد",
-            "proposed_counterparty_name": "شرکت خدمات آزمایشی",
+            "subject": "ØªØ¨Ø¯ÛÙ Ø¯Ø±Ø®ÙØ§Ø³Øª Ø¨Ù Ù¾ÛØ´âÙÙÛØ³ " + suffix,
+            "justification": "ØªÚ©ÙÛÙ ÙØ±Ø§ÛÙØ¯ Ø¢Ø²ÙØ§ÛØ´Û Ø§ÛØ¬Ø§Ø¯ ÙØ±Ø§Ø±Ø¯Ø§Ø¯",
+            "proposed_counterparty_name": "Ø´Ø±Ú©Øª Ø®Ø¯ÙØ§Øª Ø¢Ø²ÙØ§ÛØ´Û",
             "budget_reference": "PG-CONVERT-" + suffix,
             "amount_minor": 2400000,
             "currency": "IRR",
@@ -4636,14 +4679,14 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
         decision = client.post(
             f"/api/contract-requests/{request_id}/decision?company_id={company}",
             headers=headers,
-            json={"decision": "approved", "comment": "تأیید برای آزمون تبدیل"},
+            json={"decision": "approved", "comment": "ØªØ£ÛÛØ¯ Ø¨Ø±Ø§Û Ø¢Ø²ÙÙÙ ØªØ¨Ø¯ÛÙ"},
         )
         assert decision.status_code == 200, decision.text
 
         conversion_payload = {
             "template_id": template_id,
             "contract_number": "CTR-PG-CONVERT-" + suffix,
-            "title": "قرارداد تبدیل‌شده " + suffix,
+            "title": "ÙØ±Ø§Ø±Ø¯Ø§Ø¯ ØªØ¨Ø¯ÛÙâØ´Ø¯Ù " + suffix,
         }
         conversion_headers = {
             **headers,
@@ -4678,7 +4721,7 @@ def test_postgres_contract_request_conversion_idempotency_serializes_concurrent_
         mismatch = client.post(
             url,
             headers=conversion_headers,
-            json={**conversion_payload, "title": "موضوع تبدیل متفاوت"},
+            json={**conversion_payload, "title": "ÙÙØ¶ÙØ¹ ØªØ¨Ø¯ÛÙ ÙØªÙØ§ÙØª"},
         )
         assert mismatch.status_code == 409, mismatch.text
 
@@ -4731,11 +4774,11 @@ def test_postgres_contract_request_review_and_decision_idempotency_serialize_con
         assert login.status_code == 200, login.text
         headers = {"Authorization": "Bearer " + login.json()["access_token"]}
         created = client.post("/api/contract-requests", headers=headers, json={
-            "company_id": company, "department": "امور قراردادها",
-            "requester_name": "مدیر درخواست", "contract_type": "service",
-            "subject": "آزمون گردش درخواست تکرارناپذیر " + suffix,
-            "justification": "آزمون ثبت مرحله بررسی و تصمیم",
-            "proposed_counterparty_name": "شرکت خدمات نمونه",
+            "company_id": company, "department": "Ø§ÙÙØ± ÙØ±Ø§Ø±Ø¯Ø§Ø¯ÙØ§",
+            "requester_name": "ÙØ¯ÛØ± Ø¯Ø±Ø®ÙØ§Ø³Øª", "contract_type": "service",
+            "subject": "Ø¢Ø²ÙÙÙ Ú¯Ø±Ø¯Ø´ Ø¯Ø±Ø®ÙØ§Ø³Øª ØªÚ©Ø±Ø§Ø±ÙØ§Ù¾Ø°ÛØ± " + suffix,
+            "justification": "Ø¢Ø²ÙÙÙ Ø«Ø¨Øª ÙØ±Ø­ÙÙ Ø¨Ø±Ø±Ø³Û Ù ØªØµÙÛÙ",
+            "proposed_counterparty_name": "Ø´Ø±Ú©Øª Ø®Ø¯ÙØ§Øª ÙÙÙÙÙ",
             "budget_reference": "PG-REVIEW-" + suffix,
             "amount_minor": 1500000, "currency": "IRR",
             "needed_by": "2027-03-01", "priority": "normal",
@@ -4760,7 +4803,7 @@ def test_postgres_contract_request_review_and_decision_idempotency_serialize_con
         assert sum(response.headers.get("idempotency-replayed") == "true" for response in start_responses) == 1
         decision_headers = {**headers, "Idempotency-Key": "pg-contract-decision-" + suffix}
         decision_url = base_url + f"/decision?company_id={company}"
-        decision_payload = {"decision": "approved", "comment": "تأیید برای آزمون هم‌زمان"}
+        decision_payload = {"decision": "approved", "comment": "ØªØ£ÛÛØ¯ Ø¨Ø±Ø§Û Ø¢Ø²ÙÙÙ ÙÙâØ²ÙØ§Ù"}
         decision_barrier = Barrier(2)
         def decide_same_request():
             decision_barrier.wait(timeout=10)
@@ -4775,7 +4818,7 @@ def test_postgres_contract_request_review_and_decision_idempotency_serialize_con
         assert sum(response.headers.get("idempotency-replayed") == "true" for response in decision_responses) == 1
         mismatch = client.post(
             decision_url, headers=decision_headers,
-            json={**decision_payload, "comment": "متن تصمیم متفاوت"},
+            json={**decision_payload, "comment": "ÙØªÙ ØªØµÙÛÙ ÙØªÙØ§ÙØª"},
         )
         assert mismatch.status_code == 409, mismatch.text
         with connect() as db:
@@ -4839,7 +4882,7 @@ def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_k
         contract = client.post("/api/contracts", headers=author["headers"], json={
             "company_id": company,
             "contract_number": "PG-WORKFLOW-IDEM-" + suffix,
-            "title": "آزمون گردش تأیید تکرارناپذیر",
+            "title": "Ø¢Ø²ÙÙÙ Ú¯Ø±Ø¯Ø´ ØªØ£ÛÛØ¯ ØªÚ©Ø±Ø§Ø±ÙØ§Ù¾Ø°ÛØ±",
         })
         assert contract.status_code == 201, contract.text
         contract_id = contract.json()["id"]
@@ -4867,7 +4910,7 @@ def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_k
         legal_headers = {**legal["headers"], "Idempotency-Key": legal_key}
         legal_payload = {
             "stage": "legal", "approver_id": "ignored-identity",
-            "decision": "approved", "comment": "بررسی حقوقی انجام شد",
+            "decision": "approved", "comment": "Ø¨Ø±Ø±Ø³Û Ø­ÙÙÙÛ Ø§ÙØ¬Ø§Ù Ø´Ø¯",
         }
         legal_barrier = Barrier(2)
         def approve_legal_same_key():
@@ -4884,21 +4927,21 @@ def test_postgres_contract_submission_and_approvals_idempotency_serialize_same_k
 
         legal_mismatch = client.post(
             approvals_url, headers=legal_headers,
-            json={**legal_payload, "comment": "توضیح حقوقی متفاوت"},
+            json={**legal_payload, "comment": "ØªÙØ¶ÛØ­ Ø­ÙÙÙÛ ÙØªÙØ§ÙØª"},
         )
         assert legal_mismatch.status_code == 409, legal_mismatch.text
 
         finance_response = client.post(
             approvals_url,
             headers={**finance["headers"], "Idempotency-Key": "pg-contract-finance-" + suffix},
-            json={"stage": "finance", "approver_id": "ignored", "decision": "approved", "comment": "تأیید مالی"},
+            json={"stage": "finance", "approver_id": "ignored", "decision": "approved", "comment": "ØªØ£ÛÛØ¯ ÙØ§ÙÛ"},
         )
         assert finance_response.status_code == 200, finance_response.text
         assert finance_response.json()["next_stage"] == "executive"
         executive_response = client.post(
             approvals_url,
             headers={**executive["headers"], "Idempotency-Key": "pg-contract-exec-" + suffix},
-            json={"stage": "executive", "approver_id": "ignored", "decision": "approved", "comment": "تصویب نهایی"},
+            json={"stage": "executive", "approver_id": "ignored", "decision": "approved", "comment": "ØªØµÙÛØ¨ ÙÙØ§ÛÛ"},
         )
         assert executive_response.status_code == 200, executive_response.text
         assert executive_response.json() == {

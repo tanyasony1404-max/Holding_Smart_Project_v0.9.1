@@ -114,6 +114,8 @@ def test_live_tesseract_image_pipeline_with_farsi_and_english(monkeypatch, tmp_p
     installed = {line.strip() for line in langs if line.strip().isalpha()}
     if not {"eng", "fas"}.issubset(installed):
         pytest.skip("Tesseract eng/fas traineddata is not installed.")
+    pytest.importorskip("arabic_reshaper", reason="Persian OCR fixture generation requires arabic-reshaper.")
+    pytest.importorskip("bidi", reason="Persian OCR fixture generation requires python-bidi.")
 
     _configure_store(monkeypatch, tmp_path / "encrypted-store")
     company = "ocr-live-image-company"
