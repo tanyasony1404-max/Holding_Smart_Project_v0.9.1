@@ -892,3 +892,10 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - worker session-token reader اکنون در همه سیستم‌عامل‌ها symlink را با lstat رد می‌کند و device/inode را پس از open تطبیق می‌دهد؛ این پوشش برای Windows مهم است که O_NOFOLLOW در آن موجود نیست.
 - تست sticky-bit 01777 فقط در میزبان‌های POSIX اجرا می‌شود؛ تست permissive POSIX mode نیز در Windows skip می‌شود، زیرا mode bits همان معنای POSIX را ندارند. اعتبارسنجی runtime واقعی همچنان در کانتینر Linux انجام می‌شود.
 - CI run #1752 باید نسخه اصلاح‌شده را تأیید کند؛ تا آن زمان این تغییرات هنوز verified محسوب نمی‌شوند.
+
+
+## Candidate168 repair 3 — PostgreSQL template lifecycle regression — 2026-12-30
+
+- CI run #1752 isolated the remaining PostgreSQL failure to a legacy integration test that sent `is_official=true` directly to `TemplateCreate`. The current API schema intentionally uses `extra="forbid"` and does not accept a client-controlled official flag; a company template becomes official only after DRAFT → REVIEW → APPROVED → PUBLISHED with an independent manager and senior-manager publisher.
+- The integration test now verifies that the legacy checkbox is rejected with HTTP 422, then creates the template through the supported workflow, approves it with the separate legal manager, publishes it with the independent senior manager, and only then creates a contract from the immutable published snapshot. This aligns the test with the existing security design; production route logic is not weakened.
+- Candidate168 commit e9203c3b1ea657b5ccad6b7cf53b426c964f787c contains the secret-file/Windows fixes. CI run #1753 is evaluating that head; the template-lifecycle correction is committed as a follow-up and requires another exact-head run.

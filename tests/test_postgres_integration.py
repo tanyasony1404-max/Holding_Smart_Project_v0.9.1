@@ -1369,17 +1369,48 @@ def test_postgres_official_template_creation_and_contract_generation(monkeypatch
             tokens[role] = {"Authorization": "Bearer " + response.json()["access_token"]}
 
         author_email = accounts["author"][0]
-        template = client.post("/api/templates", headers=tokens["author"], json={
+        template_payload = {
             "company_id": company,
             "code": "PG-TEMPLATE-001",
             "name": "الگوی آزمون PostgreSQL",
             "body": "متن مبنای قرارداد آزمون",
-            "is_official": True,
-        })
-        assert template.status_code == 201
+            "scope": "company",
+        }
+        # The legacy is_official checkbox is not trusted or accepted. Company
+        # templates become official only after independent review and publish.
+        legacy_checkbox = client.post(
+            "/api/templates",
+            headers=tokens["author"],
+            json={**template_payload, "is_official": True},
+        )
+        assert legacy_checkbox.status_code == 422, legacy_checkbox.text
+
+        template = client.post(
+            "/api/templates", headers=tokens["author"], json=template_payload
+        )
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+
+        submitted_template = client.post(
+            f"/api/templates/{template_id}/submit?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert submitted_template.status_code == 200, submitted_template.text
+        approved_template = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company}",
+            headers=tokens["legal"],
+        )
+        assert approved_template.status_code == 200, approved_template.text
+        published_template = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company}",
+            headers=tokens["executive"],
+        )
+        assert published_template.status_code == 200, published_template.text
+        assert published_template.json()["is_official"] in (True, 1)
+        assert published_template.json()["published_version"] == 1
 
         contract = client.post(
-            f"/api/templates/{template.json()['id']}/contracts",
+            f"/api/templates/{template_id}/contracts",
             headers=tokens["author"],
             json={
                 "company_id": company,
