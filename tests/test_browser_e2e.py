@@ -524,6 +524,13 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
             assert refresh_obligations_info.value.status == 200
             assignment_form.locator('[name="obligation_id"]').select_option(str(obligation["id"]))
             assignment_form.locator('[name="assigned_user_id"]').select_option("")
+            selected_assignee_after_clear = assignment_form.locator(
+                '[name="assigned_user_id"]'
+            ).input_value()
+            assert selected_assignee_after_clear == "", (
+                "Explicit unassignment did not leave an empty UI selection: "
+                f"{selected_assignee_after_clear!r}"
+            )
             with page.expect_response(
                 lambda response: response.request.method == "PUT"
                 and response.url.endswith(
@@ -533,7 +540,23 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                 assignment_form.locator('button[type="submit"]').click()
             unassignment_response = unassignment_info.value
             assert unassignment_response.status == 200, unassignment_response.text()
-            assert unassignment_response.json()["assigned_user_id"] is None
+            unassignment_payload = json.loads(unassignment_response.request.post_data or "{}")
+            unassignment_key = unassignment_response.request.headers.get("idempotency-key")
+            assert unassignment_payload == {"assigned_user_id": None}, (
+                "Unassignment request body must explicitly contain null: "
+                f"body={unassignment_payload!r}; key={unassignment_key!r}; "
+                f"replayed={unassignment_response.headers.get('idempotency-replayed')!r}"
+            )
+            assert unassignment_key != assignment_response.request.headers.get("idempotency-key"), (
+                "Assignment and unassignment must use distinct idempotency keys."
+            )
+            assert unassignment_response.headers.get("idempotency-replayed") != "true", (
+                "A fresh unassignment must not replay a previous assignment response."
+            )
+            assert unassignment_response.json()["assigned_user_id"] is None, (
+                "API did not clear assignment after explicit null payload: "
+                f"{unassignment_response.json()!r}"
+            )
             assert unassignment_response.request.headers.get("idempotency-key")
             expect(obligation_row).to_contain_text("تخصیص نیافته")
 
