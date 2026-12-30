@@ -93,6 +93,7 @@ def test_runtime_validator_accepts_effective_hardened_settings(tmp_path):
     assert report["cpu_limit"] == pytest.approx(1.0)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX sticky-bit semantics are not available on Windows hosts")
 def test_runtime_validator_accepts_mountinfo_without_reported_tmpfs_mode_option(tmp_path):
     proc_root, sys_root, effective_tmp = _runtime_fixture(tmp_path)
     mountinfo_path = proc_root / "self" / "mountinfo"
