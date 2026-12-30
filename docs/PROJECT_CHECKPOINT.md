@@ -1,3 +1,99 @@
+# وضعیت جاری checkpoint — Candidate167 — 2026-12-29
+
+- اسکن بدافزار ClamD INSTREAM به‌صورت fail-closed افزوده شد؛ production/staging بدون اسکنر سالم آپلود را با 503 متوقف می‌کنند و detection با 422 متوقف می‌شود.
+- اسکن قبل از write intent/persist در upload تکی، exact duplicate preflight، batch، ورودی‌های استخراج‌شده از ZIP، DOCX generation و PDF generation اجرا می‌شود.
+- audit رخدادهای malware-blocked و scanner-unavailable append-only است و فقط SHA-256، نام sanitized، اندازه و نتیجه را نگه می‌دارد؛ فایل آلوده ذخیره یا در vault نگهداری نمی‌شود.
+- Compose یک ClamAV service خصوصی با port داخلی 3310 و volume دیتابیس signature اضافه کرده؛ port به host publish نشده است.
+- آزمون ترکیبی 10 ماژول هدفمند: **131 passed، 3 skipped، 2 warnings**؛ collect-only تعداد **478 تست در 1.04 ثانیه** را شناسایی کرد. سه Skip به نبود arabic_reshaper و دو Warning به duplicate ZIP fixtures عمدی مربوط‌اند. Full pytest یکپارچه PASS اعلام نشده است.
+- Requirement validator PASS: 38 framework sections، 18 requirements، 17 UAT، 28 candidate/PR records و 16 CI evidences. Standards PASS: 36 standards، 21 controls، 10 decisions و 9 gates. compileall/YAML/JSON PASS.
+- تست fake daemon و API مسیرهای single/batch/archive/generator، malware FOUND، clean، error و unavailable را پوشش می‌دهد؛ این evidence معادل اجرای ClamAV engine واقعی، Docker runtime یا EICAR رسمی نیست.
+- PostgreSQL16، Docker واقعی، PDF RTL واقعی، Browser E2E، OCR فارسی، Windows Portable/installer و UAT حقوقی هنوز روی Candidate167 اجرا نشده‌اند. هیچ migration/schema تغییر نکرد.
+- Candidate167 local-only؛ branch/PR/exact-head CI ندارد و `main` دست‌نخورده است. `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED` تا baseline وزن‌دار مصوب.
+
+---
+
+# وضعیت جاری checkpoint — Candidate166 — 2026-12-27
+
+- دو شاخه قبلی با شماره مشترک Candidate165 شناسایی شدند: OOXML package validation و PDF RTL dependency fail-closed. Candidate166 هر دو را در یک source tree بر پایه Candidate165-PDF-R2 ترکیب می‌کند؛ snapshotهای مستقل قبلی محفوظ‌اند.
+- اعتبارسنجی OOXML DOCX/XLSX به `_detect_media_type` افزوده شد؛ ساختار اصلی، content type، رابطه داخلی officeDocument و XML root بررسی می‌شوند؛ ورودی‌های ناامن/تکراری/فعال یا با decompression افراطی رد می‌شوند.
+- PDF RTL به‌صورت مستقل و fail-closed باقی مانده است؛ نبود arabic-reshaper یا python-bidi قبل از write intent و persist با HTTP 503 اعلام می‌شود.
+- آزمون ترکیبی ۹ ماژول: 118 passed، 3 skipped، 2 warnings؛ 465 تست collect-only. Full pytest یکپارچه timeout شد و PASS نیست.
+- Requirement/standards validators، compileall، JSON/YAML parsing و Manifest با 278 فایل PASS. Candidate166 هنوز local-only است و exact-head CI ندارد.
+- ClamAV/quarantine، PDF RTL واقعی، PostgreSQL16، Docker، browser E2E، OCR فارسی، Windows Portable، UAT حقوقی/Office و load/soak باز هستند.
+- `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+---
+
+# وضعیت جاری checkpoint — Candidate164 (2026-12-27)
+
+- مسیر PDF فارسی اکنون نبود dependencyهای `arabic-reshaper` و `python-bidi` را به‌عنوان سرویس در دسترس‌نبوده با HTTP 503 اعلام می‌کند؛ پیش از ایجاد write intent و persist سند متوقف می‌شود.
+- `PdfTextShapingDependencyError` از خطاهای عمومی renderer جدا شده و تست regression عدم persist در حالت dependency-missing دارد.
+- آزمون regression نبود dependency برابر 1 passed؛ آزمون‌های DOCX/غیر PDF برابر 17 passed؛ دو سناریوی PDF واقعی به‌علت نبود dependencyهای mandatory skip شدند. PDF دوصفحه‌ای و OCR انگلیسی زنده موفق شد؛ OCR تصویر فارسی به‌علت نبود shaping dependency skip شد.
+- هر 450 تست collect‌شده در 11 گروه مستقل اجرا شدند: **439 passed، 11 skipped، صفر failure**. این پوشش گروهی معادل Full pytest پیوسته نیست؛ اجرای verbose یک‌پارچه در پنجره موجود تکمیل نشد.
+- هیچ migration/schema تغییر نکرده است. Candidate164 local-only است؛ branch/PR/exact-head CI ندارد و `main` تغییر نکرده است. Binary ZIP تا تأیید upload در Dropbox ذخیره‌شده تلقی نمی‌شود.
+- `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED` تا تصویب WBS وزن‌دار.
+
+---
+
+## Candidate162 — بازیابی آزمون‌های shadow‌شده — 2026-12-27
+
+- AST scan نشان داد چهار تابع آزمون با نام تکراری در دو فایل Python تعریف شده‌اند؛ تعریف‌های قبلی هنگام import بازنویسی می‌شدند و pytest آن‌ها را collect نمی‌کرد. سه سناریوی batch document و یک سناریوی PostgreSQL template/approval با نام‌های یکتا بازیابی شدند.
+- برای پیشگیری، `tests/test_test_suite_integrity.py` اضافه شد تا نام‌های `test_*` را در scope ماژول و کلاس یکتا نگه دارد.
+- اجرای سناریوی قدیمی batch یک فرض نادرست درباره ترتیب لیست اسناد را آشکار کرد؛ بررسی با set شناسه‌ها جایگزین شد، بدون آنکه ترتیب نتایج خود batch حذف شود.
+- آزمون‌های محلی: 39 passed در تست‌های integrity، documents و migration policy. Traceability validator با 33 بخش، standards validator، compileall، JSON/YAML parsing موفق.
+- PostgreSQL integration در محیط توسعه اجرا نشده است؛ فقط syntax-check شده است، زیرا `psycopg`/PostgreSQL محلی موجود نیست.
+- Candidate162 local-only است؛ branch/PR/CI exact-head وجود ندارد و `main` دست‌نخورده است. `GO-LIVE = NO-GO`; progress کلی `NOT CERTIFIED`.
+
+---
+
+## Candidate160 — preflight فایل Secret میزبان — 2026-12-27
+
+- به‌دنبال نقص Candidate158، ابزار `scripts/validate_ocr_worker_secret.py` اضافه شد تا پیش از Compose مالکیت، گروه، mode، نوع فایل، مسیر بدون symlink، parent امن، اندازه، UTF-8 و نبود whitespace/control character را fail-closed بررسی کند.
+- ابزار فایل را با `O_NOFOLLOW|O_NONBLOCK` می‌گشاید، تغییر مشخصات descriptor در مدت خواندن را بررسی می‌کند و token را در خروجی افشا نمی‌کند.
+- Linux CI و README به این preflight متصل شدند.
+- آزمون Candidate160+CLI/Compose برابر **53 passed**؛ OCR/extraction برابر **17 passed**؛ signature برابر **9 passed**؛ commercial برابر **26 passed**؛ جمع پایان‌تمیز **105 passed**. اجرای tests/contracts و tests/workflow پس از چاپ summary در timeout فرایند متوقف شد و به‌عنوان clean pass ثبت نمی‌شود.
+- Candidate159 rev2 در Dropbox Paper revision 28 ثبت شده و اشاره به migration 048 دارد؛ اما باینری و سورس migration متناظر در Dropbox/Library/container فعال پیدا نشد. Candidate160 بر پایه Candidate158 موجود ادامه یافته و جایگزین یا بازسازی Candidate159 rev2 نیست.
+- مبنای بازیابی: Candidate149 CI #1749 / HEAD `bb10a6aa69298372573e50f620134c2e968045c9`; Candidate158 source local موجود بود و این تغییر روی آن اعمال شد. وضعیت Candidate150–156 به‌صورت byte-for-byte بازسازی نشده است.
+- `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED`.
+
+## Candidate159 — preflight فایل Secret میزبان — 2026-12-27
+
+- به‌دنبال نقص Candidate158، ابزار `scripts/validate_ocr_worker_secret.py` اضافه شد تا پیش از Compose مالکیت، گروه، mode، نوع فایل، مسیر بدون symlink، parent امن، اندازه، UTF-8 و نبود whitespace/control character را fail-closed بررسی کند.
+- ابزار فایل را با `O_NOFOLLOW|O_NONBLOCK` می‌گشاید، تغییر مشخصات descriptor در مدت خواندن را بررسی می‌کند و token را در خروجی افشا نمی‌کند.
+- Linux CI و README به این preflight متصل شدند.
+- تست مستقل: `tests/test_validate_ocr_worker_secret.py` برابر **14 passed**. تست‌های پیشین CLI/Compose Candidate158 برابر **39 passed**. اجرای وسیع‌تر timeout شد و به‌عنوان Full pytest شمرده نمی‌شود.
+- Candidate159 هنوز local-only است؛ Docker/Compose، PostgreSQL16، Browser E2E، OCR واقعی و Windows Portable روی همین نسخه اجرا نشده‌اند. GitHub branch/PR/exact-head CI وجود ندارد؛ main تغییر نکرده است.
+- مبنای بازیابی: Candidate149 CI #1749 / HEAD `bb10a6aa69298372573e50f620134c2e968045c9`; Candidate158 source local موجود بود و این تغییر روی آن اعمال شد. وضعیت Candidate150–156 به‌صورت byte-for-byte بازسازی نشده است.
+- `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED`.
+
+# وضعیت جاری checkpoint — Candidate158 (2026-12-27)
+
+- اصلاح مالکیت secret فایل‌محور: Compose برای `file` source از bind mount استفاده می‌کند و `uid/gid/mode` را remap نمی‌کند؛ source host باید uid/gid=`10001:10001` و mode=`0400` داشته باشد. پیکربندی گمراه‌کننده حذف و preflight `stat` در Linux CI افزوده شد.
+- CLI اکنون فایل را با `O_NONBLOCK` باز و regular بودن، مالکیت UID مؤثر و mode دقیق را بررسی می‌کند؛ FIFO و مالکیت نامنطبق با آزمون منفی رد می‌شوند.
+- تست‌ها: CLI/Compose 39 passed؛ OCR/extraction 17 passed؛ مجموع مشخص 56 passed. اجرای مجموعه گسترده‌تر به timeout رسید؛ نتیجه آن PASS نیست.
+- Docker runtime، PostgreSQL16، full pytest، browser E2E، OCR واقعی حقوقی و Windows Portable هم‌HEAD Candidate158 اجرا نشده‌اند.
+- Candidate158 local-only است؛ branch/PR/exact-head CI ندارد. `main` تغییر نکرده؛ Candidate149 PR #168 / CI #1749 آخرین مرجع CI دقیق است.
+- `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED`.
+
+---
+
+# وضعیت جاری checkpoint — Candidate157 (2026-12-27)
+
+## مبنای بازیابی و تغییرهای محلی
+- بسته Candidate156 در مسیر تحویل Dropbox پیدا نشد؛ Candidate149 source bundle از GitHub Actions run #1749 با artifact ID `17928619792` بازیابی شد. مبنای candidate محلی HEAD `bb10a6aa69298372573e50f620134c2e968045c9` است. این بازیابی، Candidate150–156 را به‌صورت patch history قابل اثبات بازسازی نمی‌کند.
+- Candidate157 رفتار auth 401، access denial 403 و lease stale 409 را از هم جدا می‌کند؛ stale در polling با backoff دوباره امتحان می‌شود و در یک‌باراجرا کد خروج 4 دارد. نشست فایل‌محور در POSIX باید regular/no-symlink، 1..4096 bytes و mode=0400 باشد.
+- پروفایل Docker OCR جداگانه با non-root UID 10001، read-only root، tmpfs 256 MiB با noexec/nosuid/1777، drop all capabilities، no-new-privileges، pids=64، memory=1 GiB و CPU=1 اضافه شده است. Runtime validator علاوه بر mount/cgroup، نوشتن واقعی در tmpfs را probe می‌کند.
+- آزمون‌های محلی جداگانه: 57 OCR/worker/Compose/extraction/contract archive؛ 26 commercial؛ 29 workflow؛ 34 dashboard/async UI. مجموع 146 پاس در چهار گروه مستقل. compileall، traceability و standards validators و YAML parsing موفق.
+- Full pytest محلی به علت نبود `psycopg` اجرا نشده است. Docker CLI در محیط توسعه حاضر نیست؛ Docker build و runtime واقعی Candidate157 اثبات نشده‌اند. اجرای validator روی محیط توسعه فعلی به‌صورت مورد انتظار FAIL شد چون UID/rootfs/capabilities/tmpfs آن با container سخت‌شده یکسان نیست.
+- Candidate157 local-only است؛ branch، PR و exact-head CI ندارد. `main` تغییر نکرده و Candidate149 PR #168 / run #1749 آخرین مبنای CI معتبر است. بسته Windows Portable جدید Candidate157 وجود ندارد.
+
+## گام بعد
+- تکمیل review، بازسازی patchهای قبلی فقط از diff واقعی، ساخت manifest و Source ZIP، سپس انتقال کامل به branch مستقل و اجرای exact-head CI روی همان HEAD. تا آن زمان از ایجاد PR ناقص، ادعای Docker runtime و Go-Live خودداری شود.
+- گیت‌های سازمانی شامل PostgreSQL 16 و browser E2E روی exact head، OCR واقعی و UAT حقوقی فارسی، malware scanning/quarantine، secret manager/rotation، SSO/MFA/TLS/KMS، SBOM/signing، WORM audit، backup/restore/DR، load/soak برای 20+ شرکت و 500+ کاربر و تأیید مالکان باز هستند.
+- `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+---
+
 # وضعیت به‌روز checkpoint — Candidate 116 (2026-12-17)
 
 ## آخرین وضعیت تأییدشده
@@ -737,3 +833,100 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 ### Release boundary
 - Candidate145.3 CI #1712 is evidence only for Candidate145.3, not Candidate148.
 - Candidate148 is local implementation/test candidate, not merged and not production-ready. GO-LIVE remains NO-GO pending exact-head CI, PostgreSQL migration/ACL execution, tenant key isolation, malware scan/quarantine, independent security and OCR accuracy review, SSO/MFA, KMS/secret lifecycle, SBOM/provenance/signing, load/soak, backup/DR and manual UAT.
+
+
+## Candidate161 — اتصال هویت بازبین امضای قرارداد به نشست PostgreSQL — 2026-12-27
+
+- بازبینی سورس Candidate160 نشان داد migration کاتالوگ در 047 متوقف است و فایل `048_contract_signature_review_identity_guard.sql` در سورس وجود ندارد؛ در حالی‌که Dropbox Paper revision 28 برای Candidate159 به migration 048 اشاره می‌کند. باینری و SQL دقیق Candidate159 rev2 در منابع قابل دسترس این نوبت پیدا نشد.
+- Candidate161 یک implementation forward-only تازه برای migration 048 اضافه کرد؛ ادعای بازیابی یا تطابق byte-for-byte migration گمشده قبلی ندارد. فایل‌های migration 021 و 047 تغییر نکرده‌اند.
+- Trigger امضای قرارداد اکنون `reviewed_by` و `company_id` را به signed user/company session متصل می‌کند، canonical email را از helper محدودشده 047 می‌گیرد، فقط manager/senior_manager را مجاز می‌داند و از RLS عضویت کاربر جاری در حالت SECURITY INVOKER استفاده می‌کند.
+- کنترل‌های گیت قبلی حفظ شدند: قرارداد approved/active، نسخه جاری و تأییدشده، تعلق مدرک به همان قرارداد/شرکت/نسخه، استقلال بازبین از ثبت‌کننده و قفل قرارداد.
+- تست PostgreSQL integration برای direct-SQL forged reviewer identity، specialist role denial و canonical email insert افزوده شد؛ تست catalog و CI preflight از migration 047 به 048 به‌روزرسانی شدند.
+- Migration chain محلی اکنون 48 فایل است. PostgreSQL runtime، direct-SQL migration test و restore database در این محیط اجرا نشده‌اند؛ Docker/psycopg در دسترس نبودند و exact-head CI نیز هنوز اجرا نشده است.
+- هشدار checksum: اگر هر پایگاه داده‌ای قبلاً فایلی با نام migration 048 را ثبت کرده باشد، checksum آن باید با محتوای Candidate161 مقایسه شود. migration runner روی mismatch باید fail-closed متوقف شود؛ بدون تطبیق تاریخی و تصمیم DBA، upgrade اجرا نشود.
+- Candidate161 هنوز local-only است؛ GitHub branch/commit/PR/exact-head CI ندارد؛ main تغییر نکرده است. Candidate149 PR #168 / run #1749 آخرین مرجع CI دقیق معتبر است.
+- `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED`.
+- آزمون محلی با پایان تمیز: migration runner policy **9 passed**؛ قرارداد و امضا **36 passed**؛ traceability/standards/release-manifest **26 passed**؛ مجموع گروه‌های جداگانه **71 passed**. `compileall`، YAML parse، requirement traceability (32 sections/18 requirements/14 UAT/22 candidate records/16 CI evidences) و standards register (36 standards/21 controls/10 decisions/9 gates) موفق‌اند.
+- آزمون direct-SQL PostgreSQL جدید، Full pytest و runtime Docker/PostgreSQL در این محیط اجرا نشده‌اند؛ `psycopg`, Docker CLI و PostgreSQL tools در PATH نیستند.
+
+
+## Candidate163 — مقاوم‌سازی جمع‌آوری تست‌های PostgreSQL — 2026-12-27
+
+- ده ماژول تست PostgreSQL اکنون `pytest.importorskip("psycopg")` را پس از import pytest و قبل از psycopg/submoduleها اجرا می‌کنند. نبود درایور در محیط SQLite-only دیگر مانع collection کل مجموعه نمی‌شود؛ CI دارای PostgreSQL همچنان آن‌ها را collect/execute خواهد کرد.
+- تست AST مستقل `tests/test_pg_collection_policy.py` وجود guard را در ماژول‌های PostgreSQL کنترل می‌کند.
+- قبل از تغییر، collection با 10 خطای `ModuleNotFoundError: psycopg` شکست می‌خورد. پس از تغییر، اجرای اولیه full pytest پس از guard از مرحله collection گذشت (448 مورد و 11 skip در آن اجرا) ولی timeout شد؛ اجرای نهایی `pytest --collect-only -vv` پس از افزودن تست AST policy با exit code صفر، 449 تست را در 1.81 ثانیه جمع‌آوری کرد.
+- اجرای هدفمند مستقل: **66 passed** در policy/integrity/documents/migration/traceability/standards/release-manifest. یک warning مربوط به فایل ZIP تکراری در تست منفی است.
+- اجرای کامل pytest تا مهلت ابزار تکمیل نشد؛ خروجی verbose تا حدود 9% پیش رفت و روی تست تجاری طولانی timeout شد. به‌عنوان PASS کامل ثبت نمی‌شود. تلاش pip برای نصب psycopg به‌علت نبود DNS/network ناموفق بود؛ Docker و PostgreSQL محلی نیز در دسترس نبودند.
+- Candidate163 local-only است. GitHub branch/PR/exact-head CI ایجاد نشده و `main` تغییر نکرده است. `GO-LIVE = NO-GO`; درصد کلی `NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+
+## Candidate165 — آزمون fail-closed تولید PDF فارسی با audit اثرات پایدار — 2026-12-27
+
+- Candidate165 روی سورس Candidate164 ساخته شد؛ helper کنترل‌شده برای import وابستگی‌ها اضافه شد و endpoint بسته مفقود را دقیق‌تر در پاسخ 503 معرفی می‌کند؛ schema/migration تغییر نکرد.
+- آزمون قبلی که فقط نبود `arabic-reshaper` را شبیه‌سازی می‌کرد، به دو شاخه مستقل تبدیل شد: نبود `arabic_reshaper` و نبود `bidi/python-bidi` در حالی‌که reshaper در شاخه تستی به‌صورت stub موجود است.
+- آزمون پیش/پس از درخواست تعداد write-intentهای همان قرارداد و audit eventهای `contract.document_generated` را مقایسه می‌کند؛ علاوه بر فهرست اسناد و هدر intent، عدم ایجاد اثر پایدار را کنترل می‌کند.
+- تست هدفمند دو شاخه: 2 passed. صحت PDF فارسی واقعی با این تست ادعا نمی‌شود؛ dependencies واقعی RTL در runtime موجود نیستند.
+- اجرای سراسری یکپارچه pytest هنوز قابل‌اعتماد/کامل تأیید نشده است: در دو اجرای جدا timeout در تست‌های متفاوت دیده شد، در حالی‌که پیشوند 30 تست شامل auth و audit در یک اجرای مستقل 30/30 پاس شد. Full-suite pass ثبت نمی‌شود.
+- اجرای `tests/test_document_generation.py + tests/test_pdf_generation.py`: 19 passed، 3 skipped (دو سناریوی PDF واقعی و یک ماژول تست PDF نیازمند arabic-reshaper). آزمون 50 موردی document-generation + documents دست‌کم 40 مورد را گذراند اما در پنجره 100 ثانیه‌ای هنگام گردش طولانی آرشیو اسناد timeout شد؛ aggregate pass ثبت نشده است. 451 test collected در 2.05 ثانیه؛ validators و compileall PASS؛ Manifest 277/277 verify شد.
+- Candidate165 local-only است؛ branch/PR/exact-head CI ندارد و `main` untouched است. schema/migration تغییر نکرد. ZIP باینری در Dropbox بارگذاری نشده؛ این checkpoint متنی است. `GO-LIVE = NO-GO`; overall progress `NOT CERTIFIED`.
+
+
+## Candidate168 — جداسازی شبکه ClamAV و smoke واقعی EICAR — 2026-12-30
+
+- سرویس clamav فقط به شبکه bridge اختصاصی malware_scan متصل شد؛ holding-smart روی شبکه default و malware_scan قرار گرفت. دیگر سرویس‌ها به‌طور پیش‌فرض عضو شبکه scanner نیستند. پورت 3310 روی host منتشر نشده و network برای FreshClam egress محدود نشده است.
+- اسکریپت scripts/smoke_clamav_live.py از حافظه یک payload پاک و سپس امضای آزمایشی EICAR را به ClamD می‌فرستد؛ هیچ فایل یا سندی ثبت نمی‌شود. تست‌های harness و Compose به suite افزوده شدند.
+- Candidate167 از Dropbox بازسازی شد: 272 متن فایل با SHA-256 manifest تطبیق داشت، پنج مورد از blobهای Candidate149 با SHA-256 مطابق manifest بازیابی شد و Noto font نیز با hash اصلی تطبیق داده شد. فایل tests/test_postgres_integration.py پس از معکوس‌سازی mojibake با SHA-256 اصلی Candidate167 بازیابی شد. فقط README.md و docs/NEXT_TASK.md به‌علت محدودیت استخراج متنی در Manifest جدید hash شدند.
+- Docker daemon و ClamAV engine/EICAR واقعی در محیط authoring اجرا نشده‌اند؛ smoke واقعی هنوز open است. هیچ migration/schema تغییر نکرد. GO-LIVE = NO-GO.
+
+
+## Candidate168 repair — 2026-12-30
+
+- شکست اولیه PostgreSQL CI #1751 بررسی شد. آزمون OCR worker فهرست مهاجرت‌ها را تا 047 انتظار داشت، درحالی‌که migration 048 contract signature review identity guard نیز در زنجیره وجود دارد؛ assertion به ترتیب 046/047/048 اصلاح شد.
+- فایل tests/test_postgres_integration.py از خروجی متنی Dropbox با معکوس‌سازی Latin-1/UTF-8 mojibake به بایت‌های اصلی برگردانده شد و SHA-256 آن دقیقاً با Manifest Candidate167 برابر شد: 31dd923512cdd89ed89e504342c0e4a3c52eff5018aceb7de6757e87fda8b101. این بازیابی، رشته‌های فارسی آزمون DOCX و template را نیز اصلاح می‌کند.
+- ترتیب MANIFEST.sha256 به ترتیب codepoint پایدار اصلاح شد. اجرای مجدد CI روی commit بعدی برای تأیید کامل لازم است.
+
+
+## Candidate168 repair 2 — host secret preflight و Windows compatibility — 2026-12-30
+
+- CI run #1751 نشان داد host-secret test برای فایل با mode 0000، به‌علت permission denied، کد secret_open_failed می‌گیرد؛ validator اکنون lstat را پیش از open اجرا می‌کند و identity فایل را با fstat پس از open تطبیق می‌دهد تا mode نامعتبر و race تعویض فایل fail-closed بماند.
+- worker session-token reader اکنون در همه سیستم‌عامل‌ها symlink را با lstat رد می‌کند و device/inode را پس از open تطبیق می‌دهد؛ این پوشش برای Windows مهم است که O_NOFOLLOW در آن موجود نیست.
+- تست sticky-bit 01777 فقط در میزبان‌های POSIX اجرا می‌شود؛ تست permissive POSIX mode نیز در Windows skip می‌شود، زیرا mode bits همان معنای POSIX را ندارند. اعتبارسنجی runtime واقعی همچنان در کانتینر Linux انجام می‌شود.
+- CI run #1752 باید نسخه اصلاح‌شده را تأیید کند؛ تا آن زمان این تغییرات هنوز verified محسوب نمی‌شوند.
+
+
+## Candidate168 repair 3 — PostgreSQL template lifecycle regression — 2026-12-30
+
+- CI run #1752 isolated the remaining PostgreSQL failure to a legacy integration test that sent `is_official=true` directly to `TemplateCreate`. The current API schema intentionally uses `extra="forbid"` and does not accept a client-controlled official flag; a company template becomes official only after DRAFT → REVIEW → APPROVED → PUBLISHED with an independent manager and senior-manager publisher.
+- The integration test now verifies that the legacy checkbox is rejected with HTTP 422, then creates the template through the supported workflow, approves it with the separate legal manager, publishes it with the independent senior manager, and only then creates a contract from the immutable published snapshot. This aligns the test with the existing security design; production route logic is not weakened.
+- Candidate168 commit e9203c3b1ea657b5ccad6b7cf53b426c964f787c contains the secret-file/Windows fixes. CI run #1753 is evaluating that head; the template-lifecycle correction is committed as a follow-up and requires another exact-head run.
+
+
+## Candidate168 repair 4 — CI secret file permission order — 2026-12-30
+
+- CI run #1753 reached hardened OCR worker runtime smoke and failed before container build because the workflow changed secret-file ownership to UID/GID 10001 using `sudo chown`, then attempted `chmod 0400` as the unprivileged runner. The owner change correctly removed the runner's ability to chmod the file; the workflow now uses `sudo chmod 0400` after `sudo chown`.
+- The smoke still verifies exact `10001:10001:400` metadata and then runs host-side validator, Docker OCR worker runtime validator and invalid-session exit-code check. This workflow repair is committed for exact-head CI revalidation; run #1754 is testing the prior workflow version.
+
+
+## Candidate168 repair 5 — ClamAV live EICAR in exact-head CI — 2026-12-30
+
+- CI اکنون پس از بالا آمدن API، تا ۱۵ دقیقه منتظر verdict پاک از ClamAV روی شبکه خصوصی malware_scan می‌ماند؛ سپس `python -m scripts.smoke_clamav_live` را داخل کانتینر API اجرا می‌کند. این smoke از ClamAV واقعی، signature database آماده، یک نمونه پاک و EICAR استفاده می‌کند و هیچ فایل/سند تستی را ثبت نمی‌کند.
+- در صورت unavailable بودن daemon، آماده‌نشدن signature database یا عدم تشخیص EICAR، job تست شکست می‌خورد و log سرویس ClamAV چاپ می‌شود. نتیجهٔ اجرای exact-head پس از تکمیل run بعدی ثبت می‌شود.
+
+
+## Candidate168 repair 6 — اجرای host secret preflight با دسترسی لازم — 2026-12-30
+
+- CI run #1755 تأیید کرد که `sudo chown` و `sudo chmod` اکنون فایل را با UID/GID 10001 و mode 0400 می‌سازند، اما اجرای validator با کاربر runner به‌درستی به‌دلیل unreadable بودن فایل برای runner با `secret_open_failed` متوقف می‌شود.
+- host-side metadata/content preflight اکنون با `sudo` و همان Python انتخاب‌شده اجرا می‌شود تا فایل 0400 را بخواند و مالکیت/گروه/حالت/محتوا را بررسی کند. اثبات دسترسی واقعی حساب 10001 همچنان در مرحلهٔ بعدی و از داخل کانتینر محدودشدهٔ OCR Worker انجام می‌شود؛ آن runtime gate حذف نشده است.
+
+
+## Candidate168 repair 7 — Dockerfile OCR cache incompatibility — 2026-12-30
+
+- Exact-head CI #1757 موفق شد: pytest، PostgreSQL، Browser، OCR، ClamAV live EICAR و host secret preflight عبور کردند؛ اما ساخت Dockerfile.ocr-worker در انتهای pip install شکست خورد، چون Dockerfile همزمان `PIP_NO_CACHE_DIR=1` را تنظیم می‌کرد و سپس `pip cache purge` را اجرا می‌کرد. pip با پیام `pip cache commands can not function since cache is disabled` خارج شد.
+- فرمان purge حذف شد، زیرا با cache غیرفعال اصلاً cache قابل purge وجود ندارد. تست Compose profile اکنون وجود `PIP_NO_CACHE_DIR=1` و نبود `pip cache purge` را کنترل می‌کند. این repair در یک commit جدید انجام شد و full exact-head CI باید دوباره اجرا شود.
+
+
+## Candidate168 repair 8 — تشخیص tmpfs mode در mountinfo — 2026-12-30
+
+- اجرای #1758 با موفقیت Dockerfile.ocr-worker را ساخت و کانتینر را با UID 10001، root read-only، CapEff صفر، NoNewPrivs=1، pids=64، memory=1GiB، CPU=1 و tmpfs قابل نوشتن 256MiB راه‌اندازی کرد؛ تنها validator به علت نبود field اختیاری mode= در mountinfo خطای tmp_mount_not_hardened_tmpfs داد، در حالی که stat() مجوز واقعی /tmp را 01777 نشان می‌داد.
+- parser اکنون mode= را هرگاه kernel گزارش کند اعتبارسنجی می‌کند؛ اگر گزارش نشود، کنترل همچنان به stat() واقعی و probe نوشتن فایل متکی است. تعداد گزینه‌های mode تکراری یا مقدار ناسازگار همچنان رد می‌شود. هیچ گیت noexec/nosuid/rw/size یا مجوز واقعی حذف نشده است.
+- یک regression test اضافه شد که mountinfo فاقد mode را با directory mode مؤثر 01777 قبول کند؛ تست قبلیِ mode=1775 همچنان fail-closed است. این اصلاح نیازمند اجرای مجدد exact-head CI است.

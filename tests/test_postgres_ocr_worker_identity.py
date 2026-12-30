@@ -59,9 +59,10 @@ def test_postgres_ocr_worker_identity_migration_and_acl():
     with connect() as db:
         rows = db.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
         names = [row["version"] for row in rows]
-        assert names[-2:] == [
+        assert names[-3:] == [
             "046_document_ocr_worker_service_identity.sql",
             "047_ocr_worker_identity_resolution.sql",
+            "048_contract_signature_review_identity_guard.sql",
         ]
         identity = db.execute(
             """SELECT pg_get_userbyid(p.proowner) AS owner

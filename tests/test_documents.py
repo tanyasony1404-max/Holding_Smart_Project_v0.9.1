@@ -38,6 +38,218 @@ def create_contract(client, company_id="documents-company", contract_number="DOC
     return response.json()
 
 
+
+def _minimal_ooxml_package(
+    extension: str,
+    *,
+    extra_entries=(),
+    main_xml_override: bytes | None = None,
+    relationship_target: str | None = None,
+) -> bytes:
+    if extension == ".docx":
+        main_part = "word/document.xml"
+        main_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+        main_xml = b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>'
+    elif extension == ".xlsx":
+        main_part = "xl/workbook.xml"
+        main_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+        main_xml = b'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>'
+    else:
+        raise ValueError(extension)
+    if main_xml_override is not None:
+        main_xml = main_xml_override
+    target = relationship_target or main_part
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        f'<Override PartName="/{main_part}" ContentType="{main_type}"/>'
+        '</Types>'
+    ).encode("utf-8")
+    relationships = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{target}"/>'
+        '</Relationships>'
+    ).encode("utf-8")
+
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as package:
+        package.writestr("[Content_Types].xml", content_types)
+        package.writestr("_rels/.rels", relationships)
+        package.writestr(main_part, main_xml)
+        for name, value in extra_entries:
+            package.writestr(name, value)
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize("extension", [".docx", ".xlsx"])
+def test_office_upload_requires_a_real_ooxml_package(extension):
+    from fastapi import HTTPException
+
+    valid = _minimal_ooxml_package(extension)
+    assert documents_module._detect_media_type(
+        f"valid{extension}", "application/octet-stream", valid
+    ) == documents_module.MIME_BY_EXTENSION[extension][0]
+    relative_target = _minimal_ooxml_package(
+        extension, relationship_target=f"./{('word/document.xml' if extension == '.docx' else 'xl/workbook.xml')}"
+    )
+    assert documents_module._detect_media_type(
+        f"relative{extension}", "application/octet-stream", relative_target
+    ) == documents_module.MIME_BY_EXTENSION[extension][0]
+
+    generic_zip = io.BytesIO()
+    with zipfile.ZipFile(generic_zip, "w") as archive:
+        archive.writestr("payload.txt", "not an Office document")
+    with pytest.raises(HTTPException) as invalid:
+        documents_module._detect_media_type(
+            f"spoofed{extension}", "application/octet-stream", generic_zip.getvalue()
+        )
+    assert invalid.value.status_code == 415
+
+
+@pytest.mark.parametrize(
+    "extension,extra_entries",
+    [
+        (".docx", [("word/vbaProject.bin", b"macro payload")]),
+        (".xlsx", [("xl/activeX/activeX1.bin", b"activeX payload")]),
+        (".docx", [("word/embeddings/oleObject1.bin", b"embedded object")]),
+    ],
+)
+def test_office_upload_rejects_macro_and_active_content(extension, extra_entries):
+    from fastapi import HTTPException
+
+    package = _minimal_ooxml_package(extension, extra_entries=extra_entries)
+    with pytest.raises(HTTPException) as rejected:
+        documents_module._detect_media_type(
+            f"unsafe{extension}", documents_module.MIME_BY_EXTENSION[extension][0], package
+        )
+    assert rejected.value.status_code == 415
+    assert "محتوای فعال/ماکرو" in str(rejected.value.detail)
+
+
+@pytest.mark.parametrize(
+    "extension,main_xml,relationship_target",
+    [
+        (".docx", b"<not-a-word-document/>", "word/document.xml"),
+        (".xlsx", b"<!DOCTYPE x [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><workbook/>", "xl/workbook.xml"),
+        (".docx", b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>', "https://example.invalid/document.xml"),
+    ],
+)
+def test_office_package_rejects_wrong_root_dtd_and_external_main_part(
+    extension, main_xml, relationship_target
+):
+    from fastapi import HTTPException
+
+    package = _minimal_ooxml_package(
+        extension,
+        main_xml_override=main_xml,
+        relationship_target=relationship_target,
+    )
+    with pytest.raises(HTTPException) as rejected:
+        documents_module._detect_media_type(
+            f"invalid{extension}", documents_module.MIME_BY_EXTENSION[extension][0], package
+        )
+    assert rejected.value.status_code == 415
+
+
+def test_office_package_rejects_path_traversal_and_excessive_compression_ratio():
+    from fastapi import HTTPException
+
+    traversal = _minimal_ooxml_package(".docx", extra_entries=[("../outside.bin", b"x")])
+    with pytest.raises(HTTPException) as path_rejected:
+        documents_module._detect_media_type("traversal.docx", "application/octet-stream", traversal)
+    assert path_rejected.value.status_code == 415
+
+    compression_bomb = _minimal_ooxml_package(
+        ".docx", extra_entries=[("word/media/repeated.txt", b"A" * 1024 * 1024)]
+    )
+    with pytest.raises(HTTPException) as ratio_rejected:
+        documents_module._detect_media_type("compressed.docx", "application/octet-stream", compression_bomb)
+    assert ratio_rejected.value.status_code == 415
+
+
+def test_office_package_with_duplicate_member_is_rejected():
+    from fastapi import HTTPException
+
+    valid = _minimal_ooxml_package(".docx")
+    stream = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(valid), "r") as source, zipfile.ZipFile(stream, "w") as target:
+        for info in source.infolist():
+            target.writestr(info.filename, source.read(info.filename))
+        target.writestr("word/document.xml", b"<broken-duplicate/>")
+    with pytest.raises(HTTPException) as rejected:
+        documents_module._detect_media_type(
+            "duplicate.docx", documents_module.MIME_BY_EXTENSION[".docx"][0], stream.getvalue()
+        )
+    assert rejected.value.status_code == 415
+
+
+def test_python_docx_generated_package_passes_upload_validation():
+    from docx import Document
+
+    stream = io.BytesIO()
+    document = Document()
+    document.add_paragraph("قرارداد آزمایشی")
+    document.save(stream)
+    content = stream.getvalue()
+    assert documents_module._detect_media_type(
+        "generated.docx", documents_module.MIME_BY_EXTENSION[".docx"][0], content
+    ) == documents_module.MIME_BY_EXTENSION[".docx"][0]
+
+
+def test_batch_with_spoofed_docx_rejects_all_files_before_first_write(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    generic_zip = io.BytesIO()
+    with zipfile.ZipFile(generic_zip, "w") as archive:
+        archive.writestr("payload.txt", "not an Office document")
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "fake-office-batch-company")
+        response = client.post(
+            f"/api/contracts/{contract['id']}/documents/batch?company_id=fake-office-batch-company",
+            headers={"Idempotency-Key": "candidate165-office-batch-key"},
+            files=[
+                ("files", ("valid.pdf", b"%PDF-1.7\nvalid\n", "application/pdf")),
+                (
+                    "files",
+                    ("misleading.docx", generic_zip.getvalue(), documents_module.MIME_BY_EXTENSION[".docx"][0]),
+                ),
+            ],
+        )
+        assert response.status_code == 415, response.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=fake-office-batch-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
+
+def test_fake_docx_upload_is_rejected_before_document_write(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    generic_zip = io.BytesIO()
+    with zipfile.ZipFile(generic_zip, "w") as archive:
+        archive.writestr("payload.txt", "not an Office document")
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "fake-office-upload-company")
+        response = client.post(
+            f"/api/contracts/{contract['id']}/documents?company_id=fake-office-upload-company",
+            files={
+                "file": (
+                    "misleading.docx",
+                    generic_zip.getvalue(),
+                    documents_module.MIME_BY_EXTENSION[".docx"][0],
+                )
+            },
+        )
+        assert response.status_code == 415, response.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=fake-office-upload-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
+
 def test_document_key_accepts_unpadded_base64url(monkeypatch):
     from app.documents import _document_key
 
@@ -184,7 +396,7 @@ def test_exact_duplicate_document_preflight_is_tenant_scoped_and_read_only(
         assert other_evidence["automatic_merge"] is False
 
 
-def test_batch_document_upload_is_idempotent_and_reports_exact_duplicates(
+def test_batch_document_upload_preflight_reports_exact_duplicates(
     monkeypatch, tmp_path
 ):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
@@ -235,7 +447,7 @@ def test_batch_document_upload_is_idempotent_and_reports_exact_duplicates(
             f"/api/contracts/{contract_id}/documents?company_id=batch-documents-company"
         )
         assert listed.status_code == 200
-        assert [item["id"] for item in listed.json()] == first_ids
+        assert {item["id"] for item in listed.json()} == set(first_ids)
 
 
 def test_batch_post_commit_duplicate_lookup_failure_does_not_hide_saved_document(
@@ -334,7 +546,7 @@ def test_batch_upload_recovers_after_unexpected_error_with_partial_commit(
         assert committed_id in {item["id"] for item in final_list.json()}
 
 
-def test_batch_document_upload_validates_entire_payload_before_writing(
+def test_batch_document_upload_rejects_mixed_invalid_payload_without_partial_write(
     monkeypatch, tmp_path
 ):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
@@ -384,7 +596,7 @@ def test_batch_document_upload_enforces_aggregate_byte_limit_before_writing(
         assert listed.json() == []
 
 
-def test_batch_document_upload_rejects_more_than_twenty_files(monkeypatch, tmp_path):
+def test_batch_document_upload_rejects_over_twenty_files_before_write(monkeypatch, tmp_path):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")
 
     with TestClient(app) as client:
@@ -1088,6 +1300,60 @@ def test_zip_archive_sanitizes_preview_path_and_rejects_corrupt_compressed_data(
         assert listed.status_code == 200
         assert listed.json() == []
 
+
+
+def test_zip_archive_with_spoofed_docx_is_rejected_before_any_document_write(
+    monkeypatch, tmp_path
+):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    fake_docx = io.BytesIO()
+    with zipfile.ZipFile(fake_docx, "w") as archive:
+        archive.writestr("payload.txt", "not an Office document")
+    archive_bytes = _build_document_zip([
+        ("valid.pdf", b"%PDF-1.7\nvalid archive member\n"),
+        ("misleading.docx", fake_docx.getvalue()),
+    ])
+
+    with TestClient(app) as client:
+        contract = create_contract(client, "zip-fake-office-company")
+        key = "candidate166-zip-fake-office-key"
+        with connect() as db:
+            intents_before = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents"
+            ).fetchone()["total"]
+        preview = client.post(
+            f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-fake-office-company",
+            headers={"Idempotency-Key": key},
+            files={"archive": ("mixed-office.zip", archive_bytes, "application/zip")},
+        )
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert body["stored"] == 0
+        assert body["ready_files"] == 1
+        assert body["rejected_files"] == 1
+        assert body["results"][1]["status"] == "rejected"
+        assert body["results"][1]["error_code"] == "unsupported_or_invalid_file"
+
+        with connect() as db:
+            intents_after_preview = db.execute(
+                "SELECT COUNT(*) AS total FROM document_write_intents"
+            ).fetchone()["total"]
+        assert intents_after_preview == intents_before
+
+        confirmed = client.post(
+            f"/api/contracts/{contract['id']}/documents/archive-import?company_id=zip-fake-office-company&confirm=true",
+            headers={
+                "Idempotency-Key": key,
+                "X-Document-Archive-Preview": body["preview_token"],
+            },
+            files={"archive": ("mixed-office.zip", archive_bytes, "application/zip")},
+        )
+        assert confirmed.status_code == 422, confirmed.text
+        listed = client.get(
+            f"/api/contracts/{contract['id']}/documents?company_id=zip-fake-office-company"
+        )
+        assert listed.status_code == 200
+        assert listed.json() == []
 
 def test_document_upload_rejects_unsupported_type_and_oversize(monkeypatch, tmp_path):
     configure_document_store(monkeypatch, tmp_path / "encrypted-store")

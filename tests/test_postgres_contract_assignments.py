@@ -9,11 +9,11 @@ import time
 import uuid
 from threading import Barrier
 
-import psycopg
-from psycopg.rows import dict_row
 from datetime import date, timedelta
 
 import pytest
+psycopg = pytest.importorskip("psycopg", reason="PostgreSQL integration tests require psycopg.")
+from psycopg.rows import dict_row
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership
@@ -48,7 +48,6 @@ def _login(client, email: str, password: str) -> dict[str, str]:
 
 
 def test_postgres_assignment_directory_inbox_and_database_guard(monkeypatch):
-    import psycopg
 
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     suffix = uuid.uuid4().hex[:10]

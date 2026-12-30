@@ -86,7 +86,7 @@ Artifactهای Candidate148 از اجرای دقیق GitHub Actions #51986280539
 برای OCR واقعی، Tesseract با زبان‌های موردنیاز (مانند fas و eng) و برای PDF ابزارهای Poppler (pdfinfo و pdftoppm) را روی میزبان worker نصب کنید. این اجزای سیستم‌عامل همراه Portable نیستند.
 
 ## ترتیب migration و پایگاه‌های موجود
-در نصب تازه، ترتیب migrationهای انتهایی 043 → 044 → 045 → 046 → 047 است. migration اعمال‌شده را تغییر، حذف یا شماره‌گذاری مجدد نکنید. اگر در پایگاه موجود migration 045 بدون 044 ثبت شده است، migration 044 را backfill نکنید؛ ابتدا schema_migrations و وضعیت واقعی همان پایگاه را بررسی کنید و در صورت نیاز فقط migration جدید forward-only و بازبینی‌شده بسازید.
+در سورس Candidate161، ترتیب migrationهای انتهایی 043 → 044 → 045 → 046 → 047 → 048 است. migration 048 گیت هویت بازبین امضای قرارداد را به نشست PostgreSQL متصل می‌کند. migration اعمال‌شده را تغییر، حذف یا شماره‌گذاری مجدد نکنید. اگر در پایگاه موجود migration 045 بدون 044 ثبت شده است، migration 044 را backfill نکنید؛ ابتدا schema_migrations و وضعیت واقعی همان پایگاه را بررسی کنید و در صورت نیاز فقط migration جدید forward-only و بازبینی‌شده بسازید. همچنین چون فایل دقیق Candidate159 rev2 که در Paper به 048 اشاره داشت بازیابی نشد، قبل از هر upgrade واقعی، checksum ثبت‌شده migration 048 در schema_migrations باید با فایل موجود مقایسه شود؛ روی mismatch اجرا متوقف بماند و DBA ابتدا ترتیب/تاریخچه را reconcile کند.
 
 ## شواهد آزمون و هشدارهای شناخته‌شده
 CI دقیق Candidate148 در پنج job موفق شده است؛ Linux و Windows هرکدام 385 passed، 65 skipped و 2 warnings داشته‌اند. skippedها PASS نیستند و warningها باید بررسی شوند. PostgreSQL 16 integration، authenticated browser E2E، OCR image/PDF smoke و Windows Portable external smoke نیز موفق بوده‌اند. جزئیات و SHA-256ها در docs/CANDIDATE_148_TEST_EVIDENCE_FA.md ثبت شده‌اند.

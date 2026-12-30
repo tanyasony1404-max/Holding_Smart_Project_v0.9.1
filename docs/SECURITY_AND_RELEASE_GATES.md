@@ -1,3 +1,10 @@
+# Current security gate — Candidate167 — 2026-12-29
+
+- Candidate167 adds ClamD `INSTREAM` scanning before document write-intent/persistence for single uploads, exact-duplicate preflight, batch uploads, extracted ZIP entries, and generated DOCX/PDF files.
+- Production/staging require a healthy scanner. `FOUND` is blocked with HTTP 422; missing/unresponsive/erroring scanner is blocked with HTTP 503. Audit records the SHA-256 and safe metadata; infected bytes are discarded, not stored in a quarantine vault.
+- Compose keeps ClamAV on the private application network; TCP 3310 is not published to the host. The scanner daemon TCP protocol has no authentication/encryption, so the endpoint must remain private and must never be exposed to untrusted networks.
+- Fake-daemon/protocol tests do not establish engine health, up-to-date signatures, EICAR detection, Docker operation, false-positive rate or production readiness. Those remain open release gates.
+
 # Security and release gates
 
 ## Current verified status — 2026-12-12, unified R3 integration candidate
@@ -164,3 +171,22 @@ The `POST /api/contract-requests/{request_id}/create-contract` flow uses the sha
 ### Candidate 071 — Idempotent contract workflow submission and staged approvals
 
 `POST /api/contracts/{contract_id}/submit` and `POST /api/contracts/{contract_id}/approvals` use the transaction-scoped idempotency store with scopes `contracts.submit_for_approval` and `contracts.approval.record`. The fingerprints include tenant, contract, current version and, for decisions, stage, effective authenticated approver identity, decision and comment. Authorization and contract existence are checked before claim; claim precedes lifecycle-state validation. Row lock, business mutation/approval ledger, append-only audit and stored response commit atomically. Same-key/same-input returns the stored HTTP 200; changed fingerprints return HTTP 409. PostgreSQL concurrent submit and legal-approval tests plus full stage completion are included.
+
+
+## Candidate161 — PostgreSQL identity guard for contract-signature review — 2026-12-27
+
+Migration `048_contract_signature_review_identity_guard.sql` extends the existing immutable signature-review gate. The trigger now requires the supplied company and reviewer identity to match the signed PostgreSQL session, obtains canonical active-account email through the restricted identity helper, and allows only `manager` or `senior_manager` memberships for that signed company. It remains `SECURITY INVOKER` so membership RLS is evaluated as the application role. Current approved version, active contract, evidence-to-contract/version binding, reviewer/recorder independence and contract row locking remain enforced.
+
+PostgreSQL direct-SQL regressions cover a forged reviewer email, a specialist-role attempt, and canonicalization of a valid manager email. These tests are in the PostgreSQL 16 CI selection; they have not run in the current local environment. The earlier Dropbox Paper Candidate159 rev2 record referred to migration 048, but its exact source/binary was unavailable in the recovered source tree. Candidate161 is therefore a new forward-only implementation, not a byte-identical restoration. Before any database upgrade, inspect `schema_migrations` and compare the stored checksum for this migration; the runner must stop on mismatch. GO-LIVE remains NO-GO pending exact-head CI and release gates.
+
+
+## Candidate162 — جلوگیری از shadow شدن آزمون‌ها — 2026-12-27
+
+ممیزی AST چهار تابع pytest را پیدا کرد که به‌دلیل نام تکراری در همان ماژول، تعریف قبلی‌شان هنگام import جایگزین می‌شد. سناریوهای ازدست‌رفته بازیابی و نام‌گذاری شدند. یک تست integrity دائمی نام‌های `test_*` را در scope ماژول و کلاس بررسی می‌کند. در یک سناریوی batch بازیابی‌شده، assertion ترتیب لیست اسناد با تطبیق مجموعه شناسه‌ها اصلاح شد، زیرا endpoint ترتیب ورودی را تضمین نمی‌کند. 39 تست محلی در گروه integrity/documents/migration policy موفق شدند. PostgreSQL16 و exact-head CI هنوز اجرا نشده‌اند؛ این اصلاح، گواهی امنیت یا آمادگی تولید نیست.
+
+
+## Candidate168 — مرز شبکه scanner و smoke واقعی
+
+- پیکربندی: clamav عضو شبکه اختصاصی malware_scan است؛ holding-smart تنها API عضو default + malware_scan است؛ port 3310 host-published نیست؛ network برای FreshClam egress محدود نشده است.
+- Runtime gate باز: اجرای واقعی Docker/ClamAV و smoke EICAR باید روی exact Candidate168 head انجام و خروجی/نسخه signature database ثبت شود. تست fake daemon و harness به‌تنهایی engine runtime را ثابت نمی‌کنند.
+- Quarantine vault واقعی، ظرفیت RAM، false-positive، backup/restore، penetration test و UAT سازمانی همچنان release gate هستند.

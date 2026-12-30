@@ -1,0 +1,47 @@
+services:
+  document-ocr-worker:
+    profiles: ["document-ocr"]
+    build:
+      context: .
+      dockerfile: Dockerfile.ocr-worker
+    image: holding-smart-ocr-worker:dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://holding_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD}@postgres:5432/holding_smart
+      HOLDING_SMART_ENV: ${HOLDING_SMART_ENV:-development}
+      HOLDING_SMART_AUTH_REQUIRED: ${HOLDING_SMART_AUTH_REQUIRED:-true}
+      HOLDING_RLS_SECRET: ${HOLDING_RLS_SECRET:?Set a random HOLDING_RLS_SECRET}
+      HOLDING_SMART_DOCUMENT_KEY: ${HOLDING_SMART_DOCUMENT_KEY:?Set HOLDING_SMART_DOCUMENT_KEY}
+      HOLDING_SMART_DOCUMENT_ROOT: /data/documents
+      HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID: ${HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID:?Set HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID}
+      HOLDING_SMART_DOCUMENT_WORKER_ID: ${HOLDING_SMART_DOCUMENT_WORKER_ID:-ocr-compose-worker}
+      HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE: /run/secrets/ocr_worker_session_token
+      HOLDING_SMART_OCR_MEMORY_LIMIT: ${HOLDING_SMART_OCR_MEMORY_LIMIT:-1g}
+      HOLDING_SMART_OCR_CPU_LIMIT: ${HOLDING_SMART_OCR_CPU_LIMIT:-1.0}
+    volumes:
+      - holding_smart_documents:/data:ro
+    # File-backed Compose secrets are bind mounts; uid/gid/mode remapping is ignored.
+    # The host file must already be owned by UID:GID 10001 with mode 0400.
+    secrets:
+      - source: ocr_worker_session_token
+        target: ocr_worker_session_token
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m,mode=1777
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: ${HOLDING_SMART_OCR_MEMORY_LIMIT:-1g}
+    cpus: ${HOLDING_SMART_OCR_CPU_LIMIT:-1.0}
+    init: true
+    stop_grace_period: 30s
+    restart: "no"
+
+secrets:
+  ocr_worker_session_token:
+    file: ${HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE:?Set the host path to the OCR worker session token file}

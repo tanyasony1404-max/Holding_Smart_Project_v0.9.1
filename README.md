@@ -4,6 +4,8 @@
 
 > این مخزن شامل نسخه توسعه‌پذیر و قابل اجرای اولیه است. نسخه حاضر هنوز تأییدیه استقرار عملیاتی یا پردازش اطلاعات محرمانه سازمان را ندارد.
 
+> **Candidate164 (2026-12-27):** مسیر تولید PDF فارسی در صورت نبود بسته‌های الزامی `arabic-reshaper` و `python-bidi` با HTTP 503 و پیام نصب مشخص متوقف می‌شود؛ پیش از رفع وابستگی، هیچ سند یا write-intent ثبت نمی‌شود. این رفتار جایگزین نصب وابستگی‌های اجرایی نیست و تولید PDF واقعی فارسی باید در runner کامل تست شود. جزئیات در `docs/CANDIDATE_164_PDF_DEPENDENCY_READINESS_2026-12-27.md` ثبت شده است.
+
 ## تشخیص محصول و مبنای معماری/انطباق
 
 این محصول یک سامانه سازمانی چندشرکتی و چندکاربره برای گردش قراردادها و امور بازرگانی است؛ نسخه Windows Portable فقط برای اجرای محلی تک‌دستگاهی است. ADR-001 معماری Modular Monolith مبتنی بر FastAPI و PostgreSQL 16 را برای نسخه عملیاتی حفظ می‌کند و تفکیک Microservices را تا اثبات نیاز از طریق سنجه‌های واقعی به تعویق می‌اندازد. ماتریس استانداردها، مرحله پروژه، دامنه افتا و شکاف‌های آزمون در `docs/PROJECT_DISCOVERY_ARCHITECTURE_SECURITY_BASELINE_2026-12-16.md` ثبت شده‌اند.
@@ -149,8 +151,34 @@ docker compose run --rm account-provisioner --email admin@example.com --full-nam
 
 ### وضعیت خروج و وقفه Worker OCR
 
-فرمان `holding-smart-document-ocr-worker --once` برای نتیجه `completed` یا `idle` کد خروج ۰ و برای نتیجه `failed` کد خروج ۱ می‌دهد؛ وضعیت ناشناخته با کد ۲ خاتمه می‌یابد. Worker polling پس از `idle` یا `failed` به اندازه `--poll-seconds` مکث می‌کند تا خطای پایدار باعث حلقهٔ پرتکرار نشود. جزئیات اصلاح Candidate145.1 در `docs/CANDIDATE_145_1_OCR_WORKER_EXIT_AND_BACKOFF_HARDENING.md` آمده است.
-در حالت احراز هویت فعال، worker OCR باید با حسابی اجرا شود که در شرکت مقصد فقط عضویت `document_ocr_worker` دارد؛ نقش specialist یا ترکیب نقش سرویس با نقش انسانی پذیرفته نیست. CLI از `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN` استفاده می‌کند، نه شناسه کاربر محیطی؛ hash نشست در هر عملیات از DB بازاعتبارسنجی می‌شود تا logout، انقضا یا غیرفعال‌سازی حساب پردازش بعدی را رد کند. ایمیل audit از حساب فعال پایگاه داده خوانده می‌شود. راهنمای Candidate149 در `docs/CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md` ثبت شده است.
+فرمان `holding-smart-document-ocr-worker --once` برای نتیجه `completed` یا `idle` کد خروج ۰ و برای نتیجه `failed` کد خروج ۱ می‌دهد؛ وضعیت ناشناخته با کد ۲ خاتمه می‌یابد. Candidate157 برای از دست رفتن نشست کد ۳، lease منقضی/از دست‌رفته در اجرای یک‌باره کد ۴ و رد مجوز نقش کد ۵ را جدا می‌کند. Worker در polling پس از `idle`، `failed` یا `stale` با فاصله `--poll-seconds` مکث می‌کند؛ رد نشست یا مجوز به‌صورت فوری خاتمه می‌یابد. جزئیات اصلاحات Candidate145.1 و Candidate157 در `docs/CANDIDATE_145_1_OCR_WORKER_EXIT_AND_BACKOFF_HARDENING.md` و `docs/CANDIDATE_157_OCR_WORKER_AUTH_LEASE_RUNTIME_HARDENING_2026-12-27.md` ثبت شده‌اند.
+
+در حالت احراز هویت فعال، worker OCR باید با حسابی اجرا شود که در شرکت مقصد فقط عضویت `document_ocr_worker` دارد؛ نقش specialist یا ترکیب نقش سرویس با نقش انسانی پذیرفته نیست. CLI نشست Bearer را از `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN` یا فایل secret می‌خواند؛ این دو روش هم‌زمان مجاز نیستند. فایل secret روی POSIX باید regular، بدون symlink، حداکثر 4096 بایت، با مالکیت کاربر مؤثر Worker و mode دقیق 0400 باشد. فایل‌های FIFO، فایل‌های غیرعادی و فایل‌های متعلق به UID دیگر رد می‌شوند؛ بازکردن فایل non-blocking است تا مسیر FIFO باعث توقف startup نشود. hash نشست در هر عملیات از DB بازاعتبارسنجی می‌شود تا logout، انقضا یا غیرفعال‌سازی حساب پردازش بعدی را رد کند. فایل token فقط هنگام startup خوانده می‌شود؛ rotation به recreate کنترل‌شده کانتینر نیاز دارد. ایمیل audit از حساب فعال پایگاه داده خوانده می‌شود. راهنمای Candidate149 در `docs/CANDIDATE_149_OCR_WORKER_REVOCABLE_SESSION_2026-12-26.md` ثبت شده است.
+
+### پروفایل اختیاری Docker برای OCR Worker
+
+پروفایل جداگانه `document-ocr` در `compose.ocr-worker.yaml`، OCR Engine فارسی/انگلیسی و Poppler را در یک image مستقل نصب می‌کند؛ این worker داخل Windows Portable قرار ندارد. پیش‌نیازها: Docker Compose v2، حساب سرویس مختص OCR با نقش انحصاری `document_ocr_worker`، فایل Bearer token امن، و تنظیم مقادیر لازم در `.env`. مقدار `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE` باید مسیر absolute فایل host باشد؛ در Linux فایل را با مالکیت UID:GID `10001:10001` و مجوز `0400` آماده کنید. نکته مهم: Docker Compose وقتی منبع secret از نوع `file` است آن را با bind mount وارد می‌کند؛ بنابراین ویژگی‌های `uid`، `gid` و `mode` در long syntax برای file source اعمال نمی‌شوند و باید مالکیت/مجوز روی خود فایل میزبان صحیح باشد. تنظیمات یادشده فقط برای secretهای با منبع `environment` اعمال می‌شوند. محتوای token را در `.env` یا Git قرار ندهید. (مستند رسمی: https://docs.docker.com/reference/compose-file/services/#secrets و https://docs.docker.com/compose/how-tos/use-secrets/)
+
+```bash
+# ابتدا .env را با رازهای معتبر محیط محلی تکمیل کنید.
+mkdir -p ./secrets
+chmod 0700 ./secrets
+# فایل token را از secret manager به ./secrets/ocr-worker-session-token منتقل کنید.
+sudo chown 10001:10001 ./secrets/ocr-worker-session-token
+chmod 0400 ./secrets/ocr-worker-session-token
+# قبل از اجرای Compose، مالکیت، گروه، مجوز، نوع فایل، مسیر و محتوای token را کنترل کنید.
+python -m scripts.validate_ocr_worker_secret \
+  --path "$(realpath ./secrets/ocr-worker-session-token)" \
+  --expected-uid 10001 --expected-gid 10001
+# در .env مسیر absolute را برای HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE تنظیم کنید.
+docker compose -f compose.yaml -f compose.ocr-worker.yaml --profile document-ocr config -q
+docker compose -f compose.yaml -f compose.ocr-worker.yaml --profile document-ocr build document-ocr-worker
+docker compose -f compose.yaml -f compose.ocr-worker.yaml --profile document-ocr run --rm document-ocr-worker --once
+```
+
+**چرخش نشست OCR:** نشست فعلی ۱۲ ساعت عمر دارد و Worker آن را فقط در startup می‌خواند؛ refresh خودکار پیاده نشده است. ابتدا از مسیر احراز هویت مجاز، نشست جدید برای همان حساب اختصاصی بسازید؛ token را مستقیماً از خروجی امن/secret manager به یک فایل موقت جدید بنویسید (نه در خط فرمان، `.env` یا log). فایل جدید را در میزبان به `10001:10001` و `0400` تنظیم و با `stat` بررسی کنید؛ سپس فقط مسیر فایل را در `HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE_SOURCE` به فایل جدید تغییر دهید. سرویس را متوقف و کانتینر را با `--force-recreate` بازسازی کنید تا bind mount جدید و token تازه در startup خوانده شود. پس از تأیید احراز هویت و شروع عادی Worker، نشست قبلی را لغو و فایل قدیمی را امن حذف کنید. در صورت شکست، به فایل/نشست قبلی برگردید و علت را بررسی کنید؛ token هیچ‌وقت در خروجی تشخیصی چاپ نشود.
+
+پروفایل worker به‌صورت پیش‌فرض پورت شبکه‌ای منتشر نمی‌کند، volume اسناد را فقط‌خواندنی mount می‌کند و root filesystem را read-only نگه می‌دارد. کلید `HOLDING_RLS_SECRET` برای context امضاشدهٔ PostgreSQL و کلید مستقل `HOLDING_SMART_DOCUMENT_KEY` برای رمزگشایی سند لازم هستند؛ Compose در صورت نبود آن‌ها fail می‌شود. `/tmp` فقط tmpfs با سقف 256 MiB، گزینه‌های `noexec,nosuid` و mode `1777` است؛ همه capabilityها حذف می‌شوند، `no-new-privileges` فعال است و PID/RAM/CPU محدود هستند. اسکریپت `scripts/validate_ocr_worker_runtime.py` همین وضعیت مؤثر را داخل container ارزیابی می‌کند. تغییر سقف RAM/CPU فقط با `HOLDING_SMART_OCR_MEMORY_LIMIT` و `HOLDING_SMART_OCR_CPU_LIMIT` انجام شود؛ validator اجرای محدودیت بیش از یک CPU، 1 GiB حافظه یا 64 PID را رد می‌کند. جزئیات و شواهد محلی Candidate157 در سند candidate آمده‌اند؛ تا موفقیت exact-head CI و آزمون Docker واقعی، این پروفایل هنوز گواهی runtime نگرفته است.
 
 ### فعال‌سازی Worker بازیابی اسناد با هویت محدود
 
@@ -258,6 +286,8 @@ pytest
 ```
 
 CI علاوه بر این مراحل، Docker image و Compose کامل PostgreSQL را می‌سازد و راه‌اندازی می‌کند، نقش واقعی اتصال API را بررسی می‌کند و یک job مجزا با PostgreSQL 16 برای migration، ورود، RLS امضاشده، الگوی قرارداد، گردش تأیید، سفارش خرید، رسید، مرجوعی و ممیزی اجرا می‌کند. در job اصلی، فایل `MANIFEST.sha256` نیز برای تمام فایل‌های تحویلی تولید و verify می‌شود و به‌صورت artifact قابل دریافت است. نتیجه اجرای واقعی را در بخش Actions مخزن مشاهده کنید.
+
+ماژول‌های تست اختصاصی PostgreSQL در محیط توسعه SQLite-only، در صورت نبود درایور `psycopg`, با `pytest.importorskip` از جمع‌آوری کل suite جلوگیری نمی‌کنند و به‌صورت صریح skip می‌شوند. برای اثبات آزمون‌های PostgreSQL، درایور پروژه را نصب و `DATABASE_URL`/اتصال‌های آزمون را تنظیم کنید؛ skip شدن این ماژول‌ها جایگزین اجرای PostgreSQL 16 نیست.
 
 ### پیوند تدارکات به پرونده قرارداد
 
@@ -526,3 +556,17 @@ Candidate 113 مسیر بازیابی سند را در برابر خطای مو�
 برای مشاهده تصمیم ثبت‌شده: `GET /api/commercial/rfqs/{rfq_id}/award-decision?company_id=...`.
 
 دفتر تصمیمات برای هر استعلام حداکثر یک تصمیم برنده می‌پذیرد، به همان پیشنهاد و سفارش خرید متصل است و در SQLite و PostgreSQL در برابر UPDATE/DELETE محافظت می‌شود. دلیل انتخاب جایگزین ارزیابی رسمی فنی/حقوقی/مالی یا کنترل حدود اختیار خرید سازمان نیست؛ معیارهای مصوب خرید همچنان باید در فرایند داخلی شرکت رعایت شوند.
+
+## Malware scanning for document ingress (Candidate167)
+
+- Docker Compose starts a private ClamAV service (`CLAMAV_IMAGE`, default `clamav/clamav:1.5`) and the API streams each accepted upload to ClamD over the internal network on TCP 3310. The ClamAV port is deliberately not published to the host.
+- `HOLDING_SMART_MALWARE_SCAN_MODE=required` is the Compose default. Production/staging cannot set it to `disabled`; a missing or unresponsive daemon blocks uploads with HTTP 503. A malware detection blocks with HTTP 422 before a document write intent or encrypted object is created.
+- Standalone local development defaults to `disabled` only when `HOLDING_SMART_ENV=development`; set `HOLDING_SMART_MALWARE_SCAN_MODE=required` and configure `HOLDING_SMART_CLAMD_HOST`/`PORT` to test with a private clamd instance.
+- The scanner appends a hash-linked audit event for infected/unavailable attempts. It records SHA-256 and safe metadata only; infected file bytes are discarded and are not retained in a quarantine vault.
+- The official ClamAV image runs `clamd` and FreshClam by default. Allow time for database initialization and signature updates; the API fails closed while the scanner is unavailable. The ClamAV host should have adequate RAM (official guidance: 3 GiB minimum, 4 GiB preferred) in addition to API/database capacity.
+- The ClamD TCP socket is not authenticated or encrypted. Keep it on a private container network and never publish it to the Internet or an untrusted LAN. Engine/EICAR, signature freshness, false-positive and Docker runtime tests remain release gates until completed on the target environment.
+
+
+## Candidate168 — آزمون زنده ClamAV
+
+پس از راه‌اندازی Compose و آماده شدن signature database، فرمان docker compose exec holding-smart python -m scripts.smoke_clamav_live یک payload پاک و EICAR را بدون نوشتن فایل آزمایش می‌کند. این smoke واقعی فقط با اجرای موفق موتور ClamAV معتبر است؛ راهنمای کامل در docs/CANDIDATE_168_CLAMAV_NETWORK_AND_LIVE_SMOKE_2026-12-30.md آمده است.

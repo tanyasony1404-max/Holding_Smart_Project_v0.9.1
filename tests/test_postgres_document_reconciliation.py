@@ -7,10 +7,10 @@ import hashlib
 import os
 import uuid
 
-import psycopg
-from psycopg.rows import dict_row
 
 import pytest
+psycopg = pytest.importorskip("psycopg", reason="PostgreSQL integration tests require psycopg.")
+from psycopg.rows import dict_row
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership

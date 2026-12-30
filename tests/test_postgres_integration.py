@@ -16,9 +16,9 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import pytest
+psycopg = pytest.importorskip("psycopg", reason="PostgreSQL integration tests require psycopg.")
 from docx import Document
 from pypdf import PdfReader
-import psycopg
 from fastapi.testclient import TestClient
 
 from app import commercial as commercial_module
@@ -89,13 +89,14 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
                 "022_contract_amendments.sql",
             ]
             assert migration_names == sorted(migration_names)
-            assert len(migration_names) == 47
-            assert migration_names[-5:] == [
+            assert len(migration_names) == 48
+            assert migration_names[-6:] == [
                 "043_contract_document_hash_lookup.sql",
                 "044_controlled_supplier_csv_import.sql",
                 "045_document_extraction_provenance_queue.sql",
                 "046_document_ocr_worker_service_identity.sql",
                 "047_ocr_worker_identity_resolution.sql",
+                "048_contract_signature_review_identity_guard.sql",
             ]
             assert "043_contract_document_hash_lookup.sql" in migration_names
             assert "044_controlled_supplier_csv_import.sql" in migration_names
@@ -1344,7 +1345,7 @@ def test_postgres_migrations_and_contract_commercial_audit_flow(monkeypatch, tmp
         ).status_code == 403
 
 
-def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch):
+def test_postgres_official_template_creation_and_contract_generation(monkeypatch):
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     company = "pg-approval-" + uuid.uuid4().hex[:12]
     suffix = uuid.uuid4().hex[:8]
@@ -1357,6 +1358,7 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
 
     with TestClient(app) as client:
         tokens = {}
+        user_ids = {}
         for role, (email, password, membership_role) in accounts.items():
             create_user_membership(email, role.title(), password, company, membership_role)
             response = client.post("/api/auth/login", json={
@@ -1367,17 +1369,48 @@ def test_postgres_template_versioned_approval_and_distinct_approvers(monkeypatch
             tokens[role] = {"Authorization": "Bearer " + response.json()["access_token"]}
 
         author_email = accounts["author"][0]
-        template = client.post("/api/templates", headers=tokens["author"], json={
+        template_payload = {
             "company_id": company,
             "code": "PG-TEMPLATE-001",
             "name": "الگوی آزمون PostgreSQL",
             "body": "متن مبنای قرارداد آزمون",
-            "is_official": True,
-        })
-        assert template.status_code == 201
+            "scope": "company",
+        }
+        # The legacy is_official checkbox is not trusted or accepted. Company
+        # templates become official only after independent review and publish.
+        legacy_checkbox = client.post(
+            "/api/templates",
+            headers=tokens["author"],
+            json={**template_payload, "is_official": True},
+        )
+        assert legacy_checkbox.status_code == 422, legacy_checkbox.text
+
+        template = client.post(
+            "/api/templates", headers=tokens["author"], json=template_payload
+        )
+        assert template.status_code == 201, template.text
+        template_id = template.json()["id"]
+
+        submitted_template = client.post(
+            f"/api/templates/{template_id}/submit?company_id={company}",
+            headers=tokens["author"],
+        )
+        assert submitted_template.status_code == 200, submitted_template.text
+        approved_template = client.post(
+            f"/api/templates/{template_id}/approve?company_id={company}",
+            headers=tokens["legal"],
+        )
+        assert approved_template.status_code == 200, approved_template.text
+        published_template = client.post(
+            f"/api/templates/{template_id}/publish?company_id={company}",
+            headers=tokens["executive"],
+        )
+        assert published_template.status_code == 200, published_template.text
+        assert published_template.json()["is_official"] in (True, 1)
+        assert published_template.json()["published_version"] == 1
 
         contract = client.post(
-            f"/api/templates/{template.json()['id']}/contracts",
+            f"/api/templates/{template_id}/contracts",
             headers=tokens["author"],
             json={
                 "company_id": company,
@@ -1566,7 +1599,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
             ).fetchall()
             restored_migration_names = [row["version"] for row in versions]
             assert restored_migration_names == sorted(restored_migration_names)
-            assert len(restored_migration_names) == 47
+            assert len(restored_migration_names) == 48
             expected_restored_migration_suffix = [
                 "032_contract_archive_approval_gate.sql",
                 "033_api_idempotency_records.sql",
@@ -1584,6 +1617,7 @@ def test_postgres_encrypted_backup_restore_preserves_security_owners(monkeypatch
                 "045_document_extraction_provenance_queue.sql",
                 "046_document_ocr_worker_service_identity.sql",
                 "047_ocr_worker_identity_resolution.sql",
+                "048_contract_signature_review_identity_guard.sql",
             ]
             assert restored_migration_names[-len(expected_restored_migration_suffix):] == expected_restored_migration_suffix
             assert restored_migration_names[:22][-8:] == [
@@ -2047,17 +2081,20 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         "legal": ("sig-legal-" + suffix + "@example.com", "Legal-Password-Strong-2026", "manager"),
         "finance": ("sig-finance-" + suffix + "@example.com", "Finance-Password-Strong-2026", "manager"),
         "executive": ("sig-exec-" + suffix + "@example.com", "Executive-Password-Strong-2026", "senior_manager"),
+        "specialist": ("sig-specialist-" + suffix + "@example.com", "Specialist-Password-Strong-2026", "specialist"),
         "outsider": ("sig-outsider-" + suffix + "@example.com", "Outsider-Password-Strong-2026", "manager"),
     }
 
     with TestClient(app) as client:
         tokens = {}
+        user_ids = {}
         for role, (email, password, membership_role) in accounts.items():
             membership_company = other_company if role == "outsider" else company
             create_user_membership(email, role.title(), password, membership_company, membership_role)
             login = client.post("/api/auth/login", json={"email": email, "password": password})
             assert login.status_code == 200, login.text
             tokens[role] = {"Authorization": "Bearer " + login.json()["access_token"]}
+            user_ids[role] = int(login.json()["user"]["id"])
 
         contract = client.post("/api/contracts", headers=tokens["author"], json={
             "company_id": company,
@@ -2121,6 +2158,37 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
         )
         assert second_signer.status_code == 201, second_signer.text
 
+        def insert_signature_review_directly(actor_role: str, signature_id: str, reviewer_email: str):
+            review_id = uuid.uuid4().hex
+            with connect() as db:
+                set_authenticated_user_context(db, user_ids[actor_role])
+                _set_signed_business_context(db, company, user_ids[actor_role])
+                row = db.execute(
+                    """INSERT INTO contract_signature_reviews(
+                           id,company_id,contract_id,signature_id,version_number,
+                           decision,review_note,reviewed_by,reviewed_at
+                       ) VALUES(?,?,?,?,?,?,?,?,?) RETURNING reviewed_by""",
+                    (
+                        review_id, company, contract_id, signature_id,
+                        int(evidence["version_number"]), "accepted",
+                        "direct SQL identity guard regression", reviewer_email,
+                        datetime.now(timezone.utc),
+                    ),
+                ).fetchone()
+                return row["reviewed_by"]
+
+        # A signed manager cannot impersonate another reviewer through direct SQL.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="reviewed_by must match"):
+            insert_signature_review_directly(
+                "legal", evidence["id"], "forged-reviewer@example.com"
+            )
+
+        # A correctly identified specialist still cannot perform a manager review.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="role is not permitted"):
+            insert_signature_review_directly(
+                "specialist", evidence["id"], accounts["specialist"][0]
+            )
+
         # A legacy direct SQL lifecycle update must not bypass the archive_state gate.
         with pytest.raises(psycopg.errors.CheckViolation):
             with psycopg.connect(os.environ["DATABASE_ADMIN_URL"]) as admin:
@@ -2156,6 +2224,12 @@ def test_postgres_contract_signature_evidence_is_tenant_scoped_and_immutable(mon
             headers=tokens["author"],
         )
         assert blocked_with_second_pending.status_code == 409, blocked_with_second_pending.text
+
+        # A valid manager identity is canonicalized to the account email at the DB boundary.
+        canonical_direct_reviewer = insert_signature_review_directly(
+            "finance", second_signer.json()["id"], accounts["finance"][0].upper()
+        )
+        assert canonical_direct_reviewer == accounts["finance"][0]
 
         second_review = client.post(
             f"/api/contracts/{contract_id}/signatures/{second_signer.json()['id']}/review?company_id={company}",

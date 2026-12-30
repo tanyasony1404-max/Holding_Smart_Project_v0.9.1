@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "registry_id": "HS-REQ-TRACE-001",
   "project": "Holding_Smart_Project_v0.9.1",
-  "generated_on": "2026-12-26",
+  "generated_on": "2026-12-30",
   "governance": {
     "rule": "Trace every reviewed requirement to source document, module, code, tests, exact CI evidence and open owner decision. Implementation, testing, independent verification, legal approval and certification are separate states.",
     "no_restart": true,
@@ -123,6 +123,34 @@
       "location": "Current conversation user request — 2026-12-25",
       "review_status": "REVIEWED_FULL_TEXT",
       "notes": "The request is executed against the latest durable checkpoint; Candidate147.1 local-only identity hardening is recovered and applied to Candidate145.3 source. Percentage remains null without an approved weighted WBS."
+    },
+    {
+      "id": "USER-REQUEST-2026-12-27-CONTINUE",
+      "title": "درخواست ادامه و تکمیل پروژه",
+      "location": "Current conversation user request — 2026-12-27",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "Continuation instruction; proceed from Candidate162 without restarting, preserve verifiable delivery state, and record only measured code/test/storage outcomes."
+    },
+    {
+      "id": "USER-REQUEST-2026-12-27-CONTINUE-02",
+      "title": "درخواست ادامه و تکمیل پروژه از Candidate163",
+      "location": "Current conversation user request — 2026-12-27",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "Continue from Candidate163; preserve project history and verify code, tests and storage evidence."
+    },
+    {
+      "id": "USER-REQUEST-2026-12-29-CONTINUE-01",
+      "title": "درخواست ادامه و تکمیل پروژه از Candidate166",
+      "location": "Current conversation user request — 2026-12-29",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "Continue from Candidate166, preserve previous snapshots, implement the next security gate and report only verifiable outcomes."
+    },
+    {
+      "id": "USER-REQUEST-2026-12-30-CONTINUE-01",
+      "title": "درخواست ادامه تحلیل، برنامه‌نویسی هم‌زمان و تکمیل پروژه",
+      "location": "Current conversation user request — 2026-12-30",
+      "review_status": "REVIEWED_FULL_TEXT",
+      "notes": "Continue from Candidate167; audit remaining security gaps, implement a narrowly scoped improvement, validate and preserve prior snapshots."
     }
   ],
   "framework_sections": [
@@ -762,6 +790,260 @@
       ],
       "source_ids": [
         "USER-REQUEST-2026-12-25-CAND148"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ]
+    },
+    {
+      "id": "F29-157",
+      "title": "سخت‌سازی رفتار نشست، lease و محیط اجرای Docker OCR Worker",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "Candidate157 به‌صورت snapshot محلی بر پایه Candidate149 CI #1749 پیاده شده است: تفکیک 401/403/409، retry با backoff برای stale در polling، فایل نشست POSIX با mode=0400، runtime validator برای tmpfs مؤثر و probe نوشتن، و Compose profile محدودشده. آزمون محلی هدفمند موفق است؛ Docker/PostgreSQL/browser/OCR engine/Windows exact-head CI اجرا نشده و Candidate157 هنوز push نشده است.",
+      "source_paths": [
+        "app/document_ocr_worker.py",
+        "scripts/run_document_ocr_worker.py",
+        "scripts/validate_ocr_worker_runtime.py",
+        "Dockerfile.ocr-worker",
+        "compose.ocr-worker.yaml",
+        ".github/workflows/ci.yml",
+        "docs/CANDIDATE_157_OCR_WORKER_AUTH_LEASE_RUNTIME_HARDENING_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_document_ocr_worker.py",
+        "tests/test_run_document_ocr_worker.py",
+        "tests/test_ocr_worker_compose_profile.py",
+        "tests/test_document_extraction.py",
+        "tests/test_contracts.py",
+        "tests/test_contract_signatures.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-25-CAND148"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ]
+    },
+    {
+      "id": "F30-158",
+      "title": "اصلاح مالکیت secret فایل‌محور در Docker Compose و جلوگیری از توقف FIFO",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "Candidate158 محدودیت واقعی Docker Compose file-backed secrets را مستند و کنترل می‌کند: uid/gid/mode روی bind-mount file source اعمال نمی‌شوند؛ فایل میزبان باید متعلق به UID مؤثر Worker و mode=0400 باشد. CLI فایل را non-blocking باز می‌کند و FIFO/مالکیت نامنطبق را رد می‌کند؛ CI مالکیت/مجوز source را بررسی می‌کند. آزمون‌های هدفمند محلی موفق، اما Docker runtime و exact-head CI هنوز اجرا نشده‌اند.",
+      "source_paths": [
+        "scripts/run_document_ocr_worker.py",
+        "compose.ocr-worker.yaml",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/CANDIDATE_158_COMPOSE_FILE_SECRET_OWNERSHIP_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_run_document_ocr_worker.py",
+        "tests/test_ocr_worker_compose_profile.py",
+        "tests/test_document_ocr_worker.py",
+        "tests/test_document_extraction.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-25-CAND148"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ]
+    },
+    {
+      "id": "F32-160",
+      "title": "پیش‌بررسی میزبان Secret فایل‌محور قبل از Docker Compose — Candidate160",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "Candidate160 ابزار مستقل preflight برای فایل secret میزبان اضافه کرد: absolute path بدون symlink، parent بدون group/world write، regular file، UID/GID مورد انتظار، mode=0400، اندازه/UTF-8/token format و ثبات fstat هنگام خواندن. CI و README به آن متصل شدند؛ Docker runtime و exact-head CI هنوز اجرا نشده‌اند. این Candidate بر پایه Candidate158 محلی است و از Candidate159 rev2 ثبت‌شده در Paper که سورس/migration آن در این نوبت یافت نشد، ادعای بازیابی نمی‌کند.",
+      "source_paths": [
+        "scripts/validate_ocr_worker_secret.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/CANDIDATE_160_HOST_SECRET_PREFLIGHT_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_validate_ocr_worker_secret.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-25-CAND148"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ]
+    },
+    {
+      "id": "F33-161",
+      "title": "اتصال هویت بازبین مدرک امضا به نشست PostgreSQL و نقش شرکت — Candidate161",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "Migration افزایشی 048 trigger بازبینی امضای قرارداد را به کاربر/شرکت/ایمیل signed session متصل می‌کند؛ تنها manager و senior_manager مجازند. مقدار reviewed_by canonical می‌شود و کنترل نسخه جاری، استقلال بازبین، RLS و immutable review حفظ شده‌اند. آزمون direct-SQL برای جعل هویت و نقش غیرمجاز به PostgreSQL CI افزوده شده، اما PostgreSQL16 runtime و exact-head CI هنوز اجرا نشده است. Paper revision28 به migration048 اشاره داشت ولی فایل باینری/SQL مرجع بازیابی نشد؛ Candidate161 پیاده‌سازی forward-only جدید است و تطابق checksum با نسخه احتمالی قبلی باید پیش از migration واقعی بررسی شود.",
+      "source_paths": [
+        "migrations/versions/048_contract_signature_review_identity_guard.sql",
+        "migrations/versions/021_contract_signature_review_gate.sql",
+        "migrations/versions/047_ocr_worker_identity_resolution.sql",
+        "tests/test_postgres_integration.py",
+        "tests/test_migration_runner_policy.py",
+        "docs/CANDIDATE_161_SIGNATURE_REVIEW_IDENTITY_GUARD_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_postgres_integration.py",
+        "tests/test_migration_runner_policy.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-25-CAND148"
+      ],
+      "linked_requirement_ids": [
+        "MR-009",
+        "MR-010"
+      ]
+    },
+    {
+      "id": "F34-162",
+      "title": "بازیابی آزمون‌های shadow‌شده و یکتایی نام توابع pytest — Candidate162",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "AST ممیزی چهار تعریف test_* با نام تکراری را در دو فایل کشف کرد؛ سه سناریوی اسناد و یک سناریوی PostgreSQL template/approval با نام یکتا بازیابی شدند. یک تست دائمی یکتایی نام testها را در scope ماژول/کلاس کنترل می‌کند. 39 آزمون محلی documents/integrity/migration-policy موفق؛ PostgreSQL runtime و exact-head CI اجرا نشده‌اند.",
+      "source_paths": [
+        "tests/test_test_suite_integrity.py",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "docs/CANDIDATE_162_TEST_DISCOVERY_RECOVERY_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_test_suite_integrity.py",
+        "tests/test_documents.py",
+        "tests/test_migration_runner_policy.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-25-CAND148"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
+      ]
+    },
+    {
+      "id": "F35-163",
+      "title": "جمع‌آوری مقاوم تست‌های PostgreSQL در محیط توسعه SQLite-only — Candidate163",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "ده ماژول تست اختصاصی PostgreSQL از pytest.importorskip برای درایور استفاده می‌کنند تا نبود psycopg در SQLite-only collection کل suite را متوقف نکند؛ PostgreSQL CI با درایور حاضر همچنان تست‌ها را اجرا می‌کند. تست AST مستقل این policy را تثبیت می‌کند. اجرای اولیه full pytest پس از guard از collection عبور کرد (448 مورد/11 skip) اما timeout شد؛ collection نهایی پس از افزودن تست policy: 449 تست در 1.81 ثانیه. گروه هدفمند: 66 passed.",
+      "source_paths": [
+        "tests/test_pg_collection_policy.py",
+        "tests/test_postgres_commercial_inventory_idempotency.py",
+        "tests/test_postgres_contract_approval_insert_identity_guard.py",
+        "tests/test_postgres_contract_assignments.py",
+        "tests/test_postgres_contract_metadata_snapshots.py",
+        "tests/test_postgres_contract_version_idempotency.py",
+        "tests/test_postgres_document_reconciliation.py",
+        "tests/test_postgres_document_retention_idempotency.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_postgres_ocr_worker_identity.py",
+        "tests/test_postgres_purchase_order_item_idempotency.py",
+        "tests/test_postgres_signature_review_idempotency.py",
+        "tests/test_postgres_supplier_idempotency.py",
+        "tests/test_pg_collection_policy.py",
+        "docs/CANDIDATE_163_POSTGRES_TEST_COLLECTION_POLICY_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_pg_collection_policy.py",
+        "tests/test_test_suite_integrity.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-27-CONTINUE"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
+      ]
+    },
+    {
+      "id": "F36-164",
+      "title": "گزارش قابل‌اقدام وضعیت وابستگی‌های تولید PDF فارسی — Candidate164",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "کمبود arabic-reshaper/python-bidi در runtime اکنون به خطای نوع‌دار و HTTP 503 تبدیل می‌شود تا با 500 عمومی اشتباه نشود؛ پاسخ قبل از write intent/persist صادر می‌شود. تست regression عدم ثبت سند در این حالت را بررسی می‌کند. PDF واقعی در محیط فاقد dependency همچنان تأییدنشده است.",
+      "source_paths": [
+        "app/pdf_generation.py",
+        "app/documents.py",
+        "tests/test_document_generation.py",
+        "docs/CANDIDATE_164_PDF_DEPENDENCY_READINESS_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_document_generation.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-27-CONTINUE-02"
+      ],
+      "linked_requirement_ids": [
+        "MR-015",
+        "MR-016"
+      ]
+    },
+    {
+      "id": "F37-165",
+      "title": "اثبات نبود اثر پایدار در خطای وابستگی تولید PDF فارسی — Candidate165",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "note": "Regression hardening only: separately simulates missing arabic_reshaper and missing bidi/python-bidi and proves no document_write_intent, document-generated audit event, document entry or intent response header is created before the HTTP 503."
+    },
+    {
+      "id": "F38-166",
+      "title": "ادغام کنترل ساختاری OOXML با fail-closed تولید PDF فارسی — Candidate166",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "Candidate166 دو واریانت موازی Candidate165 را در یک tree ادغام می‌کند: کنترل اصالت ساختار DOCX/XLSX قبل از persist و خطای نوع‌دار/HTTP 503 برای نبود وابستگی shaping فارسی قبل از side effect. آزمون ترکیبی ۹ ماژول مرتبط: 118 passed، 3 skipped، 2 warnings؛ 465 تست collect شد. Full pytest یکپارچه timeout شد و PASS نیست. PostgreSQL16/Docker/Browser/PDF RTL/OCR/Windows/UAT هنوز روی exact head اجرا نشده‌اند؛ کنترل ساختاری جایگزین ضدبدافزار نیست.",
+      "source_paths": [
+        "app/documents.py",
+        "app/pdf_generation.py",
+        "docs/CANDIDATE_166_OOXML_AND_PDF_VARIANT_MERGE_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_document_generation.py",
+        "tests/test_pdf_generation.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-27-CONTINUE-02"
+      ],
+      "linked_requirement_ids": [
+        "MR-015",
+        "MR-016"
+      ]
+    },
+    {
+      "id": "F39-167",
+      "title": "اسکن بدافزار فایل‌های ورودی با ClamD و توقف fail-closed — Candidate167",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "اسکن ClamD INSTREAM پیش از هر write intent/persist برای آپلود تکی، exact-duplicate preflight، batch، فایل‌های استخراج‌شده از ZIP و اسناد تولیدشده افزوده شد. در production اسکن اجباری است؛ FOUND با HTTP 422 و daemon unavailable با HTTP 503 رد می‌شود. فقط hash/metadata تلاش ردشده در audit append-only ثبت می‌شود و bytes آلوده نگهداری نمی‌شود. آزمون fake daemon روی پروتکل و مسیرهای API انجام شده؛ engine واقعی ClamAV و Docker runtime هنوز اجرا نشده‌اند.",
+      "source_paths": [
+        "app/malware_scan.py",
+        "app/documents.py",
+        "compose.yaml",
+        "docs/CANDIDATE_167_CLAMAV_FAIL_CLOSED_UPLOAD_SCAN_2026-12-29.md"
+      ],
+      "test_paths": [
+        "tests/test_malware_scan.py",
+        "tests/test_documents.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-29-CONTINUE-01"
+      ],
+      "linked_requirement_ids": [
+        "MR-015",
+        "MR-016"
+      ]
+    },
+    {
+      "id": "F40-168",
+      "title": "جداسازی شبکه ClamAV و smoke engine واقعی با EICAR — Candidate168",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "summary": "شبکه اختصاصی malware_scan فقط بین holding-smart و clamav ایجاد شد؛ پورت daemon روی host منتشر نمی‌شود و شبکه برای FreshClam دارای egress باقی می‌ماند. فرمان smoke درون‌حافظه‌ای برای verdict پاک و تشخیص EICAR به‌همراه تست‌های harness و Compose افزوده شد؛ اجرای واقعی Docker/ClamAV هنوز باز است.",
+      "source_paths": [
+        "compose.yaml",
+        "scripts/smoke_clamav_live.py",
+        "docs/CANDIDATE_168_CLAMAV_NETWORK_AND_LIVE_SMOKE_2026-12-30.md"
+      ],
+      "test_paths": [
+        "tests/test_clamav_compose_network.py",
+        "tests/test_clamd_live_smoke_script.py",
+        "tests/test_malware_scan.py"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-30-CONTINUE-01"
       ],
       "linked_requirement_ids": [
         "MR-016"
@@ -1551,6 +1833,116 @@
         "Manual UAT of preview cancellation, signed token, actor binding, replay, partial retry and tenant isolation",
         "Malware scanning/quarantine integration before enterprise use"
       ]
+    },
+    {
+      "id": "UAT-PDF-RUNTIME-DEPENDENCY-READINESS",
+      "title": "رفتار امن و قابل‌اقدام تولید PDF فارسی در نبود وابستگی‌های RTL",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-015",
+        "MR-016"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-27-CONTINUE-02"
+      ],
+      "source_paths": [
+        "app/pdf_generation.py",
+        "app/documents.py",
+        "docs/CANDIDATE_164_PDF_DEPENDENCY_READINESS_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_document_generation.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "Run real Persian PDF rendering with arabic-reshaper/python-bidi installed; inspect RTL layout and extracted text on the release runner."
+      ]
+    },
+    {
+      "id": "UAT-OOXML-PDF-MERGE-166",
+      "title": "پذیرش یکپارچه OOXML و تولید PDF فارسی fail-closed",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-015",
+        "MR-016"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-27-CONTINUE-02"
+      ],
+      "source_paths": [
+        "app/documents.py",
+        "app/pdf_generation.py",
+        "docs/CANDIDATE_166_OOXML_AND_PDF_VARIANT_MERGE_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_document_generation.py",
+        "tests/test_pdf_generation.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "اجرای آزمون OOXML با corpus واقعی Microsoft Office و LibreOffice و سنجش false-positive برای media/signature.",
+        "تولید PDF فارسی واقعی با هر دو dependency RTL نصب‌شده و بازبینی شکل‌دهی/استخراج متن.",
+        "استقرار ClamAV/quarantine مستقل از اعتبارسنجی ساختاری."
+      ]
+    },
+    {
+      "id": "UAT-CLAMAV-INGRESS-167",
+      "title": "اسکن بدافزار فایل‌های قرارداد پیش از ثبت و مسدودسازی fail-closed",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-015",
+        "MR-016"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-29-CONTINUE-01"
+      ],
+      "source_paths": [
+        "app/malware_scan.py",
+        "app/documents.py",
+        "compose.yaml",
+        "docs/CANDIDATE_167_CLAMAV_FAIL_CLOSED_UPLOAD_SCAN_2026-12-29.md"
+      ],
+      "test_paths": [
+        "tests/test_malware_scan.py",
+        "tests/test_documents.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "اجرای engine واقعی ClamAV با EICAR رسمی، نسخه signature database، FreshClam update و سنجش false-positive.",
+        "اجرای Docker Compose و تأیید RAM، timeout، failover، daemon unavailable و دسترسی شبکه خصوصی در استقرار مقصد.",
+        "سیاست سازمان برای quarantine vault واقعی؛ Candidate167 فایل آلوده را نگه نمی‌دارد و فقط hash/metadata را audit می‌کند."
+      ]
+    },
+    {
+      "id": "UAT-CLAMAV-LIVE-168",
+      "title": "تأیید ClamAV واقعی از شبکه اختصاصی با sample پاک و EICAR",
+      "status": "PARTIAL",
+      "requirements": [
+        "MR-016"
+      ],
+      "source_ids": [
+        "USER-REQUEST-2026-12-30-CONTINUE-01"
+      ],
+      "source_paths": [
+        "compose.yaml",
+        "scripts/smoke_clamav_live.py",
+        "docs/CANDIDATE_168_CLAMAV_NETWORK_AND_LIVE_SMOKE_2026-12-30.md"
+      ],
+      "test_paths": [
+        "tests/test_clamav_compose_network.py",
+        "tests/test_clamd_live_smoke_script.py"
+      ],
+      "ci_runs": [],
+      "manual_uat_required": true,
+      "open_questions": [
+        "اجرای docker compose و دریافت verdict پاک/تشخیص EICAR از موتور ClamAV واقعی هنوز انجام نشده است.",
+        "سلامت و تاریخ signature database، RAM، startup timeout، رفتار unavailable و false-positive باید در میزبان مقصد ارزیابی شود.",
+        "سیاست و پیاده‌سازی quarantine vault نگهداری ایمن هنوز تصمیم/پیاده‌سازی نشده است."
+      ]
     }
   ],
   "candidate_history": [
@@ -1955,6 +2347,301 @@
         "F26-22"
       ],
       "note": "The OCR CLI authenticates with HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN; a configured user ID alone is not a credential. The DB session hash is revalidated on each claim/renew/source-read/complete/fail operation. Exact code/test CI #1740 and exact Candidate149 documentation/Portable README CI #1746 each passed all five jobs. Linux and Windows each reported 388 passed, 65 skipped and 2 warnings. PR #168 remains Draft/Open/unmerged, stacked on Candidate148 PR #167; main is unchanged. The 12-hour bearer token has no automatic refresh in this candidate; secret-manager rotation and supervised restart remain operational requirements."
+    },
+    {
+      "id": "CAND-157-LOCAL",
+      "candidate": "157",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "OCR worker authorization outcome, stale lease backoff, file-backed secret and runtime container hardening",
+      "base_commit": "bb10a6aa69298372573e50f620134c2e968045c9",
+      "source_paths": [
+        "app/document_ocr_worker.py",
+        "scripts/run_document_ocr_worker.py",
+        "scripts/validate_ocr_worker_runtime.py",
+        "Dockerfile.ocr-worker",
+        "compose.ocr-worker.yaml",
+        ".github/workflows/ci.yml",
+        "docs/CANDIDATE_157_OCR_WORKER_AUTH_LEASE_RUNTIME_HARDENING_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_document_ocr_worker.py",
+        "tests/test_run_document_ocr_worker.py",
+        "tests/test_ocr_worker_compose_profile.py",
+        "tests/test_document_extraction.py",
+        "tests/test_contracts.py",
+        "tests/test_contract_signatures.py",
+        "tests/test_commercial.py",
+        "tests/test_workflow.py",
+        "tests/test_dashboard.py",
+        "tests/test_dashboard_view_structure.py",
+        "tests/test_commercial_ui_async_forms.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F29-157"
+      ],
+      "note": "Local-only candidate reconstructed on the exact Candidate149 source artifact downloaded from GitHub Actions run #1749. Local tests: 57 focused OCR/worker/Compose/extraction/contract gate passes, 26 commercial, 29 workflow, 34 dashboard/async UI; 146 across four separate test groups. Compileall, requirements traceability, standards register and YAML parsing passed. Docker is unavailable and psycopg is missing; full pytest, Docker build/runtime, PostgreSQL, browser, OCR smoke and Windows exact-head CI are not verified. No GitHub branch/PR/head exists for Candidate157; main remains unchanged. This work does not claim that Candidate150–156 were reconstructed byte-for-byte."
+    },
+    {
+      "id": "CAND-160-LOCAL",
+      "candidate": "160",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Host-side fail-closed validation of file-backed OCR worker session secret",
+      "base_commit": "bb10a6aa69298372573e50f620134c2e968045c9",
+      "source_paths": [
+        "scripts/validate_ocr_worker_secret.py",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/CANDIDATE_160_HOST_SECRET_PREFLIGHT_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_validate_ocr_worker_secret.py",
+        "tests/test_run_document_ocr_worker.py",
+        "tests/test_ocr_worker_compose_profile.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F32-160"
+      ],
+      "note": "Local-only Candidate160 based on the recovered Candidate158 source snapshot, which itself derives from official Candidate149 CI #1749 artifact. Host-side preflight checks absolute non-symlink path, safe parent directory, regular file, expected UID/GID, mode 0400, size, UTF-8 and token syntax, and compares descriptor metadata before/after read. CI and README reference it. New standalone tests: 14 passed; existing Candidate158 CLI/Compose tests separately: 39 passed. Wider mixed pytest timed out and is not counted. Docker CLI and psycopg absent; Docker, PostgreSQL, browser, OCR, Windows and exact-head CI remain unverified. No GitHub branch/PR is created and main remains unchanged. A separate Candidate159 rev2 checkpoint was discovered at Paper revision 28, but its referenced binary and migration 048 source were not found in the accessible Dropbox/Library/container; Candidate160 does not claim to include them."
+    },
+    {
+      "id": "CAND-161-LOCAL",
+      "candidate": "161",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Bind contract signature review identity to authenticated PostgreSQL session and company role",
+      "base_commit": "bb10a6aa69298372573e50f620134c2e968045c9",
+      "source_paths": [
+        "migrations/versions/048_contract_signature_review_identity_guard.sql",
+        "tests/test_postgres_integration.py",
+        "tests/test_migration_runner_policy.py",
+        ".github/workflows/ci.yml",
+        "docs/CANDIDATE_161_SIGNATURE_REVIEW_IDENTITY_GUARD_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_postgres_integration.py",
+        "tests/test_migration_runner_policy.py",
+        "tests/test_requirement_traceability.py",
+        "tests/test_release_manifest.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-009",
+        "MR-010"
+      ],
+      "framework_ids": [
+        "F33-161"
+      ],
+      "note": "Candidate161 adds a forward-only PostgreSQL trigger guard based on the recovered Candidate160 source snapshot. It binds reviewed_by and company_id to signed user/company context, restricts reviewer role to manager/senior_manager, canonicalizes email, and preserves current-approved-version/self-review/active-contract checks. It adds PostgreSQL direct-SQL forged identity and role rejection tests. The earlier Paper Candidate159 note described migration 048 but its exact source/binary was not available; this implementation is not claimed byte-identical to that missing artifact. PostgreSQL16 and exact-head CI have not run; checksum against any existing DB migration record must be inspected before deployment. No GitHub branch/PR; main untouched."
+    },
+    {
+      "id": "CAND-162-LOCAL",
+      "candidate": "162",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Recover shadowed pytest scenarios and enforce unique test names",
+      "base_commit": "bb10a6aa69298372573e50f620134c2e968045c9",
+      "source_paths": [
+        "tests/test_test_suite_integrity.py",
+        "tests/test_documents.py",
+        "tests/test_postgres_integration.py",
+        "docs/CANDIDATE_162_TEST_DISCOVERY_RECOVERY_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_test_suite_integrity.py",
+        "tests/test_documents.py",
+        "tests/test_migration_runner_policy.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "framework_ids": [
+        "F34-162"
+      ],
+      "note": "Local-only quality repair on the recovered Candidate161 source snapshot. Four earlier pytest definitions had been silently shadowed by later same-name module functions: three document batch scenarios and one PostgreSQL official-template contract-generation scenario. All four were renamed uniquely. An AST-based regression test now rejects repeated test_* names within module/class scope. One previously uncollected document test exposed an unstable assertion that assumed the document list preserved batch input order; it now compares identifier sets. Local: 39 passed across test suite integrity, document tests and migration policy. Traceability and standards validators, compileall and JSON/YAML parsing passed. PostgreSQL test syntax-compiles but did not run locally because psycopg/PostgreSQL are unavailable. No GitHub branch/PR/exact-head CI; main unchanged; GO-LIVE NO-GO; total progress NOT CERTIFIED."
+    },
+    {
+      "id": "CAND-163-LOCAL",
+      "candidate": "163",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Make PostgreSQL-only test modules skip cleanly when psycopg is unavailable",
+      "base_commit": "bb10a6aa69298372573e50f620134c2e968045c9",
+      "source_paths": [
+        "tests/test_pg_collection_policy.py",
+        "tests/test_postgres_commercial_inventory_idempotency.py",
+        "tests/test_postgres_contract_approval_insert_identity_guard.py",
+        "tests/test_postgres_contract_assignments.py",
+        "tests/test_postgres_contract_metadata_snapshots.py",
+        "tests/test_postgres_contract_version_idempotency.py",
+        "tests/test_postgres_document_reconciliation.py",
+        "tests/test_postgres_document_retention_idempotency.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_postgres_integration.py",
+        "tests/test_postgres_ocr_worker_identity.py",
+        "tests/test_postgres_purchase_order_item_idempotency.py",
+        "tests/test_postgres_signature_review_idempotency.py",
+        "tests/test_postgres_supplier_idempotency.py",
+        "tests/test_pg_collection_policy.py",
+        "docs/CANDIDATE_163_POSTGRES_TEST_COLLECTION_POLICY_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_pg_collection_policy.py",
+        "tests/test_test_suite_integrity.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-015"
+      ],
+      "framework_ids": [
+        "F35-163"
+      ],
+      "note": "Local-only QA repair. Ten PostgreSQL-only test modules now gate psycopg import through pytest.importorskip after importing pytest; PostgreSQL 16 CI still executes them when the driver is installed. Added AST policy regression. An initial full pytest attempt passed collection (448 items / 11 skips) but timed out during a slow commercial scenario. Final pytest collect-only after the new policy test: 449 tests collected in 1.81s. Selected policy/integrity/documents/migration/traceability/standards/release-manifest group: 66 passed. Full suite did not finish in the available command window; psycopg install failed because package network/DNS is unavailable; no local PostgreSQL/Docker runtime or exact-head CI. GitHub main unchanged; no Candidate163 branch/PR; GO-LIVE NO-GO; total progress NOT CERTIFIED."
+    },
+    {
+      "id": "CAND-164-LOCAL",
+      "candidate": "164",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Return HTTP 503 when Persian PDF shaping dependencies are unavailable",
+      "base_commit": null,
+      "base_candidate": "Candidate163 local source bundle",
+      "source_paths": [
+        "app/pdf_generation.py",
+        "app/documents.py",
+        "tests/test_document_generation.py",
+        "docs/CANDIDATE_164_PDF_DEPENDENCY_READINESS_2026-12-27.md",
+        "docs/NEXT_TASK.md",
+        "docs/PROJECT_CHECKPOINT.md"
+      ],
+      "test_paths": [
+        "tests/test_document_generation.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-015",
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F36-164"
+      ],
+      "note": "Local-only fail-safe readiness improvement. The PDF endpoint raises HTTP 503 for missing arabic-reshaper/python-bidi before persistence. Regression test simulated missing imports and passed. All 450 collected items were run in 11 independent batches: 439 passed, 11 skipped, zero failures; this is not a single uninterrupted full pytest run. Two actual Persian PDF tests and Persian image OCR are skipped because mandatory RTL dependencies are missing; real Persian PDF output is unverified. PostgreSQL16/Docker/browser gates remain limited. No schema/migration change, no GitHub branch/PR/CI, main untouched, GO-LIVE NO-GO."
+    },
+    {
+      "id": "CAND-165-LOCAL",
+      "candidate": "165",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Prove PDF RTL dependency failures create no document write or audit side effects",
+      "base_commit": null,
+      "base_candidate": "Candidate164 local source bundle",
+      "source_paths": [
+        "app/pdf_generation.py",
+        "app/documents.py",
+        "tests/test_document_generation.py",
+        "docs/CANDIDATE_165_PDF_FAIL_CLOSED_SIDE_EFFECT_AUDIT_2026-12-27.md",
+        "docs/NEXT_TASK.md",
+        "docs/PROJECT_CHECKPOINT.md"
+      ],
+      "test_paths": [
+        "tests/test_document_generation.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-015",
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F37-165"
+      ],
+      "note": "Local-only fail-safe and regression hardening. Renderer imports arabic_reshaper and bidi.algorithm independently through an injectable helper; the typed exception identifies the missing distribution and the HTTP 503 reports it. Parameterized endpoint tests simulate each missing dependency and prove unchanged document_write_intents count, unchanged contract.document_generated audit count, empty document list and no X-Document-Write-Intent header. Combined document_generation + pdf_generation test execution: 19 passed, 3 skipped (two real PDF scenarios and one PDF test module require arabic-reshaper). `pytest --collect-only -vv`: 451 collected in 2.05s. Requirement/standards validators and compileall pass; source manifest 277/277 verifies. A larger document+archive group was not completed in 100 seconds and is not counted as a pass. Real Persian PDF, PostgreSQL16, Docker, browser, OCR Persian, Windows and exact-head CI remain unverified. No GitHub branch/PR; main untouched; no migration/schema changes; GO-LIVE NO-GO."
+    },
+    {
+      "id": "CAND-166-LOCAL",
+      "candidate": "166",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Merge OOXML Office package validation and Persian PDF dependency fail-closed branches",
+      "base_commit": null,
+      "base_candidate": "Candidate165-PDF-R2 source bundle plus recovered Candidate165-OOXML package changes",
+      "source_paths": [
+        "app/documents.py",
+        "app/pdf_generation.py",
+        "tests/test_documents.py",
+        "tests/test_document_generation.py",
+        "docs/CANDIDATE_166_OOXML_AND_PDF_VARIANT_MERGE_2026-12-27.md"
+      ],
+      "test_paths": [
+        "tests/test_documents.py",
+        "tests/test_document_generation.py",
+        "tests/test_pdf_generation.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-015",
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F38-166"
+      ],
+      "note": "Local-only merged branch of two previously separate Candidate165 variants. Candidate166 was based on Candidate165-PDF-R2 and the OOXML package change was recovered from the previously stored Dropbox Candidate165 OOXML ZIP. Combined relevant suite: 118 passed, 3 skipped, 2 expected duplicate-ZIP-fixture warnings; 465 tests collected. One full pytest attempt timed out at about 15% and is not a pass. Requirement/standards validators, compileall, JSON/YAML parse and 278-file release manifest verify passed. No exact-head GitHub CI, PostgreSQL16, Docker, real RTL PDF, browser, OCR or Windows run. Prior Candidate165 snapshots remain separately preserved; no migration/schema changes; GO-LIVE NO-GO."
+    },
+    {
+      "id": "CAND-167-LOCAL",
+      "candidate": "167",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Fail-closed ClamD malware scanning for contract document ingress and generated files",
+      "base_commit": null,
+      "base_candidate": "Candidate166 exact source bundle extracted and manifest-verified in local runtime",
+      "source_paths": [
+        "app/malware_scan.py",
+        "app/documents.py",
+        "compose.yaml",
+        ".env.example",
+        "docs/CANDIDATE_167_CLAMAV_FAIL_CLOSED_UPLOAD_SCAN_2026-12-29.md",
+        "docs/NEXT_TASK.md",
+        "docs/PROJECT_CHECKPOINT.md"
+      ],
+      "test_paths": [
+        "tests/test_malware_scan.py",
+        "tests/test_documents.py",
+        "tests/test_document_generation.py",
+        "tests/test_pdf_generation.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-015",
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F39-167"
+      ],
+      "note": "Local-only Candidate167. Uses ClamD NUL-framed INSTREAM over private Compose network. Production scan mode is mandatory; detections/daemon failures stop before write-intent and persist. Audit stores SHA-256 and safe metadata only; infected bytes are discarded rather than retained in a quarantine vault. Mock protocol/API tests are not real ClamAV engine/Docker evidence. No migration/schema changes. GO-LIVE NO-GO."
+    },
+    {
+      "id": "CAND-168-PR169",
+      "candidate": "168",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "title": "Least-privilege ClamAV network isolation and live EICAR smoke harness",
+      "base_commit": "bb10a6aa69298372573e50f620134c2e968045c9",
+      "base_candidate": "Candidate167 source bundle recovered from Dropbox text extraction and layered on Candidate149 GitHub head",
+      "branch": "feature/candidate-168-clamav-network-live-smoke-2026-12-30",
+      "source_paths": [
+        "compose.yaml",
+        "scripts/smoke_clamav_live.py",
+        "docs/CANDIDATE_168_CLAMAV_NETWORK_AND_LIVE_SMOKE_2026-12-30.md",
+        "docs/PROJECT_CHECKPOINT.md",
+        "docs/NEXT_TASK.md",
+        "docs/requirement_prompt_traceability.json"
+      ],
+      "test_paths": [
+        "tests/test_clamav_compose_network.py",
+        "tests/test_clamd_live_smoke_script.py",
+        "tests/test_malware_scan.py",
+        "tests/test_documents.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-016"
+      ],
+      "framework_ids": [
+        "F40-168"
+      ],
+      "note": "Candidate168 is a source reconstruction layered on the unmerged Candidate149 GitHub head. Of 281 Candidate167 files, 272 text contents reproduced their SHA-256 manifest, five non-matching extracted text records were reused from Candidate149 blobs whose SHA-256 equals Candidate167 manifest, and the Noto font blob was reused only after matching the Candidate167 SHA-256. README.md and docs/NEXT_TASK.md were normalized from Dropbox text extraction; tests/test_postgres_integration.py was restored byte-identically by reversing Latin-1/UTF-8 mojibake and matching its Candidate167 manifest SHA-256. Candidate168 regenerates MANIFEST.sha256 for the resulting tree. Real Docker/ClamAV/EICAR runtime evidence is pending. No database migration or main-branch change. Initial exact-head PostgreSQL CI #1751 exposed a stale OCR migration assertion (it omitted migration 048); the test is updated to assert the ordered 046/047/048 tail. A rerun is required. Follow-up fixes address CI #1751: restored tests/test_postgres_integration.py byte-identically, updated the OCR migration assertion to include migration 048, made POSIX secret preflight inspect lstat before open and verify inode after open, and hardened the OCR runner against symlink session-secret files on Windows where O_NOFOLLOW is absent. Windows skips only POSIX-specific mode/sticky-bit tests. CI #1752 rerun is pending. CI #1752 exposed one stale PostgreSQL integration test posting legacy is_official=true. The test now verifies that the unsupported client-controlled flag returns 422, then creates a company template via draft -> submit -> independent legal manager approval -> independent senior-manager publish before contract-from-template. API authorization and schema remain unchanged. CI #1753 found a workflow-only permission ordering defect in hardened OCR runtime smoke: after sudo chown to uid/gid 10001, chmod was attempted by the unprivileged runner. The workflow now uses sudo chmod 0400 so its own secret metadata gate can proceed. CI test job now waits up to 15 minutes for a clean ClamAV verdict over the private malware_scan network and then runs scripts.smoke_clamav_live inside the API container. The exact-head Actions run will therefore exercise real ClamAV signatures and EICAR rather than relying solely on the fake-daemon harness. CI #1755 confirmed the host secret file is correctly owned 10001:10001 mode 0400 after sudo chown/sudo chmod, but the unprivileged runner cannot read it for metadata/content preflight. The workflow now executes that host-side validator with sudo and the same selected Python interpreter; the separate restricted OCR container runtime test still proves that the actual UID 10001 worker can read its bind-mounted secret. CI #1757 validated PostgreSQL, browser, OCR, full pytest, ClamAV live EICAR and host secret preflight, but Dockerfile.ocr-worker build failed because PIP_NO_CACHE_DIR=1 was set and `pip cache purge` was then run. Removed the impossible purge command and added a Compose profile test that asserts cache-disable is retained and cache purge is absent. New exact-head CI rerun required. CI #1758 built the OCR worker image successfully and started it under UID 10001 with read-only root, no capabilities, NoNewPrivs, pids/memory/CPU limits and writable 256 MiB tmpfs; runtime validation then rejected absent optional mode= in /proc/self/mountinfo despite stat() confirming effective /tmp mode 01777. Validator now checks mode= if present (rejects duplicates/mismatch) and always requires stat() mode 01777 plus a write probe; added regression for mountinfo without mode=. All rw/noexec/nosuid/size/tmpfs checks remain enforced.",
+      "pull_request": 169
     }
   ],
   "ci_evidence": [

@@ -401,6 +401,30 @@ def _write_private_source(temp_dir: Path, document: dict[str, Any], data: bytes)
     return path
 
 
+def _authorization_result(exc: HTTPException, *, job_id: str | None = None) -> dict[str, Any] | None:
+    """Translate authentication failures into terminal worker states.
+
+    A revoked/expired session (401) is different from a valid identity that is
+    not assigned the exclusive OCR service role (403). Neither condition may
+    be recorded as an OCR processing failure because the worker is no longer
+    authorized to write to the ledger.
+    """
+    if exc.status_code == 401:
+        status = "auth_lost"
+    elif exc.status_code == 403:
+        status = "access_denied"
+    else:
+        return None
+    result: dict[str, Any] = {"status": status}
+    if job_id is not None:
+        result["job_id"] = job_id
+    return result
+
+
+def _lease_lost_result(*, job_id: str) -> dict[str, Any]:
+    return {"status": "stale", "job_id": job_id}
+
+
 def run_one_document_extraction_job(
     *,
     company_id: str,
@@ -411,16 +435,23 @@ def run_one_document_extraction_job(
 ) -> dict[str, Any]:
     """Claim, OCR and complete one job. The API process never calls this function."""
     config = config or OCRWorkerConfig()
-    if actor is not None:
-        with connect() as db:
-            actor = canonical_document_ocr_worker_actor(db, actor, company_id)
-    job = claim_document_extraction_job(
-        company_id=company_id,
-        worker_id=worker_id,
-        lease_seconds=15 * 60,
-        job_id=job_id,
-        actor=actor,
-    )
+    try:
+        if actor is not None:
+            with connect() as db:
+                actor = canonical_document_ocr_worker_actor(db, actor, company_id)
+        job = claim_document_extraction_job(
+            company_id=company_id,
+            worker_id=worker_id,
+            lease_seconds=15 * 60,
+            job_id=job_id,
+            actor=actor,
+        )
+    except HTTPException as exc:
+        auth_result = _authorization_result(exc)
+        if auth_result is not None:
+            logger.warning("document OCR worker authorization stopped before claim: status=%s", auth_result["status"])
+            return auth_result
+        raise
     if job is None:
         return {"status": "idle"}
 
@@ -518,9 +549,13 @@ def run_one_document_extraction_job(
                 error_code=failure.error_code,
                 actor=actor,
             )
-        except HTTPException:
+        except HTTPException as exc:
+            auth_result = _authorization_result(exc, job_id=claimed_job_id)
+            if auth_result is not None:
+                logger.warning("document extraction authorization lost while recording failure: job_id=%s status=%s", claimed_job_id, auth_result["status"])
+                return auth_result
             logger.warning("document extraction lease lost: job_id=%s", claimed_job_id)
-            return {"status": "stale", "job_id": claimed_job_id}
+            return _lease_lost_result(job_id=claimed_job_id)
         logger.warning(
             "document extraction failed: job_id=%s code=%s",
             claimed_job_id,
@@ -532,9 +567,13 @@ def run_one_document_extraction_job(
             "error_code": failure.error_code,
         }
     except HTTPException as exc:
+        auth_result = _authorization_result(exc, job_id=claimed_job_id)
+        if auth_result is not None:
+            logger.warning("document extraction authorization stopped processing: job_id=%s status=%s", claimed_job_id, auth_result["status"])
+            return auth_result
         if exc.status_code == 409:
             logger.warning("document extraction lease lost: job_id=%s", claimed_job_id)
-            return {"status": "stale", "job_id": claimed_job_id}
+            return _lease_lost_result(job_id=claimed_job_id)
         try:
             fail_document_extraction_job(
                 company_id=company_id,
@@ -543,8 +582,11 @@ def run_one_document_extraction_job(
                 error_code="OCR_FAILED",
                 actor=actor,
             )
-        except HTTPException:
-            return {"status": "stale", "job_id": claimed_job_id}
+        except HTTPException as fail_exc:
+            auth_result = _authorization_result(fail_exc, job_id=claimed_job_id)
+            if auth_result is not None:
+                return auth_result
+            return _lease_lost_result(job_id=claimed_job_id)
         return {"status": "failed", "job_id": claimed_job_id, "error_code": "OCR_FAILED"}
     except Exception:
         logger.exception("unexpected document OCR worker error: job_id=%s", claimed_job_id)
@@ -556,6 +598,9 @@ def run_one_document_extraction_job(
                 error_code="OCR_FAILED",
                 actor=actor,
             )
-        except HTTPException:
-            return {"status": "stale", "job_id": claimed_job_id}
+        except HTTPException as fail_exc:
+            auth_result = _authorization_result(fail_exc, job_id=claimed_job_id)
+            if auth_result is not None:
+                return auth_result
+            return _lease_lost_result(job_id=claimed_job_id)
         return {"status": "failed", "job_id": claimed_job_id, "error_code": "OCR_FAILED"}

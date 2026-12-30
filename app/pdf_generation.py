@@ -6,6 +6,7 @@ import lzma
 import unicodedata
 from pathlib import Path
 from typing import Any
+from importlib import import_module as _import_module
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -23,6 +24,14 @@ BOTTOM_MARGIN = 56
 BODY_FONT = "HoldingSmartNotoArabic"
 BODY_SIZE = 11
 BODY_LEADING = 18
+
+
+class PdfTextShapingDependencyError(RuntimeError):
+    """Raised when a required Persian/Arabic PDF rendering distribution is absent."""
+
+    def __init__(self, distribution: str):
+        self.distribution = distribution
+        super().__init__(f"Persian PDF rendering requires the {distribution} package")
 
 
 def _register_font() -> None:
@@ -52,11 +61,14 @@ def _visual_text(text: str) -> str:
     if not _has_rtl(text):
         return text
     try:
-        import arabic_reshaper
-        from bidi.algorithm import get_display
+        arabic_reshaper = _import_module("arabic_reshaper")
     except ImportError as exc:
-        raise RuntimeError("وابستگی‌های شکل‌دهی و راست‌به‌چپ PDF نصب نشده‌اند") from exc
-    return get_display(arabic_reshaper.reshape(text), base_dir="R")
+        raise PdfTextShapingDependencyError("arabic-reshaper") from exc
+    try:
+        bidi_algorithm = _import_module("bidi.algorithm")
+    except ImportError as exc:
+        raise PdfTextShapingDependencyError("python-bidi") from exc
+    return bidi_algorithm.get_display(arabic_reshaper.reshape(text), base_dir="R")
 
 
 def _uses_arabic_font(char: str) -> bool:
