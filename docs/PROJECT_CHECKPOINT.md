@@ -884,3 +884,11 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - شکست اولیه PostgreSQL CI #1751 بررسی شد. آزمون OCR worker فهرست مهاجرت‌ها را تا 047 انتظار داشت، درحالی‌که migration 048 contract signature review identity guard نیز در زنجیره وجود دارد؛ assertion به ترتیب 046/047/048 اصلاح شد.
 - فایل tests/test_postgres_integration.py از خروجی متنی Dropbox با معکوس‌سازی Latin-1/UTF-8 mojibake به بایت‌های اصلی برگردانده شد و SHA-256 آن دقیقاً با Manifest Candidate167 برابر شد: 31dd923512cdd89ed89e504342c0e4a3c52eff5018aceb7de6757e87fda8b101. این بازیابی، رشته‌های فارسی آزمون DOCX و template را نیز اصلاح می‌کند.
 - ترتیب MANIFEST.sha256 به ترتیب codepoint پایدار اصلاح شد. اجرای مجدد CI روی commit بعدی برای تأیید کامل لازم است.
+
+
+## Candidate168 repair 2 — host secret preflight و Windows compatibility — 2026-12-30
+
+- CI run #1751 نشان داد host-secret test برای فایل با mode 0000، به‌علت permission denied، کد secret_open_failed می‌گیرد؛ validator اکنون lstat را پیش از open اجرا می‌کند و identity فایل را با fstat پس از open تطبیق می‌دهد تا mode نامعتبر و race تعویض فایل fail-closed بماند.
+- worker session-token reader اکنون در همه سیستم‌عامل‌ها symlink را با lstat رد می‌کند و device/inode را پس از open تطبیق می‌دهد؛ این پوشش برای Windows مهم است که O_NOFOLLOW در آن موجود نیست.
+- تست sticky-bit 01777 فقط در میزبان‌های POSIX اجرا می‌شود؛ تست permissive POSIX mode نیز در Windows skip می‌شود، زیرا mode bits همان معنای POSIX را ندارند. اعتبارسنجی runtime واقعی همچنان در کانتینر Linux انجام می‌شود.
+- CI run #1752 باید نسخه اصلاح‌شده را تأیید کند؛ تا آن زمان این تغییرات هنوز verified محسوب نمی‌شوند.

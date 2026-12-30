@@ -32,6 +32,16 @@ def _read_session_token() -> str:
         path = Path(token_file)
         if not path.is_absolute():
             raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE must be an absolute path.")
+        # O_NOFOLLOW is unavailable on some Windows hosts. Always inspect
+        # the directory entry and compare its identity to the opened handle.
+        try:
+            path_info = os.lstat(path)
+        except OSError as exc:
+            raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE could not be inspected safely.") from exc
+        if stat.S_ISLNK(path_info.st_mode):
+            raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE must not be a symbolic link.")
+        if not stat.S_ISREG(path_info.st_mode):
+            raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE must be a regular file.")
         flags = (
             os.O_RDONLY
             | getattr(os, "O_CLOEXEC", 0)
@@ -44,6 +54,8 @@ def _read_session_token() -> str:
             raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE could not be opened safely.") from exc
         try:
             info = os.fstat(descriptor)
+            if (info.st_dev, info.st_ino) != (path_info.st_dev, path_info.st_ino):
+                raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE changed during open.")
             if not stat.S_ISREG(info.st_mode) or info.st_size < 1 or info.st_size > MAX_SESSION_TOKEN_BYTES:
                 raise SystemExit("HOLDING_SMART_DOCUMENT_WORKER_SESSION_TOKEN_FILE must be a regular file of 1..4096 bytes.")
             if os.name != "nt":

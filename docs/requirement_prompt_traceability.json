@@ -2613,7 +2613,7 @@
       "note": "Local-only Candidate167. Uses ClamD NUL-framed INSTREAM over private Compose network. Production scan mode is mandatory; detections/daemon failures stop before write-intent and persist. Audit stores SHA-256 and safe metadata only; infected bytes are discarded rather than retained in a quarantine vault. Mock protocol/API tests are not real ClamAV engine/Docker evidence. No migration/schema changes. GO-LIVE NO-GO."
     },
     {
-      "id": "CAND-168-LOCAL",
+      "id": "CAND-168-PR169",
       "candidate": "168",
       "status": "IMPLEMENTED_UNVERIFIED",
       "title": "Least-privilege ClamAV network isolation and live EICAR smoke harness",
@@ -2640,7 +2640,8 @@
       "framework_ids": [
         "F40-168"
       ],
-      "note": "Candidate168 is a source reconstruction layered on the unmerged Candidate149 GitHub head. Of 281 Candidate167 files, 272 text contents reproduced their SHA-256 manifest, five non-matching extracted text records were reused from Candidate149 blobs whose SHA-256 equals Candidate167 manifest, and the Noto font blob was reused only after matching the Candidate167 SHA-256. README.md and docs/NEXT_TASK.md were normalized from Dropbox text extraction; tests/test_postgres_integration.py was restored byte-identically by reversing Latin-1/UTF-8 mojibake and matching its Candidate167 manifest SHA-256. Candidate168 regenerates MANIFEST.sha256 for the resulting tree. Real Docker/ClamAV/EICAR runtime evidence is pending. No database migration or main-branch change. Initial exact-head PostgreSQL CI #1751 exposed a stale OCR migration assertion (it omitted migration 048); the test is updated to assert the ordered 046/047/048 tail. A rerun is required."
+      "note": "Candidate168 is a source reconstruction layered on the unmerged Candidate149 GitHub head. Of 281 Candidate167 files, 272 text contents reproduced their SHA-256 manifest, five non-matching extracted text records were reused from Candidate149 blobs whose SHA-256 equals Candidate167 manifest, and the Noto font blob was reused only after matching the Candidate167 SHA-256. README.md and docs/NEXT_TASK.md were normalized from Dropbox text extraction; tests/test_postgres_integration.py was restored byte-identically by reversing Latin-1/UTF-8 mojibake and matching its Candidate167 manifest SHA-256. Candidate168 regenerates MANIFEST.sha256 for the resulting tree. Real Docker/ClamAV/EICAR runtime evidence is pending. No database migration or main-branch change. Initial exact-head PostgreSQL CI #1751 exposed a stale OCR migration assertion (it omitted migration 048); the test is updated to assert the ordered 046/047/048 tail. A rerun is required. Follow-up fixes address CI #1751: restored tests/test_postgres_integration.py byte-identically, updated the OCR migration assertion to include migration 048, made POSIX secret preflight inspect lstat before open and verify inode after open, and hardened the OCR runner against symlink session-secret files on Windows where O_NOFOLLOW is absent. Windows skips only POSIX-specific mode/sticky-bit tests. CI #1752 rerun is pending.",
+      "pull_request": 169
     }
   ],
   "ci_evidence": [

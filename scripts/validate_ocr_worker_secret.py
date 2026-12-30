@@ -68,6 +68,23 @@ def validate_secret_file(
         raise SecretValidationError("posix_host_required")
     _check_path_components(path)
 
+    # Inspect before opening so a mode-0000 file is reported as an unsafe
+    # mode even when the current user cannot open it.
+    try:
+        path_info = os.lstat(path)
+    except OSError as exc:
+        raise SecretValidationError("secret_open_failed") from exc
+    if not stat.S_ISREG(path_info.st_mode):
+        raise SecretValidationError("secret_not_regular_file")
+    if path_info.st_uid != expected_uid:
+        raise SecretValidationError("secret_uid_mismatch")
+    if path_info.st_gid != expected_gid:
+        raise SecretValidationError("secret_gid_mismatch")
+    if stat.S_IMODE(path_info.st_mode) != 0o400:
+        raise SecretValidationError("secret_mode_not_0400")
+    if path_info.st_size < 1 or path_info.st_size > max_bytes:
+        raise SecretValidationError("secret_size_out_of_range")
+
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -77,6 +94,8 @@ def validate_secret_file(
 
     try:
         before = os.fstat(descriptor)
+        if (before.st_dev, before.st_ino) != (path_info.st_dev, path_info.st_ino):
+            raise SecretValidationError("secret_changed_during_open")
         if not stat.S_ISREG(before.st_mode):
             raise SecretValidationError("secret_not_regular_file")
         if before.st_uid != expected_uid:

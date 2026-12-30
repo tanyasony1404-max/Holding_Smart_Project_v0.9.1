@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -78,6 +79,7 @@ def test_ocr_worker_compose_profile_is_isolated_and_hardened():
     assert "USER 10001:10001" in dockerfile
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX sticky-bit semantics are not available on Windows hosts")
 def test_runtime_validator_accepts_effective_hardened_settings(tmp_path):
     proc_root, sys_root, effective_tmp = _runtime_fixture(tmp_path)
     report = validate_runtime(proc_root=proc_root, sys_root=sys_root, tmp_path=effective_tmp)

@@ -144,6 +144,8 @@ def test_worker_context_reads_session_token_from_absolute_regular_secret_file(mo
 
 @pytest.mark.parametrize("case", ["relative", "oversized", "whitespace", "symlink", "not_regular", "permissive_mode", "fifo"])
 def test_worker_context_rejects_unsafe_session_token_files(monkeypatch, tmp_path, case):
+    if os.name == "nt" and case == "permissive_mode":
+        pytest.skip("POSIX permission bits are not meaningful on Windows hosts")
     monkeypatch.setenv("HOLDING_SMART_ENV", "development")
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
     monkeypatch.setenv("HOLDING_SMART_DOCUMENT_WORKER_COMPANY_ID", "company-ocr-service")
