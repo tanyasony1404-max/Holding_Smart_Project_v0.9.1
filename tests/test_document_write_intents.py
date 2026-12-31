@@ -1006,3 +1006,125 @@ def test_reconciler_batch_prefers_unleased_due_intents_over_older_busy_leases(
         assert old_current["state"] == "PREPARED"
         assert old_current["lease_owner"] == "already-running-worker-001"
         assert available_current["state"] == "COMMITTED"
+
+
+def _raise_document_intent_audit_outage(*args, **kwargs):
+    raise OSError("simulated document intent audit store outage")
+
+
+def test_quarantine_audit_failure_rolls_back_state_and_releases_worker_lease(monkeypatch, tmp_path):
+    from app.documents import EncryptedDocumentStore, _quarantine_document_intent
+
+    company = "intent-company"
+    configure_document_store(monkeypatch, tmp_path / "quarantine-audit-outage")
+    lease_owner = "quarantine-audit-lease-0001"
+    plaintext = b"%PDF-1.7\\ncontract attachment\\n%%EOF"
+
+    with TestClient(app) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            intent = create_or_get_document_write_intent(db, **values)
+            claimed = claim_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id=company,
+                lease_owner=lease_owner,
+            )
+            db.commit()
+
+        store = EncryptedDocumentStore()
+        ciphertext_digest = store.write(
+            object_key=intent["object_key"],
+            company_id=company,
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=plaintext,
+        )
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            transition_document_write_intent(
+                db,
+                intent_id=intent["id"],
+                company_id=company,
+                expected_state="PREPARED",
+                new_state="OBJECT_WRITTEN",
+                ciphertext_sha256=ciphertext_digest,
+                lease_owner=lease_owner,
+                lease_expires_at=claimed["lease_expires_at"],
+                expected_lease_owner=lease_owner,
+            )
+            db.commit()
+
+        monkeypatch.setattr("app.audit.write_audit", _raise_document_intent_audit_outage)
+        with pytest.raises(Exception) as failure:
+            _quarantine_document_intent(
+                intent_id=intent["id"],
+                company_id=company,
+                actor=None,
+                error_code="encrypted_object_invalid",
+                expected_lease_owner=lease_owner,
+            )
+        assert getattr(failure.value, "status_code", None) == 503
+
+        with connect() as db:
+            current = get_document_write_intent(
+                db, intent_id=intent["id"], company_id=company
+            )
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='document_write_intent'
+                     AND entity_id=? AND action='contract.document_write_quarantined'""",
+                (company, intent["id"]),
+            ).fetchone()["n"]
+        assert current["state"] == "OBJECT_WRITTEN"
+        assert current["lease_owner"] is None
+        assert audits == 0
+        assert store.exists(intent["object_key"])
+
+
+def test_reconciler_audit_failure_returns_503_and_preserves_retryable_object(monkeypatch, tmp_path):
+    from app.documents import EncryptedDocumentStore
+
+    company = "intent-company"
+    configure_document_store(monkeypatch, tmp_path / "reconcile-audit-outage")
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = _create_contract(client)
+        values = _intent_values(contract["id"])
+        with connect() as db:
+            intent = create_or_get_document_write_intent(db, **values)
+            db.commit()
+
+        store = EncryptedDocumentStore()
+        store.write(
+            object_key=intent["object_key"],
+            company_id=company,
+            contract_id=contract["id"],
+            version_number=1,
+            document_id=intent["document_id"],
+            plaintext=b"%PDF-1.7\\nintentionally mismatched content\\n%%EOF",
+        )
+        monkeypatch.setattr("app.audit.write_audit", _raise_document_intent_audit_outage)
+        response = client.post(
+            f"/api/companies/{company}/document-write-intents/reconcile?limit=10"
+        )
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated document intent audit store outage" not in response.text
+
+        with connect() as db:
+            current = get_document_write_intent(
+                db, intent_id=intent["id"], company_id=company
+            )
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='document_write_intent'
+                     AND entity_id=?""",
+                (company, intent["id"]),
+            ).fetchone()["n"]
+        assert current["state"] == "PREPARED"
+        assert current["lease_owner"] is None
+        assert audits == 0
+        assert store.exists(intent["object_key"])
