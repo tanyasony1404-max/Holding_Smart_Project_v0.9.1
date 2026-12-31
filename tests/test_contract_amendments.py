@@ -574,3 +574,67 @@ def test_amendment_creation_idempotency_serializes_concurrent_sqlite_requests(mo
             ).fetchone()["total"]
         assert amendments == 1
         assert audits == 1
+
+
+def test_amendment_creation_rolls_back_when_audit_cannot_be_committed(monkeypatch):
+    monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "false")
+    company = "company-amendment-audit-outage"
+    idempotency_key = "amendment-audit-failure-001"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        template_id = publish_template(client, company)
+        parent = create_approved_parent(client, company, "PARENT-AUDIT-001")
+        payload = {
+            "template_id": template_id,
+            "contract_number": "PARENT-AUDIT-AMD-01",
+            "title": "الحاقیه آزمون توقف در اختلال ممیزی",
+            "amendment_type": "modifying",
+            "reason": "آزمون بازگشت تراکنش در صورت عدم ثبت ممیزی",
+            "change_summary": "هیچ الحاقیه ناقصی نباید باقی بماند",
+            "before_text": PARENT_BASE_TEXT,
+            "after_text": "متن اصلاحی برای آزمون rollback",
+        }
+
+        monkeypatch.setattr(
+            "app.audit.write_audit",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                OSError("simulated amendment audit store outage")
+            ),
+        )
+        response = client.post(
+            f"/api/contracts/{parent['id']}/amendments?company_id={company}",
+            headers={"Idempotency-Key": idempotency_key},
+            json=payload,
+        )
+
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated amendment audit store outage" not in response.text
+
+        with connect() as db:
+            child_contracts = db.execute(
+                "SELECT COUNT(*) AS n FROM contracts WHERE company_id=? AND contract_number=?",
+                (company, payload["contract_number"]),
+            ).fetchone()["n"]
+            amendment_rows = db.execute(
+                """SELECT COUNT(*) AS n FROM contract_amendments
+                   WHERE company_id=? AND parent_contract_id=?""",
+                (company, parent["id"]),
+            ).fetchone()["n"]
+            amendment_audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_amendment'
+                     AND action='contract.amendment_created'""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency_rows = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.amendment.create'
+                     AND idempotency_key=?""",
+                (company, idempotency_key),
+            ).fetchone()["n"]
+
+        assert child_contracts == 0
+        assert amendment_rows == 0
+        assert amendment_audits == 0
+        assert idempotency_rows == 0
