@@ -299,7 +299,9 @@ class PostgresConnection:
                 if isinstance(exc_value, self._psycopg.Error):
                     self._raise_if_transient(exc_value)
         finally:
-            self._connection.close()
+            # Return pooled API connections through the adapter's safe release
+            # path; explicit management connections are still closed directly.
+            self.close()
         return False
 
 
