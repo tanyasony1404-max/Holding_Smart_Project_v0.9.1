@@ -1,21 +1,23 @@
-# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (exact-head CI و تحویل تطبیق شد)
+# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (CI #1789 exact-head موفق)
 
-## وضعیت قطعی Candidate169 و ممیزی زنجیره تحویل
-- Exact source commit: `a9420496e70f7b6d47c3622cef45ea53e47430d7`.
-- GitHub Actions run #1776 / ID `52943976042`: success; all five jobs passed (test, PostgreSQL 16 integration, Windows smoke/Portable, authenticated Browser E2E, OCR engine smoke).
-- Run artifacts: source bundle ID `18321486053`; source manifest ID `18321446106`; Windows Portable ID `18321421247`. They were generated from this exact commit and expire 2027-01-30.
-- Verified handover evidence: source ZIP 300 entries/CRC OK and 286/286 manifest hashes verified; Windows Portable ZIP 1,521 entries/CRC OK and 1,515/1,515 package hashes verified.
-- PR #170 remains Draft/Open/Unmerged; its base is `feature/candidate-168-clamav-network-live-smoke-2026-12-30`, not `main`. No review is recorded. Do not merge without explicit authorization.
-- This CI is candidate-level evidence, not production certification. `GO-LIVE = NO-GO`; full-product progress remains `NOT CERTIFIED` pending approved weighted WBS and organizational acceptance.
+## وضعیت قطعی شاخه و تحویل
+- HEAD: `d46c067a2b54ce239ff5b28908a3a8789b32d075`.
+- GitHub Actions run #1789 / ID `52956224361`: `success`; all five jobs passed (test, PostgreSQL integration, Windows smoke/Portable, Browser E2E, OCR engine smoke).
+- Artifacts from the exact run: source ID `18325553123`; manifest ID `18324789563`; Windows Portable ID `18324974575`. Expiry: 2027-01-30.
+- All three outer artifact SHA-256 values match GitHub digests. Source inner archive: 300 entries, ZIP integrity OK, 286/286 manifest hashes pass. Windows Portable inner archive: 1,521 entries, ZIP integrity OK, 1,515/1,515 package checksums pass. `HoldingSmart.exe` is present and the guide uses exact-run metadata, not stale hard-coded build IDs.
+- PR #170 remains Draft/Open/Unmerged and targets Candidate168; no merge to `main` has occurred.
+- Current handover download: `HoldingSmart_Candidate169_CI1789_Handover.zip` (source, Windows Portable, manifest, SHA256SUMS and verification receipt). Binary upload to Dropbox is not claimed; Dropbox Paper revision 22 contains the previous checkpoint.
 
 ## اولویت اجرایی بعدی
-1. بازبینی کد مستقل PR #170 و رسیدگی به review؛ merge فقط با مجوز صریح کاربر.
-2. رفع نیازمندی‌های نامشخص Quarantine Vault فقط پس از تصویب سیاست retention، نقش‌های مجاز، tenant isolation، encryption/KMS، حذف/بازیابی و audit؛ تا آن زمان payload آلوده discard می‌شود.
-3. تبدیل گیت‌های تولید به کارهای قابل پذیرش: SSO/MFA، TLS/KMS و rotation اسرار، backup/restore/DR، pentest مستقل، load/soak برای 20+ شرکت و 500+ کاربر و UAT حقوقی/تجاری.
-4. تصویب WBS وزن‌دار، تعریف وزن و معیار پذیرش برای هر قابلیت؛ تا آن زمان درصد کل محصول NOT CERTIFIED باقی می‌ماند.
-5. بررسی باقیمانده‌های کاربردی قرارداد/بازرگانی و اولویت‌بندی آن‌ها پس از ممیزی فایل‌های واقعی و آزمون‌های پذیرش؛ هیچ قابلیت تکمیل‌نشده‌ای از روی CI عمومی فرض نمی‌شود.
+1. بازبینی مستقل کد PR #170 و تکمیل review امنیتی؛ merge فقط با مجوز صریح کاربر.
+2. تکمیل گیت‌های استقرار سازمانی: SSO/MFA، TLS/KMS و rotation اسرار، backup/restore/DR، pentest مستقل، load/soak برای 20+ شرکت و 500+ کاربر و UAT حقوقی/تجاری.
+3. تعیین تکلیف Quarantine Vault فقط پس از تصویب رسمی retention، نقش‌های مجاز، tenant isolation، encryption/KMS، حذف/بازیابی و audit؛ تا آن زمان payload آلوده نگهداری نمی‌شود.
+4. تکمیل ممیزی workflow قرارداد/بازرگانی و پوشش regression برای تمام مسیرهای تغییر وضعیت همراه با رخداد ممیزی و Idempotency؛ عدم تغییر workflow بدون تست تراکنشی.
+5. تصویب WBS وزن‌دار و معیار پذیرش قابل سنجش؛ تا آن زمان درصد کل محصول را NOT CERTIFIED گزارش کنید.
 
 `GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+---
 
 ---
 
