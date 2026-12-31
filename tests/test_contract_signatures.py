@@ -1148,3 +1148,113 @@ def test_archive_audit_failure_rolls_back_archive_and_idempotency_claim(
         assert archive_audits == 0
         assert idempotency_count == 0
 
+
+
+def _raise_signature_audit_outage(*_args, **_kwargs):
+    raise OSError("simulated signature audit store outage")
+
+
+def test_signature_evidence_recording_rolls_back_when_audit_fails(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "signature-audit-outage"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_approved_contract(client, company, "SIG-AUDIT-001")
+        signed_copy = upload_signed_copy(client, contract["id"], company)
+        idempotency_key = "signature-audit-create-failure-001"
+
+        monkeypatch.setattr("app.audit.write_audit", _raise_signature_audit_outage)
+        response = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}"
+            f"&expected_current_version={contract['current_version']}",
+            headers={"Idempotency-Key": idempotency_key},
+            json=signature_payload(signed_copy["id"]),
+        )
+
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated signature audit store outage" not in response.text
+
+        with connect() as db:
+            evidence_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_signatures WHERE company_id=? AND contract_id=?",
+                (company, contract["id"]),
+            ).fetchone()["n"]
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_signature'
+                     AND action='contract.signature_evidence_recorded'""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency_count = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.signature_evidence.record'
+                     AND idempotency_key=?""",
+                (company, idempotency_key),
+            ).fetchone()["n"]
+
+        assert evidence_count == 0
+        assert audit_count == 0
+        assert idempotency_count == 0
+
+
+def test_signature_evidence_review_rolls_back_when_audit_fails(monkeypatch, tmp_path):
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "signature-review-audit-outage"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_approved_contract(client, company, "SIG-REVIEW-AUDIT-001")
+        signed_copy = upload_signed_copy(client, contract["id"], company)
+        evidence_response = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=signature_payload(signed_copy["id"]),
+        )
+        assert evidence_response.status_code == 201, evidence_response.text
+        evidence_id = evidence_response.json()["id"]
+
+        reviewer_email = "signature-audit-reviewer@example.com"
+        create_user_membership(
+            reviewer_email, "Signature Audit Reviewer",
+            "Signature-Audit-Reviewer-Password-2026", company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": "Signature-Audit-Reviewer-Password-2026"
+        })
+        assert login.status_code == 200, login.text
+        headers = {
+            "Authorization": "Bearer " + login.json()["access_token"],
+            "Idempotency-Key": "signature-review-audit-failure-001",
+        }
+
+        monkeypatch.setattr("app.audit.write_audit", _raise_signature_audit_outage)
+        response = client.post(
+            f"/api/contracts/{contract['id']}/signatures/{evidence_id}/review?company_id={company}",
+            headers=headers,
+            json={"decision": "accepted", "review_note": "بررسی برای آزمون اختلال ممیزی"},
+        )
+
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated signature audit store outage" not in response.text
+
+        with connect() as db:
+            reviews = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_signature_reviews WHERE signature_id=?",
+                (evidence_id,),
+            ).fetchone()["n"]
+            audit_count = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_signature'
+                     AND entity_id=? AND action='contract.signature_evidence_reviewed'""",
+                (company, evidence_id),
+            ).fetchone()["n"]
+            idempotency_count = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.signature_evidence.review'
+                     AND idempotency_key=?""",
+                (company, "signature-review-audit-failure-001"),
+            ).fetchone()["n"]
+
+        assert reviews == 0
+        assert audit_count == 0
+        assert idempotency_count == 0
