@@ -1586,7 +1586,9 @@ def test_approval_audit_failure_rolls_back_decision_and_idempotency_claim(
                 "comment": "آزمون شکست ثبت ممیزی",
             },
         )
-        assert response.status_code == 500, response.text
+        assert response.status_code == 503, response.text
+        assert "تصمیم تأیید ثبت نشد" in response.json()["detail"]
+        assert "simulated approval audit store outage" not in response.text
 
         with connect() as db:
             contract = db.execute(
