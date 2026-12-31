@@ -44,12 +44,12 @@ Back up this directory while the application is stopped. Keep both secret files 
 - Do not use this SQLite package as a substitute for the PostgreSQL backup/restore and disaster-recovery plan.
 - The CI smoke tests validate the tested local workflows; they do not certify absence of all defects, legal accuracy, security compliance, or production readiness.
 
-## Candidate169 change and build identity
+## Candidate169 audit hardening and build identity
 
-Candidate169 hardens malware-audit failure handling: if malware is detected but the security audit event cannot be committed, the API fails closed with HTTP 503 instead of implying that the audit was recorded. The malware rejection is returned as HTTP 422 only after the audit event commits successfully. Contract approval recording also fails closed with HTTP 503 if its audit event cannot be persisted; the approval decision and idempotency reservation are rolled back atomically. These changes do not add a quarantine vault or change the database schema/migrations.
+Candidate169 applies fail-closed audit handling across the malware-audit boundary, contract creation, draft metadata updates, submission for approval, staged approvals, status transitions and archiving. Contract-template/workflow operations and commercial mutation endpoints use the shared `write_audit_fail_closed` helper. If required audit persistence fails, the API returns a controlled HTTP 503 and the surrounding transaction rolls back the business write and idempotency reservation. Regression coverage exercises representative contract and supplier operations. No database schema or migration change was introduced by these audit-hardening changes.
 
 - Candidate: `Candidate169`.
 - Source branch: `feature/candidate-169-fail-closed-malware-audit-2026-12-30`.
 - Build identity: use the exact GitHub Actions run and head commit shown in the run that produced this package. Do not copy a commit SHA, run number, or artifact ID from a prior package into this reusable guide.
 - Artifact pairing: download the source bundle, source manifest, and Windows Portable ZIP from the same successful workflow run. Verify the source manifest and the Portable archive's `SHA256SUMS.txt` before use.
-- The portable EXE remains the single-machine SQLite localhost build described above. `GO-LIVE` remains `NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak, legal/commercial UAT and organizational sign-off.
+- The portable EXE remains the single-machine SQLite localhost build described above. It does not bundle ClamAV, Tesseract, Poppler or the separate OCR worker. `GO-LIVE` remains `NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak, legal/commercial UAT and organizational sign-off.
