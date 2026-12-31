@@ -150,6 +150,8 @@ def _fake_postgres_adapter(connection):
     adapter = PostgresConnection.__new__(PostgresConnection)
     adapter._psycopg = _FakePsycopg
     adapter._connection = connection
+    adapter._pool = None
+    adapter._released = False
     return adapter
 
 
@@ -254,3 +256,54 @@ def test_transient_transaction_http_handler_returns_retry_after_without_sqlstate
     assert body["automatic_retry"] is False
     assert "sqlstate" not in body
     assert "40P01" not in response.body.decode("utf-8")
+
+
+
+def test_postgres_pool_settings_defaults_and_validates_limits(monkeypatch):
+    monkeypatch.delenv("HOLDING_SMART_DB_POOL_MIN_SIZE", raising=False)
+    monkeypatch.delenv("HOLDING_SMART_DB_POOL_MAX_SIZE", raising=False)
+    monkeypatch.delenv("HOLDING_SMART_DB_POOL_MAX_WAITING", raising=False)
+    monkeypatch.delenv("HOLDING_SMART_DB_POOL_TIMEOUT_SECONDS", raising=False)
+    assert database._postgres_pool_settings() == {
+        "min_size": 2, "max_size": 30, "max_waiting": 500, "timeout": 20.0,
+    }
+    monkeypatch.setenv("HOLDING_SMART_DB_POOL_MIN_SIZE", "31")
+    monkeypatch.setenv("HOLDING_SMART_DB_POOL_MAX_SIZE", "30")
+    with pytest.raises(ValueError, match="cannot exceed"):
+        database._postgres_pool_settings()
+    monkeypatch.setenv("HOLDING_SMART_DB_POOL_MIN_SIZE", "2")
+    monkeypatch.setenv("HOLDING_SMART_DB_POOL_MAX_SIZE", "301")
+    with pytest.raises(ValueError, match="between 1 and 200"):
+        database._postgres_pool_settings()
+
+
+def test_postgres_adapter_returns_pooled_connection_once_after_commit():
+    underlying = _FakePostgresConnection()
+    adapter = _fake_postgres_adapter(underlying)
+    class FakePool:
+        def __init__(self): self.returned = []
+        def putconn(self, connection): self.returned.append(connection)
+    pool = FakePool()
+    adapter._pool = pool
+    with adapter:
+        pass
+    assert underlying.close_count == 0
+    assert pool.returned == [underlying]
+    adapter.close()
+    assert pool.returned == [underlying]
+
+
+def test_postgres_adapter_returns_pooled_connection_after_rollback():
+    underlying = _FakePostgresConnection()
+    adapter = _fake_postgres_adapter(underlying)
+    class FakePool:
+        def __init__(self): self.returned = []
+        def putconn(self, connection): self.returned.append(connection)
+    pool = FakePool()
+    adapter._pool = pool
+    with pytest.raises(RuntimeError, match="rollback pooled connection"):
+        with adapter:
+            raise RuntimeError("rollback pooled connection")
+    assert underlying.rollback_count == 1
+    assert underlying.close_count == 0
+    assert pool.returned == [underlying]

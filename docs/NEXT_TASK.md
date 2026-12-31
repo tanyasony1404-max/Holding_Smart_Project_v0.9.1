@@ -339,3 +339,16 @@
 3. اجرای full pytest، PostgreSQL 16 integration، Browser E2E، Windows Portable/installer و UAT حقوقی/بازرگانی روی exact head.
 4. تعیین تکلیف quarantine vault مستقل؛ Candidate167/168 فایل آلوده را discard می‌کنند و vault نگهداری ندارند.
 5. حفظ وضعیت GO-LIVE = NO-GO تا بسته شدن گیت‌های runtime، امنیت، پشتیبان‌گیری، UAT و پذیرش سازمانی.
+
+
+## Candidate171 — PostgreSQL connection pool / مدیریت ظرفیت اتصال — 2027-01-01
+
+- Candidate170 آزمون PostgreSQL واقعی تا 50 کاربر مستقل، 100 write هم‌زمان و 100 رد دسترسی cross-tenant را با موفقیت گذراند (CI #1860، پنج job از پنج job).
+- ممیزی کد نشان داد مسیر API برای هر درخواست psycopg.connect جدید ایجاد می‌کرد؛ این الگو برای رشد هم‌زمانی کارآمد و قابل‌کنترل نبود.
+- Candidate171 یک psycopg_pool مشترک process-local، سقف اتصال 30، صف محدود 500، timeout انتظار 20 ثانیه و خطای HTTP 503 مشخص برای pool exhaustion اضافه می‌کند. این مقادیر برای هر worker process هستند؛ مجموع اتصال‌ها برابر تعداد worker ضربدر max_size است.
+- مسیر explicit URL در provisioning/management عمداً اتصال مستقل باقی می‌ماند. API credentials از pool استفاده می‌کنند.
+- تست‌ها: اعتبارسنجی حدود pool، بازگرداندن/rollback اتصال pooled و PostgreSQL integration برای reuse و سقف اتصال.
+- گام بعدی: exact-head CI روی Candidate171؛ سپس concurrency smoke در 50 و 100 کاربر، ثبت P50/P95/P99 و بررسی PostgreSQL max_connections. آزمون 500+ کاربر و soak در staging واقعی هنوز لازم است.
+- PR پایه Candidate170 (#171) ادغام نشده است؛ Candidate171 باید به‌صورت stacked PR و بدون تغییر main ادامه یابد.
+- GO-LIVE = NO-GO؛ overall progress = NOT CERTIFIED تا baseline وزن‌دار و UAT/امنیت/DR/load/owner approvals.
+

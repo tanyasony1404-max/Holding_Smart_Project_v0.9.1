@@ -3,10 +3,105 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Iterable
 
 DB_PATH = Path(os.getenv("HOLDING_SMART_DB", "holding_smart_dev.sqlite3"))
+
+# One bounded PostgreSQL pool per application process. The configured maximum
+# is per worker process, so deployment sizing must account for worker count.
+_postgres_pool_lock = threading.Lock()
+_postgres_pool = None
+_postgres_pool_url: str | None = None
+
+
+class DatabasePoolTimeout(RuntimeError):
+    """A PostgreSQL connection was not available within the configured wait."""
+
+
+def _postgres_pool_settings() -> dict[str, int | float]:
+    def integer(name: str, default: int, minimum: int, maximum: int) -> int:
+        raw = os.getenv(name, str(default)).strip()
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be an integer") from exc
+        if not minimum <= value <= maximum:
+            raise ValueError(f"{name} must be between {minimum} and {maximum}")
+        return value
+
+    minimum = integer("HOLDING_SMART_DB_POOL_MIN_SIZE", 2, 0, 200)
+    maximum = integer("HOLDING_SMART_DB_POOL_MAX_SIZE", 30, 1, 200)
+    waiting = integer("HOLDING_SMART_DB_POOL_MAX_WAITING", 500, 1, 5000)
+    timeout_raw = os.getenv("HOLDING_SMART_DB_POOL_TIMEOUT_SECONDS", "20").strip()
+    try:
+        timeout = float(timeout_raw)
+    except ValueError as exc:
+        raise ValueError("HOLDING_SMART_DB_POOL_TIMEOUT_SECONDS must be numeric") from exc
+    if not 0.1 <= timeout <= 300:
+        raise ValueError("HOLDING_SMART_DB_POOL_TIMEOUT_SECONDS must be between 0.1 and 300")
+    if minimum > maximum:
+        raise ValueError("HOLDING_SMART_DB_POOL_MIN_SIZE cannot exceed MAX_SIZE")
+    return {"min_size": minimum, "max_size": maximum, "max_waiting": waiting, "timeout": timeout}
+
+
+def _get_postgres_pool(url: str | None = None):
+    global _postgres_pool, _postgres_pool_url
+    connection_string = (url or database_url()).strip()
+    if not connection_string:
+        raise RuntimeError("DATABASE_URL is required for PostgreSQL connections")
+    with _postgres_pool_lock:
+        if _postgres_pool is not None:
+            if _postgres_pool_url != connection_string:
+                raise RuntimeError(
+                    "DATABASE_URL changed while the PostgreSQL pool was open; close the pool first"
+                )
+            return _postgres_pool
+        try:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+        except ImportError as exc:
+            raise RuntimeError(
+                "PostgreSQL pooling requires psycopg[binary,pool]; install project dependencies."
+            ) from exc
+        settings = _postgres_pool_settings()
+        pool = ConnectionPool(
+            conninfo=connection_string,
+            min_size=int(settings["min_size"]),
+            max_size=int(settings["max_size"]),
+            max_waiting=int(settings["max_waiting"]),
+            timeout=float(settings["timeout"]),
+            kwargs={"row_factory": dict_row},
+            name="holding-smart-api",
+        )
+        _postgres_pool = pool
+        _postgres_pool_url = connection_string
+        return pool
+
+
+def close_postgres_pool() -> None:
+    """Close the process-local pool after the ASGI server drains requests."""
+    global _postgres_pool, _postgres_pool_url
+    with _postgres_pool_lock:
+        pool = _postgres_pool
+        _postgres_pool = None
+        _postgres_pool_url = None
+    if pool is not None:
+        pool.close(timeout=5.0)
+
+
+def postgres_pool_stats() -> dict[str, int | float] | None:
+    """Return local pool counters for diagnostics/tests, never credentials."""
+    with _postgres_pool_lock:
+        pool = _postgres_pool
+        return dict(pool.get_stats()) if pool is not None else None
+
+
+def postgres_pool_capacity() -> int | None:
+    """Return this process's configured maximum; deployment-wide total is per-worker."""
+    with _postgres_pool_lock:
+        return int(_postgres_pool.max_size) if _postgres_pool is not None else None
 
 
 def database_url() -> str:
@@ -84,16 +179,21 @@ class PostgresConnection:
     PostgreSQL LASTVAL(). Database schema changes are managed only by migrations.
     """
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, *, pool=None, connection=None):
         try:
             import psycopg
             from psycopg.rows import dict_row
         except ImportError as exc:
             raise RuntimeError(
-                "PostgreSQL support requires psycopg[binary]; install project dependencies."
+                "PostgreSQL support requires psycopg[binary,pool]; install project dependencies."
             ) from exc
         self._psycopg = psycopg
-        self._connection = psycopg.connect(url, row_factory=dict_row)
+        self._pool = pool
+        self._released = False
+        self._connection = (
+            connection if connection is not None
+            else psycopg.connect(url, row_factory=dict_row)
+        )
 
     @staticmethod
     def _sql(statement: str) -> str:
@@ -160,8 +260,27 @@ class PostgresConnection:
         self._connection.rollback()
 
     def close(self) -> None:
-        """Close the underlying PostgreSQL connection."""
-        self._connection.close()
+        """Return a pooled connection safely, or close an isolated one-off connection."""
+        if self._released:
+            return
+        self._released = True
+        if self._pool is None:
+            self._connection.close()
+            return
+        try:
+            status = getattr(
+                getattr(self._connection, "info", None),
+                "transaction_status",
+                0,
+            )
+            if status is not None and int(status) != 0:  # psycopg IDLE == 0
+                self._connection.rollback()
+            self._pool.putconn(self._connection)
+        except Exception:
+            try:
+                self._connection.close()
+            except Exception:
+                pass
 
     def __enter__(self) -> "PostgresConnection":
         return self
@@ -185,11 +304,34 @@ class PostgresConnection:
 
 
 def connect(url: str | None = None):
-    # Explicit URLs are reserved for isolated management/provisioning commands.
+    # Explicit URLs are reserved for isolated management/provisioning commands;
+    # normal API traffic always uses the bounded process-local pool.
     if url:
         return PostgresConnection(url)
     if is_postgres():
-        return PostgresConnection(database_url())
+        pool = _get_postgres_pool(database_url())
+        try:
+            from psycopg_pool import PoolTimeout
+            connection = pool.getconn()
+        except ImportError as exc:
+            raise RuntimeError(
+                "PostgreSQL pooling requires psycopg[binary,pool]; install project dependencies."
+            ) from exc
+        except PoolTimeout as exc:
+            raise DatabasePoolTimeout(
+                "PostgreSQL connection pool is busy; retry with the same idempotency key."
+            ) from exc
+        try:
+            return PostgresConnection(database_url(), pool=pool, connection=connection)
+        except Exception:
+            try:
+                pool.putconn(connection)
+            except Exception:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
+            raise
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=30, factory=SQLiteConnection)

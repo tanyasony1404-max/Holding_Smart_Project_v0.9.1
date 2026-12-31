@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from .schemas import ContractCreate, ContractMetadataUpdate, ContractResponse, serialize_contract_metadata
 from .idempotency import _claim_idempotency, _complete_idempotency
 
-from .database import connect, initialize, is_postgres, TransientTransactionError
+from .database import (\n    connect, initialize, is_postgres, TransientTransactionError,\n    DatabasePoolTimeout, close_postgres_pool,\n)
 from .domain import Contract, DomainError, transition, archive_contract
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
@@ -38,21 +38,24 @@ from .contract_signatures import (
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    initialize()
-    initialize_workflow()
-    initialize_commercial()
-    initialize_auth()
-    initialize_audit()
-    initialize_imports()
-    initialize_documents()
-    initialize_document_extraction()
-    initialize_document_retention()
-    initialize_contract_requests()
-    initialize_contract_obligations()
-    initialize_contract_assignments()
-    initialize_contract_signatures()
-    initialize_contract_amendments()
-    yield
+    try:
+        initialize()
+        initialize_workflow()
+        initialize_commercial()
+        initialize_auth()
+        initialize_audit()
+        initialize_imports()
+        initialize_documents()
+        initialize_document_extraction()
+        initialize_document_retention()
+        initialize_contract_requests()
+        initialize_contract_obligations()
+        initialize_contract_assignments()
+        initialize_contract_signatures()
+        initialize_contract_amendments()
+        yield
+    finally:
+        close_postgres_pool()
 
 
 app = FastAPI(
@@ -64,6 +67,23 @@ app = FastAPI(
     docs_url=None if auth_required() else "/docs",
     redoc_url=None if auth_required() else "/redoc",
 )
+
+
+@app.exception_handler(DatabasePoolTimeout)
+async def database_pool_timeout_handler(_request, _exc: DatabasePoolTimeout):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "ظرفیت اتصال پایگاه داده موقتاً تکمیل است. "
+                "بعداً دوباره تلاش کنید؛ برای عملیات ثبت، همان کلید Idempotency را نگه دارید."
+            ),
+            "code": "database_pool_exhausted",
+            "transient": True,
+            "automatic_retry": False,
+        },
+        headers={"Retry-After": "2"},
+    )
 
 
 @app.exception_handler(TransientTransactionError)

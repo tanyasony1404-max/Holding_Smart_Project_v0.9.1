@@ -986,3 +986,26 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - اجرای #1758 با موفقیت Dockerfile.ocr-worker را ساخت و کانتینر را با UID 10001، root read-only، CapEff صفر، NoNewPrivs=1، pids=64، memory=1GiB، CPU=1 و tmpfs قابل نوشتن 256MiB راه‌اندازی کرد؛ تنها validator به علت نبود field اختیاری mode= در mountinfo خطای tmp_mount_not_hardened_tmpfs داد، در حالی که stat() مجوز واقعی /tmp را 01777 نشان می‌داد.
 - parser اکنون mode= را هرگاه kernel گزارش کند اعتبارسنجی می‌کند؛ اگر گزارش نشود، کنترل همچنان به stat() واقعی و probe نوشتن فایل متکی است. تعداد گزینه‌های mode تکراری یا مقدار ناسازگار همچنان رد می‌شود. هیچ گیت noexec/nosuid/rw/size یا مجوز واقعی حذف نشده است.
 - یک regression test اضافه شد که mountinfo فاقد mode را با directory mode مؤثر 01777 قبول کند؛ تست قبلیِ mode=1775 همچنان fail-closed است. این اصلاح نیازمند اجرای مجدد exact-head CI است.
+
+
+## Candidate171 — اتصال‌های PostgreSQL با Pool محدود — 2027-01-01
+
+### والد و شواهد معتبر
+- Candidate170 parent code: 691ca248433efab9b49f72d55f66cf6d61a9688a؛ CI #1860 / run 53042218952 exact-head success، هر پنج job موفق.
+- آزمون Candidate170: 50 کاربر و 50 شرکت؛ 50 قرارداد + 50 تأمین‌کننده ثبت شد؛ 100 درخواست cross-tenant با HTTP 403 مسدود شد. P95: ورود 1385.46ms، ایجاد قرارداد 1027.34ms، ایجاد تأمین‌کننده 1038.04ms.
+- این نتیجه ظرفیت 50 کاربر را در smoke test ثابت می‌کند، نه SLA/500+ user load یا soak را.
+
+### اصلاح Candidate171
+- ممیزی source نشان داد PostgresConnection پیش‌تر برای هر درخواست psycopg.connect جدید می‌ساخت. Pool محدود process-local به مسیر API افزوده می‌شود.
+- مقادیر پیش‌فرض هر API process: min=2، max=30، max_waiting=500، acquisition timeout=20s.
+- explicit URLs در provisioning/maintenance pooled نمی‌شوند. هر pool روی shutdown از ASGI lifespan بسته می‌شود.
+- connection پس از commit/rollback به pool برمی‌گردد؛ pool exhaustion با HTTP 503 و database_pool_exhausted گزارش می‌شود؛ هیچ retry خودکاری برای عملیات write انجام نمی‌شود.
+- Compose و .env.example تنظیمات pool را ارائه می‌کنند. سقف کل اتصال با worker count ضرب می‌شود و باید برای maintenance/admin/other clients headroom باقی بماند.
+- unit tests برای bounds و return/rollback و integration test PostgreSQL برای reuse/bounded connections اضافه شدند.
+
+### وضعیت انتشار و کار بعدی
+- Candidate171 هنوز CI exact-head ندارد؛ هیچ test result این نسخه pass اعلام نشده است. PR #172 باید stacked روی Candidate170 باشد؛ main untouched بماند.
+- گام‌های بعدی: full exact-head CI، concurrency smoke در 50 سپس 100 کاربر، مشاهده wait/timeout/p95/p99 و سپس load/soak واقعی 500+ کاربر در staging.
+- SSO/MFA، TLS/KMS/secret rotation، independent security/pentest، SBOM/provenance/signing، backup/restore/DR، quarantine retention policy، فارسی/حقوقی UAT و owner sign-off باز هستند.
+- GO-LIVE = NO-GO؛ overall_progress_percentage = NOT CERTIFIED تا تصویب WBS وزن‌دار و baseline قابل‌سنجش.
+
