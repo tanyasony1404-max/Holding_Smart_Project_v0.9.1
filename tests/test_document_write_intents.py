@@ -6,6 +6,7 @@ import json
 import sqlite3
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.database import DB_PATH, connect
@@ -1059,7 +1060,7 @@ def test_quarantine_audit_failure_rolls_back_state_and_releases_worker_lease(mon
             db.commit()
 
         monkeypatch.setattr("app.audit.write_audit", _raise_document_intent_audit_outage)
-        with pytest.raises(Exception) as failure:
+        with pytest.raises(HTTPException) as failure:
             _quarantine_document_intent(
                 intent_id=intent["id"],
                 company_id=company,
