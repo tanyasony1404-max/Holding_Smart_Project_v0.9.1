@@ -1,3 +1,26 @@
+# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (کد در حال توسعه، PR ادغام نشده)
+
+## وضعیت و مرز تحویل
+- Current code HEAD before checkpoint synchronization: `1d746ed7662a1b9987272e04062566de9423d616`.
+- Latest fully successful exact-head CI: #1827 / ID `52989585973`, commit `6b299b48535364c3183fbb942b3221a068451043`, 5/5 jobs.
+- Verified latest successful handover: `/mnt/data/HoldingSmart_Candidate169_CI1827_Handover.zip`, SHA-256 `53782a00e9b1550c91e9fb4046c3b23f7fedf858cbfc26e7d94971afe51297a5`. It is an evaluation package and does not contain the latest retention/extraction/document-upload regression changes.
+- Current unverified code additions are in exact-head CI #1837 / ID `52990623656` on `03db003640c00b9b2571305fbfd8076f8b823a7a`; last observed: 3/5 jobs success (Browser, PostgreSQL, OCR), test and Windows still running.
+- CI #1832 / ID `52990010475` on the prior retention/extraction HEAD has 4/5 jobs successful; Windows smoke still pending.
+- PR #170 remains Draft/Open/Unmerged, based on Candidate168. Never merge without explicit authorization; `main` untouched.
+
+## اولویت اجرایی بعدی
+1. تکمیل CI #1837؛ در صورت شکست، دریافت log دقیق، اصلاح، refresh مانیفست و اجرای exact-head CI مجدد.
+2. پس از موفقیت #1837، دریافت source/Windows/manifest artifacts از همان run و کنترل outer digest، ZIP CRC، source manifest و Windows `SHA256SUMS.txt`؛ بستهٔ قدیمی #1827 را به‌عنوان آخرین build پایدار تا آن زمان معرفی کنید.
+3. تکمیل ممیزی `app/documents.py`: مسیرهای quarantine، reconciliation، `CLEANUP_PENDING`، read-after-reconnect، release lease، batch upload و ZIP import؛ حفظ object store و write-intent state machine در هر rollback.
+4. مرور `app/reports.py` و export audit، و اجرای regressionهای fail-closed مربوطه در صورت وجود mutationهای DB.
+5. تکمیل آزمون‌های امنیتی مستقل، tenant isolation و authorization، سپس load/soak برای 20+ شرکت و 500+ کاربر.
+6. تکمیل SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR، retention/quarantine policy approval و legal/commercial UAT.
+7. WBS وزن‌دار و baseline پذیرش باید تصویب شوند؛ تا آن زمان درصد کل محصول را NOT CERTIFIED گزارش کنید.
+
+`GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+---
+
 # NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (CI #1801 exact-head موفق)
 
 ## وضعیت قطعی شاخه و تحویل
