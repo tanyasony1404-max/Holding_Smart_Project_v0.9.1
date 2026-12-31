@@ -441,3 +441,45 @@ def test_supplier_csv_blocks_formula_like_phone_values_but_accepts_international
         assert suppliers.json() == []
     finally:
         _close_client(client)
+
+
+def _raise_import_audit_outage(*args, **kwargs):
+    raise OSError("simulated supplier import audit store outage")
+
+
+def test_supplier_csv_preview_rolls_back_when_audit_fails(monkeypatch, tmp_path):
+    client, headers, company = _prepare_client(monkeypatch, tmp_path, "import-preview-audit-outage")
+    try:
+        monkeypatch.setattr("app.audit.write_audit", _raise_import_audit_outage)
+        response = _preview(
+            client, headers, company,
+            _csv_bytes([{
+                "supplier_code": "PREVIEW-AUDIT-001",
+                "name": "تأمین‌کننده آزمون",
+                "national_id": "14000000991",
+                "contact_name": "مسئول آزمون",
+                "email": "preview-audit@example.com",
+                "phone": "+989121234567",
+            }]),
+        )
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated supplier import audit store outage" not in response.text
+        with connect() as db:
+            batches = db.execute(
+                "SELECT COUNT(*) AS n FROM import_batches WHERE company_id=?",
+                (company,),
+            ).fetchone()["n"]
+            rows = db.execute(
+                "SELECT COUNT(*) AS n FROM import_batch_rows WHERE company_id=?",
+                (company,),
+            ).fetchone()["n"]
+            audits = db.execute(
+                "SELECT COUNT(*) AS n FROM audit_events WHERE company_id=?",
+                (company,),
+            ).fetchone()["n"]
+        assert batches == 0
+        assert rows == 0
+        assert audits == 0
+    finally:
+        _close_client(client)
