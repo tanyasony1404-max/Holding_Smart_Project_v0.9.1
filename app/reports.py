@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from .auth import authorize_company, current_actor_optional
 from .database import connect
 from .contract_obligations import _decorate_obligation
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 MAX_EXPORT_ROWS = 20_000
