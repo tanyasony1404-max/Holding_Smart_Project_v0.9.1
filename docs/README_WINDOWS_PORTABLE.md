@@ -1,6 +1,6 @@
 # Holding Smart — Candidate169 Windows portable package
 
-This package is built from the exact Candidate169 source revision `a9420496e70f7b6d47c3622cef45ea53e47430d7` and validated by GitHub Actions run `52943976042` (all five jobs succeeded). Keep the source, manifest and Windows portable artifacts from this same run together; do not mix files from different runs or commits. Keep the source, manifest and Windows portable artifacts from this same run together; do not mix files from different runs or commits.
+This package is a CI-generated Candidate169 Windows Portable build. Its authoritative source revision, workflow run number, and artifact IDs are the metadata of the exact GitHub Actions run that produced this ZIP. Keep the source bundle, source manifest, and Windows Portable artifact from that same run together; never mix artifacts from different runs or commits. The package itself is not a substitute for the run's CI result or its source manifest.
 
 The Portable runtime is a **single-machine local demonstration/evaluation build**. It uses SQLite and binds only to loopback (`127.0.0.1`). It demonstrates the contracts and commercial workflows. It is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
 
@@ -46,11 +46,10 @@ Back up this directory while the application is stopped. Keep both secret files 
 
 ## Candidate169 change and build identity
 
-Candidate169 hardens malware-audit failure handling: if malware is detected but the security audit event cannot be committed, the API fails closed with HTTP 503 instead of implying that the audit was recorded. The malware rejection is returned as HTTP 422 only after the audit event commits successfully. This change does not add a quarantine vault or change the database schema/migrations.
+Candidate169 hardens malware-audit failure handling: if malware is detected but the security audit event cannot be committed, the API fails closed with HTTP 503 instead of implying that the audit was recorded. The malware rejection is returned as HTTP 422 only after the audit event commits successfully. Contract approval recording also fails closed with HTTP 503 if its audit event cannot be persisted; the approval decision and idempotency reservation are rolled back atomically. These changes do not add a quarantine vault or change the database schema/migrations.
 
 - Candidate: `Candidate169`.
 - Source branch: `feature/candidate-169-fail-closed-malware-audit-2026-12-30`.
-- Exact source commit: `a9420496e70f7b6d47c3622cef45ea53e47430d7`.
-- GitHub Actions run: `52943976042` — all five jobs succeeded (test, PostgreSQL 16 integration, Windows smoke/Portable, authenticated Browser E2E and OCR engine smoke).
-- Exact-run artifact IDs: source bundle `18321486053`, source manifest `18321446106`, Windows Portable `18321421247`; all expire 2027-01-30. SHA-256 and ZIP-integrity evidence is recorded in the Candidate169 handover journal and project handover folder.
+- Build identity: use the exact GitHub Actions run and head commit shown in the run that produced this package. Do not copy a commit SHA, run number, or artifact ID from a prior package into this reusable guide.
+- Artifact pairing: download the source bundle, source manifest, and Windows Portable ZIP from the same successful workflow run. Verify the source manifest and the Portable archive's `SHA256SUMS.txt` before use.
 - The portable EXE remains the single-machine SQLite localhost build described above. `GO-LIVE` remains `NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak, legal/commercial UAT and organizational sign-off.
