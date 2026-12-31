@@ -1,3 +1,20 @@
+# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (به‌روزرسانی پس از ممیزی fail-closed و CI #1827)
+
+- Current code HEAD before checkpoint synchronization: `1d746ed7662a1b9987272e04062566de9423d616`.
+- Exact-head CI #1827 / ID `52989585973` on `6b299b48535364c3183fbb942b3221a068451043`: `success`, 5/5 jobs passed (test, PostgreSQL integration, Windows smoke, Browser E2E, OCR engine smoke). It includes supplier CSV fail-closed fixes and the corrected import alias.
+- Exact-run #1827 artifact verification: source ZIP 301 entries/CRC OK; source manifest 287/287; Windows Portable ZIP 1,521 entries/CRC OK; internal `SHA256SUMS.txt` 1,515/1,515; `HoldingSmart.exe` present. Handover: `/mnt/data/HoldingSmart_Candidate169_CI1827_Handover.zip`, SHA-256 `53782a00e9b1550c91e9fb4046c3b23f7fedf858cbfc26e7d94971afe51297a5`. This package does not contain later retention/extraction/document-upload audit tests.
+- New fail-closed coverage on current code: contract request submit/conversion; obligation create/assignment; supplier CSV preview/commit; document retention policy creation; OCR extraction queue enqueue; document upload audit-failure retry with external encrypted object retained and same write intent resumed.
+- Core modules updated to shared audit fail-closed helper: `app/main.py`, `app/workflow.py`, `app/commercial.py`, `app/contract_signatures.py`, `app/contract_amendments.py`, `app/contract_requests.py`, `app/contract_obligations.py`, `app/contract_assignments.py`, `app/imports.py`, `app/document_retention.py`, `app/document_extraction.py`. `app/documents.py` remains on specialized handling because it writes encrypted objects outside the DB; an audit failure must preserve the object and leave the write intent retryable rather than delete it.
+- The #1825 compileall failure was traced to a duplicated alias in `app/imports.py`; corrected in `e7a6336`, manifest refreshed in `6b299b4`, and CI #1827 then passed 5/5.
+- CI #1832 / ID `52990010475` on `7d90d443d4380a32ec4bb9bebf62bbd8d3140ef9`: test, PostgreSQL, Browser and OCR jobs succeeded; Windows smoke was still running at last poll.
+- CI #1837 / ID `52990623656` on current code HEAD `03db003640c00b9b2571305fbfd8076f8b823a7a`: Browser, PostgreSQL and OCR jobs succeeded; test and Windows jobs were still running at last poll. No failure observed; no final success claim yet.
+- Current source manifest has 287 entries. No database schema or migration changes were introduced by the audit hardening described here.
+- PR #170 remains Draft/Open/Unmerged and targets Candidate168, not `main`; no merge has occurred and `main` is untouched.
+- Windows Portable is a single-machine SQLite/loopback evaluation package only, not multi-company production. `GO-LIVE = NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak for 20+ companies and 500+ users, legal/commercial UAT and organizational sign-off.
+- Dropbox Paper journal is revision 44; text journal saved. Binary uploads to Dropbox are not confirmed.
+
+---
+
 # وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (CI دقیق #1801 موفق؛ کد و بسته‌ها تأیید شدند)
 
 - Exact source commit: `53793a024881e730713a07b2b589245120131db0`.
