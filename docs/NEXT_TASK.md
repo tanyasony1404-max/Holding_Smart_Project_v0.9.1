@@ -1,3 +1,24 @@
+# NEXT TASK — Candidate169 — 2026-12-31 — code HEAD b3db07b47228249c01949495d51753f7922bdf33
+
+## Current evidence
+- Latest fully successful exact-run: CI #1832 / ID `52990010475`, 5/5 jobs. Source manifest 287/287 and Portable checksums 1,515/1,515 passed. Verified handover `/mnt/data/HoldingSmart_Candidate169_CI1832_Handover.zip`, SHA-256 `9a4cbe15c4e962b6439a5dfb312f782dd7dcdeca54caa737d1ce5c1340d41edb`.
+- Current code HEAD: `b3db07b47228249c01949495d51753f7922bdf33`. CI #1849 / ID `52991667772` is in progress for this exact commit; Browser/OCR succeeded, test/PostgreSQL/Windows pending.
+- PR #170 remains Draft/Open/Unmerged on Candidate168; no merge without explicit user approval; `main` untouched.
+- No database schema/migration change from current audit-hardening work.
+
+## Next execution sequence
+1. Complete exact-head CI #1849; if any failure, inspect exact logs, repair and rerun on new HEAD.
+2. Download and verify source/Windows/manifest artifacts from exact successful run; verify GitHub outer digests, ZIP CRC, source manifest and Portable `SHA256SUMS.txt`; create handover receipt.
+3. Finish review of `app/documents.py` batch/ZIP upload paths and every response aggregation path (207 partial result vs fail-closed 503) so no batch endpoint misreports a failed audit as successful.
+4. Review report/export mutations and audit events; add rollback tests only where state changes require audit.
+5. Validate multi-tenant authorization, idempotency and Postgres behavior for all new paths; retain independent security review and load/soak gates.
+6. Complete SSO/MFA, TLS/KMS/secret rotation, backup/restore/DR, approved retention/quarantine policy, legal/commercial UAT and organizational sign-off.
+7. Do not create quarantine vault or auto-delete orphaned encrypted objects until retention, access, tenant isolation, encryption, deletion and recovery rules are formally approved.
+
+`GO-LIVE = NO-GO`; overall product percentage remains `NOT CERTIFIED` until a weighted WBS and acceptance baseline are approved.
+
+---
+
 # NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (کد در حال توسعه، PR ادغام نشده)
 
 ## وضعیت و مرز تحویل
