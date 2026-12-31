@@ -226,12 +226,18 @@ def create_contract(
                 (cursor.lastrowid, payload.company_id),
             ).fetchone()
             from .audit import write_audit
-            write_audit(
-                db, company_id=payload.company_id, actor=actor,
-                entity_type="contract", entity_id=cursor.lastrowid,
-                action="contract.created", version_number=1,
-                details={"contract_number": payload.contract_number, "status": row["status"]},
-            )
+            try:
+                write_audit(
+                    db, company_id=payload.company_id, actor=actor,
+                    entity_type="contract", entity_id=cursor.lastrowid,
+                    action="contract.created", version_number=1,
+                    details={"contract_number": payload.contract_number, "status": row["status"]},
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    503,
+                    "ثبت رخداد ممیزی در دسترس نیست؛ تغییرات قرارداد ذخیره نشد و عملیات بازگردانی شد",
+                ) from exc
             # Persist the exact response-model shape so a replay cannot expose
             # database-only columns or differ from the initial 201 response.
             result = ContractResponse.model_validate(dict(row)).model_dump(mode="json")
@@ -359,25 +365,31 @@ def update_contract_metadata(
             raise
 
         from .audit import write_audit
-        write_audit(
-            db,
-            company_id=payload.company_id,
-            actor=actor,
-            entity_type="contract",
-            entity_id=contract_id,
-            action="contract.metadata_updated",
-            version_number=next_version,
-            details={
-                "previous_version": current_version,
-                "new_version": next_version,
-                "updated_fields": [
-                    "contract_number", "title", "contract_type",
-                    "counterparty_name", "counterparty_registration_no",
-                    "responsible_person", "amount_minor", "currency",
-                    "start_date", "end_date", "notes",
-                ],
-            },
-        )
+        try:
+            write_audit(
+                db,
+                company_id=payload.company_id,
+                actor=actor,
+                entity_type="contract",
+                entity_id=contract_id,
+                action="contract.metadata_updated",
+                version_number=next_version,
+                details={
+                    "previous_version": current_version,
+                    "new_version": next_version,
+                    "updated_fields": [
+                        "contract_number", "title", "contract_type",
+                        "counterparty_name", "counterparty_registration_no",
+                        "responsible_person", "amount_minor", "currency",
+                        "start_date", "end_date", "notes",
+                    ],
+                },
+            )
+        except Exception as exc:
+            raise HTTPException(
+                503,
+                "ثبت رخداد ممیزی در دسترس نیست؛ تغییرات قرارداد ذخیره نشد و عملیات بازگردانی شد",
+            ) from exc
         raw_result = dict(
             db.execute(
                 "SELECT * FROM contracts WHERE id=? AND company_id=?",
