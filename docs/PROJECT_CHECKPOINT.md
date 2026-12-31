@@ -1,15 +1,17 @@
-# وضعیت جاری checkpoint — Candidate169 — 2026-12-30 (در حال اعتبارسنجی)
+# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (CI تأیید شد)
 
-- مبنای کد Candidate168: commit `95d5e188bb6734e419b65ca5af8d805ed208ede6`؛ exact-head CI run #1764 پنج job از پنج job را با conclusion=success گذرانده و بسته‌های Candidate168 پیش‌تر بررسی شده‌اند.
-- Candidate169 یک نقص واقعی را اصلاح می‌کند: failure در ثبت audit رخداد بدافزار دیگر بلعیده نمی‌شود؛ در نبود commit موفق audit، API با 503 دقیق متوقف می‌شود و هرگز پیام ثبت موفق رخداد را برنمی‌گرداند.
-- تست بازگشتی خرابی audit store، عدم ایجاد write-intent/سند و عدم ادعای ثبت رخداد را بررسی می‌کند. تمام مسیرهای آلوده همچنان پیش از persist و OCR رد می‌شوند؛ payload ذخیره یا نگهداری نمی‌شود.
-- اعتبارسنجی محلی Candidate169: اسکن بدافزار 14 passed؛ malware + document generation + PDF generation برابر 32 passed و 2 skipped؛ audit/traceability/standards/manifest/integrity برابر 33 passed؛ compileall موفق.
-- اجرای ترکیبی حاوی `tests/test_documents.py` timeout شد و PASS نیست. Full pytest و CI exact-head Candidate169 هنوز تأیید نشده‌اند.
-- schema/migration تغییر نکرده است. شاخه مستقل و CI دقیق لازم است؛ main نباید تغییر کند.
-- Quarantine Vault هنوز نیازمند تصمیم رسمی retention/اختیار/رمزنگاری/دسترسی سازمان است و عمداً اضافه نشده است. PostgreSQL16، Docker و ClamAV runtime، UAT حقوقی، independent pentest، SSO/MFA، TLS/KMS، backup/restore/DR، load/soak و تأیید سازمانی باز هستند.
-- وضعیت انتشار: `GO-LIVE = NO-GO`; کل محصول `NOT CERTIFIED` تا تصویب WBS وزن‌دار و معیارهای پذیرش.
+- commit Candidate169: `91181c37a7f57f6b30af0bcd803f13d9828d28bc`؛ branch: `feature/candidate-169-fail-closed-malware-audit-2026-12-30`.
+- GitHub Actions run #1766 / ID `52821100137`: conclusion=success، پنج job از پنج job موفق؛ Linux/full tests/source bundle، Windows smoke/Portable/installer، Browser E2E، PostgreSQL 16 integration و OCR engine smoke.
+- مراحل مشاهده‌شده در job اصلی: compileall، validators، pytest، Node checks، Docker builds، Compose PostgreSQL runtime، ClamAV signature initialization + clean/EICAR live smoke، OCR worker runtime، SHA-256 manifest generation/verification و source archive.
+- Candidate169 اصلاح می‌کند که در صورت شکست commit ممیزی امنیتی، API به‌جای ادعای ثبت رخداد با 503 متوقف شود؛ فایل آلوده ذخیره و وارد OCR نمی‌شود. تغییر schema/migration ندارد.
+- شواهد بسته‌ها: سورس 286/286 و Windows Portable 1515/1515 SHA-256 موفق؛ ZIP CRC هر دو سالم. هش‌های نهایی در گزارش تحویل/manifest بسته‌ها ثبت شده‌اند.
+- PR #170 Draft/Open/Unmerged است؛ main untouched. CI سبز به‌تنهایی مجوز merge یا Go-Live نیست.
+- Quarantine Vault عمداً پیاده‌سازی نشده؛ سیاست رسمی retention/access/tenant isolation/KMS/delete/recovery باید تصویب شود.
+- گیت‌های باز: بازبینی مستقل امنیت و pentest، SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR، load/soak برای 20+ شرکت و 500+ کاربر، UAT حقوقی/تجاری و sign-off سازمانی.
+- انتشار: `GO-LIVE = NO-GO`; کل محصول `NOT CERTIFIED` تا تصویب WBS وزن‌دار و معیارهای پذیرش.
 
 ---
+
 
 # وضعیت جاری checkpoint — Candidate167 — 2026-12-29
 
