@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .auth import authorize_company, current_actor_optional
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 from .contract_obligations import _contract_for_company, _decorate_obligation
 from .database import connect, is_postgres
 from .idempotency import _claim_idempotency, _complete_idempotency
