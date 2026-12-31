@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .malware_scan import MalwareDetected, MalwareScannerUnavailable, scan_bytes
 
-from .audit import write_audit
+from .audit import write_audit, write_audit_fail_closed
 from .auth import (
     authorize_company,
     authorize_document_reconciliation,
@@ -1886,7 +1886,7 @@ def _persist_contract_document(
                         len(plaintext), digest, created_by,
                     ),
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1921,7 +1921,17 @@ def _persist_contract_document(
                 raise HTTPException(500, "ثبت نهایی سند کامل نشد")
             db.commit()
             return dict(metadata), intent["id"], replayed
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            # A required audit append failed before the atomic metadata/COMMITTED
+            # transaction could commit. Read after reconnect and release only
+            # this worker's lease; retain the encrypted object for same-key retry.
+            committed = _read_committed_document_after_reconnect(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                release_lease_owner=lease_owner,
+            )
+            if committed is not None:
+                return committed, intent["id"], True
         raise
     except Exception as exc:
         # COMMIT may have succeeded even if its acknowledgement was lost.
