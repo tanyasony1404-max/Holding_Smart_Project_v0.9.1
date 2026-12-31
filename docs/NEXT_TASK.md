@@ -1,23 +1,23 @@
-# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-30
+# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (CI تأیید شد)
 
-## Candidate169 — fail-closed شدن ثبت ممیزی امنیتی
-- failure در `write_audit` دیگر swallow نمی‌شود؛ `DocumentScanAuditUnavailable` خطا را منتقل می‌کند.
-- پس از MalwareDetected، پاسخ 422 با عبارت ثبت موفق رخداد فقط پس از commit ممیزی برگردانده می‌شود؛ در غیر این صورت HTTP 503 و پیام صریح audit unavailable برگردانده می‌شود. Scanner-unavailable + audit failure نیز با 503 مجزا گزارش می‌شود.
-- regression test خرابی audit store را شبیه‌سازی می‌کند و نبود سند/write-intent و عدم ادعای ثبت رخداد را بررسی می‌کند.
-- نتایج محلی: `test_malware_scan.py` برابر 14 passed؛ malware + document generation + PDF برابر 32 passed و 2 skipped؛ audit/traceability/standards/manifest/integrity برابر 33 passed؛ compileall PASS.
-- اجرای گروه بزرگ شامل `test_documents.py` timeout شد و PASS نیست. Full pytest و exact-head CI Candidate169 باید اجرا و ثبت شود.
-- بدون schema/migration. Candidate169 هنوز تحویل نهایی یا مجاز برای Go-Live نیست.
+## وضعیت قطعی Candidate169
+- اصلاح fail-closed ثبت ممیزی امنیتی در commit `91181c37a7f57f6b30af0bcd803f13d9828d28bc` روی شاخه مستقل Candidate169 ثبت شده است.
+- GitHub Actions run #1766 (ID: `52821100137`) روی همین commit با conclusion=success پایان یافته است؛ هر ۵ job موفق‌اند: Linux/full tests + source bundle، Windows smoke/Portable/installer، Browser E2E، PostgreSQL 16 integration و OCR engine smoke.
+- job اصلی علاوه بر `pytest`، Docker image builds، Docker Compose PostgreSQL runtime smoke، ClamAV signature initialization و clean/EICAR live smoke، OCR worker container runtime، تولید/اعتبارسنجی manifest و source handover archive را اجرا کرده است.
+- بسته سورس Candidate169: 286/286 فایل manifest با SHA-256 منطبق؛ ZIP CRC سالم. بسته Windows Portable: 1515/1515 مورد SHA-256 منطبق؛ ZIP CRC سالم.
+- CI موفق، جایگزین بازبینی امنیتی مستقل یا UAT سازمانی نیست. PR #170 همچنان Draft/Open/Unmerged است؛ `main` تغییر نکرده است.
+- `GO-LIVE = NO-GO`; کل محصول تا تصویب WBS وزن‌دار و baseline پذیرش سازمانی `NOT CERTIFIED` است.
 
 ## اولویت بعدی
-1. بازسازی و strict-verify کردن `MANIFEST.sha256`؛ ایجاد شاخه Candidate169 مستقل از HEAD تأییدشده Candidate168 و PR Draft، بدون تغییر `main` یا merge.
-2. اجرای CI exact-head شامل Linux/full pytest، PostgreSQL16، Browser E2E، OCR smoke، ClamAV live/EICAR، Docker Compose و Windows Portable/installer؛ فقط نتایج واقعی را ثبت کنید.
-3. بررسی failureهای احتمالی CI و اصلاح فقط در شاخه Candidate169؛ artifact و SHA-256 را از همان اجرای نهایی استخراج کنید.
-4. تصمیم رسمی سازمان دربارهٔ Quarantine Vault (retention، مسئول دسترسی، KMS، audit، حذف و بازیابی) پیش‌نیاز پیاده‌سازی payload retention است؛ تا آن زمان فایل آلوده discard می‌شود.
-5. تکمیل Office corpus/UAT حقوقی، independent pentest، SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR و load/soak برای بیش از 20 شرکت و 500+ کاربر.
+1. بازبینی مستقل PR #170 و بررسی کامل diff؛ ادغام فقط پس از مجوز صریح و تکمیل review.
+2. تدوین و تصویب سیاست Quarantine Vault (retention، نقش‌های مجاز، tenant isolation، encryption/KMS، حذف/بازیابی و audit)؛ تا آن زمان payload آلوده discard می‌شود.
+3. تکمیل SSO/MFA، TLS/KMS و rotation اسرار، backup/restore/DR، pentest مستقل، load/soak برای 20+ شرکت و 500+ کاربر و UAT حقوقی/تجاری.
+4. تعریف WBS وزن‌دار و معیارهای پذیرش تا درصد پیشرفت کل قابل محاسبه و قابل ممیزی باشد.
 
 `GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
 
 ---
+
 
 # NEXT TASK — Holding Smart v0.9.1 — Candidate167 — 2026-12-29
 
