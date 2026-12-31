@@ -1932,6 +1932,9 @@ def _persist_contract_document(
             )
             if committed is not None:
                 return committed, intent["id"], True
+            retry_headers = dict(exc.headers or {})
+            retry_headers.setdefault("Retry-After", "2")
+            exc.headers = retry_headers
         raise
     except Exception as exc:
         # COMMIT may have succeeded even if its acknowledgement was lost.
