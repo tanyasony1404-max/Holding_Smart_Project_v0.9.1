@@ -1138,30 +1138,30 @@ def _quarantine_document_intent(
                 db, intent_id=intent_id, company_id=company_id
             )
             if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
-            previous_state = current["state"]
-            updated = transition_document_write_intent(
-                db,
-                intent_id=intent_id,
-                company_id=company_id,
-                expected_state=previous_state,
-                new_state="QUARANTINED",
-                error_code=error_code,
-                expected_lease_owner=expected_lease_owner,
-            )
-            if updated["state"] == "QUARANTINED":
-                write_audit_fail_closed(
+                previous_state = current["state"]
+                updated = transition_document_write_intent(
                     db,
+                    intent_id=intent_id,
                     company_id=company_id,
-                    actor=actor,
-                    entity_type="document_write_intent",
-                    entity_id=intent_id,
-                    action="contract.document_write_quarantined",
-                    version_number=int(current["version_number"]),
-                    details={
-                        "error_code": error_code,
-                        "previous_state": previous_state,
-                    },
+                    expected_state=previous_state,
+                    new_state="QUARANTINED",
+                    error_code=error_code,
+                    expected_lease_owner=expected_lease_owner,
                 )
+                if updated["state"] == "QUARANTINED":
+                    write_audit_fail_closed(
+                        db,
+                        company_id=company_id,
+                        actor=actor,
+                        entity_type="document_write_intent",
+                        entity_id=intent_id,
+                        action="contract.document_write_quarantined",
+                        version_number=int(current["version_number"]),
+                        details={
+                            "error_code": error_code,
+                            "previous_state": previous_state,
+                        },
+                    )
             db.commit()
     except HTTPException as exc:
         if exc.status_code == 503 and expected_lease_owner is not None:
