@@ -492,3 +492,42 @@ def test_contract_request_decision_idempotency_replays_and_rejects_payload_misma
             ).fetchone()["total"]
         assert audit_count == 1
         assert idempotency_count == 1
+
+
+def _raise_request_audit_outage(*args, **kwargs):
+    raise OSError("simulated request audit store outage")
+
+
+def test_contract_request_submission_rolls_back_when_audit_fails(monkeypatch):
+    company = "request-submit-audit-outage"
+    idempotency_key = "request-submit-audit-failure-001"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        monkeypatch.setattr("app.audit.write_audit", _raise_request_audit_outage)
+        response = client.post(
+            "/api/contract-requests",
+            headers={"Idempotency-Key": idempotency_key},
+            json=request_payload(company_id=company),
+        )
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated request audit store outage" not in response.text
+        with connect() as db:
+            requests = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_requests WHERE company_id=?",
+                (company,),
+            ).fetchone()["n"]
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_request'
+                     AND action='contract_request.submitted'""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.request.create'
+                     AND idempotency_key=?""",
+                (company, idempotency_key),
+            ).fetchone()["n"]
+        assert requests == 0
+        assert audits == 0
+        assert idempotency == 0
