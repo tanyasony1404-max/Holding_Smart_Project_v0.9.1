@@ -1130,13 +1130,14 @@ def _quarantine_document_intent(
     error_code: str,
     expected_lease_owner: str | None = None,
 ) -> None:
-    with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        authorize_document_write_worker(db, actor, company_id)
-        current = get_document_write_intent(
-            db, intent_id=intent_id, company_id=company_id
-        )
-        if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_document_write_worker(db, actor, company_id)
+            current = get_document_write_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+            if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
             previous_state = current["state"]
             updated = transition_document_write_intent(
                 db,
@@ -1148,7 +1149,7 @@ def _quarantine_document_intent(
                 expected_lease_owner=expected_lease_owner,
             )
             if updated["state"] == "QUARANTINED":
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1161,7 +1162,16 @@ def _quarantine_document_intent(
                         "previous_state": previous_state,
                     },
                 )
-        db.commit()
+            db.commit()
+    except HTTPException as exc:
+        if exc.status_code == 503 and expected_lease_owner is not None:
+            _read_committed_document_after_reconnect(
+                intent_id=intent_id,
+                company_id=company_id,
+                actor=actor,
+                release_lease_owner=expected_lease_owner,
+            )
+        raise
 
 
 def _reconcile_one_document_write_intent(
@@ -1384,7 +1394,7 @@ def _reconcile_one_document_write_intent(
                     error_code="reconcile_contract_version_not_current",
                     expected_lease_owner=lease_owner,
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1434,7 +1444,7 @@ def _reconcile_one_document_write_intent(
                     error_code="reconcile_metadata_mismatch",
                     expected_lease_owner=lease_owner,
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1477,7 +1487,7 @@ def _reconcile_one_document_write_intent(
                         current["created_by"],
                     ),
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1514,6 +1524,28 @@ def _reconcile_one_document_write_intent(
                 "document_id": metadata["id"],
                 "status": "committed",
             }
+    except HTTPException as exc:
+        committed = _read_committed_document_after_reconnect(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            release_lease_owner=lease_owner,
+        )
+        if committed is not None:
+            return {
+                "intent_id": intent_id,
+                "document_id": committed["id"],
+                "status": "committed_after_reconnect",
+            }
+        _release_document_intent_lease(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            lease_owner=lease_owner,
+        )
+        if exc.status_code == 503:
+            raise
+        return {"intent_id": intent_id, "status": "retryable_error"}
     except Exception:
         committed = _read_committed_document_after_reconnect(
             intent_id=intent_id,
@@ -1855,7 +1887,7 @@ def _persist_contract_document(
                     error_code="contract_version_changed_before_finalize",
                     expected_lease_owner=lease_owner,
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
