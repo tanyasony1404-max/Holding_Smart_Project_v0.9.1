@@ -563,16 +563,25 @@ def change_contract_status(
                 (contract_id, company_id),
             ).fetchone()
             from .audit import write_audit
-            write_audit(
-                db, company_id=company_id, actor=actor,
-                entity_type="contract", entity_id=contract_id,
-                action="contract.archived", version_number=updated["current_version"],
-                details={
-                    "lifecycle_status": updated["status"],
-                    "archive_status": updated["archive_status"],
-                    "approved_version": updated["approved_version"],
-                },
-            )
+            try:
+                write_audit(
+                    db, company_id=company_id, actor=actor,
+                    entity_type="contract", entity_id=contract_id,
+                    action="contract.archived", version_number=updated["current_version"],
+                    details={
+                        "lifecycle_status": updated["status"],
+                        "archive_status": updated["archive_status"],
+                        "approved_version": updated["approved_version"],
+                    },
+                )
+            except Exception as exc:
+                # Archiving and its governance evidence are one atomic action.
+                # The surrounding transaction rolls back the archive change and
+                # any idempotency reservation when the audit store is unavailable.
+                raise HTTPException(
+                    503,
+                    "ثبت رخداد ممیزی در دسترس نیست؛ بایگانی قرارداد انجام نشد و عملیات بازگردانی شد",
+                ) from exc
             result = dict(updated)
             _complete_idempotency(
                 db,
