@@ -1,17 +1,18 @@
-# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (exact-head CI و تحویل تطبیق شد)
+# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (CI دقیق #1789 موفق؛ بسته‌ها تأیید شدند)
 
-- Exact source commit: `a9420496e70f7b6d47c3622cef45ea53e47430d7`.
-- GitHub Actions run #1776 / ID `52943976042`: success; all five jobs passed (test, PostgreSQL 16 integration, Windows smoke/Portable, authenticated Browser E2E, OCR engine smoke).
-- Run artifacts: source bundle ID `18321486053`; source manifest ID `18321446106`; Windows Portable ID `18321421247`. They were generated from this exact commit and expire 2027-01-30.
-- Verified handover evidence: source ZIP 300 entries/CRC OK and 286/286 manifest hashes verified; Windows Portable ZIP 1,521 entries/CRC OK and 1,515/1,515 package hashes verified.
-- PR #170 remains Draft/Open/Unmerged; its base is `feature/candidate-168-clamav-network-live-smoke-2026-12-30`, not `main`. No review is recorded. Do not merge without explicit authorization.
-- This CI is candidate-level evidence, not production certification. `GO-LIVE = NO-GO`; full-product progress remains `NOT CERTIFIED` pending approved weighted WBS and organizational acceptance.
+- Exact source commit: `d46c067a2b54ce239ff5b28908a3a8789b32d075`.
+- GitHub Actions run #1789 / ID `52956224361`: `success`; all five jobs passed: `test`, `postgres-integration`, `windows-smoke`, `browser-e2e`, `ocr-engine-smoke`.
+- Run artifacts: source bundle ID `18325553123` (974,683 bytes); source manifest ID `18324789563` (14,898 bytes); Windows Portable ID `18324974575` (44,571,229 bytes). Expiry: 2027-01-30.
+- Exact outer artifact SHA-256 values matched GitHub digests: source `fe75aa289c65568c69c1644efbea875fafc1595fb0087e7610ab451405d7e3c2`; portable `9a44ace1f2c57fba0a416736b9ba695b3701046fd3c96e0db96a0ef10713680e`; manifest `2c39596fa990360ba9390cb71e62f28b85109ed1f9f4bd274c92226938f9ee23`.
+- Inner handover validation: source ZIP 300 entries/CRC OK and 286/286 manifest hashes verified; Windows Portable ZIP 1,521 entries/CRC OK and 1,515/1,515 checksums verified. Portable executable `HoldingSmart.exe` is present; its README has no stale run/commit identifiers.
+- Candidate169 hardening: malware audit persistence failure is fail-closed; approval audit failure returns controlled HTTP 503 and rolls back approval/idempotency; archive audit failure returns controlled HTTP 503 and rolls back archive/idempotency. Regression coverage is present. No schema/migration change in these hardening fixes.
+- PR #170 remains Draft/Open/Unmerged; base is `feature/candidate-168-clamav-network-live-smoke-2026-12-30`, not `main`. No merge has occurred; `main` is untouched.
+- This CI is candidate-level evidence, not production certification. Windows Portable is single-machine SQLite/loopback evaluation only, not a multi-company production deployment. `GO-LIVE = NO-GO`; full-product progress remains `NOT CERTIFIED` pending approved weighted WBS and organizational acceptance.
 
-- Candidate169 اصلاح می‌کند که در صورت شکست commit ممیزی امنیتی، API به‌جای ادعای ثبت رخداد با 503 متوقف شود؛ فایل آلوده ذخیره و وارد OCR نمی‌شود. تغییر schema/migration ندارد.
-- Portable صرفاً بسته آزمایشی تک‌سیستمی SQLite/loopback است؛ برای 20+ شرکت و 500+ کاربر، استقرار PostgreSQL و گیت‌های امنیتی/عملیاتی مستقل لازم است.
-- Quarantine Vault عمداً پیاده‌سازی نشده؛ سیاست رسمی retention/access/tenant isolation/KMS/delete/recovery باید تصویب شود.
-- گیت‌های باز: بازبینی مستقل امنیت و pentest، SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR، load/soak، UAT حقوقی/تجاری و sign-off سازمانی.
-- انتشار: `GO-LIVE = NO-GO`; کل محصول `NOT CERTIFIED` تا تصویب WBS وزن‌دار و معیارهای پذیرش.
+- Remaining release gates: independent security review and pentest; approved retention/quarantine policy; SSO/MFA; TLS/KMS/secret rotation; backup/restore/DR; load/soak for 20+ companies and 500+ users; legal/commercial UAT and organizational sign-off.
+- Dropbox Paper journal is revision 22; the binary #1789 artifact archives are available as verified local handover files, but upload of those binaries to Dropbox is not confirmed.
+
+---
 
 ---
 
