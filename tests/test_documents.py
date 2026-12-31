@@ -1733,18 +1733,18 @@ def _raise_document_audit_outage(*args, **kwargs):
 
 
 def test_document_upload_audit_failure_keeps_object_and_retries_same_intent(monkeypatch, tmp_path):
-    import app.documents as documents_module
+    import app.audit as audit_module
 
     store_root = tmp_path / "encrypted-store"
     configure_document_store(monkeypatch, store_root)
-    original_audit = documents_module.write_audit
+    original_audit = audit_module.write_audit
     company = "document-audit-retry-company"
     document_bytes = b"%PDF-1.7\naudit failure retry fixture\n%%EOF"
     idempotency_key = "document-audit-retry-key-0001"
 
     with TestClient(app, raise_server_exceptions=False) as client:
         contract = create_contract(client, company)
-        monkeypatch.setattr(documents_module, "write_audit", _raise_document_audit_outage)
+        monkeypatch.setattr(audit_module, "write_audit", _raise_document_audit_outage)
         failed = client.post(
             f"/api/contracts/{contract['id']}/documents?company_id={company}",
             headers={"Idempotency-Key": idempotency_key},
@@ -1756,7 +1756,7 @@ def test_document_upload_audit_failure_keeps_object_and_retries_same_intent(monk
 
         with connect() as db:
             intent = db.execute(
-                """SELECT state FROM document_write_intents
+                """SELECT state,lease_owner FROM document_write_intents
                    WHERE company_id=? AND idempotency_key=?""",
                 (company, idempotency_key),
             ).fetchone()
@@ -1771,11 +1771,12 @@ def test_document_upload_audit_failure_keeps_object_and_retries_same_intent(monk
             ).fetchone()["n"]
         assert intent is not None
         assert intent["state"] == "OBJECT_WRITTEN"
+        assert intent["lease_owner"] is None
         assert documents == 0
         assert audits == 0
         assert len(list(store_root.rglob("*.enc"))) == 1
 
-        monkeypatch.setattr(documents_module, "write_audit", original_audit)
+        monkeypatch.setattr(audit_module, "write_audit", original_audit)
         replay = client.post(
             f"/api/contracts/{contract['id']}/documents?company_id={company}",
             headers={"Idempotency-Key": idempotency_key},
