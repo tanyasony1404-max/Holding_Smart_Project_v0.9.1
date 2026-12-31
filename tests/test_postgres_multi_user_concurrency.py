@@ -22,7 +22,7 @@ psycopg = pytest.importorskip(
 from fastapi.testclient import TestClient
 
 from app.auth import create_user_membership
-from app.database import is_postgres
+from app.database import connect, is_postgres, postgres_pool_capacity, postgres_pool_stats
 from app.main import app
 
 
@@ -32,24 +32,28 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _p95_ms(durations: list[float]) -> float:
+def _percentile_ms(durations: list[float], percentile: float) -> float:
+    if not durations or not 0 < percentile <= 1:
+        raise ValueError("durations and a percentile in (0, 1] are required")
     ordered = sorted(durations)
-    return round(ordered[max(0, ceil(len(ordered) * 0.95) - 1)] * 1000, 2)
+    index = max(0, ceil(len(ordered) * percentile) - 1)
+    return round(ordered[index] * 1000, 2)
 
 
-def _run_simultaneous(count: int, operation):
+def _run_simultaneous(count: int, operation, *, timeout_seconds: float):
     """Release all workers together and return results plus client-side latency."""
     barrier = Barrier(count)
+    barrier_timeout = min(60.0, timeout_seconds)
 
     def invoke(index: int):
-        barrier.wait(timeout=30)
+        barrier.wait(timeout=barrier_timeout)
         started = perf_counter()
         result = operation(index)
         return result, perf_counter() - started
 
     with ThreadPoolExecutor(max_workers=count) as executor:
         futures = [executor.submit(invoke, index) for index in range(count)]
-        completed = [future.result(timeout=90) for future in futures]
+        completed = [future.result(timeout=timeout_seconds) for future in futures]
 
     return [item[0] for item in completed], [item[1] for item in completed]
 
@@ -62,9 +66,23 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
 
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
 
-    user_count = int(os.getenv("HOLDING_SMART_CONCURRENT_USERS", "25"))
-    if not 2 <= user_count <= 100:
-        pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be between 2 and 100.")
+    try:
+        user_count = int(os.getenv("HOLDING_SMART_CONCURRENT_USERS", "25"))
+    except ValueError:
+        pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be an integer.")
+    if not 2 <= user_count <= 500:
+        pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be between 2 and 500.")
+
+    try:
+        phase_timeout_seconds = float(
+            os.getenv("HOLDING_SMART_CONCURRENCY_PHASE_TIMEOUT_SECONDS", "180")
+        )
+    except ValueError:
+        pytest.fail("HOLDING_SMART_CONCURRENCY_PHASE_TIMEOUT_SECONDS must be numeric.")
+    if not 30 <= phase_timeout_seconds <= 300:
+        pytest.fail(
+            "HOLDING_SMART_CONCURRENCY_PHASE_TIMEOUT_SECONDS must be between 30 and 300."
+        )
 
     suffix = uuid.uuid4().hex[:12]
     password = "Concurrent-User-Smoke-2027!"
@@ -89,6 +107,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
                 "/api/auth/login",
                 json={"email": identities[index]["email"], "password": password},
             ),
+            timeout_seconds=phase_timeout_seconds,
         )
         assert all(response.status_code == 200 for response in login_results), [
             (response.status_code, response.text) for response in login_results
@@ -110,6 +129,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
                     "title": f"Concurrent contract {index}",
                 },
             ),
+            timeout_seconds=phase_timeout_seconds,
         )
         assert all(response.status_code == 201 for response in contract_results), [
             (response.status_code, response.text) for response in contract_results
@@ -126,6 +146,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
                     "name": f"Concurrent supplier {index}",
                 },
             ),
+            timeout_seconds=phase_timeout_seconds,
         )
         assert all(response.status_code == 201 for response in supplier_results), [
             (response.status_code, response.text) for response in supplier_results
@@ -158,6 +179,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
                     headers=auth_headers[index],
                 ),
             ),
+            timeout_seconds=phase_timeout_seconds,
         )
         assert all(
             contract_response.status_code == 403 and supplier_response.status_code == 403
@@ -191,6 +213,24 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
             assert [row["id"] for row in contracts.json()] == [contract_ids[index]]
             assert [row["id"] for row in suppliers.json()] == [supplier_ids[index]]
 
+        pool_max_size = postgres_pool_capacity()
+        assert pool_max_size is not None and pool_max_size > 0
+        pool_snapshot = postgres_pool_stats() or {}
+        pool_connections_num = int(pool_snapshot.get("connections_num", 0))
+        with connect() as db:
+            postgres_max_connections = int(
+                db.execute(
+                    "SELECT current_setting('max_connections') AS max_connections"
+                ).fetchone()["max_connections"]
+            )
+        assert pool_max_size <= postgres_max_connections, (
+            f"API pool max_size {pool_max_size} exceeds PostgreSQL max_connections "
+            f"{postgres_max_connections}"
+        )
+        assert 0 <= pool_connections_num <= pool_max_size, (
+            f"Observed pool connections {pool_connections_num} exceed max_size {pool_max_size}"
+        )
+
     phases = {
         "login": login_latencies,
         "contract_create": contract_latencies,
@@ -200,14 +240,18 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
     metrics = {
         name: {
             "requests": len(durations),
-            "p50_ms": round(sorted(durations)[max(0, len(durations) // 2)] * 1000, 2),
-            "p95_ms": _p95_ms(durations),
+            "p50_ms": _percentile_ms(durations, 0.50),
+            "p95_ms": _percentile_ms(durations, 0.95),
+            "p99_ms": _percentile_ms(durations, 0.99),
         }
         for name, durations in phases.items()
     }
     record_property("concurrent_authenticated_users", user_count)
     record_property("concurrent_write_requests", user_count * 2)
     record_property("cross_tenant_denials", user_count * 2)
+    record_property("postgres_pool_max_size", pool_max_size)
+    record_property("postgres_pool_connections_num", pool_connections_num)
+    record_property("postgres_max_connections", postgres_max_connections)
     record_property("concurrency_latency_metrics", json.dumps(metrics, sort_keys=True))
     print(
         "POSTGRES_MULTI_USER_CONCURRENCY="
@@ -217,6 +261,15 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
                 "companies": user_count,
                 "successful_concurrent_writes": user_count * 2,
                 "cross_tenant_denials": user_count * 2,
+                "postgres_pool": {
+                    "max_size": pool_max_size,
+                    "connections_num_after_workload": pool_connections_num,
+                    "requests_waiting_snapshot": pool_snapshot.get("requests_waiting", 0),
+                    "configured_max_waiting": int(
+                        os.getenv("HOLDING_SMART_DB_POOL_MAX_WAITING", "500")
+                    ),
+                    "postgres_max_connections": postgres_max_connections,
+                },
                 "latency": metrics,
             },
             sort_keys=True,
