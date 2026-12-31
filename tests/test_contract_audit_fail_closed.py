@@ -133,3 +133,94 @@ def test_contract_metadata_update_fails_closed_when_audit_cannot_be_committed(mo
         assert versions == 1
         assert audit_events == 0
         assert idempotency == 0
+
+def test_contract_submission_fails_closed_when_audit_cannot_be_committed(monkeypatch):
+    company = "contract-submit-audit-outage"
+    idempotency_key = "contract-submit-audit-failure-001"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        created = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "AUDIT-SUBMIT-001",
+            "title": "قرارداد آزمون توقف ارسال برای تأیید",
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        monkeypatch.setattr("app.audit.write_audit", _raise_audit_outage)
+        response = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}&version_number=1",
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated contract audit store outage" not in response.text
+
+        with connect() as db:
+            contract = db.execute(
+                "SELECT status,current_version FROM contracts WHERE id=? AND company_id=?",
+                (contract_id, company),
+            ).fetchone()
+            submitted_audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract'
+                     AND entity_id=? AND action='contract.submitted'""",
+                (company, str(contract_id)),
+            ).fetchone()["n"]
+            idempotency = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.submit_for_approval'
+                     AND idempotency_key=?""",
+                (company, idempotency_key),
+            ).fetchone()["n"]
+
+        assert contract["status"] == "draft"
+        assert contract["current_version"] == 1
+        assert submitted_audits == 0
+        assert idempotency == 0
+
+
+def test_supplier_creation_fails_closed_when_audit_cannot_be_committed(monkeypatch):
+    company = "supplier-create-audit-outage"
+    idempotency_key = "supplier-create-audit-failure-001"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        monkeypatch.setattr("app.audit.write_audit", _raise_audit_outage)
+        response = client.post(
+            "/api/commercial/suppliers",
+            headers={"Idempotency-Key": idempotency_key},
+            json={
+                "company_id": company,
+                "supplier_code": "AUDIT-SUPPLIER-001",
+                "name": "تأمین‌کننده آزمون اختلال ممیزی",
+                "email": "audit-supplier@example.com",
+            },
+        )
+
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated contract audit store outage" not in response.text
+
+        with connect() as db:
+            suppliers = db.execute(
+                "SELECT COUNT(*) AS n FROM suppliers WHERE company_id=?",
+                (company,),
+            ).fetchone()["n"]
+            supplier_audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='supplier'
+                     AND action='supplier.created'""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='commercial.supplier.create'
+                     AND idempotency_key=?""",
+                (company, idempotency_key),
+            ).fetchone()["n"]
+
+        assert suppliers == 0
+        assert supplier_audits == 0
+        assert idempotency == 0
+
