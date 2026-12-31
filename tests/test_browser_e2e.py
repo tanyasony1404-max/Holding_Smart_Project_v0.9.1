@@ -522,7 +522,15 @@ def test_company_contract_lifecycle_through_real_browser(tmp_path, monkeypatch):
                     obligation_row.locator("[data-obligation-assign]").click()
             assert refresh_members_info.value.status == 200
             assert refresh_obligations_info.value.status == 200
+            # Wait until the asynchronous panel-open routine has completed its
+            # final refresh/load and restored the record's current assignee.
+            expect(page.locator("#obligation-assignment-result")).to_contain_text(
+                "تعهد مربوط به قرارداد انتخاب‌شده بارگذاری شد"
+            )
             assignment_form.locator('[name="obligation_id"]').select_option(str(obligation["id"]))
+            expect(assignment_form.locator('[name="assigned_user_id"]')).to_have_value(
+                str(manager_member["user_id"])
+            )
             assignment_form.locator('[name="assigned_user_id"]').select_option("")
             selected_assignee_after_clear = assignment_form.locator(
                 '[name="assigned_user_id"]'

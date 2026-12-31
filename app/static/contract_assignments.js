@@ -147,6 +147,7 @@
 
   // Reuse this established company-scoped assignment form from a selected contract row.
   window.openContractObligationAssignment = async (contractId, obligationId) => {
+    setMessage("در حال بارگذاری تعهد و اعضای قابل تخصیص شرکت جاری...");
     const company = currentCompany();
     await refresh();
     const row = state.obligations.find(item =>

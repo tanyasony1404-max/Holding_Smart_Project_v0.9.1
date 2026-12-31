@@ -339,3 +339,28 @@
 3. اجرای full pytest، PostgreSQL 16 integration، Browser E2E، Windows Portable/installer و UAT حقوقی/بازرگانی روی exact head.
 4. تعیین تکلیف quarantine vault مستقل؛ Candidate167/168 فایل آلوده را discard می‌کنند و vault نگهداری ندارند.
 5. حفظ وضعیت GO-LIVE = NO-GO تا بسته شدن گیت‌های runtime، امنیت، پشتیبان‌گیری، UAT و پذیرش سازمانی.
+
+
+## Candidate171 — PostgreSQL connection pool / مدیریت ظرفیت اتصال — 2027-01-01
+
+- Candidate170 آزمون PostgreSQL واقعی تا 50 کاربر مستقل، 100 write هم‌زمان و 100 رد دسترسی cross-tenant را با موفقیت گذراند (CI #1860، پنج job از پنج job).
+- ممیزی کد نشان داد مسیر API برای هر درخواست psycopg.connect جدید ایجاد می‌کرد؛ این الگو برای رشد هم‌زمانی کارآمد و قابل‌کنترل نبود.
+- Candidate171 یک psycopg_pool مشترک process-local، سقف اتصال 30، صف محدود 500، timeout انتظار 20 ثانیه و خطای HTTP 503 مشخص برای pool exhaustion اضافه می‌کند. این مقادیر برای هر worker process هستند؛ مجموع اتصال‌ها برابر تعداد worker ضربدر max_size است.
+- مسیر explicit URL در provisioning/management عمداً اتصال مستقل باقی می‌ماند. API credentials از pool استفاده می‌کنند.
+- تست‌ها: اعتبارسنجی حدود pool، بازگرداندن/rollback اتصال pooled و PostgreSQL integration برای reuse و سقف اتصال.
+- گام بعدی: exact-head CI روی Candidate171؛ سپس concurrency smoke در 50 و 100 کاربر، ثبت P50/P95/P99 و بررسی PostgreSQL max_connections. آزمون 500+ کاربر و soak در staging واقعی هنوز لازم است.
+- PR پایه Candidate170 (#171) ادغام نشده است؛ Candidate171 باید به‌صورت stacked PR و بدون تغییر main ادامه یابد.
+- GO-LIVE = NO-GO؛ overall progress = NOT CERTIFIED تا baseline وزن‌دار و UAT/امنیت/DR/load/owner approvals.
+
+
+
+## Candidate171 — Exact-head completion and remaining organizational gates
+
+- Exact tested application HEAD: `58c9ae8ca8c5264150915852b3f959f869ce6321`; CI #1868 / run 53045871377 completed SUCCESS (5/5).
+- PostgreSQL 16 pool reuse/bounds, 100-user concurrency, 200 successful writes and 200 cross-tenant denials passed.
+- Full pytest, Docker/Compose, ClamAV, OCR worker, browser E2E, Windows Portable and installer smoke passed.
+- Artifacts are available in GitHub Actions run #1868; source and Portable ZIPs have been downloaded and CRC/checksums verified. They have not been uploaded to Dropbox as binary files; the Paper checkpoint and run details are saved in Dropbox.
+- Next technical scale gate: staging-based 250/500+ users and multi-hour soak with production-like traffic, pool wait/timeout, P95/P99, PostgreSQL connection headroom, CPU/RAM, error rate and restart/recovery. The 100-user test does not certify 500+ capacity.
+- Still open before go-live: independent security review/pentest, SSO/MFA, TLS/KMS/secret lifecycle, SBOM/provenance/signing, backup/restore/DR, quarantine retention decision, Persian legal/commercial UAT, accessibility verification and owner sign-off.
+- `GO-LIVE = NO-GO`; overall project percent remains `NOT CERTIFIED` until the weighted WBS is approved.
+
