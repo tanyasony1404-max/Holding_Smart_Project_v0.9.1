@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import ROLE_LEVEL, authorize_company, current_actor_optional
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 from .schemas import ContractMetadata, serialize_contract_metadata
 from .idempotency import _claim_idempotency, _complete_idempotency
 
