@@ -1751,7 +1751,7 @@ def test_document_upload_audit_failure_keeps_object_and_retries_same_intent(monk
             files={"file": ("audit-retry.pdf", document_bytes, "application/pdf")},
         )
         assert failed.status_code == 503, failed.text
-        assert "نتیجه نهایی ذخیره سند هنوز قطعی نیست" in failed.json()["detail"]
+        assert "ثبت رخداد ممیزی در دسترس نیست" in failed.json()["detail"]
         assert failed.headers.get("Retry-After") == "2"
 
         with connect() as db:
