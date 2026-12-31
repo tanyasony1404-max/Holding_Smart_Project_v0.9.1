@@ -1,3 +1,20 @@
+# Candidate169 checkpoint — 2026-12-31 — latest code HEAD b3db07b47228249c01949495d51753f7922bdf33
+
+- Exact-head CI #1832 / ID `52990010475` on `7d90d443d4380a32ec4bb9bebf62bbd8d3140ef9`: `success`, 5/5 jobs. Exact-run artifacts verified: source ZIP 301 entries/CRC OK; manifest 287/287; Windows Portable ZIP 1,521 entries/CRC OK; `SHA256SUMS.txt` 1,515/1,515; `HoldingSmart.exe` present. Verified handover: `/mnt/data/HoldingSmart_Candidate169_CI1832_Handover.zip`, SHA-256 `9a4cbe15c4e962b6439a5dfb312f782dd7dcdeca54caa737d1ce5c1340d41edb`.
+- Current code HEAD `b3db07b47228249c01949495d51753f7922bdf33` includes fail-closed audit and regression coverage for contracts, requests/conversion, obligations/assignments, supplier CSV preview/commit, retention, extraction enqueue, document upload audit retry, quarantine and reconciliation.
+- External object-store boundary: encrypted files are retained on uncertain DB/audit failures; metadata/state remains uncommitted; active lease is released; same-key retry is supported. No automatic deletion of orphaned objects was introduced.
+- CI #1849 / ID `52991667772` is the exact-head run for `b3db07b47228249c01949495d51753f7922bdf33`. Last poll: Browser and OCR succeeded; test, PostgreSQL and Windows were still running. No failure observed; final conclusion and artifacts are pending.
+- CI #1842 / ID `52991024641` on previous document-upload code HEAD `1d746ed7662a1b9987272e04062566de9423d616`: four jobs succeeded, Windows still running at last poll.
+- CI #1844 / ID `52991063426` on docs-sync commit `1633eb98ee55ba88e1f1daf3143ada181273db27`: three jobs succeeded; test and Windows still running at last poll.
+- CI #1825 failed because of a duplicated import alias in `app/imports.py`; corrected in `e7a6336`, and exact-head CI #1827 passed 5/5. This failure is closed.
+- Current source manifest has 287 entries. No database schema or migration change in the audit hardening described here.
+- PR #170 remains Draft/Open/Unmerged and targets Candidate168, not `main`. No merge occurred; `main` is untouched.
+- Verified handover #1832 is the latest fully successful package; it does not include later document upload/quarantine/reconciliation hardening on this HEAD.
+- Windows Portable is single-machine SQLite/loopback evaluation only, not multi-company production. `GO-LIVE = NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak for 20+ companies and 500+ users, legal/commercial UAT and organizational sign-off.
+- Dropbox Paper journal revision 47 saved. Binary upload to Dropbox is not confirmed.
+
+---
+
 # وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (به‌روزرسانی پس از ممیزی fail-closed و CI #1827)
 
 - Current code HEAD before checkpoint synchronization: `1d746ed7662a1b9987272e04062566de9423d616`.
