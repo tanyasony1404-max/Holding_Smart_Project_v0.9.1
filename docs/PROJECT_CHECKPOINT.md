@@ -1009,3 +1009,24 @@ SHA-256 فایل‌های ZIP استخراج‌شده و بررسی‌شده:
 - SSO/MFA، TLS/KMS/secret rotation، independent security/pentest، SBOM/provenance/signing، backup/restore/DR، quarantine retention policy، فارسی/حقوقی UAT و owner sign-off باز هستند.
 - GO-LIVE = NO-GO؛ overall_progress_percentage = NOT CERTIFIED تا تصویب WBS وزن‌دار و baseline قابل‌سنجش.
 
+
+
+## Candidate171 — Final exact-head acceptance record — 2027-01-01
+
+- Current tested code HEAD: `58c9ae8ca8c5264150915852b3f959f869ce6321`.
+- GitHub Actions CI #1868 / run `53045871377`: **SUCCESS, 5/5 jobs**.
+- PostgreSQL 16 integration and explicit connection-pool reuse/bounds test: PASS.
+- 100 authenticated users / 100 separate company scopes: 100 contracts + 100 suppliers = 200 successful concurrent writes; 200 cross-tenant read attempts denied with HTTP 403.
+- P50/P95 client latency in ms: login 1322.91/1887.20; contract create 690.48/766.27; supplier create 548.58/718.95; cross-tenant denial 614.12/680.16.
+- Full pytest, dashboard/UI regression and Node syntax checks: PASS.
+- Docker images, PostgreSQL Compose runtime, ClamAV clean/EICAR live smoke and hardened OCR-worker runtime: PASS.
+- Windows SQLite tests, auto-port launcher, Portable EXE, out-of-checkout EXE smoke and guided installer: PASS.
+- Authenticated Chromium Browser E2E and OCR engine smoke: PASS.
+- GitHub artifacts from exact HEAD #1868: source bundle ID 18361434903; Windows Portable ID 18362762657; source manifest ID 18363625576. Artifact expiry 2027-01-30.
+- Downloaded archives were CRC-tested. Source bundle: 290 manifest rows checked, zero missing/hash mismatch. Windows Portable package: 1,521 SHA256SUMS entries verified, zero failures.
+- Source ZIP SHA-256: `633bb3a11099f7bff45cb0ab5cf2962b767187a8d45ed6d8b96cf095223d899d`.
+- Windows Portable ZIP SHA-256: `c3206f590ae5691e26879dd2e77bf1611f5134ba675f81d432c4afbd8ab01944`.
+- The Paper final handover record is stored at Dropbox `05_Final_Handover`. Binary ZIPs are downloadable conversation artifacts and GitHub CI artifacts; they have not been uploaded as binary files into Dropbox.
+- PR #172 remains Draft/Open/Unmerged; main is untouched.
+- The 100-user test is a smoke gate, not proof of 500+ production capacity or soak. Staged 250/500+ load and multi-hour soak, production topology sizing, independent security review/pentest, SSO/MFA, TLS/KMS, backup/restore/DR, Persian legal/commercial UAT and organizational sign-off remain release gates.
+- `GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` until a weighted WBS baseline and acceptance evidence are approved.

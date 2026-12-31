@@ -352,3 +352,15 @@
 - PR پایه Candidate170 (#171) ادغام نشده است؛ Candidate171 باید به‌صورت stacked PR و بدون تغییر main ادامه یابد.
 - GO-LIVE = NO-GO؛ overall progress = NOT CERTIFIED تا baseline وزن‌دار و UAT/امنیت/DR/load/owner approvals.
 
+
+
+## Candidate171 — Exact-head completion and remaining organizational gates
+
+- Exact tested application HEAD: `58c9ae8ca8c5264150915852b3f959f869ce6321`; CI #1868 / run 53045871377 completed SUCCESS (5/5).
+- PostgreSQL 16 pool reuse/bounds, 100-user concurrency, 200 successful writes and 200 cross-tenant denials passed.
+- Full pytest, Docker/Compose, ClamAV, OCR worker, browser E2E, Windows Portable and installer smoke passed.
+- Artifacts are available in GitHub Actions run #1868; source and Portable ZIPs have been downloaded and CRC/checksums verified. They have not been uploaded to Dropbox as binary files; the Paper checkpoint and run details are saved in Dropbox.
+- Next technical scale gate: staging-based 250/500+ users and multi-hour soak with production-like traffic, pool wait/timeout, P95/P99, PostgreSQL connection headroom, CPU/RAM, error rate and restart/recovery. The 100-user test does not certify 500+ capacity.
+- Still open before go-live: independent security review/pentest, SSO/MFA, TLS/KMS/secret lifecycle, SBOM/provenance/signing, backup/restore/DR, quarantine retention decision, Persian legal/commercial UAT, accessibility verification and owner sign-off.
+- `GO-LIVE = NO-GO`; overall project percent remains `NOT CERTIFIED` until the weighted WBS is approved.
+
