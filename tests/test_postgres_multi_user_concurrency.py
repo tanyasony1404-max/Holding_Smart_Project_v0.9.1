@@ -63,8 +63,8 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
 
     user_count = int(os.getenv("HOLDING_SMART_CONCURRENT_USERS", "25"))
-    if not 2 <= user_count <= 50:
-        pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be between 2 and 50.")
+    if not 2 <= user_count <= 100:
+        pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be between 2 and 100.")
 
     suffix = uuid.uuid4().hex[:12]
     password = "Concurrent-User-Smoke-2027!"
