@@ -70,8 +70,8 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
         user_count = int(os.getenv("HOLDING_SMART_CONCURRENT_USERS", "25"))
     except ValueError:
         pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be an integer.")
-    if not 2 <= user_count <= 500:
-        pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be between 2 and 500.")
+    if not 2 <= user_count <= 600:
+        pytest.fail("HOLDING_SMART_CONCURRENT_USERS must be between 2 and 600.")
 
     try:
         phase_timeout_seconds = float(
