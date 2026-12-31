@@ -57,6 +57,9 @@ def _run_simultaneous(count: int, operation):
 def test_independent_authenticated_users_write_concurrently_without_tenant_leaks(
     monkeypatch, record_property
 ):
+    if os.getenv("HOLDING_SMART_CONCURRENCY_TEST_ENABLED", "").lower() != "true":
+        pytest.skip("explicit opt-in required; use a disposable PostgreSQL test database")
+
     monkeypatch.setenv("HOLDING_SMART_AUTH_REQUIRED", "true")
 
     user_count = int(os.getenv("HOLDING_SMART_CONCURRENT_USERS", "25"))
@@ -73,7 +76,6 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
         for index in range(user_count)
     ]
 
-    metrics: dict[str, dict[str, float | int]] = {}
     with TestClient(app) as client:
         for index, identity in enumerate(identities):
             create_user_membership(

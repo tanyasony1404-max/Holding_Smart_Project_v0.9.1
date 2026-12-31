@@ -481,6 +481,7 @@ jobs:
       - name: Run authenticated 25-user PostgreSQL concurrency smoke
         env:
           HOLDING_SMART_CONCURRENT_USERS: "25"
+          HOLDING_SMART_CONCURRENCY_TEST_ENABLED: "true"
         run: pytest -s -q tests/test_postgres_multi_user_concurrency.py
 
   browser-e2e:
