@@ -222,3 +222,31 @@ def test_csv_cell_preserves_format_prefix_before_ordinary_text(value):
 @pytest.mark.parametrize("value", ["\tordinary text", "\rordinary text", "\nordinary text"])
 def test_csv_cell_preserves_legacy_leading_control_prefix_handling(value):
     assert _csv_cell(value) == "'" + value
+
+def test_contract_export_fails_closed_when_audit_cannot_be_committed(monkeypatch):
+    with TestClient(app, raise_server_exceptions=False) as client:
+        created = client.post("/api/contracts", json={
+            "company_id": "report-audit-outage",
+            "contract_number": "REPORT-AUDIT-001",
+            "title": "قرارداد آزمون خروجی ممیزی",
+        })
+        assert created.status_code == 201, created.text
+
+        def fail_report_audit(*_args, **_kwargs):
+            raise OSError("simulated report audit store outage")
+
+        monkeypatch.setattr("app.audit.write_audit", fail_report_audit)
+        response = client.get("/api/reports/contracts.csv?company_id=report-audit-outage")
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated report audit store outage" not in response.text
+
+        with connect() as db:
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='report'
+                     AND entity_id='contracts' AND action='report.exported'""",
+                ("report-audit-outage",),
+            ).fetchone()["n"]
+        assert audits == 0
+
