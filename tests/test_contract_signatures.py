@@ -1071,3 +1071,80 @@ def test_new_version_invalidates_previous_signature_review_and_archive_eligibili
         assert archived.json()["archive_status"] == "archived"
         assert archived.json()["current_version"] == 2
         assert archived.json()["approved_version"] == 2
+
+
+def test_archive_audit_failure_rolls_back_archive_and_idempotency_claim(
+    monkeypatch, tmp_path
+):
+    """A contract must not become archived unless its audit event commits."""
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    company = "archive-audit-outage"
+    key = "archive-audit-outage-idempotency-0001"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_approved_contract(client, company, "ARCHIVE-AUDIT-OUTAGE-001")
+        signed_copy = upload_signed_copy(client, contract["id"], company)
+        evidence = client.post(
+            f"/api/contracts/{contract['id']}/signatures?company_id={company}",
+            json=signature_payload(signed_copy["id"]),
+        )
+        assert evidence.status_code == 201, evidence.text
+
+        reviewer_email = "archive-audit-reviewer@example.com"
+        reviewer_password = "Archive-Audit-Reviewer-Password-2026"
+        create_user_membership(
+            reviewer_email, "Archive Audit Reviewer", reviewer_password,
+            company, "manager"
+        )
+        login = client.post("/api/auth/login", json={
+            "email": reviewer_email, "password": reviewer_password
+        })
+        assert login.status_code == 200, login.text
+        reviewer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        reviewed = client.post(
+            f"/api/contracts/{contract['id']}/signatures/{evidence.json()['id']}/review?company_id={company}",
+            headers=reviewer_headers,
+            json={"decision": "accepted", "review_note": "مدرک امضا بررسی شد"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+
+        def fail_archive_audit(*_args, **_kwargs):
+            raise OSError("simulated archive audit store outage")
+
+        # The route imports this function at call time, so this simulates a
+        # failure at the final governance-evidence write after all gates pass.
+        monkeypatch.setattr("app.audit.write_audit", fail_archive_audit)
+        response = client.post(
+            f"/api/contracts/{contract['id']}/transition?target=archived&company_id={company}"
+            f"&expected_current_version={contract['current_version']}",
+            headers={"Idempotency-Key": key},
+        )
+        assert response.status_code == 503, response.text
+        assert "بایگانی قرارداد انجام نشد" in response.json()["detail"]
+        assert "simulated archive audit store outage" not in response.text
+
+        with connect() as db:
+            state = db.execute(
+                "SELECT archive_status,status,current_version FROM contracts "
+                "WHERE id=? AND company_id=?",
+                (contract["id"], company),
+            ).fetchone()
+            archive_audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract'
+                     AND entity_id=? AND action='contract.archived'""",
+                (company, str(contract["id"])),
+            ).fetchone()["n"]
+            idempotency_count = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.archive'
+                     AND idempotency_key=?""",
+                (company, key),
+            ).fetchone()["n"]
+
+        assert state["archive_status"] == "active"
+        assert state["status"] == "approved"
+        assert state["current_version"] == contract["current_version"]
+        assert archive_audits == 0
+        assert idempotency_count == 0
+
