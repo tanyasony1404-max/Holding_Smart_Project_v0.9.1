@@ -1,18 +1,19 @@
-# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (CI تأیید شد)
+# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (exact-head CI و تحویل تطبیق شد)
 
-## وضعیت قطعی Candidate169
-- اصلاح fail-closed ثبت ممیزی امنیتی در commit `91181c37a7f57f6b30af0bcd803f13d9828d28bc` روی شاخه مستقل Candidate169 ثبت شده است.
-- GitHub Actions run #1766 (ID: `52821100137`) روی همین commit با conclusion=success پایان یافته است؛ هر ۵ job موفق‌اند: Linux/full tests + source bundle، Windows smoke/Portable/installer، Browser E2E، PostgreSQL 16 integration و OCR engine smoke.
-- job اصلی علاوه بر `pytest`، Docker image builds، Docker Compose PostgreSQL runtime smoke، ClamAV signature initialization و clean/EICAR live smoke، OCR worker container runtime، تولید/اعتبارسنجی manifest و source handover archive را اجرا کرده است.
-- بسته سورس Candidate169: 286/286 فایل manifest با SHA-256 منطبق؛ ZIP CRC سالم. بسته Windows Portable: 1515/1515 مورد SHA-256 منطبق؛ ZIP CRC سالم.
-- CI موفق، جایگزین بازبینی امنیتی مستقل یا UAT سازمانی نیست. PR #170 همچنان Draft/Open/Unmerged است؛ `main` تغییر نکرده است.
-- `GO-LIVE = NO-GO`; کل محصول تا تصویب WBS وزن‌دار و baseline پذیرش سازمانی `NOT CERTIFIED` است.
+## وضعیت قطعی Candidate169 و ممیزی زنجیره تحویل
+- Exact source commit: `a9420496e70f7b6d47c3622cef45ea53e47430d7`.
+- GitHub Actions run #1776 / ID `52943976042`: success; all five jobs passed (test, PostgreSQL 16 integration, Windows smoke/Portable, authenticated Browser E2E, OCR engine smoke).
+- Run artifacts: source bundle ID `18321486053`; source manifest ID `18321446106`; Windows Portable ID `18321421247`. They were generated from this exact commit and expire 2027-01-30.
+- Verified handover evidence: source ZIP 300 entries/CRC OK and 286/286 manifest hashes verified; Windows Portable ZIP 1,521 entries/CRC OK and 1,515/1,515 package hashes verified.
+- PR #170 remains Draft/Open/Unmerged; its base is `feature/candidate-168-clamav-network-live-smoke-2026-12-30`, not `main`. No review is recorded. Do not merge without explicit authorization.
+- This CI is candidate-level evidence, not production certification. `GO-LIVE = NO-GO`; full-product progress remains `NOT CERTIFIED` pending approved weighted WBS and organizational acceptance.
 
-## اولویت بعدی
-1. بازبینی مستقل PR #170 و بررسی کامل diff؛ ادغام فقط پس از مجوز صریح و تکمیل review.
-2. تدوین و تصویب سیاست Quarantine Vault (retention، نقش‌های مجاز، tenant isolation، encryption/KMS، حذف/بازیابی و audit)؛ تا آن زمان payload آلوده discard می‌شود.
-3. تکمیل SSO/MFA، TLS/KMS و rotation اسرار، backup/restore/DR، pentest مستقل، load/soak برای 20+ شرکت و 500+ کاربر و UAT حقوقی/تجاری.
-4. تعریف WBS وزن‌دار و معیارهای پذیرش تا درصد پیشرفت کل قابل محاسبه و قابل ممیزی باشد.
+## اولویت اجرایی بعدی
+1. بازبینی کد مستقل PR #170 و رسیدگی به review؛ merge فقط با مجوز صریح کاربر.
+2. رفع نیازمندی‌های نامشخص Quarantine Vault فقط پس از تصویب سیاست retention، نقش‌های مجاز، tenant isolation، encryption/KMS، حذف/بازیابی و audit؛ تا آن زمان payload آلوده discard می‌شود.
+3. تبدیل گیت‌های تولید به کارهای قابل پذیرش: SSO/MFA، TLS/KMS و rotation اسرار، backup/restore/DR، pentest مستقل، load/soak برای 20+ شرکت و 500+ کاربر و UAT حقوقی/تجاری.
+4. تصویب WBS وزن‌دار، تعریف وزن و معیار پذیرش برای هر قابلیت؛ تا آن زمان درصد کل محصول NOT CERTIFIED باقی می‌ماند.
+5. بررسی باقیمانده‌های کاربردی قرارداد/بازرگانی و اولویت‌بندی آن‌ها پس از ممیزی فایل‌های واقعی و آزمون‌های پذیرش؛ هیچ قابلیت تکمیل‌نشده‌ای از روی CI عمومی فرض نمی‌شود.
 
 `GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
 
