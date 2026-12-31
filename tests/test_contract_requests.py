@@ -531,3 +531,81 @@ def test_contract_request_submission_rolls_back_when_audit_fails(monkeypatch):
         assert requests == 0
         assert audits == 0
         assert idempotency == 0
+
+
+def test_request_to_contract_conversion_rolls_back_both_audits_when_second_audit_fails(monkeypatch):
+    company = "request-convert-audit-outage"
+    idempotency_key = "request-convert-audit-failure-001"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        template = client.post("/api/templates", json={
+            "company_id": company,
+            "code": "AUDIT-CONVERT-TEMPLATE",
+            "name": "الگوی تبدیل آزمون ممیزی",
+            "category": "خدمات",
+            "body": "متن الگوی پایه",
+            "scope": "company",
+        })
+        assert template.status_code == 201, template.text
+        publish_company_template(client, template.json()["id"], company)
+        created = client.post("/api/contract-requests", json=request_payload(company_id=company))
+        assert created.status_code == 201, created.text
+        request_id = created.json()["id"]
+        started = client.post(
+            f"/api/contract-requests/{request_id}/start-review?company_id={company}"
+        )
+        assert started.status_code == 200, started.text
+        approved = client.post(
+            f"/api/contract-requests/{request_id}/decision?company_id={company}",
+            json={"decision": "approved", "comment": "تأیید برای ساخت پیش‌نویس"},
+        )
+        assert approved.status_code == 200, approved.text
+
+        from app.audit import write_audit as real_write_audit
+
+        def fail_second_audit(db, **kwargs):
+            if kwargs.get("action") == "contract_request.converted_to_contract":
+                raise OSError("simulated second conversion audit outage")
+            return real_write_audit(db, **kwargs)
+
+        monkeypatch.setattr("app.audit.write_audit", fail_second_audit)
+        response = client.post(
+            f"/api/contract-requests/{request_id}/create-contract?company_id={company}",
+            headers={"Idempotency-Key": idempotency_key},
+            json={
+                "template_id": template.json()["id"],
+                "contract_number": "CTR-AUDIT-CONVERT-001",
+                "title": "قرارداد تبدیل آزمون ممیزی",
+            },
+        )
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated second conversion audit outage" not in response.text
+
+        with connect() as db:
+            request_row = db.execute(
+                "SELECT contract_id,status FROM contract_requests WHERE id=? AND company_id=?",
+                (request_id, company),
+            ).fetchone()
+            contracts = db.execute(
+                "SELECT COUNT(*) AS n FROM contracts WHERE company_id=? AND contract_number=?",
+                (company, "CTR-AUDIT-CONVERT-001"),
+            ).fetchone()["n"]
+            conversion_audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND action IN (
+                     'contract.created_from_request',
+                     'contract_request.converted_to_contract'
+                   )""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.request.convert'
+                     AND idempotency_key=?""",
+                (company, idempotency_key),
+            ).fetchone()["n"]
+        assert request_row["contract_id"] is None
+        assert request_row["status"] == "approved"
+        assert contracts == 0
+        assert conversion_audits == 0
+        assert idempotency == 0
