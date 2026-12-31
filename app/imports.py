@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse, Response
 from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from .audit import write_audit_fail_closed as write_audit
+from .audit import write_audit_fail_closed as write_audit_fail_closed as write_audit
 from .auth import authorize_company, current_actor_optional
 from .commercial import SupplierCreate
 from .database import connect, is_postgres
