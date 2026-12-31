@@ -1804,3 +1804,99 @@ def test_document_upload_audit_failure_keeps_object_and_retries_same_intent(monk
     assert documents == 1
     assert audits == 1
     assert len(list(store_root.rglob("*.enc"))) == 1
+
+def test_batch_audit_failure_is_reported_per_file_and_same_key_retry_recovers(
+    monkeypatch, tmp_path
+):
+    """A batch may partially commit, but audit-failed files stay retryable and explicit."""
+    configure_document_store(monkeypatch, tmp_path / "encrypted-store")
+    from app import audit as audit_module
+
+    original_write_audit = audit_module.write_audit
+    audit_calls = {"count": 0}
+
+    def fail_first_audit_once(*args, **kwargs):
+        audit_calls["count"] += 1
+        if audit_calls["count"] == 1:
+            raise OSError("simulated batch document audit store outage")
+        return original_write_audit(*args, **kwargs)
+
+    batch_key = "candidate-batch-audit-failure-001"
+    files = [
+        ("files", ("first-audit-retry.pdf", b"%PDF-1.7\\nfirst retry item\\n", "application/pdf")),
+        ("files", ("second-audit-success.pdf", b"%PDF-1.7\\nsecond committed item\\n", "application/pdf")),
+    ]
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = create_contract(client, "batch-audit-failure-company")
+        contract_id = contract["id"]
+        path = (
+            f"/api/contracts/{contract_id}/documents/batch"
+            "?company_id=batch-audit-failure-company"
+        )
+        monkeypatch.setattr("app.audit.write_audit", fail_first_audit_once)
+        first_attempt = client.post(
+            path, headers={"Idempotency-Key": batch_key}, files=files
+        )
+
+        assert first_attempt.status_code == 207, first_attempt.text
+        first_body = first_attempt.json()
+        assert first_body["created"] == 1
+        assert first_body["replayed"] == 0
+        assert first_body["failed"] == 1
+        assert first_body["complete"] is False
+        assert first_body["retry_with_same_idempotency_key"] is True
+        assert first_body["results"][0]["status"] == "failed"
+        assert first_body["results"][0]["error"]["status_code"] == 503
+        assert first_body["results"][1]["status"] == "created"
+
+        with connect() as db:
+            intent_states = {
+                row["original_filename"]: row["state"]
+                for row in db.execute(
+                    """SELECT original_filename,state FROM document_write_intents
+                       WHERE company_id=? AND operation_kind='upload'""",
+                    ("batch-audit-failure-company",),
+                ).fetchall()
+            }
+            document_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_documents WHERE company_id=?",
+                ("batch-audit-failure-company",),
+            ).fetchone()["n"]
+        assert intent_states["first-audit-retry.pdf"] == "OBJECT_WRITTEN"
+        assert intent_states["second-audit-success.pdf"] == "COMMITTED"
+        assert document_count == 1
+        assert len(list((tmp_path / "encrypted-store").rglob("*.enc"))) == 2
+
+        monkeypatch.setattr("app.audit.write_audit", original_write_audit)
+        retry = client.post(path, headers={"Idempotency-Key": batch_key}, files=files)
+        assert retry.status_code == 200, retry.text
+        retry_body = retry.json()
+        assert retry_body["created"] == 0
+        assert retry_body["replayed"] == 2
+        assert retry_body["failed"] == 0
+        assert retry_body["complete"] is True
+        assert [item["status"] for item in retry_body["results"]] == ["replayed", "replayed"]
+
+        with connect() as db:
+            final_intents = db.execute(
+                """SELECT COUNT(*) AS n FROM document_write_intents
+                   WHERE company_id=? AND operation_kind='upload' AND state='COMMITTED'""",
+                ("batch-audit-failure-company",),
+            ).fetchone()["n"]
+            final_documents = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_documents WHERE company_id=?",
+                ("batch-audit-failure-company",),
+            ).fetchone()["n"]
+            final_audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_document'
+                     AND action='contract.document_uploaded'""",
+                ("batch-audit-failure-company",),
+            ).fetchone()["n"]
+
+        assert final_intents == 2
+        assert final_documents == 2
+        assert final_audits == 2
+        assert len(list((tmp_path / "encrypted-store").rglob("*.enc"))) == 2
+
