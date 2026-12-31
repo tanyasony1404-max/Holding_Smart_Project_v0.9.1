@@ -225,7 +225,7 @@ def create_contract(
                 "SELECT * FROM contracts WHERE id=? AND company_id=?",
                 (cursor.lastrowid, payload.company_id),
             ).fetchone()
-            from .audit import write_audit
+            from .audit import write_audit_fail_closed as write_audit
             try:
                 write_audit(
                     db, company_id=payload.company_id, actor=actor,
@@ -364,7 +364,7 @@ def update_contract_metadata(
                 raise HTTPException(409, "شماره قرارداد در این شرکت تکراری است") from exc
             raise
 
-        from .audit import write_audit
+        from .audit import write_audit_fail_closed as write_audit
         try:
             write_audit(
                 db,
@@ -574,7 +574,7 @@ def change_contract_status(
                 "SELECT * FROM contracts WHERE id=? AND company_id=?",
                 (contract_id, company_id),
             ).fetchone()
-            from .audit import write_audit
+            from .audit import write_audit_fail_closed as write_audit
             try:
                 write_audit(
                     db, company_id=company_id, actor=actor,
@@ -618,7 +618,7 @@ def change_contract_status(
             "SELECT * FROM contracts WHERE id=? AND company_id=?",
             (contract_id, company_id),
         ).fetchone()
-        from .audit import write_audit
+        from .audit import write_audit_fail_closed as write_audit
         write_audit(
             db, company_id=company_id, actor=actor,
             entity_type="contract", entity_id=contract_id,
