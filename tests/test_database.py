@@ -307,3 +307,36 @@ def test_postgres_adapter_returns_pooled_connection_after_rollback():
     assert underlying.rollback_count == 1
     assert underlying.close_count == 0
     assert pool.returned == [underlying]
+
+
+
+def test_database_pool_timeout_handler_returns_retry_after_without_replaying():
+    import asyncio
+    import json
+    from starlette.requests import Request
+
+    from app.database import DatabasePoolTimeout
+    from app.main import app
+
+    handler = app.exception_handlers[DatabasePoolTimeout]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/contracts",
+        "raw_path": b"/api/contracts",
+        "query_string": b"",
+        "headers": [],
+        "client": ("testclient", 123),
+        "server": ("testserver", 80),
+        "root_path": "",
+    }
+    response = asyncio.run(handler(Request(scope), DatabasePoolTimeout("busy")))
+    body = json.loads(response.body)
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "2"
+    assert body["code"] == "database_pool_exhausted"
+    assert body["transient"] is True
+    assert body["automatic_retry"] is False

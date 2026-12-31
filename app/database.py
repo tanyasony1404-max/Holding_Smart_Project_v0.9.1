@@ -311,13 +311,13 @@ def connect(url: str | None = None):
     if is_postgres():
         pool = _get_postgres_pool(database_url())
         try:
-            from psycopg_pool import PoolTimeout
+            from psycopg_pool import PoolTimeout, TooManyRequests
             connection = pool.getconn()
         except ImportError as exc:
             raise RuntimeError(
                 "PostgreSQL pooling requires psycopg[binary,pool]; install project dependencies."
             ) from exc
-        except PoolTimeout as exc:
+        except (PoolTimeout, TooManyRequests) as exc:
             raise DatabasePoolTimeout(
                 "PostgreSQL connection pool is busy; retry with the same idempotency key."
             ) from exc
