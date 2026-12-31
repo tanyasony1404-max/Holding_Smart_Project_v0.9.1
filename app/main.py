@@ -7,7 +7,10 @@ from pydantic import BaseModel
 from .schemas import ContractCreate, ContractMetadataUpdate, ContractResponse, serialize_contract_metadata
 from .idempotency import _claim_idempotency, _complete_idempotency
 
-from .database import (\n    connect, initialize, is_postgres, TransientTransactionError,\n    DatabasePoolTimeout, close_postgres_pool,\n)
+from .database import (
+    connect, initialize, is_postgres, TransientTransactionError,
+    DatabasePoolTimeout, close_postgres_pool,
+)
 from .domain import Contract, DomainError, transition, archive_contract
 from .workflow import router as workflow_router, initialize_workflow
 from .commercial import router as commercial_router, initialize_commercial
