@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 from .auth import (
     authorize_company,
     canonical_document_ocr_worker_actor,

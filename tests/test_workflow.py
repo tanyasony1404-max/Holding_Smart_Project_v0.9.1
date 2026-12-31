@@ -1540,3 +1540,83 @@ def test_contract_submission_and_approval_legacy_calls_still_target_current_vers
             },
         )
         assert approved.status_code == 200, approved.text
+
+
+
+def test_approval_audit_failure_rolls_back_decision_and_idempotency_claim(
+    monkeypatch,
+):
+    """An approval is not committed unless its audit event commits atomically."""
+    company = "approval-audit-outage"
+    key = "approval-audit-outage-idempotency-0001"
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        created = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "APR-AUDIT-OUTAGE-001",
+            "title": "قرارداد آزمون توقف ثبت تأیید در اختلال ممیزی",
+        })
+        assert created.status_code == 201, created.text
+        contract_id = created.json()["id"]
+
+        submitted = client.post(
+            f"/api/contracts/{contract_id}/submit?company_id={company}"
+        )
+        assert submitted.status_code == 200, submitted.text
+
+        with connect() as db:
+            audit_before = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract'
+                     AND entity_id=?""",
+                (company, str(contract_id)),
+            ).fetchone()["n"]
+
+        def fail_approval_audit(*_args, **_kwargs):
+            raise OSError("simulated approval audit store outage")
+
+        monkeypatch.setattr("app.workflow.write_audit", fail_approval_audit)
+        response = client.post(
+            f"/api/contracts/{contract_id}/approvals?company_id={company}",
+            headers={"Idempotency-Key": key},
+            json={
+                "stage": "legal",
+                "approver_id": "legal-reviewer",
+                "decision": "approved",
+                "comment": "آزمون شکست ثبت ممیزی",
+            },
+        )
+        assert response.status_code == 503, response.text
+        assert "تصمیم تأیید ثبت نشد" in response.json()["detail"]
+        assert "simulated approval audit store outage" not in response.text
+
+        with connect() as db:
+            contract = db.execute(
+                "SELECT status,approved_version,current_version FROM contracts "
+                "WHERE id=? AND company_id=?",
+                (contract_id, company),
+            ).fetchone()
+            approval_count = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_approvals "
+                "WHERE contract_id=? AND version_number=1",
+                (contract_id,),
+            ).fetchone()["n"]
+            audit_after = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract'
+                     AND entity_id=?""",
+                (company, str(contract_id)),
+            ).fetchone()["n"]
+            idempotency_count = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.approval.record'
+                     AND idempotency_key=?""",
+                (company, key),
+            ).fetchone()["n"]
+
+        assert contract["status"] == "review"
+        assert contract["approved_version"] is None
+        assert contract["current_version"] == 1
+        assert approval_count == 0
+        assert audit_after == audit_before
+        assert idempotency_count == 0

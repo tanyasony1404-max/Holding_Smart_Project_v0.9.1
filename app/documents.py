@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .malware_scan import MalwareDetected, MalwareScannerUnavailable, scan_bytes
 
-from .audit import write_audit
+from .audit import write_audit, write_audit_fail_closed
 from .auth import (
     authorize_company,
     authorize_document_reconciliation,
@@ -72,6 +72,10 @@ MAX_OFFICE_XML_BYTES = 4 * 1024 * 1024
 LOGGER = logging.getLogger(__name__)
 
 
+class DocumentScanAuditUnavailable(RuntimeError):
+    """The security event for a blocked document could not be durably recorded."""
+
+
 def _record_document_scan_audit(
     *,
     company_id: str,
@@ -82,7 +86,11 @@ def _record_document_scan_audit(
     disposition: str,
     detection: str | None = None,
 ) -> None:
-    """Append a tenant-scoped security event without retaining uploaded bytes."""
+    """Append a tenant-scoped security event without retaining uploaded bytes.
+
+    A malware rejection is not reported as fully handled unless its security
+    event commits. The caller must fail closed when the audit store is unavailable.
+    """
     digest = hashlib.sha256(data).hexdigest()
     details = {
         "filename": _safe_original_name(filename),
@@ -109,10 +117,14 @@ def _record_document_scan_audit(
                 action=action,
                 details=details,
             )
-    except Exception:
-        # The upload remains blocked regardless of audit-store availability.
-        # The failure is visible in server logs but never causes payload storage.
+    except Exception as exc:
+        # Never claim an event was recorded when the transaction did not commit.
+        # The caller still blocks the payload, but returns a distinct 503 so an
+        # operator can investigate the missing audit evidence.
         LOGGER.exception("Document malware-scan audit append failed for sha256=%s", digest)
+        raise DocumentScanAuditUnavailable(
+            "document scan security audit could not be committed"
+        ) from exc
 
 
 def _scan_document_upload(
@@ -127,28 +139,40 @@ def _scan_document_upload(
         result = scan_bytes(data, filename=filename)
         return result.status
     except MalwareDetected as exc:
-        _record_document_scan_audit(
-            company_id=company_id,
-            actor=actor,
-            filename=filename,
-            data=data,
-            action="contract.document_upload_blocked_malware",
-            disposition="blocked_and_discarded",
-            detection=exc.signature,
-        )
+        try:
+            _record_document_scan_audit(
+                company_id=company_id,
+                actor=actor,
+                filename=filename,
+                data=data,
+                action="contract.document_upload_blocked_malware",
+                disposition="blocked_and_discarded",
+                detection=exc.signature,
+            )
+        except DocumentScanAuditUnavailable as audit_exc:
+            raise HTTPException(
+                503,
+                "بدافزار شناسایی شد و فایل ذخیره نشد، اما ثبت رخداد امنیتی در دسترس نیست؛ بررسی مسئول سامانه لازم است.",
+            ) from audit_exc
         raise HTTPException(
             422,
             "فایل به‌عنوان بدافزار شناسایی شد؛ فایل ذخیره نشد و رویداد امنیتی ثبت شد.",
         ) from exc
     except MalwareScannerUnavailable as exc:
-        _record_document_scan_audit(
-            company_id=company_id,
-            actor=actor,
-            filename=filename,
-            data=data,
-            action="contract.document_scan_unavailable",
-            disposition="blocked_scanner_unavailable",
-        )
+        try:
+            _record_document_scan_audit(
+                company_id=company_id,
+                actor=actor,
+                filename=filename,
+                data=data,
+                action="contract.document_scan_unavailable",
+                disposition="blocked_scanner_unavailable",
+            )
+        except DocumentScanAuditUnavailable as audit_exc:
+            raise HTTPException(
+                503,
+                "سرویس اسکن و ثبت رخداد امنیتی در دسترس نیست؛ فایل ذخیره نشد و بررسی مسئول سامانه لازم است.",
+            ) from audit_exc
         raise HTTPException(
             503,
             "سرویس اسکن امنیتی فایل در دسترس نیست؛ فایل ثبت نشد. پس از برقراری اسکنر دوباره تلاش کنید.",
@@ -1106,38 +1130,48 @@ def _quarantine_document_intent(
     error_code: str,
     expected_lease_owner: str | None = None,
 ) -> None:
-    with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        authorize_document_write_worker(db, actor, company_id)
-        current = get_document_write_intent(
-            db, intent_id=intent_id, company_id=company_id
-        )
-        if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
-            previous_state = current["state"]
-            updated = transition_document_write_intent(
-                db,
+    try:
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize_document_write_worker(db, actor, company_id)
+            current = get_document_write_intent(
+                db, intent_id=intent_id, company_id=company_id
+            )
+            if current and current["state"] in {"PREPARED", "OBJECT_WRITTEN"}:
+                previous_state = current["state"]
+                updated = transition_document_write_intent(
+                    db,
+                    intent_id=intent_id,
+                    company_id=company_id,
+                    expected_state=previous_state,
+                    new_state="QUARANTINED",
+                    error_code=error_code,
+                    expected_lease_owner=expected_lease_owner,
+                )
+                if updated["state"] == "QUARANTINED":
+                    write_audit_fail_closed(
+                        db,
+                        company_id=company_id,
+                        actor=actor,
+                        entity_type="document_write_intent",
+                        entity_id=intent_id,
+                        action="contract.document_write_quarantined",
+                        version_number=int(current["version_number"]),
+                        details={
+                            "error_code": error_code,
+                            "previous_state": previous_state,
+                        },
+                    )
+            db.commit()
+    except HTTPException as exc:
+        if exc.status_code == 503 and expected_lease_owner is not None:
+            _read_committed_document_after_reconnect(
                 intent_id=intent_id,
                 company_id=company_id,
-                expected_state=previous_state,
-                new_state="QUARANTINED",
-                error_code=error_code,
-                expected_lease_owner=expected_lease_owner,
+                actor=actor,
+                release_lease_owner=expected_lease_owner,
             )
-            if updated["state"] == "QUARANTINED":
-                write_audit(
-                    db,
-                    company_id=company_id,
-                    actor=actor,
-                    entity_type="document_write_intent",
-                    entity_id=intent_id,
-                    action="contract.document_write_quarantined",
-                    version_number=int(current["version_number"]),
-                    details={
-                        "error_code": error_code,
-                        "previous_state": previous_state,
-                    },
-                )
-        db.commit()
+        raise
 
 
 def _reconcile_one_document_write_intent(
@@ -1360,7 +1394,7 @@ def _reconcile_one_document_write_intent(
                     error_code="reconcile_contract_version_not_current",
                     expected_lease_owner=lease_owner,
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1410,7 +1444,7 @@ def _reconcile_one_document_write_intent(
                     error_code="reconcile_metadata_mismatch",
                     expected_lease_owner=lease_owner,
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1453,7 +1487,7 @@ def _reconcile_one_document_write_intent(
                         current["created_by"],
                     ),
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1490,6 +1524,28 @@ def _reconcile_one_document_write_intent(
                 "document_id": metadata["id"],
                 "status": "committed",
             }
+    except HTTPException as exc:
+        committed = _read_committed_document_after_reconnect(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            release_lease_owner=lease_owner,
+        )
+        if committed is not None:
+            return {
+                "intent_id": intent_id,
+                "document_id": committed["id"],
+                "status": "committed_after_reconnect",
+            }
+        _release_document_intent_lease(
+            intent_id=intent_id,
+            company_id=company_id,
+            actor=actor,
+            lease_owner=lease_owner,
+        )
+        if exc.status_code == 503:
+            raise
+        return {"intent_id": intent_id, "status": "retryable_error"}
     except Exception:
         committed = _read_committed_document_after_reconnect(
             intent_id=intent_id,
@@ -1831,7 +1887,7 @@ def _persist_contract_document(
                     error_code="contract_version_changed_before_finalize",
                     expected_lease_owner=lease_owner,
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1862,7 +1918,7 @@ def _persist_contract_document(
                         len(plaintext), digest, created_by,
                     ),
                 )
-                write_audit(
+                write_audit_fail_closed(
                     db,
                     company_id=company_id,
                     actor=actor,
@@ -1897,7 +1953,20 @@ def _persist_contract_document(
                 raise HTTPException(500, "ثبت نهایی سند کامل نشد")
             db.commit()
             return dict(metadata), intent["id"], replayed
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            # A required audit append failed before the atomic metadata/COMMITTED
+            # transaction could commit. Read after reconnect and release only
+            # this worker's lease; retain the encrypted object for same-key retry.
+            committed = _read_committed_document_after_reconnect(
+                intent_id=intent["id"], company_id=company_id, actor=actor,
+                release_lease_owner=lease_owner,
+            )
+            if committed is not None:
+                return committed, intent["id"], True
+            retry_headers = dict(exc.headers or {})
+            retry_headers.setdefault("Retry-After", "2")
+            exc.headers = retry_headers
         raise
     except Exception as exc:
         # COMMIT may have succeeded even if its acknowledgement was lost.

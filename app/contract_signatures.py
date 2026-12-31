@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .auth import authorize_company, current_actor_optional, require_actor
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 from .database import connect, is_postgres
 from .documents import EncryptedDocumentStore
 from .idempotency import _claim_idempotency, _complete_idempotency

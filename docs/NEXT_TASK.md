@@ -1,3 +1,74 @@
+# NEXT TASK — Candidate169 — 2026-12-31 — code HEAD b3db07b47228249c01949495d51753f7922bdf33
+
+## Current evidence
+- Latest fully successful exact-run: CI #1832 / ID `52990010475`, 5/5 jobs. Source manifest 287/287 and Portable checksums 1,515/1,515 passed. Verified handover `/mnt/data/HoldingSmart_Candidate169_CI1832_Handover.zip`, SHA-256 `9a4cbe15c4e962b6439a5dfb312f782dd7dcdeca54caa737d1ce5c1340d41edb`.
+- Current code HEAD: `b3db07b47228249c01949495d51753f7922bdf33`. CI #1849 / ID `52991667772` is in progress for this exact commit; Browser/OCR succeeded, test/PostgreSQL/Windows pending.
+- PR #170 remains Draft/Open/Unmerged on Candidate168; no merge without explicit user approval; `main` untouched.
+- No database schema/migration change from current audit-hardening work.
+
+## Next execution sequence
+1. Complete exact-head CI #1849; if any failure, inspect exact logs, repair and rerun on new HEAD.
+2. Download and verify source/Windows/manifest artifacts from exact successful run; verify GitHub outer digests, ZIP CRC, source manifest and Portable `SHA256SUMS.txt`; create handover receipt.
+3. Finish review of `app/documents.py` batch/ZIP upload paths and every response aggregation path (207 partial result vs fail-closed 503) so no batch endpoint misreports a failed audit as successful.
+4. Review report/export mutations and audit events; add rollback tests only where state changes require audit.
+5. Validate multi-tenant authorization, idempotency and Postgres behavior for all new paths; retain independent security review and load/soak gates.
+6. Complete SSO/MFA, TLS/KMS/secret rotation, backup/restore/DR, approved retention/quarantine policy, legal/commercial UAT and organizational sign-off.
+7. Do not create quarantine vault or auto-delete orphaned encrypted objects until retention, access, tenant isolation, encryption, deletion and recovery rules are formally approved.
+
+`GO-LIVE = NO-GO`; overall product percentage remains `NOT CERTIFIED` until a weighted WBS and acceptance baseline are approved.
+
+---
+
+# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (کد در حال توسعه، PR ادغام نشده)
+
+## وضعیت و مرز تحویل
+- Current code HEAD before checkpoint synchronization: `1d746ed7662a1b9987272e04062566de9423d616`.
+- Latest fully successful exact-head CI: #1827 / ID `52989585973`, commit `6b299b48535364c3183fbb942b3221a068451043`, 5/5 jobs.
+- Verified latest successful handover: `/mnt/data/HoldingSmart_Candidate169_CI1827_Handover.zip`, SHA-256 `53782a00e9b1550c91e9fb4046c3b23f7fedf858cbfc26e7d94971afe51297a5`. It is an evaluation package and does not contain the latest retention/extraction/document-upload regression changes.
+- Current unverified code additions are in exact-head CI #1837 / ID `52990623656` on `03db003640c00b9b2571305fbfd8076f8b823a7a`; last observed: 3/5 jobs success (Browser, PostgreSQL, OCR), test and Windows still running.
+- CI #1832 / ID `52990010475` on the prior retention/extraction HEAD has 4/5 jobs successful; Windows smoke still pending.
+- PR #170 remains Draft/Open/Unmerged, based on Candidate168. Never merge without explicit authorization; `main` untouched.
+
+## اولویت اجرایی بعدی
+1. تکمیل CI #1837؛ در صورت شکست، دریافت log دقیق، اصلاح، refresh مانیفست و اجرای exact-head CI مجدد.
+2. پس از موفقیت #1837، دریافت source/Windows/manifest artifacts از همان run و کنترل outer digest، ZIP CRC، source manifest و Windows `SHA256SUMS.txt`؛ بستهٔ قدیمی #1827 را به‌عنوان آخرین build پایدار تا آن زمان معرفی کنید.
+3. تکمیل ممیزی `app/documents.py`: مسیرهای quarantine، reconciliation، `CLEANUP_PENDING`، read-after-reconnect، release lease، batch upload و ZIP import؛ حفظ object store و write-intent state machine در هر rollback.
+4. مرور `app/reports.py` و export audit، و اجرای regressionهای fail-closed مربوطه در صورت وجود mutationهای DB.
+5. تکمیل آزمون‌های امنیتی مستقل، tenant isolation و authorization، سپس load/soak برای 20+ شرکت و 500+ کاربر.
+6. تکمیل SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR، retention/quarantine policy approval و legal/commercial UAT.
+7. WBS وزن‌دار و baseline پذیرش باید تصویب شوند؛ تا آن زمان درصد کل محصول را NOT CERTIFIED گزارش کنید.
+
+`GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+---
+
+# NEXT TASK — Holding Smart v0.9.1 — Candidate169 — 2026-12-31 (CI #1801 exact-head موفق)
+
+## وضعیت قطعی شاخه و تحویل
+- Code HEAD: `53793a024881e730713a07b2b589245120131db0`.
+- Exact-head CI run #1801 / ID `52984992266`: `success`; all five jobs passed (test, PostgreSQL 16 integration, Windows smoke/Portable, authenticated Browser E2E, OCR engine smoke).
+- Artifacts from this exact run: source ID `18339330015`, Windows Portable ID `18338610960`, manifest ID `18338327661`; expiry 2027-01-30. GitHub outer SHA-256 digests and inner ZIP CRCs verified.
+- Source manifest 287/287 and Portable `SHA256SUMS.txt` 1,515/1,515 passed with zero mismatches/missing files. The package includes `HoldingSmart.exe`; the build guide contains run-neutral pairing instructions.
+- The local handover contains Source ZIP, Windows Portable ZIP, standalone Manifest, SHA256SUMS, verification receipt and Persian Windows installation/test guide. Binary upload to Dropbox is not claimed; Paper revision 28 stores the text journal only.
+- PR #170 remains Draft/Open/Unmerged, based on Candidate168. `main` is untouched; no merge is authorized.
+
+## اولویت اجرایی بعدی
+1. ممیزی تراکنشی ماژول‌های باقی‌ماندهٔ قرارداد: signature evidence/review، amendments، requests، obligations، assignments و اسناد/retention/extraction. برای هر مسیر، تراکنش دیتابیس، side effect خارجی، Idempotency و audit rollback را جداگانه بررسی و regression اضافه کنید.
+2. ممیزی importهای CSV تأمین‌کننده و گزارش‌های export؛ در صورت نیاز همان fail-closed semantics را بدون شکستن رفتار replay به‌کار ببرید.
+3. بازبینی مستقل PR #170 و رفع review امنیتی؛ merge فقط با مجوز صریح کاربر.
+4. تکمیل گیت‌های استقرار سازمانی: SSO/MFA، TLS/KMS و rotation اسرار، backup/restore/DR، pentest مستقل، load/soak برای 20+ شرکت و 500+ کاربر، UAT حقوقی/تجاری و sign-off.
+5. تعیین تکلیف Quarantine Vault فقط پس از تصویب رسمی retention، نقش‌های مجاز، tenant isolation، encryption/KMS، حذف/بازیابی و audit؛ تا آن زمان payload آلوده نگهداری نمی‌شود.
+6. تصویب WBS وزن‌دار و معیار پذیرش قابل سنجش؛ تا آن زمان درصد کل محصول را NOT CERTIFIED گزارش کنید.
+
+`GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` تا تصویب WBS وزن‌دار و baseline.
+
+---
+
+---
+
+---
+
+
 # NEXT TASK — Holding Smart v0.9.1 — Candidate167 — 2026-12-29
 
 ## Candidate167 — اسکن بدافزار فایل‌های قرارداد قبل از ذخیره

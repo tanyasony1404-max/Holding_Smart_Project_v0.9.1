@@ -185,6 +185,28 @@ def write_audit(
     )
 
 
+
+def write_audit_fail_closed(
+    db,
+    *,
+    failure_message: str | None = None,
+    **event_fields: Any,
+) -> None:
+    """Write required audit evidence or abort the caller's business transaction.
+
+    Mutation handlers call this inside their existing transaction. A failed
+    audit append must never be reported as a successful business write.
+    """
+    try:
+        write_audit(db, **event_fields)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=failure_message
+            or "ثبت رخداد ممیزی در دسترس نیست؛ عملیات انجام نشد و تغییرات بازگردانی شد",
+        ) from exc
+
+
 def verify_audit_integrity(
     db,
     company_id: str,

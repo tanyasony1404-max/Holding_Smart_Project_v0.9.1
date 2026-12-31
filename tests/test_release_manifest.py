@@ -77,3 +77,12 @@ def test_manifest_excludes_sqlite_databases_and_journal_wal_shm_sidecars(tmp_pat
     assert "-journal" not in manifest_text.lower()
     assert "-wal" not in manifest_text.lower()
     assert "-shm" not in manifest_text.lower()
+
+
+def test_windows_portable_guide_uses_run_metadata_not_stale_build_ids():
+    guide = Path("docs/README_WINDOWS_PORTABLE.md").read_text(encoding="utf-8")
+    assert "a9420496e70f7b6d47c3622cef45ea53e47430d7" not in guide
+    assert "52943976042" not in guide
+    assert "exact GitHub Actions run" in guide
+    assert "never mix artifacts from different runs or commits" in guide
+    assert "SHA256SUMS.txt" in guide

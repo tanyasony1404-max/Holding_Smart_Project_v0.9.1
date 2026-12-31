@@ -285,3 +285,116 @@ def test_obligation_assignment_idempotency_replays_after_close_and_handles_noop(
             ).fetchone()["total"]
         assert assigned_events == 1
         assert idem_rows == 2
+
+
+def _raise_obligation_audit_outage(*args, **kwargs):
+    raise OSError("simulated obligation audit store outage")
+
+
+def test_obligation_creation_rolls_back_when_audit_fails(monkeypatch):
+    company = "obligation-create-audit-outage"
+    key = "obligation-create-audit-failure-001"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "OBL-AUDIT-001",
+            "title": "قرارداد آزمون ممیزی تعهد",
+        })
+        assert contract.status_code == 201, contract.text
+        monkeypatch.setattr("app.audit.write_audit", _raise_obligation_audit_outage)
+        response = client.post(
+            f"/api/contracts/{contract.json()['id']}/obligations?company_id={company}",
+            headers={"Idempotency-Key": key},
+            json={
+                "title": "تعهد آزمون ثبت ممیزی",
+                "obligation_type": "delivery",
+                "responsible_person": "واحد قراردادها",
+                "due_date": (date.today() + timedelta(days=5)).isoformat(),
+            },
+        )
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated obligation audit store outage" not in response.text
+        with connect() as db:
+            obligations = db.execute(
+                "SELECT COUNT(*) AS n FROM contract_obligations WHERE company_id=?",
+                (company,),
+            ).fetchone()["n"]
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_obligation'
+                     AND action='contract_obligation.created'""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.obligation.create'
+                     AND idempotency_key=?""",
+                (company, key),
+            ).fetchone()["n"]
+        assert obligations == 0
+        assert audits == 0
+        assert idempotency == 0
+
+
+def test_obligation_assignment_rolls_back_when_audit_fails(monkeypatch):
+    company = "obligation-assign-audit-outage"
+    assigner_email = "obligation.audit.assigner@example.com"
+    assigned_email = "obligation.audit.assignee@example.com"
+    key = "obligation-assign-audit-failure-001"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assigner_id = create_user_membership(
+            assigner_email, "مدیر تخصیص آزمون", "Audit-Assigner-Password-2026",
+            company, "specialist"
+        )
+        assigned_id = create_user_membership(
+            assigned_email, "مسئول آزمون", "Audit-Assignee-Password-2026",
+            company, "user"
+        )
+        contract = client.post("/api/contracts", json={
+            "company_id": company,
+            "contract_number": "OBL-ASSIGN-AUDIT-001",
+            "title": "قرارداد آزمون تخصیص ممیزی",
+        })
+        assert contract.status_code == 201, contract.text
+        obligation = client.post(
+            f"/api/contracts/{contract.json()['id']}/obligations?company_id={company}",
+            json={
+                "title": "تعهد برای آزمون تخصیص",
+                "obligation_type": "delivery",
+                "responsible_person": "مسئول قبلی",
+                "due_date": (date.today() + timedelta(days=5)).isoformat(),
+            },
+        )
+        assert obligation.status_code == 201, obligation.text
+        headers = _login(client, assigner_email, "Audit-Assigner-Password-2026")
+        headers["Idempotency-Key"] = key
+        monkeypatch.setattr("app.audit.write_audit", _raise_obligation_audit_outage)
+        response = client.put(
+            f"/api/contracts/{contract.json()['id']}/obligations/{obligation.json()['id']}/assignee?company_id={company}",
+            headers=headers,
+            json={"assigned_user_id": assigned_id},
+        )
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated obligation audit store outage" not in response.text
+        with connect() as db:
+            row = db.execute(
+                "SELECT assigned_user_id FROM contract_obligations WHERE id=? AND company_id=?",
+                (obligation.json()["id"], company),
+            ).fetchone()
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='contract_obligation'
+                     AND action='contract_obligation.assigned'""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='contracts.obligation.assign'
+                     AND idempotency_key=?""",
+                (company, key),
+            ).fetchone()["n"]
+        assert row["assigned_user_id"] is None
+        assert audits == 0
+        assert idempotency == 0

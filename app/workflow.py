@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import ROLE_LEVEL, authorize_company, current_actor_optional
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 from .schemas import ContractMetadata, serialize_contract_metadata
 from .idempotency import _claim_idempotency, _complete_idempotency
 
@@ -1425,12 +1425,20 @@ def record_approval(
                VALUES(?,?,?,?,?,?)""",
             (contract_id, target_version, payload.stage, approver_identity, payload.decision, payload.comment),
         )
-        write_audit(
-            db, company_id=row["company_id"], actor=actor,
-            entity_type="contract", entity_id=contract_id,
-            action="contract.approval_recorded", version_number=target_version,
-            details={"stage": payload.stage, "decision": payload.decision},
-        )
+        try:
+            write_audit(
+                db, company_id=row["company_id"], actor=actor,
+                entity_type="contract", entity_id=contract_id,
+                action="contract.approval_recorded", version_number=target_version,
+                details={"stage": payload.stage, "decision": payload.decision},
+            )
+        except Exception as exc:
+            # Approval evidence and its audit event are one atomic business action.
+            # Do not report a generic server error or leave a partial approval behind.
+            raise HTTPException(
+                503,
+                "ثبت رخداد ممیزی در دسترس نیست؛ تصمیم تأیید ثبت نشد و عملیات بازگردانی شد",
+            ) from exc
         if payload.decision == "rejected":
             db.execute("UPDATE contracts SET status='draft',approved_version=NULL WHERE id=?", (contract_id,))
             result = {"status": "draft", "decision": "rejected", "stage": payload.stage}

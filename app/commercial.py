@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .database import connect, is_postgres
 from .auth import authorize_company, current_actor_optional
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 from .idempotency import _claim_idempotency, _complete_idempotency
 
 router = APIRouter(prefix="/api/commercial", tags=["commercial-affairs"])

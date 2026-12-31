@@ -338,3 +338,46 @@ def test_retention_policy_and_cleanup_review_writes_are_idempotent(monkeypatch, 
         assert review_count == 3  # OPENED, HOLD_PLACED and HOLD_RELEASED only; the late replay adds none.
         assert policy_audits == 1
         assert review_audits == 3
+
+
+def _raise_retention_audit_outage(*args, **kwargs):
+    raise OSError("simulated retention audit store outage")
+
+
+def test_retention_policy_creation_rolls_back_when_audit_fails(monkeypatch):
+    company = "retention-audit-outage"
+    email = "retention-audit-admin@example.com"
+    password = "Retention-Audit-Password-2026"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        create_user_membership(email, "Retention Audit Admin", password, company, "senior_manager")
+        headers = _login(client, email, password)
+        headers["Idempotency-Key"] = "retention-policy-audit-failure-001"
+        monkeypatch.setattr("app.audit.write_audit", _raise_retention_audit_outage)
+        response = client.post(
+            f"/api/companies/{company}/document-retention-policy",
+            headers=headers,
+            json={"grace_period_days": 2, "reason": "آزمون بازگشت ثبت سیاست نگهداری"},
+        )
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated retention audit store outage" not in response.text
+        with connect() as db:
+            policies = db.execute(
+                "SELECT COUNT(*) AS n FROM document_retention_policies WHERE company_id=?",
+                (company,),
+            ).fetchone()["n"]
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='document_retention_policy'
+                     AND action='document.retention_policy_created'""",
+                (company,),
+            ).fetchone()["n"]
+            idempotency = db.execute(
+                """SELECT COUNT(*) AS n FROM api_idempotency_records
+                   WHERE company_id=? AND operation='documents.retention_policy.create'
+                     AND idempotency_key=?""",
+                (company, "retention-policy-audit-failure-001"),
+            ).fetchone()["n"]
+        assert policies == 0
+        assert audits == 0
+        assert idempotency == 0

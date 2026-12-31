@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from .audit import write_audit
+from .audit import write_audit_fail_closed as write_audit
 from .auth import authorize_company, current_actor_optional
 from .database import connect, is_postgres
 from .documents import EncryptedDocumentStore

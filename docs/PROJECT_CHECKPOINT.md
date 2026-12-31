@@ -1,3 +1,59 @@
+# Candidate169 checkpoint — 2026-12-31 — latest code HEAD b3db07b47228249c01949495d51753f7922bdf33
+
+- Exact-head CI #1832 / ID `52990010475` on `7d90d443d4380a32ec4bb9bebf62bbd8d3140ef9`: `success`, 5/5 jobs. Exact-run artifacts verified: source ZIP 301 entries/CRC OK; manifest 287/287; Windows Portable ZIP 1,521 entries/CRC OK; `SHA256SUMS.txt` 1,515/1,515; `HoldingSmart.exe` present. Verified handover: `/mnt/data/HoldingSmart_Candidate169_CI1832_Handover.zip`, SHA-256 `9a4cbe15c4e962b6439a5dfb312f782dd7dcdeca54caa737d1ce5c1340d41edb`.
+- Current code HEAD `b3db07b47228249c01949495d51753f7922bdf33` includes fail-closed audit and regression coverage for contracts, requests/conversion, obligations/assignments, supplier CSV preview/commit, retention, extraction enqueue, document upload audit retry, quarantine and reconciliation.
+- External object-store boundary: encrypted files are retained on uncertain DB/audit failures; metadata/state remains uncommitted; active lease is released; same-key retry is supported. No automatic deletion of orphaned objects was introduced.
+- CI #1849 / ID `52991667772` is the exact-head run for `b3db07b47228249c01949495d51753f7922bdf33`. Last poll: Browser and OCR succeeded; test, PostgreSQL and Windows were still running. No failure observed; final conclusion and artifacts are pending.
+- CI #1842 / ID `52991024641` on previous document-upload code HEAD `1d746ed7662a1b9987272e04062566de9423d616`: four jobs succeeded, Windows still running at last poll.
+- CI #1844 / ID `52991063426` on docs-sync commit `1633eb98ee55ba88e1f1daf3143ada181273db27`: three jobs succeeded; test and Windows still running at last poll.
+- CI #1825 failed because of a duplicated import alias in `app/imports.py`; corrected in `e7a6336`, and exact-head CI #1827 passed 5/5. This failure is closed.
+- Current source manifest has 287 entries. No database schema or migration change in the audit hardening described here.
+- PR #170 remains Draft/Open/Unmerged and targets Candidate168, not `main`. No merge occurred; `main` is untouched.
+- Verified handover #1832 is the latest fully successful package; it does not include later document upload/quarantine/reconciliation hardening on this HEAD.
+- Windows Portable is single-machine SQLite/loopback evaluation only, not multi-company production. `GO-LIVE = NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak for 20+ companies and 500+ users, legal/commercial UAT and organizational sign-off.
+- Dropbox Paper journal revision 47 saved. Binary upload to Dropbox is not confirmed.
+
+---
+
+# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (به‌روزرسانی پس از ممیزی fail-closed و CI #1827)
+
+- Current code HEAD before checkpoint synchronization: `1d746ed7662a1b9987272e04062566de9423d616`.
+- Exact-head CI #1827 / ID `52989585973` on `6b299b48535364c3183fbb942b3221a068451043`: `success`, 5/5 jobs passed (test, PostgreSQL integration, Windows smoke, Browser E2E, OCR engine smoke). It includes supplier CSV fail-closed fixes and the corrected import alias.
+- Exact-run #1827 artifact verification: source ZIP 301 entries/CRC OK; source manifest 287/287; Windows Portable ZIP 1,521 entries/CRC OK; internal `SHA256SUMS.txt` 1,515/1,515; `HoldingSmart.exe` present. Handover: `/mnt/data/HoldingSmart_Candidate169_CI1827_Handover.zip`, SHA-256 `53782a00e9b1550c91e9fb4046c3b23f7fedf858cbfc26e7d94971afe51297a5`. This package does not contain later retention/extraction/document-upload audit tests.
+- New fail-closed coverage on current code: contract request submit/conversion; obligation create/assignment; supplier CSV preview/commit; document retention policy creation; OCR extraction queue enqueue; document upload audit-failure retry with external encrypted object retained and same write intent resumed.
+- Core modules updated to shared audit fail-closed helper: `app/main.py`, `app/workflow.py`, `app/commercial.py`, `app/contract_signatures.py`, `app/contract_amendments.py`, `app/contract_requests.py`, `app/contract_obligations.py`, `app/contract_assignments.py`, `app/imports.py`, `app/document_retention.py`, `app/document_extraction.py`. `app/documents.py` remains on specialized handling because it writes encrypted objects outside the DB; an audit failure must preserve the object and leave the write intent retryable rather than delete it.
+- The #1825 compileall failure was traced to a duplicated alias in `app/imports.py`; corrected in `e7a6336`, manifest refreshed in `6b299b4`, and CI #1827 then passed 5/5.
+- CI #1832 / ID `52990010475` on `7d90d443d4380a32ec4bb9bebf62bbd8d3140ef9`: test, PostgreSQL, Browser and OCR jobs succeeded; Windows smoke was still running at last poll.
+- CI #1837 / ID `52990623656` on current code HEAD `03db003640c00b9b2571305fbfd8076f8b823a7a`: Browser, PostgreSQL and OCR jobs succeeded; test and Windows jobs were still running at last poll. No failure observed; no final success claim yet.
+- Current source manifest has 287 entries. No database schema or migration changes were introduced by the audit hardening described here.
+- PR #170 remains Draft/Open/Unmerged and targets Candidate168, not `main`; no merge has occurred and `main` is untouched.
+- Windows Portable is a single-machine SQLite/loopback evaluation package only, not multi-company production. `GO-LIVE = NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak for 20+ companies and 500+ users, legal/commercial UAT and organizational sign-off.
+- Dropbox Paper journal is revision 44; text journal saved. Binary uploads to Dropbox are not confirmed.
+
+---
+
+# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (CI دقیق #1801 موفق؛ کد و بسته‌ها تأیید شدند)
+
+- Exact source commit: `53793a024881e730713a07b2b589245120131db0`.
+- GitHub Actions run #1801 / ID `52984992266`: `success`; all five jobs passed: `test`, `postgres-integration`, `windows-smoke`, `browser-e2e`, `ocr-engine-smoke`.
+- Run artifacts: source bundle ID `18339330015` (977,144 bytes); Windows Portable ID `18338610960` (44,572,272 bytes); source manifest ID `18338327661` (14,943 bytes). Expiry: 2027-01-30.
+- Exact outer artifact SHA-256 digests: source `67d902ad7bea0fe849c78de3cd36c3d535e88f5ec580d8f0560654261a8af5ae`; Windows Portable `4f9a7522eea8f7ac7249598ee087033df51b05c43d12e5b35b2a9fa6385b5fa2`; standalone manifest `30e48f691b0333ac54de0e8ffba6b6c1d542186c138f9b65078fb9d1a439e091`.
+- Inner handover validation: source ZIP 301 entries/CRC OK; source `MANIFEST.sha256` 287/287 verified with zero missing/mismatches. Windows Portable ZIP 1,521 entries/CRC OK; `SHA256SUMS.txt` 1,515/1,515 verified with zero missing/mismatches. `HoldingSmart.exe` is present (12,771,148 bytes). Standalone manifest is byte-identical to the source bundle manifest. Portable README contains no stale fixed run/commit IDs.
+- Candidate169 audit hardening now covers malware-audit failure; contract create, metadata update, submit-for-approval, staged approval, status transition and archive; contract-template/workflow operations; and the commercial mutation module. Shared helper `write_audit_fail_closed` returns controlled HTTP 503 if required audit persistence fails, so the caller's transaction and idempotency reservation roll back. Regression tests cover create/update/submit/approval/archive and supplier creation. No database schema or migration changes were made.
+- Local targeted validation on the working source snapshot: 67 passed; compileall succeeded; standards validator PASS (36 standards, 21 controls, 10 open decisions, 9 gates); requirements validator PASS (39 framework sections, 18 master requirements, 18 UAT scenarios, 29 candidate/PR records, 16 CI evidence records); source manifest verification PASS (287 files).
+- Current PR #170 remains Draft/Open/Unmerged and targets `feature/candidate-168-clamav-network-live-smoke-2026-12-30`, not `main`. No merge has occurred; `main` remains untouched.
+- The Windows Portable executable is a single-machine SQLite/loopback evaluation package only. It does not bundle ClamAV, Tesseract, Poppler or the separate OCR worker. It is not production/multi-company deployment. `GO-LIVE = NO-GO`; full-product progress remains `NOT CERTIFIED` pending approved weighted WBS and organizational acceptance.
+- Adjacent contract submodules still need separate audit-transaction review: signatures, amendments, requests, obligations, assignments, document retention/extraction, document storage and supplier CSV import. Inspect external side effects and transaction boundaries before applying the helper.
+- Remaining release gates: independent security review/pentest; approved retention/quarantine policy; SSO/MFA; TLS/KMS/secret rotation; backup/restore/DR; load/soak for 20+ companies and 500+ users; legal/commercial UAT and organizational sign-off.
+- Dropbox Paper journal is revision 28. Binary CI #1801 packages are verified in the current handover folder; upload of those binaries to Dropbox is not confirmed.
+
+---
+
+---
+
+---
+
+
 # وضعیت جاری checkpoint — Candidate167 — 2026-12-29
 
 - اسکن بدافزار ClamD INSTREAM به‌صورت fail-closed افزوده شد؛ production/staging بدون اسکنر سالم آپلود را با 503 متوقف می‌کنند و detection با 422 متوقف می‌شود.
