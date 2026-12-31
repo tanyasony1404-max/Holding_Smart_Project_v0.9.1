@@ -1,6 +1,6 @@
 # Holding Smart — Candidate169 Windows portable package
 
-This package is built from the exact Candidate169 source revision `6bae5e94cfdcd973783dfa38cc10ffd004fdad08` and validated by GitHub Actions run `52942713849` (all five jobs succeeded). Keep the source, manifest and Windows portable artifacts from this same run together; do not mix files from different runs or commits.
+This package is built from the exact Candidate169 source revision `a9420496e70f7b6d47c3622cef45ea53e47430d7` and validated by GitHub Actions run `52943976042` (all five jobs succeeded). Keep the source, manifest and Windows portable artifacts from this same run together; do not mix files from different runs or commits. Keep the source, manifest and Windows portable artifacts from this same run together; do not mix files from different runs or commits.
 
 The Portable runtime is a **single-machine local demonstration/evaluation build**. It uses SQLite and binds only to loopback (`127.0.0.1`). It demonstrates the contracts and commercial workflows. It is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
 
@@ -50,7 +50,7 @@ Candidate169 hardens malware-audit failure handling: if malware is detected but 
 
 - Candidate: `Candidate169`.
 - Source branch: `feature/candidate-169-fail-closed-malware-audit-2026-12-30`.
-- Exact source commit: `6bae5e94cfdcd973783dfa38cc10ffd004fdad08`.
-- GitHub Actions run: `52942713849` — all five jobs succeeded.
-- Use source, manifest and Windows portable artifacts from this exact run; their artifact IDs and SHA-256 evidence are recorded in the Dropbox Candidate168 CI Repair Journal and the project handover folder.
+- Exact source commit: `a9420496e70f7b6d47c3622cef45ea53e47430d7`.
+- GitHub Actions run: `52943976042` — all five jobs succeeded (test, PostgreSQL 16 integration, Windows smoke/Portable, authenticated Browser E2E and OCR engine smoke).
+- Exact-run artifact IDs: source bundle `18321486053`, source manifest `18321446106`, Windows Portable `18321421247`; all expire 2027-01-30. SHA-256 and ZIP-integrity evidence is recorded in the Candidate169 handover journal and project handover folder.
 - The portable EXE remains the single-machine SQLite localhost build described above. `GO-LIVE` remains `NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak, legal/commercial UAT and organizational sign-off.
