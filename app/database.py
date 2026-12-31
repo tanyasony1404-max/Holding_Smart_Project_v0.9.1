@@ -74,6 +74,7 @@ def _get_postgres_pool(url: str | None = None):
             timeout=float(settings["timeout"]),
             kwargs={"row_factory": dict_row},
             name="holding-smart-api",
+            open=True,
         )
         _postgres_pool = pool
         _postgres_pool_url = connection_string
