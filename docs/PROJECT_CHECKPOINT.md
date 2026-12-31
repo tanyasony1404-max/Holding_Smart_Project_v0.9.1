@@ -1,13 +1,16 @@
-# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (CI تأیید شد)
+# وضعیت جاری checkpoint — Candidate169 — 2026-12-31 (exact-head CI و تحویل تطبیق شد)
 
-- commit Candidate169: `91181c37a7f57f6b30af0bcd803f13d9828d28bc`؛ branch: `feature/candidate-169-fail-closed-malware-audit-2026-12-30`.
-- GitHub Actions run #1766 / ID `52821100137`: conclusion=success، پنج job از پنج job موفق؛ Linux/full tests/source bundle، Windows smoke/Portable/installer، Browser E2E، PostgreSQL 16 integration و OCR engine smoke.
-- مراحل مشاهده‌شده در job اصلی: compileall، validators، pytest، Node checks، Docker builds، Compose PostgreSQL runtime، ClamAV signature initialization + clean/EICAR live smoke، OCR worker runtime، SHA-256 manifest generation/verification و source archive.
+- Exact source commit: `a9420496e70f7b6d47c3622cef45ea53e47430d7`.
+- GitHub Actions run #1776 / ID `52943976042`: success; all five jobs passed (test, PostgreSQL 16 integration, Windows smoke/Portable, authenticated Browser E2E, OCR engine smoke).
+- Run artifacts: source bundle ID `18321486053`; source manifest ID `18321446106`; Windows Portable ID `18321421247`. They were generated from this exact commit and expire 2027-01-30.
+- Verified handover evidence: source ZIP 300 entries/CRC OK and 286/286 manifest hashes verified; Windows Portable ZIP 1,521 entries/CRC OK and 1,515/1,515 package hashes verified.
+- PR #170 remains Draft/Open/Unmerged; its base is `feature/candidate-168-clamav-network-live-smoke-2026-12-30`, not `main`. No review is recorded. Do not merge without explicit authorization.
+- This CI is candidate-level evidence, not production certification. `GO-LIVE = NO-GO`; full-product progress remains `NOT CERTIFIED` pending approved weighted WBS and organizational acceptance.
+
 - Candidate169 اصلاح می‌کند که در صورت شکست commit ممیزی امنیتی، API به‌جای ادعای ثبت رخداد با 503 متوقف شود؛ فایل آلوده ذخیره و وارد OCR نمی‌شود. تغییر schema/migration ندارد.
-- شواهد بسته‌ها: سورس 286/286 و Windows Portable 1515/1515 SHA-256 موفق؛ ZIP CRC هر دو سالم. هش‌های نهایی در گزارش تحویل/manifest بسته‌ها ثبت شده‌اند.
-- PR #170 Draft/Open/Unmerged است؛ main untouched. CI سبز به‌تنهایی مجوز merge یا Go-Live نیست.
+- Portable صرفاً بسته آزمایشی تک‌سیستمی SQLite/loopback است؛ برای 20+ شرکت و 500+ کاربر، استقرار PostgreSQL و گیت‌های امنیتی/عملیاتی مستقل لازم است.
 - Quarantine Vault عمداً پیاده‌سازی نشده؛ سیاست رسمی retention/access/tenant isolation/KMS/delete/recovery باید تصویب شود.
-- گیت‌های باز: بازبینی مستقل امنیت و pentest، SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR، load/soak برای 20+ شرکت و 500+ کاربر، UAT حقوقی/تجاری و sign-off سازمانی.
+- گیت‌های باز: بازبینی مستقل امنیت و pentest، SSO/MFA، TLS/KMS/secret rotation، backup/restore/DR، load/soak، UAT حقوقی/تجاری و sign-off سازمانی.
 - انتشار: `GO-LIVE = NO-GO`; کل محصول `NOT CERTIFIED` تا تصویب WBS وزن‌دار و معیارهای پذیرش.
 
 ---
