@@ -278,3 +278,34 @@ def test_extraction_provenance_identity_and_delete_are_protected(monkeypatch, tm
                     "DELETE FROM document_extraction_jobs WHERE id=?",
                     (job_id,),
                 )
+
+
+def _raise_extraction_audit_outage(*args, **kwargs):
+    raise OSError("simulated extraction audit store outage")
+
+
+def test_extraction_job_enqueue_rolls_back_when_audit_fails(monkeypatch, tmp_path):
+    _configure_store(monkeypatch, tmp_path / "encrypted")
+    company = "ocr-audit-outage"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        contract, document, _ = _create_document(client, company)
+        key = "ocr-queue-audit-failure-001"
+        monkeypatch.setattr("app.audit.write_audit", _raise_extraction_audit_outage)
+        response = _enqueue(client, contract, document, company, key=key)
+        assert response.status_code == 503, response.text
+        assert "ثبت رخداد ممیزی در دسترس نیست" in response.json()["detail"]
+        assert "simulated extraction audit store outage" not in response.text
+        with connect() as db:
+            jobs = db.execute(
+                """SELECT COUNT(*) AS n FROM document_extraction_jobs
+                   WHERE company_id=? AND document_id=? AND idempotency_key=?""",
+                (company, document["id"], key),
+            ).fetchone()["n"]
+            audits = db.execute(
+                """SELECT COUNT(*) AS n FROM audit_events
+                   WHERE company_id=? AND entity_type='document_extraction'
+                     AND action='extraction_queued'""",
+                (company,),
+            ).fetchone()["n"]
+        assert jobs == 0
+        assert audits == 0
