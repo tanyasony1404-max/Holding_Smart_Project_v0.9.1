@@ -37,3 +37,8 @@ No schema or migration change is introduced. Existing \`import_batches\`, row, d
 ## Explicit non-scope and release boundary
 
 This is supplier-only XLSX import, not bulk contract import, general Excel mapping, reconciliation or an ETL engine. Legacy \`.xls\`, multi-sheet workbooks, formula evaluation, automatic duplicate merge, arbitrary data transformation and unapproved source-system mappings are out of scope. XLSX success does not establish Persian legal/commercial UAT or general import acceptance. Existing \`GO-LIVE = NO-GO\` gates remain unchanged.
+
+
+## Browser filename regression and XLSX E2E — 2027-01-01
+
+CI #1903 exposed that source download naming had regressed: CSV downloads used the original uploaded name instead of the compatible \`supplier-import-source.csv\`. The UI guard was restored; XLSX continues to retain its safe original filename. The CI #1904 authenticated browser test passed after this compatibility repair. A further E2E assertion is now added to cover XLSX upload → preview → original-source download name → cancel, alongside the existing CSV filename assertion. The new exact-head run must pass before the expanded browser evidence is certified.
