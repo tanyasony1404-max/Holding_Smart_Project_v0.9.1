@@ -1,3 +1,20 @@
+# NEXT TASK — Candidate175 final verification — 2027-01-01
+
+- Latest verified branch before this documentation commit: `feature/candidate-175-replica-worker-pool-budget-2027-01-01`, HEAD `9b3f3c00841a45bccd8d452768f265c72a957506`.
+- Exact-head CI #1893 / run `53181571961`: **SUCCESS 5/5**; Linux 533 passed/68 skipped, Windows 514 passed/87 skipped, PostgreSQL 16 concurrency smoke, Browser E2E and OCR engine smoke all passed.
+- Exact-run artifact IDs: Source `18418194791`; Windows Portable `18418079940`; Source manifest `18418682627`. Outer and extracted inner SHA-256 receipts are in the Candidate175 final verification section of `docs/PROJECT_CHECKPOINT.md`.
+- Windows Portable is single-machine SQLite/localhost only. 250-user concurrency remains a single-TestClient-process smoke, not 501+ or multi-worker capacity certification.
+- PR #176 remains Draft/Open/Unmerged; no merge to Candidate174 or `main`. Do not merge without explicit authorization.
+- GitHub artifact retention ends 2027-01-31. Binary ZIPs are in the direct handover output; Dropbox Paper contains the verified receipt/hashes, not the binary ZIPs.
+
+## Immediate next execution gates
+1. Run isolated 501+ user PostgreSQL staging using the actual maximum replicas × workers-per-replica topology and synthetic tenants.
+2. Run a multi-hour soak and capture resource, connection, queue, latency, idempotency and tenant-isolation evidence.
+3. Complete independent security review, SSO/MFA, TLS/KMS/secrets lifecycle, backup/restore/DR, approved retention/quarantine, Persian legal/commercial UAT, accessibility and organizational sign-off.
+4. Keep `GO-LIVE = NO-GO` until these gates are evidenced and accepted. Do not invent an overall completion percentage without an approved weighted WBS.
+
+---
+
 # NEXT TASK — Candidate175 — 2027-01-01 — authoritative continuation point
 
 ## Verified current source and exact-head CI

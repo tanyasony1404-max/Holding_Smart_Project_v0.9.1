@@ -1,3 +1,30 @@
+# Candidate175 — final exact-head verification and handover — 2027-01-01
+
+## Final verification state
+- Current branch: `feature/candidate-175-replica-worker-pool-budget-2027-01-01`; documentation/checkpoint HEAD before this addendum: `9b3f3c00841a45bccd8d452768f265c72a957506`.
+- Code implementation commit: `6bf2f5f865885b4f71dab0c634deb348cc1b7449`.
+- Exact-head CI #1893 / run `53181571961`: **SUCCESS 5/5 jobs** on HEAD `9b3f3c00841a45bccd8d452768f265c72a957506`: Linux test, Windows smoke/Portable, PostgreSQL 16 integration, authenticated Browser E2E and OCR engine smoke.
+- Linux pytest: **533 passed, 68 skipped, 3 warnings**. Windows SQLite pytest: **514 passed, 87 skipped, 3 warnings**.
+- Candidate175 preserves `--max-workers N` and adds mutually exclusive `--max-replicas R --workers-per-replica W`; total API process count is derived as R × W. Invalid, partial and conflicting values are rejected. No schema/migration, runtime pool default, Compose setting or deployment topology changed.
+- PostgreSQL 16 smoke: 250 authenticated identities / 250 distinct companies; 500 successful contract/supplier writes and 500 cross-tenant denials; pool max_size=30, peak observed connections=30, pool error delta=0, final waiting snapshot=0, PostgreSQL `max_connections=100`. Peak observed waiters: login 36, contract 10, supplier 10, cross-tenant 10. This is a single-TestClient-process smoke, not 501+ or multi-worker certification.
+- P50/P95/P99 client-side latency ms: login 2557.38 / 4050.68 / 4073.44; contract 1675.26 / 1767.24 / 1779.23; supplier 1158.86 / 1649.51 / 1683.07; cross-tenant denial 1981.91 / 2045.74 / 2057.02. These are smoke measurements, not an SLA.
+- Windows launcher selected port 51501 while port 8000 was occupied; Portable EXE selected 51528. Guided installer and SHA-256 verification of 1,521 Portable files passed.
+
+## Exact-run #1893 artifacts and checksums
+- Source bundle artifact ID `18418194791`, outer size 1,014,328 bytes, SHA-256 `8579867c1618dc41707e9aec1a1d7e51dfd32056bb3ab091648874e251573bac`.
+- Windows Portable artifact ID `18418079940`, outer size 44,657,813 bytes, SHA-256 `5d24ae493f28c44d20a89dbf40773d209dc89451169a01d34e7676028ba3aa21`.
+- Source manifest artifact ID `18418682627`, outer size 15,417 bytes, SHA-256 `a2f052311086069b7066b206fc457971945399ff8bf5f0c5e3061a5cab6feb6a`.
+- Extracted source ZIP: 1,045,575 bytes; SHA-256 `4440384e3194fba8b74b04131bcac979be6977d781d16c4848b9d8e708d32183`; CRC PASS; 310 archive entries; all 296 manifest records exactly match the 296 non-manifest source files.
+- Extracted source manifest: 32,016 bytes, 296 records; SHA-256 `bc56ec2ef4a38f53cb5661d6a671cf034b647fcdcbefba601222327377e4c936`.
+- Extracted Windows Portable ZIP: 44,920,085 bytes; SHA-256 `eae0120ade465a568b7f1999d2a79413b55451933c53cc4421aec2b4fb80f24e`; CRC PASS; 1,527 archive entries; all 1,521 SHA256SUMS entries match.
+- Handover package: `HoldingSmart_Candidate175_Handover_CI1893.zip`, six files, 45,676,536 bytes; SHA-256 `703c737e4ad602abe4c1f497df8a04a999e6abbf057e376bd57a25b1b519ef45`.
+- GitHub Actions artifact retention ends 2027-01-31. These binary artifacts were downloaded and verified in the conversation handover; Dropbox Paper stores the status and hashes, but binary ZIP uploads to Dropbox are not claimed.
+
+## Release boundary and next gates
+`GO-LIVE = NO-GO`. Pending: isolated 501+ user PostgreSQL staging on the intended multi-worker/replica topology, multi-hour soak, production connection sizing, independent security review, SSO/MFA, TLS/KMS/secrets lifecycle, backup/restore/DR, approved retention/quarantine, Persian legal/commercial UAT, accessibility and organizational sign-off. The Windows Portable is for single-machine SQLite/localhost evaluation only, not a multi-company production deployment. Overall project percentage remains uncertified until an approved weighted WBS and acceptance baseline exist.
+
+---
+
 # Candidate175 checkpoint — 2027-01-01 — authoritative current status
 
 - Current branch: `feature/candidate-175-replica-worker-pool-budget-2027-01-01`.
