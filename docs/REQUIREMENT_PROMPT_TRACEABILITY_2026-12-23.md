@@ -124,3 +124,17 @@ Candidate145.3 integration branch `feature/candidate-145-3-supplier-csv-ocr-inte
 
 The requirement register remains PARTIAL for MR-017: supplier CSV is a bounded first migration slice; Excel/XLSX, general ZIP/ETL, contract imports, generic mapping/reconciliation, manual UAT and owner-approved rollback remain incomplete. Candidate145.3 must not backfill migration 044 into any database whose recorded history already includes 045; inspect actual `schema_migrations` and prepare a reviewed forward-only migration instead.
 
+
+
+## Candidate176 — گسترش واردسازی تأمین‌کنندگان به XLSX — 2027-01-01
+
+Candidate176 ورودی XLSX استاندارد را به مسیر موجود supplier import اضافه می‌کند؛ preview پیش از ثبت، نگهداری رمزگذاری‌شده فایل/ردیف، دفتر تغییرناپذیر، کنترل tenant، تصمیم انسانی درباره موارد مشابه و commit قابل replay بدون تغییر می‌مانند. ورودی XLSX به یک کاربرگ قابل‌مشاهده، بدون فرمول و ادغام سلول محدود است؛ اجزای ZIP و فایل از نظر تعداد/حجم/نسبت فشرده‌سازی/مسیر/تکرار کنترل می‌شوند. شناسه‌های عددی بدون سلول Text یا قالب صفر صریح رد ردیفی می‌شوند تا صفر آغازین بی‌صدا از بین نرود. این توسعه migration جدیدی ندارد؛ از migration 044 و دفتر موجود استفاده می‌کند.
+
+**مرز MR-017:** CSV + XLSX تأمین‌کنندگان اکنون یک مسیر محدود دارند؛ XLS قدیمی، XLSX چندبرگه، mapping عمومی، واردسازی قرارداد، reconciliation بین دامنه‌ها و UAT دستی هنوز باز هستند.
+
+
+## Candidate176 exact-head CI verification — 2027-01-01
+
+Candidate176 روی شاخه مستقل \`feature/candidate-176-controlled-supplier-xlsx-import-2027-01-01\` با commit \`c41bd3aebadb5b8980717a1165dc6c8046818b65\` در GitHub Actions CI #1902 / run \`53190893729\` هر پنج job را با موفقیت گذراند. Linux: 538 passed / 68 skipped / 3 warnings؛ Windows SQLite: 519 passed / 87 skipped / 3 warnings؛ PostgreSQL 16 smoke: 250 کاربر در 250 شرکت، 500 write موفق و 500 cross-tenant denial؛ browser E2E و OCR image/PDF smoke نیز موفق شدند. Docker Compose، ClamAV/EICAR و سخت‌سازی runtime کارگر OCR نیز در Linux CI موفق شدند.
+
+اصلاح مسیر CSV/XLSX پس از کشف اختلاف 422 در CI #1900 انجام شد: هر endpoint اکنون فقط پسوند متناظر خود را قبول می‌کند؛ CI #1902 این کنترل را در Linux و Windows پوشش داد. Manifest سورس 297/297 و Portable checksum 1745/1745 بدون mismatch بودند. این شواهد محدود CI هستند؛ MR-017 همچنان PARTIAL و GO-LIVE = NO-GO باقی می‌ماند.

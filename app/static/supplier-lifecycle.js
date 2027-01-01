@@ -6,7 +6,7 @@
   if (!supplierForm || !supplierList) return;
 
 
-  // Candidate142: guided CSV preview and controlled supplier import.
+  // Candidate176: guided CSV/XLSX preview and controlled supplier import.
   const importPanel=document.createElement("section");
   importPanel.id="supplier-import-panel";
   importPanel.className="panel supplier-import-panel";
@@ -14,8 +14,8 @@
     '<div class="panel-heading"><div><h2>واردسازی کنترل‌شده فهرست تأمین‌کنندگان</h2>' +
     '<p class="muted">ابتدا پیش‌نمایش بدون ثبت را بررسی کنید؛ ثبت نهایی پس از تصمیم‌گیری درباره موارد مشابه انجام می‌شود.</p></div></div>' +
     '<form id="supplier-csv-import-form" class="form-grid">' +
-    '<label class="wide">فایل CSV با رمزگذاری UTF-8<input name="file" type="file" accept=".csv,text/csv" required></label>' +
-    '<p class="muted wide">حداکثر ۲ مگابایت و ۵۰۰ ردیف. ستون‌های الزامی: کد تأمین‌کننده و نام. فایل اصلی رمزگذاری‌شده نگهداری می‌شود.</p>' +
+    '<label class="wide">فایل CSV (UTF-8) یا Excel (.xlsx)<input name="file" type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>' +
+    '<p class="muted wide">حداکثر ۲ مگابایت و ۵۰۰ ردیف؛ فایل Excel باید یک کاربرگ قابل‌مشاهده و بدون فرمول داشته باشد. ستون‌های الزامی: کد تأمین‌کننده و نام. برای شناسه‌های دارای صفر ابتدایی، سلول Excel را از قبل Text کنید. فایل اصلی رمزگذاری‌شده نگهداری می‌شود.</p>' +
     '<button class="primary wide" type="submit">بارگذاری و پیش‌نمایش</button></form>' +
     '<p id="supplier-import-status" class="muted" role="status" aria-live="polite">فایلی انتخاب نشده است.</p>' +
     '<div id="supplier-import-preview" class="supplier-import-preview" aria-live="polite"></div>';
@@ -103,7 +103,7 @@
       const headers={};
       if(typeof sessionToken!=="undefined"&&sessionToken)headers.Authorization="Bearer "+sessionToken;
       const response=await fetch("/api/imports/batches/"+encodeURIComponent(currentImportBatch.batch_id)+
-        "/source.csv?company_id="+encodeURIComponent(importCompanyId()),{headers});
+        "/source?company_id="+encodeURIComponent(importCompanyId()),{headers});
       if(!response.ok){
         const body=await response.json().catch(()=>({}));
         throw new Error(body.detail||"دریافت فایل اصلی ناموفق بود");
@@ -111,7 +111,7 @@
       const blob=await response.blob();
       const url=URL.createObjectURL(blob);
       const link=document.createElement("a");
-      link.href=url;link.download="supplier-import-source.csv";link.rel="noopener";
+      link.href=url;link.download=(currentImportBatch.source_filename||"").toLowerCase().endsWith(".xlsx")?currentImportBatch.source_filename:"supplier-import-source.csv";link.rel="noopener";
       document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(error){toast(error.message);}
   }
@@ -179,9 +179,10 @@
     if(importBusy)return;
     const company=importCompanyId();
     const file=importForm.elements.file.files?.[0];
-    if(!company||!file){toast("شرکت و فایل CSV را انتخاب کنید.");return;}
+    if(!company||!file){toast("شرکت و فایل CSV یا XLSX را انتخاب کنید.");return;}
     if(file.size===0||file.size>2*1024*1024){toast("حجم فایل باید بیشتر از صفر و حداکثر ۲ مگابایت باشد.");return;}
-    if(!file.name.toLowerCase().endsWith(".csv")){toast("در این مرحله فقط فایل CSV پذیرفته می‌شود.");return;}
+    const extension=file.name.toLowerCase().split(".").pop();
+    if(!["csv","xlsx"].includes(extension)){toast("فقط فایل CSV یا Excel با پسوند XLSX پذیرفته می‌شود؛ XLS قدیمی پشتیبانی نمی‌شود.");return;}
     importBusy=true;
     const button=importForm.querySelector("button[type=submit]");
     if(button)button.disabled=true;
@@ -189,7 +190,8 @@
     importPreview.replaceChildren();
     try{
       const payload=new FormData();payload.append("file",file,file.name);
-      const batch=await request("/api/imports/supplier-csv?company_id="+encodeURIComponent(company),
+      const endpoint=extension==="xlsx"?"supplier-xlsx":"supplier-csv";
+      const batch=await request("/api/imports/"+endpoint+"?company_id="+encodeURIComponent(company),
         {method:"POST",body:payload});
       importForm.reset();renderSupplierImportBatch(batch);
       importStatus.textContent="پیش‌نمایش آماده است. موارد مشابه و خطاها را بررسی کنید.";

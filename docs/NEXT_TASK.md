@@ -1,3 +1,24 @@
+# NEXT TASK — Candidate176 final verification — 2027-01-01
+
+- Last fully verified code/test head: \`c41bd3aebadb5b8980717a1165dc6c8046818b65\`, branch \`feature/candidate-176-controlled-supplier-xlsx-import-2027-01-01\`.
+- Exact-head GitHub Actions CI #1902 / run \`53190893729\`: **SUCCESS 5/5**. Linux 538 passed/68 skipped; Windows 519 passed/87 skipped; PostgreSQL 16, authenticated Browser E2E and OCR engine smoke passed. Linux Docker Compose, ClamAV/EICAR and hardened OCR worker runtime passed.
+- Candidate176 adds bounded one-visible-sheet formula-free XLSX supplier import to the existing encrypted tenant-scoped CSV import ledger; no migration or schema change. CSV endpoint and filename compatibility are preserved; the CSV and XLSX endpoints now explicitly reject each other's file type.
+- PR #177 remains Draft/Open/Unmerged; do not merge without explicit approval. main was checked unchanged at \`8253e844975cab34b90dc2a7732295f882aa87ce\`.
+- Exact-run artifacts: Source ID \`18422880189\`; Windows Portable ID \`18421799954\`; Source manifest ID \`18422216871\`. Outer and inner hashes are in \`docs/PROJECT_CHECKPOINT.md\` and Dropbox Paper.
+- Source manifest: 297/297 source files match. Windows Portable: CRC PASS and 1745/1745 internal SHA-256 checks pass. The Portable build is a single-machine SQLite/localhost evaluation package only.
+- Artifact retention ends 2027-01-31. Binary ZIPs are available in this handover output; Dropbox Paper stores status, artifact IDs and hashes. Binary ZIP uploads to Dropbox must not be claimed unless separately verified.
+
+## Next execution gates — in order
+1. Run isolated PostgreSQL 501+ synthetic-tenant workload using the real maximum replicas × workers-per-replica topology; record resource ceilings, queue/pool pressure, latency, errors and tenant-isolation denials.
+2. Run multi-hour soak and recovery/failover/retry/idempotency scenarios; determine production pool sizing only from the approved deployment topology.
+3. Complete independent security review, SSO/MFA, TLS/KMS and secrets rotation, backup/restore/DR, retention/quarantine approval, Persian legal/commercial UAT, accessibility and organizational acceptance.
+4. Keep MR-017 PARTIAL until legacy XLS, broader mappings, contract imports and cross-domain reconciliation are accepted; never infer source-system mappings or merge records automatically.
+5. Keep GO-LIVE = NO-GO until each release gate has recorded evidence and authorized sign-off.
+
+Overall project percentage remains NOT CERTIFIED until the holding approves a weighted WBS and acceptance baseline.
+
+---
+
 # NEXT TASK — Candidate175 final verification — 2027-01-01
 
 - Latest verified branch before this documentation commit: `feature/candidate-175-replica-worker-pool-budget-2027-01-01`, HEAD `9b3f3c00841a45bccd8d452768f265c72a957506`.

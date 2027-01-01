@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "registry_id": "HS-REQ-TRACE-001",
   "project": "Holding_Smart_Project_v0.9.1",
-  "generated_on": "2026-12-30",
+  "generated_on": "2027-01-01",
   "governance": {
     "rule": "Trace every reviewed requirement to source document, module, code, tests, exact CI evidence and open owner decision. Implementation, testing, independent verification, legal approval and certification are separate states.",
     "no_restart": true,
@@ -1364,14 +1364,15 @@
       "id": "MR-017",
       "title": "مهاجرت دسته‌ای داده، Excel/CSV و تطبیق رکوردها",
       "status": "PARTIAL",
-      "summary": "واردسازی CSV تأمین‌کنندگان با preview بدون ثبت، نگهداری رمزگذاری‌شده منبع/ردیف، دفتر append-only، تصمیم تکرار انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL در زنجیره Candidate145.3+ تثبیت و با migration 044 پیش از OCR migration 045 آزموده شده است؛ XLSX، mapping عمومی، واردسازی قرارداد و reconciliation بین‌دامنه‌ای هنوز کامل نیستند.",
+      "summary": "واردسازی محدود CSV و XLSX تأمین‌کنندگان با preview بدون ثبت، نگهداری رمزگذاری‌شده منبع/ردیف، دفتر append-only، تصمیم تکرار انسانی، ثبت ردیفی و کنترل tenant در SQLite/PostgreSQL پیاده و در CI دقیق Candidate176 تأیید محدود شده است؛ XLSX تک‌کاربرگی بدون فرمول از همان ledger موجود استفاده می‌کند و migration جدیدی ندارد. XLS قدیمی، XLSX چندکاربرگی، mapping عمومی، واردسازی قرارداد و reconciliation بین‌دامنه‌ای هنوز کامل نیستند.",
       "source_paths": [
         "app/imports.py",
         "app/commercial.py",
         "app/static/supplier-lifecycle.js",
         "app/static/supplier-lifecycle.css",
         "migrations/versions/044_controlled_supplier_csv_import.sql",
-        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md"
+        "docs/CANDIDATE_142_CONTROLLED_SUPPLIER_CSV_IMPORT_2026-12-24.md",
+        "docs/CANDIDATE_176_CONTROLLED_SUPPLIER_XLSX_IMPORT_2027-01-01.md"
       ],
       "test_paths": [
         "tests/test_imports.py",
@@ -2642,6 +2643,41 @@
       ],
       "note": "Candidate168 is a source reconstruction layered on the unmerged Candidate149 GitHub head. Of 281 Candidate167 files, 272 text contents reproduced their SHA-256 manifest, five non-matching extracted text records were reused from Candidate149 blobs whose SHA-256 equals Candidate167 manifest, and the Noto font blob was reused only after matching the Candidate167 SHA-256. README.md and docs/NEXT_TASK.md were normalized from Dropbox text extraction; tests/test_postgres_integration.py was restored byte-identically by reversing Latin-1/UTF-8 mojibake and matching its Candidate167 manifest SHA-256. Candidate168 regenerates MANIFEST.sha256 for the resulting tree. Real Docker/ClamAV/EICAR runtime evidence is pending. No database migration or main-branch change. Initial exact-head PostgreSQL CI #1751 exposed a stale OCR migration assertion (it omitted migration 048); the test is updated to assert the ordered 046/047/048 tail. A rerun is required. Follow-up fixes address CI #1751: restored tests/test_postgres_integration.py byte-identically, updated the OCR migration assertion to include migration 048, made POSIX secret preflight inspect lstat before open and verify inode after open, and hardened the OCR runner against symlink session-secret files on Windows where O_NOFOLLOW is absent. Windows skips only POSIX-specific mode/sticky-bit tests. CI #1752 rerun is pending. CI #1752 exposed one stale PostgreSQL integration test posting legacy is_official=true. The test now verifies that the unsupported client-controlled flag returns 422, then creates a company template via draft -> submit -> independent legal manager approval -> independent senior-manager publish before contract-from-template. API authorization and schema remain unchanged. CI #1753 found a workflow-only permission ordering defect in hardened OCR runtime smoke: after sudo chown to uid/gid 10001, chmod was attempted by the unprivileged runner. The workflow now uses sudo chmod 0400 so its own secret metadata gate can proceed. CI test job now waits up to 15 minutes for a clean ClamAV verdict over the private malware_scan network and then runs scripts.smoke_clamav_live inside the API container. The exact-head Actions run will therefore exercise real ClamAV signatures and EICAR rather than relying solely on the fake-daemon harness. CI #1755 confirmed the host secret file is correctly owned 10001:10001 mode 0400 after sudo chown/sudo chmod, but the unprivileged runner cannot read it for metadata/content preflight. The workflow now executes that host-side validator with sudo and the same selected Python interpreter; the separate restricted OCR container runtime test still proves that the actual UID 10001 worker can read its bind-mounted secret. CI #1757 validated PostgreSQL, browser, OCR, full pytest, ClamAV live EICAR and host secret preflight, but Dockerfile.ocr-worker build failed because PIP_NO_CACHE_DIR=1 was set and `pip cache purge` was then run. Removed the impossible purge command and added a Compose profile test that asserts cache-disable is retained and cache purge is absent. New exact-head CI rerun required. CI #1758 built the OCR worker image successfully and started it under UID 10001 with read-only root, no capabilities, NoNewPrivs, pids/memory/CPU limits and writable 256 MiB tmpfs; runtime validation then rejected absent optional mode= in /proc/self/mountinfo despite stat() confirming effective /tmp mode 01777. Validator now checks mode= if present (rejects duplicates/mismatch) and always requires stat() mode 01777 plus a write probe; added regression for mountinfo without mode=. All rw/noexec/nosuid/size/tmpfs checks remain enforced.",
       "pull_request": 169
+    },
+    {
+      "id": "CAND-176-PR177",
+      "candidate": "176",
+      "status": "CI_VERIFIED_LIMITED",
+      "title": "Controlled one-sheet XLSX supplier import using the existing immutable import ledger",
+      "base_commit": "1bfa18f60b471e80137480ac8449cda0ac0afca8",
+      "branch": "feature/candidate-176-controlled-supplier-xlsx-import-2027-01-01",
+      "source_paths": [
+        "app/imports.py",
+        "app/static/supplier-lifecycle.js",
+        "pyproject.toml",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/CANDIDATE_176_CONTROLLED_SUPPLIER_XLSX_IMPORT_2027-01-01.md",
+        "docs/requirement_prompt_traceability.json",
+        "docs/PROJECT_CHECKPOINT.md",
+        "docs/NEXT_TASK.md",
+        "docs/REQUIREMENT_PROMPT_TRACEABILITY_2026-12-23.md"
+      ],
+      "test_paths": [
+        "tests/test_imports.py",
+        "tests/test_dashboard.py",
+        "tests/test_postgres_imports.py",
+        "tests/test_commercial_browser_e2e.py",
+        "tests/test_postgres_integration.py"
+      ],
+      "linked_requirement_ids": [
+        "MR-017"
+      ],
+      "framework_ids": [],
+      "note": "Bounded Candidate176 supplier-only XLSX import using the existing encrypted, append-only, tenant-scoped import ledger; no schema/migration change. Exactly one visible worksheet; formulas/errors/merged cells/macros/external links and unsafe ZIP entries are rejected; leading-zero numeric identifiers require Text or explicit zero mask. CSV/XLSX routes enforce matching file extensions. Exact-head GitHub Actions CI #1902 / run 53190893729 on c41bd3aebadb5b8980717a1165dc6c8046818b65 passed 5/5 jobs: Linux 538 passed/68 skipped, Windows 519 passed/87 skipped, PostgreSQL16 250-user smoke, authenticated browser E2E, OCR smoke, ClamAV/EICAR and restricted OCR runtime. Source manifest 297/297; Portable SHA256 1745/1745. MR-017 remains PARTIAL; generic mapping, contract import, legacy XLS, cross-domain reconciliation and manual UAT remain open. GO-LIVE NO-GO.",
+      "pull_request": 177,
+      "exact_head_commit": "c41bd3aebadb5b8980717a1165dc6c8046818b65",
+      "code_test_commit": "c41bd3aebadb5b8980717a1165dc6c8046818b65"
     }
   ],
   "ci_evidence": [
@@ -2870,6 +2906,21 @@
         "Authenticated Chromium browser E2E passed",
         "Tesseract/Poppler image/PDF OCR engine smoke passed",
         "Windows: 388 passed, 65 skipped, 2 warnings; launcher selected port 64487 while 8000 was occupied; Portable EXE outside checkout, guided installer and 1513/1513 SHA-256 verification passed"
+      ]
+    },
+    {
+      "id": "CI-1902",
+      "run": 1902,
+      "commit": "c41bd3aebadb5b8980717a1165dc6c8046818b65",
+      "scope": "Candidate176 controlled one-sheet XLSX supplier import, CSV/XLSX route-boundary correction, Persian UI, encrypted tenant-scoped append-only ledger reuse, portability dependencies and source manifest",
+      "result": "SUCCESS",
+      "url": "https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/53190893729",
+      "jobs": [
+        "Linux pytest: 538 passed, 68 skipped, 3 warnings; standards and traceability validators passed; Compose/ClamAV EICAR and hardened OCR worker runtime passed",
+        "Windows SQLite pytest: 519 passed, 87 skipped, 3 warnings; launcher and Portable EXE selected dynamic ports 56789 and 56819 while port 8000 was occupied; guided installer extraction and 1745/1745 Portable SHA-256 verification passed",
+        "PostgreSQL 16: 250 users / 250 companies; 500 successful writes; 500 cross-tenant denials; pool max_size=30; peak connections=30; pool errors delta=0; final waiting snapshot=0",
+        "Authenticated Chromium browser E2E passed",
+        "Persian/English Tesseract and Poppler image/PDF OCR engine smoke passed"
       ]
     }
   ],

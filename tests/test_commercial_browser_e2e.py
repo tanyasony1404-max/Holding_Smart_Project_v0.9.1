@@ -7,6 +7,7 @@ all commercial business operations are performed through Chromium UI controls.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import socket
@@ -17,6 +18,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from openpyxl import Workbook
 
 
 pytestmark = pytest.mark.skipif(
@@ -352,6 +354,54 @@ def test_authenticated_rfq_to_receipt_quality_and_return_in_browser(tmp_path, mo
             expect(page.locator("#suppliers-list")).not_to_contain_text(
                 "Preview only from CSV"
             )
+
+
+            # Candidate176: exercise XLSX preview and preserve the original workbook filename.
+            workbook = Workbook()
+            worksheet = workbook.active
+            worksheet.append(["supplier_code", "name", "national_id", "email", "phone"])
+            worksheet.append(
+                [
+                    "BROWSER-COM-XLSX-003",
+                    "پیش‌نمایش فقط از Excel",
+                    "70000000003",
+                    "xlsx-preview@example.com",
+                    "02100000003",
+                ]
+            )
+            workbook_buffer = io.BytesIO()
+            workbook.save(workbook_buffer)
+            workbook.close()
+            import_form.locator('[name="file"]').set_input_files(
+                {
+                    "name": "supplier-preview.xlsx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "buffer": workbook_buffer.getvalue(),
+                }
+            )
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/api/imports/supplier-xlsx" in response.url
+            ) as xlsx_preview_info:
+                import_form.locator('button[type="submit"]').click()
+            xlsx_preview = xlsx_preview_info.value
+            assert xlsx_preview.status == 201, xlsx_preview.text()
+            expect(page.locator("#supplier-import-preview")).to_contain_text(
+                "پیش‌نمایش فقط از Excel"
+            )
+            with page.expect_download() as xlsx_download_info:
+                page.locator("#supplier-import-download-source").click()
+            xlsx_download = xlsx_download_info.value
+            assert xlsx_download.suggested_filename == "supplier-preview.xlsx"
+
+            page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and "/cancel" in response.url
+            ) as xlsx_cancel_info:
+                page.locator("#supplier-import-cancel").click()
+            xlsx_cancelled = xlsx_cancel_info.value
+            assert xlsx_cancelled.status == 200, xlsx_cancelled.text()
 
             # 2. Specialist creates an RFQ, links the same-company contract and invites the supplier.
             open_view("rfqs")

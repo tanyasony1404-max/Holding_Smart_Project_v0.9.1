@@ -1,8 +1,8 @@
-"""Tenant-scoped, encrypted and append-only CSV import preview/commit workflow.
+"""Tenant-scoped, encrypted and append-only CSV/XLSX supplier import workflow.
 
-Candidate142 intentionally supports supplier CSV only. The original source file and each parsed row payload are retained encrypted with
-the application's document AES-256-GCM key. The source SHA-256 and safe filename
-are stored for integrity and provenance.
+CSV and bounded XLSX uploads share the same preview, duplicate-decision, audit,
+commit and idempotency pipeline. The original source and each parsed row payload
+are retained encrypted with the application's document AES-256-GCM key.
 """
 from __future__ import annotations
 
@@ -13,16 +13,20 @@ import json
 import re
 import secrets
 import sqlite3
+import stat
 import unicodedata
 import uuid
+import zipfile
 from typing import Any, Literal
 from datetime import date, datetime
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
 from .audit import write_audit_fail_closed as write_audit
 from .auth import authorize_company, current_actor_optional
@@ -34,6 +38,11 @@ router = APIRouter(prefix="/api/imports", tags=["controlled-imports"])
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_IMPORT_ROWS = 500
+MAX_XLSX_ZIP_ENTRIES = 128
+MAX_XLSX_UNCOMPRESSED_BYTES = 16 * 1024 * 1024
+MAX_XLSX_MEMBER_BYTES = 8 * 1024 * 1024
+MAX_XLSX_COMPRESSION_RATIO = 100
+MAX_XLSX_COLUMNS = 20
 ROW_MAGIC = b"HSIMP1"
 SOURCE_MAGIC = b"HSIMF1"
 ENTITY_TYPE = "supplier"
@@ -479,6 +488,163 @@ def _parse_csv(
         raise HTTPException(422, "ساختار CSV قابل پردازش نیست") from exc
 
 
+
+
+def _xlsx_cell_text(cell) -> str:
+    """Convert a bounded worksheet cell to a locale-neutral CSV field."""
+    value = cell.value
+    if value is None:
+        return ""
+    if cell.data_type == "f":
+        raise HTTPException(
+            422,
+            "فرمول در فایل Excel مجاز نیست؛ سلول‌ها را به مقدار ثابت تبدیل و دوباره بارگذاری کنید.",
+        )
+    if cell.data_type == "e":
+        raise HTTPException(422, "سلول دارای خطای Excel است و قابل واردسازی نیست")
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
+        text = str(value)
+    elif isinstance(value, float):
+        text = str(int(value)) if value.is_integer() else format(value, ".15g")
+    else:
+        text = str(value)
+
+    # Honor an explicit Excel zero-mask (for example 000000) for integer identifiers.
+    number_format = str(getattr(cell, "number_format", "") or "")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if re.fullmatch(r"0{2,}", number_format) and float(value).is_integer():
+            text = text.zfill(len(number_format))
+    return text
+
+
+def _parse_xlsx(content: bytes, *, company_id: str) -> list[dict[str, Any]]:
+    """Parse one small, unambiguous XLSX sheet into the existing safe CSV pipeline."""
+    if not content:
+        raise HTTPException(422, "فایل Excel خالی است")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content), "r") as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > MAX_XLSX_ZIP_ENTRIES:
+                raise HTTPException(413, "تعداد اجزای داخلی فایل Excel بیش از حد مجاز است")
+            total_uncompressed = 0
+            names = set()
+            for info in entries:
+                normalized_name = info.filename
+                parts = normalized_name.rstrip("/").split("/")
+                file_mode = (info.external_attr >> 16) & 0o170000
+                if (
+                    not normalized_name
+                    or "\\" in normalized_name
+                    or normalized_name.startswith("/")
+                    or any(part in {"", ".", ".."} for part in parts)
+                    or (parts and ":" in parts[0])
+                    or file_mode == stat.S_IFLNK
+                    or info.flag_bits & 0x1
+                    or info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+                    or normalized_name in names
+                ):
+                    raise HTTPException(422, "ساختار ZIP داخلی فایل Excel ایمن نیست")
+                lowered = normalized_name.lower()
+                if "vbaproject" in lowered or "externallinks/" in lowered:
+                    raise HTTPException(422, "ماکرو یا پیوند خارجی در فایل Excel مجاز نیست")
+                if info.file_size > MAX_XLSX_MEMBER_BYTES:
+                    raise HTTPException(413, "یکی از اجزای داخلی Excel بیش از حد بزرگ است")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_XLSX_UNCOMPRESSED_BYTES:
+                    raise HTTPException(413, "حجم بازشده فایل Excel بیش از حد مجاز است")
+                ratio = info.file_size / max(info.compress_size, 1)
+                if ratio > MAX_XLSX_COMPRESSION_RATIO:
+                    raise HTTPException(413, "نسبت فشرده‌سازی فایل Excel بیش از حد مجاز است")
+                names.add(normalized_name)
+            if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
+                raise HTTPException(422, "ساختار فایل XLSX معتبر نیست")
+            if not any(
+                name.startswith("xl/worksheets/") and name.endswith(".xml")
+                for name in names
+            ):
+                raise HTTPException(422, "کاربرگ داده در فایل XLSX وجود ندارد")
+            bad_member = archive.testzip()
+            if bad_member:
+                raise HTTPException(422, "کنترل صحت یکی از اجزای فایل Excel ناموفق بود")
+    except HTTPException:
+        raise
+    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+        raise HTTPException(422, "فایل XLSX سالم یا قابل‌خواندن نیست") from exc
+
+    workbook = None
+    try:
+        workbook = load_workbook(
+            io.BytesIO(content), read_only=False, data_only=False, keep_links=False
+        )
+        if len(workbook.worksheets) != 1:
+            raise HTTPException(422, "برای جلوگیری از ورود مبهم، فایل Excel باید دقیقاً یک کاربرگ داشته باشد")
+        worksheet = workbook.worksheets[0]
+        if worksheet.sheet_state != "visible":
+            raise HTTPException(422, "کاربرگ فایل Excel باید قابل‌مشاهده باشد")
+        if worksheet.max_row is None or worksheet.max_row < 1:
+            raise HTTPException(422, "سطر عنوان ستون‌ها در فایل Excel وجود ندارد")
+        if worksheet.max_row > MAX_IMPORT_ROWS + 1:
+            raise HTTPException(413, f"تعداد ردیف‌های فایل نباید از {MAX_IMPORT_ROWS} بیشتر باشد")
+        if worksheet.max_column is None or worksheet.max_column > MAX_XLSX_COLUMNS:
+            raise HTTPException(413, f"تعداد ستون‌های فایل Excel نباید از {MAX_XLSX_COLUMNS} بیشتر باشد")
+        if worksheet.merged_cells.ranges:
+            raise HTTPException(422, "سلول‌های ادغام‌شده در فایل Excel پشتیبانی نمی‌شوند")
+
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, lineterminator="\n")
+        canonical_headers: list[str] = []
+        numeric_identifier_rows: dict[int, set[str]] = {}
+        for row_number, cells in enumerate(
+            worksheet.iter_rows(
+                min_row=1,
+                max_row=worksheet.max_row,
+                min_col=1,
+                max_col=max(1, worksheet.max_column),
+            ),
+            start=1,
+        ):
+            values = [_xlsx_cell_text(cell) for cell in cells]
+            if row_number == 1:
+                canonical_headers = [
+                    _HEADER_ALIASES.get(_header_token(value), "") for value in values
+                ]
+            else:
+                for index, cell in enumerate(cells):
+                    field = canonical_headers[index] if index < len(canonical_headers) else ""
+                    if field not in {"supplier_code", "national_id", "phone"}:
+                        continue
+                    value = cell.value
+                    number_format = str(getattr(cell, "number_format", "") or "")
+                    if (
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and not re.fullmatch(r"0{2,}", number_format)
+                    ):
+                        numeric_identifier_rows.setdefault(row_number, set()).add(field)
+            writer.writerow(values)
+
+        parsed = _parse_csv(output.getvalue().encode("utf-8"), company_id=company_id)
+        for row in parsed:
+            numeric_fields = numeric_identifier_rows.get(row["row_number"], set())
+            for field in sorted(numeric_fields):
+                row["validation_errors"].append(
+                    f"سلول {field} باید از نوع Text باشد تا صفرهای ابتدایی شناسه یا شماره تماس حذف نشود"
+                )
+            row["validation_errors"] = list(dict.fromkeys(row["validation_errors"]))
+        return parsed
+    except HTTPException:
+        raise
+    except (InvalidFileException, KeyError, TypeError, ValueError, OSError) as exc:
+        raise HTTPException(422, "ساختار داخلی فایل Excel قابل‌پردازش نیست") from exc
+    finally:
+        if workbook is not None:
+            workbook.close()
+
+
 def _actor_id(actor: dict[str, Any] | None) -> str:
     if actor is None:
         return "anonymous-development"
@@ -650,20 +816,35 @@ def _batch_response(db, batch: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/supplier-csv", status_code=201)
-async def preview_supplier_csv(
+@router.post("/supplier-xlsx", status_code=201)
+async def preview_supplier_file(
+    request: Request,
     company_id: str = Query(min_length=1, max_length=80),
     file: UploadFile = File(...),
     actor: dict[str, Any] | None = Depends(current_actor_optional),
 ):
     filename = _safe_filename(file.filename)
-    if not filename.lower().endswith(".csv"):
-        raise HTTPException(415, "در این مرحله فقط فایل CSV با UTF-8 پشتیبانی می‌شود")
+    extension = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
+    route_extension = (
+        "csv" if request.url.path.endswith("/supplier-csv")
+        else "xlsx" if request.url.path.endswith("/supplier-xlsx")
+        else None
+    )
+    if extension not in {"csv", "xlsx"} or extension != route_extension:
+        raise HTTPException(
+            415,
+            "نوع فایل باید با مسیر واردسازی انتخاب‌شده مطابقت داشته باشد؛ CSV و XLSX مسیرهای جداگانه دارند و XLS قدیمی پشتیبانی نمی‌شود.",
+        )
     content = await file.read(MAX_SOURCE_BYTES + 1)
     await file.close()
     if len(content) > MAX_SOURCE_BYTES:
-        raise HTTPException(413, "حجم فایل CSV نباید از ۲ مگابایت بیشتر باشد")
+        raise HTTPException(413, "حجم فایل واردسازی نباید از ۲ مگابایت بیشتر باشد")
     source_sha256 = hashlib.sha256(content).hexdigest()
-    parsed = _parse_csv(content, company_id=company_id)
+    parsed = (
+        _parse_csv(content, company_id=company_id)
+        if extension == "csv"
+        else _parse_xlsx(content, company_id=company_id)
+    )
     batch_id = uuid.uuid4().hex
 
     with connect() as db:
@@ -800,7 +981,9 @@ def get_import_batch(
         return _batch_response(db, dict(batch))
 
 
+@router.get("/batches/{batch_id}/source")
 @router.get("/batches/{batch_id}/source.csv")
+@router.get("/batches/{batch_id}/source.xlsx")
 def download_import_source(
     batch_id: str,
     company_id: str = Query(min_length=1, max_length=80),
@@ -814,10 +997,16 @@ def download_import_source(
             batch_id=batch_id,
             ciphertext=bytes(batch["source_ciphertext"]),
         )
-        filename = quote(str(batch["source_filename"]), safe="")
+        source_filename = str(batch["source_filename"])
+        filename = quote(source_filename, safe="")
+        media_type = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            if source_filename.lower().endswith(".xlsx")
+            else "text/csv; charset=utf-8"
+        )
         return Response(
             content=source,
-            media_type="text/csv; charset=utf-8",
+            media_type=media_type,
             headers={
                 "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
                 "Cache-Control": "no-store",
