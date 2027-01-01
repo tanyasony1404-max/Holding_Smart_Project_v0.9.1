@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         "--max-workers",
         type=int,
         required=True,
-        help="maximum concurrent API worker processes/replicas, including autoscaling maximum",
+        help="total maximum API worker processes across every replica; multiply max replicas by worker processes per replica",
     )
     parser.add_argument("--pool-min-size", type=int, default=2)
     parser.add_argument("--pool-max-size", type=int, default=30)
