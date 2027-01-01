@@ -22,13 +22,17 @@ The Persian supplier import form accepts \`.csv\` and \`.xlsx\`, shows the previ
 
 No schema or migration change is introduced. Existing \`import_batches\`, row, decision, result and event ledgers from migration 044 are reused. The XLSX parser only adapts the worksheet rows into the established CSV validation pipeline; the encrypted original bytes are preserved without conversion.
 
-## Validation performed locally
+## Validation performed
 
-- \`python -m compileall -q app scripts migrations tests\` — PASS.
-- \`node --check app/static/supplier-lifecycle.js\` — PASS.
-- Targeted import/UI/dashboard regressions — 46 passed.
-- XLSX integration coverage includes preview-only behavior, zero preservation with explicit zero-mask, exact original source round-trip, successful commit and replay, formula rejection, multi-sheet rejection, numeric identifiers without text/zero-mask and ZIP path/duplicate-member defenses.
-- The full local pytest run did not complete within the available container time limit; exact-head CI is required before marking the candidate CI-verified.
+- Local compileall, JavaScript syntax check and requirement traceability validator — PASS.
+- Targeted import/UI/dashboard regressions — 46 passed locally.
+- Exact-head CI #1902 / run \`53190893729\` on \`c41bd3aebadb5b8980717a1165dc6c8046818b65\` — **SUCCESS 5/5 jobs**.
+- Linux full pytest: **538 passed, 68 skipped, 3 warnings**.
+- Windows SQLite pytest: **519 passed, 87 skipped, 3 warnings**.
+- PostgreSQL 16: 250 users / 250 companies; 500 successful writes, 500 cross-tenant denials, pool max_size=30, pool error delta=0 and final waiting snapshot=0. Single TestClient process; not 501+ / multi-worker capacity evidence.
+- Browser E2E, OCR engine, ClamAV/EICAR and restricted OCR worker runtime passed.
+- Source manifest 297/297 and Portable 1745/1745 SHA-256 records verified; both ZIP CRC checks passed.
+- CI #1900 revealed a route-format mismatch: the CSV alias accepted an XLSX suffix and returned parser error 422 instead of media-type error 415. The endpoint was tightened to bind each route to its file extension; a reverse XLSX-route/CSV regression was added. The corrected exact-head CI #1902 now passes on Linux and Windows.
 
 ## Explicit non-scope and release boundary
 

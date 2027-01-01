@@ -1,3 +1,35 @@
+# Candidate176 — تأیید نهایی exact-head CI #1902 — 2027-01-01
+
+## وضعیت شاخه و آزمون
+- Repository: \`tanyasony1404-max/Holding_Smart_Project_v0.9.1\`
+- Branch: \`feature/candidate-176-controlled-supplier-xlsx-import-2027-01-01\`
+- Code/test head تأییدشده: \`c41bd3aebadb5b8980717a1165dc6c8046818b65\`
+- CI #1902 / run \`53190893729\`: **SUCCESS — 5/5 jobs**؛ [مشاهده اجرای دقیق](https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/actions/runs/53190893729)
+- PR #177: Draft / Open / Unmerged؛ پایه Candidate175؛ هیچ merge به main انجام نشده است. main در زمان کنترل روی \`8253e844975cab34b90dc2a7732295f882aa87ce\` باقی مانده است.
+
+## نتیجه آزمون‌ها
+- Linux full pytest: **538 passed, 68 skipped, 3 warnings**.
+- Windows SQLite pytest: **519 passed, 87 skipped, 3 warnings**.
+- PostgreSQL 16: 250 کاربر احراز‌شده در 250 شرکت؛ 500 write موفق و 500 cross-tenant denial؛ pool max_size=30، peak connections=30، pool error delta=0 و final waiting snapshot=0؛ PostgreSQL max_connections=100. این smoke با یک TestClient process اجرا شده و آزمون 501+ یا چند replica نیست.
+- P50/P95/P99 ms در smoke: login 2879.98/4663.10/4721.89؛ contract create 1769.10/1851.27/1874.37؛ supplier create 1229.99/1675.00/1749.34؛ cross-tenant denial 1964.99/2014.85/2027.69. این سنجه‌ها SLA نیستند.
+- Browser E2E، Tesseract/Poppler image/PDF smoke، Docker Compose و ClamAV/EICAR و hardened OCR-worker runtime همگی موفق شدند.
+- Windows launcher پورت 56789 را در حالت اشغال بودن 8000 انتخاب کرد؛ Portable EXE پورت 56819 را انتخاب کرد؛ Guided installer extraction موفق شد.
+
+## Artifactهای exact-run #1902
+Artifactهای GitHub تا 2027-01-31 نگهداری می‌شوند:
+- Source bundle ID \`18422880189\`؛ outer SHA-256 \`587f625922e07dc9e161e83a9b9126e82cd6cd0c9ab3035e8262a7a03696dd61\`.
+- Source manifest ID \`18422216871\`؛ outer SHA-256 \`30af90730e5c347b835cccea009ce88d5fbaed1c559a07cbc56a5dc676387591\`.
+- Windows Portable ID \`18421799954\`؛ outer SHA-256 \`b9675888488e043001f3758102aa484121a8710f7238f96c64895e24531012b0\`.
+- Source inner ZIP: 1,054,516 bytes، SHA-256 \`41fdd958d08fc30e14fe9232286cd47387ccf95ac1e6db80260644b868500eca\`؛ CRC PASS و 297/297 manifest records منطبق.
+- Portable inner ZIP: 45,805,252 bytes، SHA-256 \`5360b750a8bfd96ccf96c1ab821fe9123680bc41d12a5bd69d76beb06f2668b0\`؛ CRC PASS و 1745/1745 SHA256SUMS verified.
+
+## مرز انتشار و ادامه
+Candidate176 مسیر supplier-only XLSX را با preview-before-write، encryption، tenant scope، تصمیم انسانی و idempotent commit به CSV اضافه می‌کند؛ migration/schema تغییر نکرده است. MR-017 همچنان PARTIAL است: legacy XLS، XLSX چندکاربرگی، generic mapping، ورود قرارداد، reconciliation عمومی و UAT دستی بازند.
+گیت‌های production شامل 501+ PostgreSQL staging با topology چند worker/replica، soak چندساعته، sizing، security review مستقل، SSO/MFA، TLS/KMS/secrets، backup/restore/DR، retention/quarantine policy، UAT حقوقی/بازرگانی فارسی، accessibility و سازمانی sign-off هنوز بازند.
+**GO-LIVE = NO-GO.** درصد کل پروژه بدون WBS وزن‌دار و baseline پذیرش مصوب، قابل محاسبه معتبر نیست.
+
+---
+
 # Candidate175 — final exact-head verification and handover — 2027-01-01
 
 ## Final verification state

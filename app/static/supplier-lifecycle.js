@@ -111,7 +111,7 @@
       const blob=await response.blob();
       const url=URL.createObjectURL(blob);
       const link=document.createElement("a");
-      link.href=url;link.download=(currentImportBatch.source_filename||"").toLowerCase().endsWith(".xlsx")?currentImportBatch.source_filename:"supplier-import-source.csv";link.rel="noopener";
+      link.href=url;link.download=currentImportBatch.source_filename||"supplier-import-source";link.rel="noopener";
       document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(error){toast(error.message);}
   }
