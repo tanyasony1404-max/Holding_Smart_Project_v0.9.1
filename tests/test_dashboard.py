@@ -96,7 +96,8 @@ def test_dashboard_and_static_assets_are_served():
         assert "window.requestAllCommercial" in supplier_js.text
         assert 'id="supplier-import-panel"' in supplier_js.text
         assert 'id="supplier-csv-import-form"' in supplier_js.text
-        assert '/api/imports/supplier-csv?company_id=' in supplier_js.text
+        assert 'const endpoint=extension==="xlsx"?"supplier-xlsx":"supplier-csv"' in supplier_js.text
+        assert 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' in supplier_js.text
         assert '/api/imports/batches/' in supplier_js.text
         assert 'supplier-import-save-decisions' in supplier_js.text
         assert 'supplier-import-commit' in supplier_js.text
