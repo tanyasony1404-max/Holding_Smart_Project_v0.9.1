@@ -1,6 +1,6 @@
-# Holding Smart — Candidate169 Windows portable package
+# Holding Smart — Windows Portable package
 
-This package is a CI-generated Candidate169 Windows Portable build. Its authoritative source revision, workflow run number, and artifact IDs are the metadata of the exact GitHub Actions run that produced this ZIP. Keep the source bundle, source manifest, and Windows Portable artifact from that same run together; never mix artifacts from different runs or commits. The package itself is not a substitute for the run's CI result or its source manifest.
+This is a CI-generated Windows Portable package. The exact GitHub Actions run that produced this package defines its authoritative source revision, workflow run number and artifact IDs; do not infer them from this reusable guide. Keep the source bundle, source manifest and Windows Portable archive from the same successful workflow run together; never mix artifacts from different runs or commits. The package is not a substitute for the workflow result or source manifest.
 
 The Portable runtime is a **single-machine local demonstration/evaluation build**. It uses SQLite and binds only to loopback (`127.0.0.1`). It demonstrates the contracts and commercial workflows. It is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
 
@@ -44,12 +44,12 @@ Back up this directory while the application is stopped. Keep both secret files 
 - Do not use this SQLite package as a substitute for the PostgreSQL backup/restore and disaster-recovery plan.
 - The CI smoke tests validate the tested local workflows; they do not certify absence of all defects, legal accuracy, security compliance, or production readiness.
 
-## Candidate169 audit hardening and build identity
+## Build identity, artifact pairing and checksums
 
-Candidate169 applies fail-closed audit handling across the malware-audit boundary, contract creation, draft metadata updates, submission for approval, staged approvals, status transitions and archiving. Contract-template/workflow operations and commercial mutation endpoints use the shared `write_audit_fail_closed` helper. If required audit persistence fails, the API returns a controlled HTTP 503 and the surrounding transaction rolls back the business write and idempotency reservation. Regression coverage exercises representative contract and supplier operations. No database schema or migration change was introduced by these audit-hardening changes.
+- Candidate/version, source branch, exact commit, workflow run number and artifact IDs must be taken from the GitHub Actions run that generated this specific package.
+- Download the source bundle, source manifest and Windows Portable ZIP from the same successful workflow run.
+- Verify the source archive against that run's `MANIFEST.sha256` and verify every entry in the Portable archive's `SHA256SUMS.txt` before use.
+- Do not copy candidate labels, commit IDs, run numbers or artifact IDs from previous releases into this reusable guide.
+- GitHub Actions artifacts expire according to the retention shown by that run. Preserve verified release artifacts in the approved project archive before the retention deadline.
 
-- Candidate: `Candidate169`.
-- Source branch: `feature/candidate-169-fail-closed-malware-audit-2026-12-30`.
-- Build identity: use the exact GitHub Actions run and head commit shown in the run that produced this package. Do not copy a commit SHA, run number, or artifact ID from a prior package into this reusable guide.
-- Artifact pairing: download the source bundle, source manifest, and Windows Portable ZIP from the same successful workflow run. Verify the source manifest and the Portable archive's `SHA256SUMS.txt` before use.
-- The portable EXE remains the single-machine SQLite localhost build described above. It does not bundle ClamAV, Tesseract, Poppler or the separate OCR worker. `GO-LIVE` remains `NO-GO` pending independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, load/soak, legal/commercial UAT and organizational sign-off.
+The Portable EXE remains the single-machine SQLite localhost build described above. It does not bundle ClamAV, Tesseract, Poppler or the separate OCR worker. `GO-LIVE` remains `NO-GO` until the organization completes the required staging load/soak, independent security review, approved retention/quarantine policy, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, legal/commercial UAT, accessibility and organizational sign-off.

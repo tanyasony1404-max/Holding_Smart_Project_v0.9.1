@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from math import ceil
 import json
 import os
-from threading import Barrier
+from threading import Barrier, Event, Lock, Thread
 from time import perf_counter
 import uuid
 
@@ -40,10 +40,72 @@ def _percentile_ms(durations: list[float], percentile: float) -> float:
     return round(ordered[index] * 1000, 2)
 
 
+class _PoolStatsSampler:
+    """Sample process-local PostgreSQL pool pressure during a concurrent phase."""
+
+    def __init__(self, interval_seconds: float = 0.02):
+        self._interval_seconds = interval_seconds
+        self._stop_event = Event()
+        self._lock = Lock()
+        self._thread = Thread(target=self._sample_loop, name="pool-stats-sampler", daemon=True)
+        self._samples = 0
+        self._first: dict[str, int] | None = None
+        self._last: dict[str, int] | None = None
+        self._peak_connections = 0
+        self._peak_waiting = 0
+
+    def _capture(self) -> None:
+        raw = postgres_pool_stats() or {}
+        if not raw:
+            return
+        snapshot = {
+            key: int(raw.get(key, 0) or 0)
+            for key in ("connections_num", "requests_waiting", "requests_num", "requests_errors")
+        }
+        with self._lock:
+            self._samples += 1
+            if self._first is None:
+                self._first = snapshot
+            self._last = snapshot
+            self._peak_connections = max(self._peak_connections, snapshot["connections_num"])
+            self._peak_waiting = max(self._peak_waiting, snapshot["requests_waiting"])
+
+    def _sample_loop(self) -> None:
+        while not self._stop_event.is_set():
+            self._capture()
+            self._stop_event.wait(self._interval_seconds)
+
+    def start(self) -> None:
+        self._capture()
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._thread.join(timeout=5)
+        if self._thread.is_alive():
+            raise RuntimeError("PostgreSQL pool statistics sampler did not stop cleanly.")
+        self._capture()
+
+    def summary(self) -> dict[str, int]:
+        with self._lock:
+            first = self._first or {}
+            last = self._last or {}
+            return {
+                "samples": self._samples,
+                "peak_connections_num": self._peak_connections,
+                "peak_requests_waiting": self._peak_waiting,
+                "requests_num_delta": max(0, last.get("requests_num", 0) - first.get("requests_num", 0)),
+                "requests_errors_delta": max(
+                    0, last.get("requests_errors", 0) - first.get("requests_errors", 0)
+                ),
+            }
+
+
 def _run_simultaneous(count: int, operation, *, timeout_seconds: float):
-    """Release all workers together and return results plus client-side latency."""
+    """Release all workers together and return results, latency and pool pressure."""
     barrier = Barrier(count)
     barrier_timeout = min(60.0, timeout_seconds)
+    pool_sampler = _PoolStatsSampler()
 
     def invoke(index: int):
         barrier.wait(timeout=barrier_timeout)
@@ -51,11 +113,19 @@ def _run_simultaneous(count: int, operation, *, timeout_seconds: float):
         result = operation(index)
         return result, perf_counter() - started
 
-    with ThreadPoolExecutor(max_workers=count) as executor:
-        futures = [executor.submit(invoke, index) for index in range(count)]
-        completed = [future.result(timeout=timeout_seconds) for future in futures]
+    pool_sampler.start()
+    try:
+        with ThreadPoolExecutor(max_workers=count) as executor:
+            futures = [executor.submit(invoke, index) for index in range(count)]
+            completed = [future.result(timeout=timeout_seconds) for future in futures]
+    finally:
+        pool_sampler.stop()
 
-    return [item[0] for item in completed], [item[1] for item in completed]
+    return (
+        [item[0] for item in completed],
+        [item[1] for item in completed],
+        pool_sampler.summary(),
+    )
 
 
 def test_independent_authenticated_users_write_concurrently_without_tenant_leaks(
@@ -101,7 +171,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
                 identity["company"], "manager",
             )
 
-        login_results, login_latencies = _run_simultaneous(
+        login_results, login_latencies, login_pool_metrics = _run_simultaneous(
             user_count,
             lambda index: client.post(
                 "/api/auth/login",
@@ -118,7 +188,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
 
         contract_keys = [f"multi-user-contract-{uuid.uuid4().hex}" for _ in identities]
         supplier_keys = [f"multi-user-supplier-{uuid.uuid4().hex}" for _ in identities]
-        contract_results, contract_latencies = _run_simultaneous(
+        contract_results, contract_latencies, contract_pool_metrics = _run_simultaneous(
             user_count,
             lambda index: client.post(
                 "/api/contracts",
@@ -135,7 +205,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
             (response.status_code, response.text) for response in contract_results
         ]
 
-        supplier_results, supplier_latencies = _run_simultaneous(
+        supplier_results, supplier_latencies, supplier_pool_metrics = _run_simultaneous(
             user_count,
             lambda index: client.post(
                 "/api/commercial/suppliers",
@@ -165,7 +235,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
             for index, response in enumerate(supplier_results)
         )
 
-        isolation_results, isolation_latencies = _run_simultaneous(
+        isolation_results, isolation_latencies, isolation_pool_metrics = _run_simultaneous(
             user_count,
             lambda index: (
                 client.get(
@@ -213,8 +283,21 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
             assert [row["id"] for row in contracts.json()] == [contract_ids[index]]
             assert [row["id"] for row in suppliers.json()] == [supplier_ids[index]]
 
+        pool_phase_metrics = {
+            "login": login_pool_metrics,
+            "contract_create": contract_pool_metrics,
+            "supplier_create": supplier_pool_metrics,
+            "cross_tenant_denial": isolation_pool_metrics,
+        }
+        assert all(metrics["samples"] >= 2 for metrics in pool_phase_metrics.values()), (
+            "PostgreSQL pool telemetry did not collect enough samples for every concurrent phase."
+        )
         pool_max_size = postgres_pool_capacity()
         assert pool_max_size is not None and pool_max_size > 0
+        assert all(
+            metrics["peak_connections_num"] <= pool_max_size
+            for metrics in pool_phase_metrics.values()
+        ), "Observed PostgreSQL pool connections exceeded the configured pool maximum."
         pool_snapshot = postgres_pool_stats() or {}
         pool_connections_num = int(pool_snapshot.get("connections_num", 0))
         with connect() as db:
@@ -253,6 +336,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
     record_property("postgres_pool_connections_num", pool_connections_num)
     record_property("postgres_max_connections", postgres_max_connections)
     record_property("concurrency_latency_metrics", json.dumps(metrics, sort_keys=True))
+    record_property("postgres_pool_phase_metrics", json.dumps(pool_phase_metrics, sort_keys=True))
     print(
         "POSTGRES_MULTI_USER_CONCURRENCY="
         + json.dumps(
@@ -270,6 +354,7 @@ def test_independent_authenticated_users_write_concurrently_without_tenant_leaks
                     ),
                     "postgres_max_connections": postgres_max_connections,
                 },
+                "phase_metrics": pool_phase_metrics,
                 "latency": metrics,
             },
             sort_keys=True,
