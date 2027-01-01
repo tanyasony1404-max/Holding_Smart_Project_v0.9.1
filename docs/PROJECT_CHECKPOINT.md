@@ -1,3 +1,31 @@
+# Candidate173 checkpoint — 2027-01-01 — authoritative latest status
+
+- Current branch: `feature/candidate-173-pool-telemetry-2027-01-01`.
+- Last verified code HEAD before this documentation-only checkpoint: `76fd59bee009ba672dffdd4392c345dd0a5b4abf`.
+- Exact-head CI #1880 / run `53168412733`: **SUCCESS 5/5** (Linux full tests, Windows smoke/Portable, PostgreSQL 16 integration, Browser E2E, OCR engine smoke).
+- Linux: 510 passed, 68 skipped, 3 warnings. Windows SQLite: 491 passed, 87 skipped, 3 warnings.
+- PostgreSQL 250-user run: 250 independently authenticated users across 250 companies; 500 successful contract/supplier writes; 500 cross-tenant reads denied with HTTP 403. Pool max_size 30, peak observed connections 30, pool errors delta 0. Peak observed waiters: login 40, contract 10, supplier 10, cross-tenant denial 11. Final waiting snapshot 0; PostgreSQL max_connections 100.
+- Latency P50/P95/P99 ms from CI #1880: login 3208.66 / 5221.53 / 5280.57; contract create 1906.42 / 2026.21 / 2037.19; supplier create 1236.07 / 1763.37 / 1804.44; cross-tenant denial 2150.70 / 2234.86 / 2252.40. CI client-side measures only; not SLA.
+- Test topology is one TestClient app process with a process-local connection pool. No 501+ user run, production multi-worker test, network/load-balancer test, or multi-hour soak has been executed.
+- Candidate173 updated `tests/test_postgres_multi_user_concurrency.py` to sample pool pressure every 20ms across login, contract create, supplier create and cross-tenant denial phases; captures sample count, peak observed connections/waiters and request/error counter deltas. The 20ms sampler can miss shorter spikes; peak waiter count is observed, not a mathematical upper bound.
+- Candidate173 corrected `docs/README_WINDOWS_PORTABLE.md` to be run-neutral and remove stale Candidate169 identity. Regression-string contract failure on intermediate CI #1879 was corrected; exact-head #1880 passed both Linux and Windows suites.
+- CI #1880 source manifest contained 292 verified files; Portable internal SHA256SUMS contained 1,521 verified files. Exact-run artifact IDs and digests are in Dropbox Paper revision 17 / PR #174.
+- Windows launcher auto-selected port 63376 while 8000 was occupied. Portable EXE outside checkout auto-selected 63413. Authenticated health, dashboard/API, SQLite and guided installer passed.
+- PR #174 remains Draft/Open/Unmerged, based on Candidate172. `main` is unchanged; no merge authorized.
+- Windows Portable remains single-machine SQLite/localhost evaluation, not multi-user production.
+- Dropbox Paper journal revision 17 was saved and read back. Binary ZIP uploads to Dropbox are NOT confirmed.
+
+## Immediate next tasks
+1. Re-run exact-head CI after this documentation checkpoint commit and download/verify artifacts from that exact run.
+2. Run 501+ concurrency only in isolated, disposable PostgreSQL staging with the real intended multi-worker topology and synthetic identities; do not use production.
+3. Perform multi-hour soak, capacity sizing, queue/pool and latency review; evaluate whether login latency / pool wait peak require tuning.
+4. Complete security/pentest, SSO/MFA, TLS/KMS/secrets, backup/restore/DR, retention/quarantine approval, Persian commercial/legal UAT, accessibility and organizational sign-off.
+5. Keep GO-LIVE NO-GO until all required gates are evidenced and accepted.
+
+`GO-LIVE = NO-GO`; `overall_progress_percentage = NOT CERTIFIED` until a weighted WBS and acceptance baseline are approved. Historical Candidate169/Candidate168 checkpoints below are preserved as chronology, not current project status.
+
+---
+
 # Candidate169 checkpoint — 2026-12-31 — latest code HEAD b3db07b47228249c01949495d51753f7922bdf33
 
 - Exact-head CI #1832 / ID `52990010475` on `7d90d443d4380a32ec4bb9bebf62bbd8d3140ef9`: `success`, 5/5 jobs. Exact-run artifacts verified: source ZIP 301 entries/CRC OK; manifest 287/287; Windows Portable ZIP 1,521 entries/CRC OK; `SHA256SUMS.txt` 1,515/1,515; `HoldingSmart.exe` present. Verified handover: `/mnt/data/HoldingSmart_Candidate169_CI1832_Handover.zip`, SHA-256 `9a4cbe15c4e962b6439a5dfb312f782dd7dcdeca54caa737d1ce5c1340d41edb`.

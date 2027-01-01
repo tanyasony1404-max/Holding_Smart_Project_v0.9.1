@@ -1,3 +1,36 @@
+# NEXT TASK — Candidate173 — 2027-01-01 — authoritative checkpoint
+
+## Latest verified source and CI
+- Candidate173 branch: `feature/candidate-173-pool-telemetry-2027-01-01`.
+- Current baseline HEAD before this documentation-only checkpoint: `76fd59bee009ba672dffdd4392c345dd0a5b4abf`.
+- Exact-head GitHub Actions CI #1880 / run `53168412733`: **SUCCESS, 5/5 jobs**. This includes Linux tests, Windows smoke/Portable, PostgreSQL 16 integration, authenticated Browser E2E, and OCR engine smoke.
+- Linux full pytest: 510 passed, 68 skipped, 3 warnings. Windows SQLite suite: 491 passed, 87 skipped, 3 warnings.
+- PostgreSQL concurrency smoke: 250 authenticated identities / 250 separate companies; 250 contract + 250 supplier writes (500 total) succeeded; 500 cross-company reads were denied with HTTP 403. Pool max_size=30, peak observed connections=30, pool error delta=0; peak observed waiting requests: login 40, contract create 10, supplier create 10, cross-tenant denial 11. Final waiting snapshot=0; PostgreSQL max_connections=100.
+- These 250-user results are single-TestClient-process CI smoke/load results, not a production SLA or multi-worker capacity certification. The harness supports up to 600, but 501+ users and multi-hour soak have NOT been run.
+- CI #1880 source manifest: 292 files; Windows Portable SHA256SUMS: 1,521 files; all verified. Exact-run ZIP SHA-256 values and artifact IDs are recorded in Dropbox Paper revision 17 and PR #174.
+
+## Current branch / PR boundary
+- PR #174: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/174 — Draft/Open/Unmerged, stacked on Candidate172. Do not merge without explicit authorization; `main` remains unchanged.
+- Candidate173 changes add per-phase PostgreSQL pool telemetry and correct the Windows Portable reusable guide to remove stale Candidate169 identity. Candidate173 did not change DB schema/migrations.
+- Windows Portable is a single-machine SQLite/localhost evaluation package, not multi-company organizational hosting.
+
+## Next execution sequence
+1. Complete this checkpoint/documentation commit and rerun exact-head CI; verify all five jobs and build fresh artifacts from that same HEAD.
+2. Arrange an isolated PostgreSQL staging environment with the intended multi-worker topology and approved synthetic data, then run the 501-user profile; record worker count, pool sizing, PostgreSQL max_connections, CPU/RAM, queue pressure, errors and latency.
+3. Execute multi-hour soak with representative traffic mix and verify pool exhaustion, retry/idempotency behavior, memory/CPU, database connection headroom, and cross-tenant isolation.
+4. Review/optimize elevated concurrent login latency and observed pool queue depth using instrumentation before setting any performance target; no SLA is currently approved.
+5. Complete independent security review/pentest, SSO/MFA, TLS/KMS and secret lifecycle/rotation, backup/restore/DR, approved retention/quarantine policy, Persian legal/commercial UAT, accessibility, and organizational acceptance.
+6. Do not mark production GO-LIVE or claim 500+ user capacity until the above evidence and signed acceptance gates exist.
+
+## Delivery/storage checkpoint
+- Exact #1880 Source ZIP, Windows Portable ZIP, Manifest and SHA256 list exist as verified handover files in the current ChatGPT delivery workspace; Windows Portable ZIP and source bundle are downloadable from the current conversation response.
+- Dropbox Paper checkpoint is saved and read back at revision 17. Binary ZIP uploads to Dropbox are NOT confirmed and must not be claimed.
+- GitHub Actions exact-run artifacts from #1880 expire 2027-01-31; preserve the verified handover package in the approved archive before expiry.
+
+`GO-LIVE = NO-GO`. The overall project percentage remains `NOT CERTIFIED` until an approved weighted WBS and acceptance baseline exist. Candidate173's test/telemetry/documentation slice passed CI; this is not completion of the whole holding software.
+
+---
+
 # NEXT TASK — Candidate169 — 2026-12-31 — code HEAD b3db07b47228249c01949495d51753f7922bdf33
 
 ## Current evidence
