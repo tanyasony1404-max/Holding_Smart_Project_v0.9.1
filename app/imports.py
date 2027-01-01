@@ -21,7 +21,7 @@ from typing import Any, Literal
 from datetime import date, datetime
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -818,14 +818,23 @@ def _batch_response(db, batch: dict[str, Any]) -> dict[str, Any]:
 @router.post("/supplier-csv", status_code=201)
 @router.post("/supplier-xlsx", status_code=201)
 async def preview_supplier_file(
+    request: Request,
     company_id: str = Query(min_length=1, max_length=80),
     file: UploadFile = File(...),
     actor: dict[str, Any] | None = Depends(current_actor_optional),
 ):
     filename = _safe_filename(file.filename)
     extension = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
-    if extension not in {"csv", "xlsx"}:
-        raise HTTPException(415, "فقط فایل CSV با UTF-8 یا Excel با قالب XLSX پشتیبانی می‌شود؛ XLS قدیمی پشتیبانی نمی‌شود")
+    route_extension = (
+        "csv" if request.url.path.endswith("/supplier-csv")
+        else "xlsx" if request.url.path.endswith("/supplier-xlsx")
+        else None
+    )
+    if extension not in {"csv", "xlsx"} or extension != route_extension:
+        raise HTTPException(
+            415,
+            "نوع فایل باید با مسیر واردسازی انتخاب‌شده مطابقت داشته باشد؛ CSV و XLSX مسیرهای جداگانه دارند و XLS قدیمی پشتیبانی نمی‌شود.",
+        )
     content = await file.read(MAX_SOURCE_BYTES + 1)
     await file.close()
     if len(content) > MAX_SOURCE_BYTES:

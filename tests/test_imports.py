@@ -595,6 +595,24 @@ def test_supplier_csv_commit_rolls_back_all_rows_when_batch_audit_fails(monkeypa
         _close_client(client)
 
 
+def test_supplier_xlsx_endpoint_rejects_csv_input_without_creating_batch(monkeypatch, tmp_path):
+    client, headers, company = _prepare_client(monkeypatch, tmp_path, "import-xlsx-reject-csv")
+    try:
+        response = client.post(
+            f"/api/imports/supplier-xlsx?company_id={company}",
+            headers=headers,
+            files={"file": ("suppliers.csv", _csv_bytes([{"supplier_code": "X1", "name": "CSV"}]), "text/csv")},
+        )
+        assert response.status_code == 415, response.text
+        with connect() as db:
+            assert db.execute(
+                "SELECT COUNT(*) AS count FROM import_batches WHERE company_id=?",
+                (company,),
+            ).fetchone()["count"] == 0
+    finally:
+        _close_client(client)
+
+
 def test_supplier_xlsx_preview_commit_replay_and_original_source_roundtrip(
     monkeypatch, tmp_path
 ):
