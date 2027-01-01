@@ -1,3 +1,29 @@
+# Candidate175 checkpoint — 2027-01-01 — authoritative current status
+
+- Current branch: `feature/candidate-175-replica-worker-pool-budget-2027-01-01`.
+- Verified code HEAD: `6bf2f5f865885b4f71dab0c634deb348cc1b7449`.
+- PR #176: https://github.com/tanyasony1404-max/Holding_Smart_Project_v0.9.1/pull/176 — Draft/Open/Unmerged, based on Candidate174 branch at `c02cdb8f2a1e33dfceef472dce4071266e0eeb39`. Do not merge without explicit authorization; `main` remains unchanged.
+- Exact-head GitHub Actions CI #1892 / run `53180483353`: **SUCCESS 5/5 jobs** (Linux test, Windows smoke/Portable, PostgreSQL 16 integration, authenticated Browser E2E, OCR engine smoke).
+- Linux full pytest: **533 passed, 68 skipped, 3 warnings**. Windows SQLite suite: **514 passed, 87 skipped, 3 warnings**.
+- Candidate175 extends the pre-deployment PostgreSQL pool-budget validator with a replica-aware input mode: retain `--max-workers N`, or supply `--max-replicas R --workers-per-replica W` and derive total process count as R × W. JSON output reports mode and derived count; incomplete, conflicting, zero/negative and invalid values are rejected. The calculation remains operator-input-only and has no DB schema, runtime pool default, or deployment-topology changes.
+- PostgreSQL 16 concurrency smoke in CI #1892: 250 authenticated users / 250 distinct companies; 250 contract + 250 supplier writes = **500 successful writes**; 500 cross-tenant denials; configured pool max 30, observed peak connections 30, pool error delta 0, final waiting snapshot 0, PostgreSQL `max_connections=100`. Peak observed waiters: login 40, contract create 10, supplier create 10, cross-tenant denial 11.
+- P50/P95/P99 client-side latency ms in #1892: login 2437.28 / 3874.97 / 3926.61; contract create 1551.75 / 1639.90 / 1670.61; supplier create 1205.39 / 1631.84 / 1650.91; cross-tenant denial 1696.65 / 1752.28 / 1771.59. These are CI smoke measurements, not an approved SLA.
+- Windows launcher selected port 64886 while 8000 was occupied; Portable EXE selected 64924. Authenticated health, dashboard/API, SQLite startup, guided installer extraction and all 1,521 Portable SHA-256 entries passed.
+- Exact-run artifacts for #1892 (GitHub retention expires 2027-01-31): source outer artifact ID `18416634645`, 1,012,127 bytes, SHA-256 `49066c0d931d2a32e58ab3a43aaf433012a3d21c80a0f0aad708639250d6b26c`; nested source ZIP SHA-256 `9554bd72806b97b34e2490743d2288f70e56ef8ac65350e1942d417df48ebb89`, CRC PASS, 310 entries, 296/296 manifest records valid. Windows Portable outer artifact ID `18417259485`, 44,657,488 bytes, SHA-256 `e1f352d4f88987323d99064eb68b988c0d653a3b491a7a36f88f65e98961d9e8`; nested Portable ZIP SHA-256 `8df4f83c070ff4574c8c830f42607603a1321e6fe4f6b213067b031489c40630`, CRC PASS, 1,527 entries, 1,521/1,521 internal checksums valid. Manifest artifact ID `18416829080`, outer SHA-256 `cc35fef07a381e2dc646a1e80ed3ee394a3c6413c740e0e9921e023d93ceddd9`, extracted manifest SHA-256 `ee64133bd9a86bebe3adb72413668c2fc9b7cb9261bd5f203d3ff2918aea144d`.
+- The source manifest was regenerated in CI and verified strictly against the extracted source tree: **296 files, zero missing entries, zero hash mismatches**. The Portable internal `SHA256SUMS.txt` verified **1,521 files, zero mismatches**.
+- CI artifacts are stored on GitHub Actions until 2027-01-31; they are not yet confirmed uploaded as binary files to Dropbox. Do not claim Dropbox ZIP storage unless a separate upload completes and is read back.
+- The Windows Portable package is a single-machine SQLite/localhost evaluation build, not a multi-company production deployment. The 250-user test uses one TestClient app process; it does not certify 501+ users, true multi-worker staging, multi-hour soak or production capacity.
+
+## Immediate next execution gates
+
+1. Preserve and verify the exact-run #1892 source/Portable/manifest package before the GitHub artifact expiry; create a handover receipt with the outer and inner SHA-256 values.
+2. Run an isolated 501+ user PostgreSQL staging workload using the actual maximum replica × workers-per-replica topology and approved synthetic identities; record CPU/RAM, pool/queue pressure, latencies, errors and tenant isolation.
+3. Execute a multi-hour soak under representative traffic and validate pool exhaustion, retry/idempotency, memory/CPU, database headroom and failure recovery.
+4. Complete independent security review/pentest, SSO/MFA, TLS/KMS/secrets lifecycle, backup/restore/DR, approved retention/quarantine policy, Persian legal/commercial UAT, accessibility and organizational sign-off.
+5. Keep `GO-LIVE = NO-GO` until these gates have evidence and formal acceptance. Do not infer the product's overall completion percentage without an approved weighted WBS and acceptance baseline.
+
+---
+
 # Candidate173 checkpoint — 2027-01-01 — authoritative latest status
 
 - Current branch: `feature/candidate-173-pool-telemetry-2027-01-01`.

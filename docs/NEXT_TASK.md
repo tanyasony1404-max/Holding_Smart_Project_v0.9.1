@@ -1,3 +1,27 @@
+# NEXT TASK — Candidate175 — 2027-01-01 — authoritative continuation point
+
+## Verified current source and exact-head CI
+- Candidate175 branch: `feature/candidate-175-replica-worker-pool-budget-2027-01-01`.
+- Verified HEAD: `6bf2f5f865885b4f71dab0c634deb348cc1b7449`.
+- PR #176 is Draft/Open/Unmerged and is stacked on Candidate174 at `c02cdb8f2a1e33dfceef472dce4071266e0eeb39`. No merge was performed; `main` is unchanged.
+- Exact-head CI #1892 / run `53180483353`: **SUCCESS 5/5 jobs**.
+- Linux pytest: 533 passed, 68 skipped, 3 warnings. Windows SQLite pytest: 514 passed, 87 skipped, 3 warnings. PostgreSQL 16 integration, authenticated Browser E2E, OCR engine smoke, Windows launcher/Portable and guided installer smoke all passed.
+- Exact-run source archive: 310 ZIP entries; regenerated strict manifest verified 296 files with zero missing/hash mismatch. Exact-run Windows Portable: 1,527 ZIP entries; internal SHA256SUMS verified 1,521 files with zero mismatch. Exact-run artifact IDs and SHA-256 digests are recorded in the Candidate175 checkpoint section in `docs/PROJECT_CHECKPOINT.md`.
+- Candidate175 changes only pre-deployment operator input for PostgreSQL pool budgeting: `--max-workers N` remains supported; alternative `--max-replicas R --workers-per-replica W` derives total processes as R × W and reports topology in JSON. Invalid/partial/conflicting values are rejected. No schema, runtime pool default or deployment topology changes.
+- PostgreSQL concurrency smoke remains 250 users/250 companies in a single TestClient process: 500 successful contract/supplier writes, 500 cross-tenant denials, peak pool connections 30, zero pool errors, final waiters zero. It is not a 501+ user or multi-worker production certification.
+- Windows Portable is limited to single-machine SQLite/localhost evaluation.
+
+## Next tasks — in order
+1. Keep the exact-run #1892 evidence and artifacts together. Verify the SHA-256 values in `docs/PROJECT_CHECKPOINT.md` before any handoff; GitHub artifact retention expires 2027-01-31. Binary upload to Dropbox must be separately confirmed before claiming it was saved there.
+2. Stage a 501+ user workload only in isolated PostgreSQL staging with intended multi-worker topology, synthetic tenants and explicit maximum replica/worker counts. Record database settings, app process counts, connection budget, CPU/RAM, latency, errors, queue pressure and cross-tenant isolation.
+3. Run a multi-hour soak test and validate retry/idempotency, connection exhaustion and recovery behavior.
+4. Complete security review/pentest, SSO/MFA, TLS/KMS/secrets rotation, backup/restore/DR, approved retention/quarantine, Persian legal/commercial UAT, accessibility and organizational sign-off.
+5. Do not mark production GO-LIVE or 500+ capacity certified until all evidence gates are accepted. Do not invent an overall progress percentage; no approved weighted WBS/acceptance baseline is currently available.
+
+`GO-LIVE = NO-GO`.
+
+---
+
 # NEXT TASK — Candidate173 — 2027-01-01 — authoritative checkpoint
 
 ## Latest verified source and CI
