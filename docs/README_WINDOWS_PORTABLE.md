@@ -1,6 +1,6 @@
 # Holding Smart — Windows Portable package
 
-This is a CI-generated Windows Portable package. Its exact source revision, workflow run number, and artifact IDs are defined by the GitHub Actions run that produced the package; do not infer them from this reusable guide. Keep the source bundle, source manifest, and Windows Portable archive from the same successful workflow run together. Never mix artifacts from different runs or commits. The package is not a substitute for the workflow result or source manifest.
+This is a CI-generated Windows Portable package. The exact GitHub Actions run that produced this package defines its authoritative source revision, workflow run number and artifact IDs; do not infer them from this reusable guide. Keep the source bundle, source manifest and Windows Portable archive from the same successful workflow run together; never mix artifacts from different runs or commits. The package is not a substitute for the workflow result or source manifest.
 
 The Portable runtime is a **single-machine local demonstration/evaluation build**. It uses SQLite and binds only to loopback (`127.0.0.1`). It demonstrates the contracts and commercial workflows. It is not the multi-user PostgreSQL deployment and must not be used for confidential live organizational data.
 
