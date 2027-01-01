@@ -124,3 +124,10 @@ Candidate145.3 integration branch `feature/candidate-145-3-supplier-csv-ocr-inte
 
 The requirement register remains PARTIAL for MR-017: supplier CSV is a bounded first migration slice; Excel/XLSX, general ZIP/ETL, contract imports, generic mapping/reconciliation, manual UAT and owner-approved rollback remain incomplete. Candidate145.3 must not backfill migration 044 into any database whose recorded history already includes 045; inspect actual `schema_migrations` and prepare a reviewed forward-only migration instead.
 
+
+
+## Candidate176 — گسترش واردسازی تأمین‌کنندگان به XLSX — 2027-01-01
+
+Candidate176 ورودی XLSX استاندارد را به مسیر موجود supplier import اضافه می‌کند؛ preview پیش از ثبت، نگهداری رمزگذاری‌شده فایل/ردیف، دفتر تغییرناپذیر، کنترل tenant، تصمیم انسانی درباره موارد مشابه و commit قابل replay بدون تغییر می‌مانند. ورودی XLSX به یک کاربرگ قابل‌مشاهده، بدون فرمول و ادغام سلول محدود است؛ اجزای ZIP و فایل از نظر تعداد/حجم/نسبت فشرده‌سازی/مسیر/تکرار کنترل می‌شوند. شناسه‌های عددی بدون سلول Text یا قالب صفر صریح رد ردیفی می‌شوند تا صفر آغازین بی‌صدا از بین نرود. این توسعه migration جدیدی ندارد؛ از migration 044 و دفتر موجود استفاده می‌کند.
+
+**مرز MR-017:** CSV + XLSX تأمین‌کنندگان اکنون یک مسیر محدود دارند؛ XLS قدیمی، XLSX چندبرگه، mapping عمومی، واردسازی قرارداد، reconciliation بین دامنه‌ها و UAT دستی هنوز باز هستند.
